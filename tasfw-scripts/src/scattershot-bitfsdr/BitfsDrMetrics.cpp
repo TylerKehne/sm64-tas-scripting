@@ -91,6 +91,12 @@ bool BitfsDrMetrics::ValidateCrossingData(const BitfsDrMetrics::CustomScriptStat
     return true;
 }
 
+bool BitfsDrMetrics::InFirstCell(float nX, float nZ, float minCrossingAxisDiff)
+{
+    const float diff = std::fabs(std::fabs(nX) - std::fabs(nZ));
+    return diff >= minCrossingAxisDiff && diff < minCrossingAxisDiff + CellDiffStep;
+}
+
 const char* BitfsDrMetrics::PhaseName(Phase phase)
 {
     switch (phase)
@@ -129,6 +135,11 @@ bool BitfsDrMetrics::execution()
         return true;
 
     CustomStatus.reachedNormRegime = lastFrameState.reachedNormRegime;
+
+    // A turnaround is uphill so far when this frame of it ran uphill and so did the frames
+    // before: its earlier frames, or on its first frame the frame it began from.
+    CustomStatus.turnaroundUphill = CustomStatus.marioAction == ACT_TURNING_AROUND && CustomStatus.ranUphill
+        && (lastFrameState.marioAction == ACT_TURNING_AROUND ? lastFrameState.turnaroundUphill : lastFrameState.ranUphill);
 
     CustomStatus.xzSumStartedIncreasing = lastFrameState.xzSumStartedIncreasing;
     if (CustomStatus.xzSum > lastFrameState.xzSum + 0.001f)

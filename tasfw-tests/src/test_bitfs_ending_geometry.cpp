@@ -4,6 +4,9 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <vector>
 
 // The pyramid's top face as the ending's metric script computes it (BitfsScEndingMetrics::Face),
 // against the game itself: the maintainer's movies replayed through the DLL with its own
@@ -106,60 +109,106 @@ TEST_CASE("sc-ending: the face's edges and heights are the game's")
 	}
 }
 
-// The catch and its cancel, on the frames the game was asked about (ROADMAP 4.11, 2026-10-10;
-// the push-out distance 115: the bully's 73, Mario's 37, the padding 5). The next frame's face
-// is the one the squish is judged against, the normal stepped 0.01 toward flat from the frame
-// before.
+// The catch and its cancel, on the frames the game was asked about (ROADMAP 4.11, 2026-10-10,
+// and 4.30, 2026-11-28). The pushes are the small bully's: the knockback happens within its
+// hurtbox's 63 units and sets Mario 115 from it (the bully's 73, Mario's 37, the padding 5),
+// so a push is over 52 and at most 115. The next frame's face is the one the squish is judged
+// against, the normal stepped 0.01 toward flat from the frame before.
 TEST_CASE("sc-ending: the catch's pushes are the ones the game cancels with")
 {
-	std::array<Placement, 3> placements;
-	const float pushOut = 115.0f;
+	std::array<Placement, BitfsScEndingMetrics::MaxPlacements> placements;
+	const BitfsScEndingMetrics::PushRange pushes; // over 52, at most 115
+	const float shortest = pushes.shortest + BitfsScEndingMetrics::ReachMargin;
+	const float step = (pushes.longest - pushes.shortest - 2.0f * BitfsScEndingMetrics::ReachMargin) / float(BitfsScEndingMetrics::PushCount - 1);
+	// Whether a push within a step of the one given is among those offered.
+	auto offers = [&](int count, float push)
+	{
+		for (int i = 0; i < count; i++)
+			if (std::fabs(placements[i].push - push) <= step)
+				return true;
+		return false;
+	};
 
 	// The uscz movie's own squish: caught at 3482 from (264.0, 291.1) 13.7 above the lava, the
 	// +x edge standing 99 there: every push in the game was a pancake.
 	{
 		const Face next = FaceOf(-0.153f, 0.829f, 0.414f);
-		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 264.0f, Lava + 13.7f, HomeZ + 291.1f, pushOut, placements) == 0);
+		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 264.0f, Lava + 13.7f, HomeZ + 291.1f, pushes, placements) == 0);
 	}
 
 	// The same movie with Mario set at (254, 202) at the start of 3481, 37.7 above the lava,
-	// where the edge stands 146: the push straight down the edge at the fractions 0.3, 0.4
-	// and 0.5 gave idle at -413, 105 to 116 above the lava.
+	// where the edge stands 146: the pushes of 80.5, 69 and 57.5 straight down the edge gave
+	// idle at -413, 105 to 116 above the lava.
 	{
 		const Face next = FaceOf(-0.163f, 0.819f, 0.424f);
-		const int count = BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 254.0f, Lava + 37.7f, HomeZ + 202.0f, pushOut, placements);
-		CHECK(count == 3);
+		const int count = BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 254.0f, Lava + 37.7f, HomeZ + 202.0f, pushes, placements);
+		CHECK(count >= 3);
 		for (int i = 0; i < count; i++)
 		{
 			CHECK(placements[i].dirZ > 0.95f); // down the edge, +z
-			CHECK(placements[i].spotHeight > 100.0f);
+			CHECK(placements[i].spotHeight > 100.0f - BitfsScEndingMetrics::CatchSlack);
 			CHECK(placements[i].spotHeight <= 37.7f + 78.0f + BitfsScEndingMetrics::CatchSlack);
+			CHECK(placements[i].push > pushes.shortest);
+			CHECK(placements[i].push < pushes.longest);
+			if (i > 0)
+				CHECK(placements[i].push >= placements[i - 1].push); // the shortest first
 		}
-		CHECK(placements[0].fraction == 0.3f);
-		CHECK(placements[2].fraction == 0.5f);
+		CHECK(offers(count, 57.5f));
+		CHECK(offers(count, 69.0f));
+		CHECK(offers(count, 80.5f));
 	}
 
-	// The uscx movie's cancel: caught at 4449 from (243.8, -233.7) 62.5 above the lava, the
-	// push along the -z edge toward +x, 5 degrees in, at 0.3 and 0.4: idle at -413, 110 above.
+	// The uscx movie's cancel: caught at 4449 from (243.8, -233.7) 62.5 above the lava. The
+	// game cancels the squish with the pushed spot from 52.5 to 102.5 units along the -z edge
+	// toward +x and 2.5 to 8.5 units in over the top (the sweep of 2026-11-28): the shortest
+	// push is offered first, in its five directions, and none past where the top stands 100.
 	{
 		const Face next = FaceOf(0.358f, 0.885f, 0.207f);
-		const int count = BitfsScEndingMetrics::CatchPlacements(next, 0, -1, HomeX + 243.8f, Lava + 62.5f, HomeZ - 233.7f, pushOut, placements);
-		CHECK(count >= 2);
+		const int count = BitfsScEndingMetrics::CatchPlacements(next, 0, -1, HomeX + 243.8f, Lava + 62.5f, HomeZ - 233.7f, pushes, placements);
+		REQUIRE(count >= BitfsScEndingMetrics::PushDirections);
 		for (int i = 0; i < count; i++)
 		{
 			CHECK(placements[i].dirX > 0.95f); // along the edge toward +x, the low end
 			CHECK(placements[i].dirZ > 0.0f);  // and in over the top
-			CHECK(placements[i].spotHeight > 100.0f);
+			CHECK(placements[i].spotHeight > 100.0f - BitfsScEndingMetrics::CatchSlack);
 			CHECK(placements[i].spotHeight <= 62.5f + 78.0f + BitfsScEndingMetrics::CatchSlack);
 		}
+		for (int i = 0; i < BitfsScEndingMetrics::PushDirections; i++)
+			CHECK(placements[i].push == doctest::Approx(shortest));
+		// The five directions of a push: the middle of the strip, then just inside its
+		// shallow and its deep end, the least angle in over the top and the greatest, then
+		// just outside either end.
+		CHECK(placements[1].dirZ < placements[0].dirZ);
+		CHECK(placements[2].dirZ > placements[0].dirZ);
+		CHECK(placements[3].dirZ < placements[1].dirZ);
+		CHECK(placements[4].dirZ > placements[2].dirZ);
+		CHECK(placements[count - 1].push < 112.0f);
+		CHECK(offers(count, 102.5f));
+	}
+
+	// Near the top's end (the sweep of 2026-11-28, a slide to the edge's fall at frame 3616 of
+	// a run on the committed setup, the squish off the +z edge): Mario 53 units from the end
+	// along the edge, 54.9 above the lava, the top 140 above it. The game cancelled the squish
+	// with a push of 52.5 and with none longer. Ten units nearer the end no push reaches the
+	// top.
+	{
+		const Face next = BitfsScEndingMetrics::NextFace(FaceOf(-0.2472643f, 0.8749903f, -0.2378104f));
+		const float x = -2283.5920f;
+		const float z = -492.2546f;
+		const int count = BitfsScEndingMetrics::CatchPlacements(next, 0, 1, x, Lava + 54.8809f, z, pushes, placements);
+		REQUIRE(count >= 1);
+		CHECK(placements[0].push == doctest::Approx(shortest));
+		CHECK(placements[0].dirX < -0.95f); // along the edge toward -x, the low end
+		CHECK(placements[count - 1].push < 57.5f);
+		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 0, 1, x - 10.0f, Lava + 54.8809f, z, pushes, placements) == 0);
 	}
 
 	// No catch: Mario far outside the edge (the uscz leave, 3474, against the face of 3475,
 	// Mario 4 outside it), and Mario on the top's own level (its floor, not the lava).
 	{
 		const Face next = FaceOf(-0.223f, 0.799f, 0.444f);
-		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 244.1f + 10.0f, Lava + 105.8f, HomeZ + 309.2f, pushOut, placements) == -1);
-		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 240.0f, Lava + 100.0f, HomeZ + 309.2f, pushOut, placements) == -1);
+		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 244.1f + 10.0f, Lava + 105.8f, HomeZ + 309.2f, pushes, placements) == -1);
+		CHECK(BitfsScEndingMetrics::CatchPlacements(next, 1, 0, HomeX + 240.0f, Lava + 100.0f, HomeZ + 309.2f, pushes, placements) == -1);
 	}
 }
 
@@ -169,6 +218,55 @@ TEST_CASE("sc-ending: the catch's pushes are the ones the game cancels with")
 // float. The floor triangle is the one the game found under Mario, its vertices as it
 // truncated them. A frame on the game itself, 321 sticks at every dive recover frame of both
 // movies, is bitfs-turn --test's.
+TEST_CASE("sc-ending: the side's steepness a number of frames on")
+{
+	// Two stored normals of the committed setup's squish cancels, a few frames before the
+	// squish: the +z edge of the uscx ending and the +x edge of the uscz one.
+	struct Edge
+	{
+		float nx, ny, nz;
+		int outX, outZ;
+	};
+	const Edge edges[2] = { { -0.277264161f, 0.905f, -0.268810417f, 0, 1 }, { -0.257264161f, 0.915f, -0.297810417f, 1, 0 } };
+	for (const Edge& edge : edges)
+	{
+		const Face face = FaceOf(edge.nx, edge.ny, edge.nz);
+		const float limit = BitfsScEndingMetrics::SteepCeiling - BitfsScEndingMetrics::SteepSlack;
+		CHECK(face.SideNormalY(edge.outX, edge.outZ) > limit);
+		CHECK(BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, 0, 0));
+
+		// Off the platform on every frame it is the face stepped toward flat, frame by frame.
+		Face later = face;
+		int steepFrames = 0;
+		for (int steps = 1; steps <= 12; steps++)
+		{
+			later = BitfsScEndingMetrics::NextFace(later);
+			const bool steep = later.SideNormalY(edge.outX, edge.outZ) > limit;
+			CHECK(BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, steps, 0) == steep);
+			if (steep)
+				steepFrames = steps;
+		}
+		// It is steep for a while and then not: the tilt across the edge runs out.
+		CHECK(steepFrames >= 2);
+		CHECK(steepFrames <= 10);
+		CHECK(!BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, 12, 0));
+
+		// A platform frame never makes the side less steep than a frame off the platform, and
+		// enough of them keep it steep a frame longer.
+		for (int steps = 1; steps <= 12; steps++)
+		{
+			for (int platformSteps = 0; platformSteps < steps; platformSteps++)
+			{
+				if (BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, steps, platformSteps))
+					CHECK(BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, steps, platformSteps + 1));
+			}
+		}
+		CHECK(BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, steepFrames + 1, steepFrames + 1));
+		// The three hover frames a fall can have do not keep it steep nine frames on.
+		CHECK(!BitfsScEndingMetrics::SideSteepAfter(face, edge.outX, edge.outZ, 9, 3));
+	}
+}
+
 TEST_CASE("sc-ending: the air model's top and frames are the game's")
 {
 	using AirStep = BitfsScEndingMetrics::AirStep;
@@ -242,6 +340,105 @@ TEST_CASE("sc-ending: the air model's top and frames are the game's")
 		CHECK(pyramid.nz == 0.297154367f);
 	}
 
+	// The frame after a hover (the ending on the corner resource, from a dive recover's slow
+	// leave, 2026-11-30): Mario in the air within the band, the pyramid his platform since
+	// the frame before only, a neutral stick. The game carries a Mario with the tilt only
+	// when he was its platform at the tilt before as well, so the pyramid tilts toward him
+	// and he is not moved: he falls 4 and drifts his speed along his facing, as the game has
+	// him. A Mario who had been on it is carried, and is somewhere else.
+	{
+		auto pyramid = AirStep::Pyramid::Of(-0.247264311f, 0.810125589f, -0.287810385f, HomeX, HomeY, HomeZ);
+		pyramid.marioOnPlatform = false;
+		AirStep::Mario mario;
+		mario.x = -2275.98096f; mario.y = -2918.92505f; mario.z = -527.316895f;
+		mario.vy = -4.0f;
+		mario.forwardVel = 0.452557445f;
+		mario.yaw = 0;
+		mario.action = ACT_FREEFALL;
+		mario.onPlatform = true;
+		const AirStep::Mario before = mario;
+		REQUIRE(AirStep::Frame(mario, pyramid, 0, 0.0f, false));
+		CHECK(mario.x == -2275.98096f);
+		CHECK(mario.y == -2922.92505f);
+		CHECK(mario.z == -527.214355f);
+		CHECK(mario.vy == -8.0f);
+		CHECK(mario.forwardVel == 0.102557451f);
+		CHECK(mario.action == ACT_FREEFALL);
+		CHECK(!mario.landed);
+		CHECK(mario.onPlatform);
+		// The pyramid tilted toward him all the same, and he is its platform's from here on.
+		CHECK(pyramid.nx < -0.247264311f);
+		CHECK(pyramid.marioOnPlatform);
+
+		auto carrying = AirStep::Pyramid::Of(-0.247264311f, 0.810125589f, -0.287810385f, HomeX, HomeY, HomeZ);
+		CHECK(carrying.marioOnPlatform);
+		AirStep::Mario carried = before;
+		REQUIRE(AirStep::Frame(carried, carrying, 0, 0.0f, false));
+		CHECK(carried.x != mario.x);
+		CHECK(carrying.nx == pyramid.nx);
+
+		// A frame off the platform clears it: the next frame on it is not carried either.
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+		carrying.Tilt(x, y, z, false);
+		CHECK(!carrying.marioOnPlatform);
+	}
+
+	// A frame stopped under the face (the ending on the corner resource, a dive recover's
+	// fall, 2026-11-30). The stick would take Mario in under the squish edge, where the
+	// side face is a ceiling within 160 over him. The game does not take such a quarter
+	// step: his height alone changes, and the fall loses its speed (AIR_STEP_HIT_WALL).
+	// Here the first quarter steps are still beside the edge and are taken, so he moves
+	// part of the way, then falls straight down with no speed left.
+	{
+		auto pyramid = AirStep::Pyramid::Of(-0.207264289f, 0.849281609f, -0.247810408f, HomeX, HomeY, HomeZ);
+		pyramid.marioOnPlatform = false;
+		AirStep::Mario mario;
+		mario.x = -2303.06494f; mario.y = -2978.67725f; mario.z = -497.133179f;
+		mario.vy = -24.0f;
+		mario.forwardVel = 5.06851578f;
+		mario.yaw = -5401;
+		mario.action = ACT_FREEFALL;
+		mario.onPlatform = false;
+		REQUIRE(AirStep::Frame(mario, pyramid, -25882, 32.0f, false));
+		CHECK(mario.x == -2310.61914f);
+		CHECK(mario.y == -3002.67725f);
+		CHECK(mario.z == -497.866333f);
+		CHECK(mario.vy == -28.0f);
+		CHECK(mario.forwardVel == 0.0f);
+		CHECK(mario.hitWall);
+		CHECK(!mario.landed);
+		CHECK(mario.action == ACT_FREEFALL);
+		CHECK(!mario.onPlatform);
+
+		// The pyramid a frame on squishes him there, as the game did: he is under the top
+		// and the side over him is within 150 of the lava.
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+		pyramid.Tilt(x, y, z, false);
+		CHECK(pyramid.nx == -0.187264279f);
+		CHECK(pyramid.ny == 0.86928159f);
+		CHECK(pyramid.nz == -0.227810398f);
+		CHECK(pyramid.Squishes(mario.x, mario.y, mario.z));
+		bool isTop = false, underTop = false;
+		CHECK(pyramid.FindFloor(mario.x, mario.y, mario.z, isTop, underTop) == BitfsScEndingMetrics::LavaHeight);
+		CHECK(!isTop);
+		CHECK(underTop);
+		const float ceiling = pyramid.FindCeil(mario.x, BitfsScEndingMetrics::LavaHeight + 80.0f, mario.z);
+		CHECK(ceiling > BitfsScEndingMetrics::LavaHeight);
+		CHECK(ceiling <= BitfsScEndingMetrics::LavaHeight + BitfsScEndingMetrics::SquishSpace);
+		// Beside the pyramid there is no ceiling, and no squish.
+		CHECK(pyramid.FindCeil(mario.x, BitfsScEndingMetrics::LavaHeight + 80.0f, mario.z + 100.0f) == AirStep::Pyramid::NoCeiling);
+		CHECK(!pyramid.Squishes(mario.x, mario.y, mario.z + 100.0f));
+	}
+
+	// The squish by the game's own test, on four more states of those falls: two the game
+	// squished on the next frame, two beside the edge that it did not.
+	{
+		CHECK(AirStep::Pyramid::Of(-0.177264273f, 0.882218659f, -0.217810392f, HomeX, HomeY, HomeZ).Squishes(-2277.13062f, -3025.41333f, -493.751709f));
+		CHECK(AirStep::Pyramid::Of(-0.197264284f, 0.8592816f, -0.217810392f, HomeX, HomeY, HomeZ).Squishes(-2312.78027f, -3007.10986f, -494.862305f));
+		CHECK(!AirStep::Pyramid::Of(-0.207264289f, 0.849281609f, -0.287810385f, HomeX, HomeY, HomeZ).Squishes(-2294.53027f, -2911.74634f, -523.402466f));
+		CHECK(!AirStep::Pyramid::Of(-0.217264295f, 0.842218697f, -0.277810395f, HomeX, HomeY, HomeZ).Squishes(-2280.43994f, -2910.71582f, -526.828125f));
+	}
+
 	// What the model refuses: a walk without the dive's B, a slide without B.
 	{
 		auto pyramid = AirStep::Pyramid::Of(-0.3f, 0.8f, 0.4f, HomeX, HomeY, HomeZ);
@@ -253,4 +450,442 @@ TEST_CASE("sc-ending: the air model's top and frames are the game's")
 		mario.action = ACT_DIVE_SLIDE;
 		CHECK(!AirStep::Frame(mario, pyramid, 0, 32.0f, false));
 	}
+}
+
+namespace
+{
+	using AirStep = BitfsScEndingMetrics::AirStep;
+	using FallSearch = BitfsScEndingMetrics::FallSearch;
+
+	// The sticks the stage's fall plays, with no turn: neutral, and 16 directions from
+	// Mario's facing at a full and at a half stick.
+	std::vector<FallSearch::Stick> FallSticks(int16_t facing)
+	{
+		std::vector<FallSearch::Stick> sticks;
+		sticks.push_back(FallSearch::Stick{ facing, 0.0f });
+		for (int direction = 0; direction < 16; direction++)
+		{
+			for (float magnitude : { 32.0f, 16.0f })
+				sticks.push_back(FallSearch::Stick{ int16_t(facing + direction * 4096), magnitude });
+		}
+		return sticks;
+	}
+
+	// A fall played in the air model on sticks given a frame at a time, by the search's own
+	// rules: where it ends in a catch, the frames it took. A landing, a fourth hover frame
+	// or a squish no push cancels ends it with nothing: 0.
+	template <typename TStick>
+	int PlayFall(AirStep::Mario& mario, AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int frames, TStick stickOf)
+	{
+		std::array<Placement, BitfsScEndingMetrics::MaxPlacements> placements;
+		int hovers = 0;
+		for (int frame = 1; frame <= frames; frame++)
+		{
+			const FallSearch::Stick stick = stickOf(frame);
+			if (!AirStep::Frame(mario, pyramid, stick.yaw, stick.mag, false) || mario.landed || mario.action != ACT_FREEFALL)
+				return 0;
+			if (mario.onPlatform)
+			{
+				if (++hovers > 3)
+					return 0;
+				continue;
+			}
+			AirStep::Pyramid next = pyramid;
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+			next.Tilt(x, y, z, false);
+			if (!next.Squishes(mario.x, mario.y, mario.z))
+				continue;
+			return BitfsScEndingMetrics::CatchPlacements(next.ToFace(), 0, 1, mario.x, mario.y, mario.z, pushes, placements) > 0 ? frame : 0;
+		}
+		return 0;
+	}
+}
+
+// The fall searched in the air model (ROADMAP 4.27), without the game. From a dive
+// recover's slow leave off the +z edge (the ending on the corner resource, 2026-11-30,
+// where the game cancelled squishes over 32 units of the edge):
+// - Every catch the search reports is a fall the model plays to that very state, frame by
+//   frame on the sticks it names, and the state is a catch by the game's squish test and
+//   the pushes' test.
+// - The search leaves out nothing a fall can find. Falls on random sticks, and falls that
+//   change one stick of a catch's own, are played in the model alone, with none of the
+//   search's rules for dropping a state. Each one that ends in a catch has a catch of the
+//   search after as many frames within 2 units of it along the edge.
+// - A state with no catch ahead is refused before a stick is played, or costs little.
+TEST_CASE("sc-ending: the searched fall reports falls the air model plays, and misses none a blind fall finds")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	auto pyramid = AirStep::Pyramid::Of(-0.257264316f, 0.801365376f, -0.297810376f, HomeX, HomeY, HomeZ);
+	AirStep::Mario mario;
+	mario.x = -2273.86084f; mario.y = -2919.07349f; mario.z = -526.627319f;
+	mario.vy = 0.0f;
+	mario.forwardVel = 7.42166948f;
+	mario.yaw = -5021;
+	mario.action = ACT_FREEFALL;
+	const std::vector<FallSearch::Stick> sticks = FallSticks(mario.yaw);
+
+	FallSearch search;
+	REQUIRE(search.Start(mario, pyramid, 0, 1, pushes, 10, 3));
+	search.Search(sticks.data(), int(sticks.size()));
+	const std::vector<FallSearch::Catch> catches = search.Catches();
+	const size_t statesPlayed = search.StatesPlayed();
+	CHECK(!search.Overflowed());
+	// 2,606 catches from 15,890 states played when this was written: the catches must not
+	// become fewer, and the states are what the search costs.
+	REQUIRE(catches.size() >= 2500);
+	CHECK(statesPlayed < 25000);
+
+	// Every catch is the model's fall.
+	int replayed = 0;
+	float low = INFINITY, high = -INFINITY;
+	float slowest = INFINITY, fastest = -INFINITY;
+	for (const FallSearch::Catch& found : catches)
+	{
+		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		search.Sticks(found, path);
+		AirStep::Mario fallen = mario;
+		AirStep::Pyramid tilted = pyramid;
+		const int frames = PlayFall(fallen, tilted, pushes, found.frames, [&](int frame) { return sticks[path[size_t(frame) - 1]]; });
+		replayed += frames == found.frames && fallen.x == found.x && fallen.y == found.y && fallen.z == found.z && fallen.forwardVel == found.speed ? 1 : 0;
+		low = std::min(low, found.x);
+		high = std::max(high, found.x);
+		slowest = std::min(slowest, found.speed);
+		fastest = std::max(fastest, found.speed);
+	}
+	CHECK(replayed == int(catches.size()));
+	CHECK(high - low > 33.0f);
+
+	// Blind falls: random sticks, then one stick of a catch's own changed.
+	uint32_t seed = 20261130u;
+	auto draw = [&](uint32_t bound)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		return (seed >> 8) % bound;
+	};
+	auto missed = [&](int frames, float x)
+	{
+		for (const FallSearch::Catch& found : catches)
+		{
+			if (found.frames == frames && std::fabs(found.x - x) <= 2.0f)
+				return false;
+		}
+		return true;
+	};
+	int blind = 0, blindMissed = 0;
+	for (int fall = 0; fall < 40000; fall++)
+	{
+		AirStep::Mario fallen = mario;
+		AirStep::Pyramid tilted = pyramid;
+		const int frames = PlayFall(fallen, tilted, pushes, 10, [&](int) { return sticks[draw(uint32_t(sticks.size()))]; });
+		if (frames == 0)
+			continue;
+		blind++;
+		blindMissed += missed(frames, fallen.x) ? 1 : 0;
+	}
+	int changed = 0, changedMissed = 0;
+	for (int fall = 0; fall < 20000; fall++)
+	{
+		const FallSearch::Catch& found = catches[draw(uint32_t(catches.size()))];
+		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		search.Sticks(found, path);
+		path[draw(uint32_t(found.frames))] = uint8_t(draw(uint32_t(sticks.size())));
+		AirStep::Mario fallen = mario;
+		AirStep::Pyramid tilted = pyramid;
+		const int frames = PlayFall(fallen, tilted, pushes, 10, [&](int frame) { return sticks[frame <= found.frames ? path[size_t(frame) - 1] : 0]; });
+		if (frames == 0)
+			continue;
+		changed++;
+		changedMissed += missed(frames, fallen.x) ? 1 : 0;
+	}
+	CHECK(blindMissed == 0);
+	CHECK(changedMissed == 0);
+	char line[300];
+	std::snprintf(line, sizeof(line), "%zu catches from %zu states played, over %.1f units of the edge and speeds %.1f to %.1f; %d blind falls and %d changed falls ended in a catch, %d and %d of them not among the search's",
+		catches.size(), statesPlayed, double(high - low), double(slowest), double(fastest), blind, changed, blindMissed, changedMissed);
+	MESSAGE(line);
+
+	// No frames to fall in, and a Mario far out from the edge: refused.
+	CHECK(!search.Start(mario, pyramid, 0, 1, pushes, 0, 3));
+	AirStep::Mario outside = mario;
+	outside.z += 200.0f;
+	CHECK(!search.Start(outside, pyramid, 0, 1, pushes, 10, 3));
+
+	// A leave at the edge's low end, where every squish is a pancake: no push has room.
+	{
+		auto corner = AirStep::Pyramid::Of(-0.2272643f, 0.832218707f, -0.307810366f, HomeX, HomeY, HomeZ);
+		AirStep::Mario stopped;
+		stopped.x = -2269.8335f; stopped.y = -2906.71582f; stopped.z = -528.869873f;
+		stopped.vy = 0.0f;
+		stopped.forwardVel = 2.34140348f;
+		stopped.yaw = 0;
+		stopped.action = ACT_FREEFALL;
+		const std::vector<FallSearch::Stick> cornerSticks = FallSticks(stopped.yaw);
+		const bool searched = search.Start(stopped, corner, 0, 1, pushes, 10, 3);
+		if (searched)
+			search.Search(cornerSticks.data(), int(cornerSticks.size()));
+		CHECK(search.Catches().empty());
+		CHECK(search.StatesPlayed() < 1500); // 738 when this was written
+		std::snprintf(line, sizeof(line), "the leave at the low end: %s, %zu states played", searched ? "searched" : "refused before any stick", search.StatesPlayed());
+		MESSAGE(line);
+	}
+}
+
+// The run off along the squish edge (ROADMAP 4.34), without the game. A run that has braked
+// for one frame and then turned up the edge leaves at about 21 of speed facing 55 degrees
+// and more up the edge. Its fall moves 90 units and more up the rising edge, so the top is
+// far enough above Mario after five air frames, where a slow leave needs six: the squish
+// comes a frame sooner, with a frame of tilt to spare, or it still comes when the leave is
+// two frames late. The states are from the ending on the corner resource, 2026-12-01: the
+// tilt and the fast leave are a squish cancel's own departure, played in the game.
+TEST_CASE("sc-ending: a run off along the edge is caught after five air frames, a slow leave after six")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	FallSearch search;
+
+	// A leave's catches: how many, the shortest and the longest fall among them, the most
+	// frames of tilt one had to spare, and how far up the edge they reach.
+	struct Falls
+	{
+		int count = 0;
+		int shortest = 99;
+		int longest = 0;
+		int mostSpare = 0;
+		int shortestSpare = -1; // the tilt to spare of the shortest falls, -2 when they differ
+		float highest = -INFINITY;  // the catch furthest up the edge, by its x
+		float innermost = INFINITY; // and the one furthest in under the top, by its z
+	};
+	auto fallsOf = [&](const AirStep::Pyramid& pyramid, const AirStep::Mario& mario)
+	{
+		Falls falls;
+		const std::vector<FallSearch::Stick> sticks = FallSticks(mario.yaw);
+		if (!search.Start(mario, pyramid, 0, 1, pushes, 10, 3))
+			return falls;
+		search.Search(sticks.data(), int(sticks.size()));
+		const std::vector<FallSearch::Catch> catches = search.Catches();
+		for (const FallSearch::Catch& found : catches)
+			falls.shortest = std::min(falls.shortest, found.frames);
+		for (const FallSearch::Catch& found : catches)
+		{
+			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			search.Sticks(found, path);
+			AirStep::Mario fallen = mario;
+			AirStep::Pyramid tilted = pyramid;
+			REQUIRE(PlayFall(fallen, tilted, pushes, found.frames, [&](int frame) { return sticks[path[size_t(frame) - 1]]; }) == found.frames);
+			const int spare = BitfsScEndingMetrics::SteepFramesAfter(BitfsScEndingMetrics::NextFace(tilted.ToFace()), 0, 1);
+			falls.count++;
+			falls.longest = std::max(falls.longest, found.frames);
+			falls.mostSpare = std::max(falls.mostSpare, spare);
+			falls.highest = std::max(falls.highest, found.x);
+			if (found.frames == falls.shortest)
+			{
+				falls.shortestSpare = falls.shortestSpare == -1 || falls.shortestSpare == spare ? spare : -2;
+				falls.innermost = std::min(falls.innermost, found.z);
+			}
+		}
+		return falls;
+	};
+	// A Mario in the air a unit and a half outside the squish edge, at the top's height there.
+	auto leaveAt = [&](const AirStep::Pyramid& pyramid, float x, float speed, int16_t yaw)
+	{
+		const Face face = pyramid.ToFace();
+		const float edgeZ = HomeZ + face.EdgeOut(0, 1, x, HomeZ);
+		AirStep::Mario mario;
+		mario.x = x;
+		mario.y = face.TopHeight(x, edgeZ);
+		mario.z = edgeZ + 1.5f;
+		mario.vy = 0.0f;
+		mario.forwardVel = speed;
+		mario.yaw = yaw;
+		mario.action = ACT_FREEFALL;
+		return mario;
+	};
+
+	// The tilt of the squish cancel's departure. The side under the squish edge is steep for
+	// seven more frames.
+	const float nx = -0.357264221f;
+	const float nz = -0.287810385f;
+	const auto tilt = AirStep::Pyramid::Of(nx, 0.778699577f, nz, HomeX, HomeY, HomeZ);
+	CHECK(BitfsScEndingMetrics::SteepFramesAfter(tilt.ToFace(), 0, 1) == 7);
+
+	// The fast leave, as the game had it: 21 of speed, facing 56.5 degrees up the edge. Falls
+	// of five frames, each with a frame of tilt to spare, and falls of six with none.
+	AirStep::Mario fast;
+	fast.x = -2290.71167f; fast.y = -2957.54712f; fast.z = -520.171387f;
+	fast.vy = 0.0f;
+	fast.forwardVel = 20.993927f;
+	fast.yaw = 10286;
+	fast.action = ACT_FREEFALL;
+	const Falls fastFalls = fallsOf(tilt, fast);
+	CHECK(fastFalls.count >= 120); // 143 when this was written, 37 of them five frames
+	CHECK(fastFalls.shortest == 5);
+	CHECK(fastFalls.shortestSpare == 1);
+	CHECK(fastFalls.longest == 6);
+	CHECK(fastFalls.mostSpare == 1);
+	CHECK(fastFalls.highest > fast.x + 95.0f); // over 95 units up the edge from the leave
+	CHECK(fastFalls.innermost < -496.0f);      // and further in than a six-frame fall's catch: the edge has swept a frame less
+
+	// A slow leave on the same frame from the same stretch of the edge: 12 of speed, facing
+	// 34 degrees up the edge. Six frames, nothing to spare.
+	const Falls slowFalls = fallsOf(tilt, leaveAt(tilt, -2290.0f, 12.0f, 6144));
+	CHECK(slowFalls.count >= 900); // 1,154 when this was written
+	CHECK(slowFalls.shortest == 6);
+	CHECK(slowFalls.longest == 6);
+	CHECK(slowFalls.mostSpare == 0);
+
+	// Two frames later the slow leave has no catch left, and a fast leave facing 67.5 degrees
+	// up the edge still has its five-frame falls, further up the edge than the first.
+	const auto later = AirStep::Pyramid::Of(nx - 0.01f - 0.01f, 0.786f, nz + 0.01f + 0.01f, HomeX, HomeY, HomeZ);
+	CHECK(fallsOf(later, leaveAt(later, -2290.0f, 12.0f, 6144)).count == 0);
+	const Falls lateFalls = fallsOf(later, leaveAt(later, -2290.0f, 21.0f, 12288));
+	CHECK(lateFalls.count >= 1000); // 1,358 when this was written
+	CHECK(lateFalls.shortest == 5);
+	CHECK(lateFalls.longest == 5);
+	CHECK(lateFalls.mostSpare == 0);
+	CHECK(lateFalls.highest > fastFalls.highest + 10.0f);
+
+	char line[300];
+	std::snprintf(line, sizeof(line), "the fast leave: %d catches, falls of %d to %d frames, up to x %.1f; the slow leave: %d, of %d; two frames later the fast leave: %d, of %d, up to x %.1f",
+		fastFalls.count, fastFalls.shortest, fastFalls.longest, double(fastFalls.highest), slowFalls.count, slowFalls.shortest, lateFalls.count, lateFalls.shortest, double(lateFalls.highest));
+	MESSAGE(line);
+}
+
+// The two kinds of fall a run off has (ROADMAP 4.34), without the game. From the fast leave
+// of the case above, 21 of speed facing 56.5 degrees up the edge:
+// - Falls that keep their speed to the squish. The sweeping edge comes over Mario while he
+//   is still moving.
+// - Falls that end in a ceiling stop. The air slows him to 16 or under. Then, on his last
+//   frame of movement, a quarter step would take him in under the squish edge, where the
+//   side face is a ceiling over him. The game does not take that step, and sets his speed
+//   to 0. He is right at the edge, further in than a Mario the sweep comes over, and is
+//   squished a frame later.
+// Over 16 the same frame is a bonk. The model does not play that action, and in the game a
+// bonking Mario is invulnerable, so no bully knocks him back and the squish is not cancelled.
+TEST_CASE("sc-ending: a run off's fall ends in a ceiling stop once the air has slowed it to 16")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	FallSearch search;
+	const auto tilt = AirStep::Pyramid::Of(-0.357264221f, 0.778699577f, -0.287810385f, HomeX, HomeY, HomeZ);
+	AirStep::Mario fast;
+	fast.x = -2290.71167f; fast.y = -2957.54712f; fast.z = -520.171387f;
+	fast.vy = 0.0f;
+	fast.forwardVel = 20.993927f;
+	fast.yaw = 10286;
+	fast.action = ACT_FREEFALL;
+
+	const std::vector<FallSearch::Stick> sticks = FallSticks(fast.yaw);
+	REQUIRE(search.Start(fast, tilt, 0, 1, pushes, 10, 3));
+	search.Search(sticks.data(), int(sticks.size()));
+	const std::vector<FallSearch::Catch> catches = search.Catches();
+
+	int stopped = 0;         // catches that end in a ceiling stop
+	int moving = 0;          // and those that keep their speed
+	int stoppedLate = 0;     // stops that came after a part of the frame's movement: a late quarter step
+	int stoppedOnLast = 0;   // stops on the fall's last frame
+	int stoppedSooner = 0;   // stopped catches with a frame of tilt to spare
+	float fastestIntoStop = 0.0f;       // the most speed a fall had on the frame before its stop
+	float stoppedInnermost = INFINITY;  // the stopped catch furthest in under the top, by its z
+	float movingLastInnermost = INFINITY; // and the same of the moving catches with no tilt to spare
+	float stoppedLowest = INFINITY;     // the stopped catch furthest down the edge, by its x
+	float movingLowest = INFINITY;
+	for (const FallSearch::Catch& found : catches)
+	{
+		// The fall again, a frame at a time, for the frame a side face stopped it on.
+		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		search.Sticks(found, path);
+		AirStep::Mario fallen = fast;
+		AirStep::Pyramid tilted = tilt;
+		int stopFrame = 0;
+		bool movedOnStop = false;
+		float speedIntoStop = 0.0f;
+		for (int frame = 1; frame <= found.frames; frame++)
+		{
+			const float x = fallen.x;
+			const float z = fallen.z;
+			const float speed = fallen.forwardVel;
+			const FallSearch::Stick stick = sticks[path[size_t(frame) - 1]];
+			REQUIRE(AirStep::Frame(fallen, tilted, stick.yaw, stick.mag, false));
+			REQUIRE(fallen.action == ACT_FREEFALL);
+			if (fallen.hitWall && stopFrame == 0)
+			{
+				stopFrame = frame;
+				movedOnStop = fallen.x != x || fallen.z != z;
+				speedIntoStop = speed;
+				CHECK(fallen.forwardVel == 0.0f);
+			}
+		}
+		const int spare = BitfsScEndingMetrics::SteepFramesAfter(BitfsScEndingMetrics::NextFace(tilted.ToFace()), 0, 1);
+		if (!found.stopped)
+		{
+			// Never stopped, or stopped and moving again by a stick since.
+			CHECK((stopFrame == 0 || found.speed != 0.0f));
+			moving++;
+			movingLowest = std::min(movingLowest, found.x);
+			if (spare == 0)
+				movingLastInnermost = std::min(movingLastInnermost, found.z);
+			continue;
+		}
+		CHECK(stopFrame > 0);
+		CHECK(found.speed == 0.0f);
+		stopped++;
+		stoppedLate += movedOnStop ? 1 : 0;
+		stoppedOnLast += stopFrame == found.frames ? 1 : 0;
+		stoppedSooner += spare >= 1 ? 1 : 0;
+		fastestIntoStop = std::max(fastestIntoStop, speedIntoStop);
+		stoppedInnermost = std::min(stoppedInnermost, found.z);
+		stoppedLowest = std::min(stoppedLowest, found.x);
+	}
+	CHECK(stopped >= 30); // 47 when this was written
+	CHECK(moving >= 70);  // 96
+	// Every stop came on the fall's last frame. Some came on a later quarter step, after a
+	// part of that frame's movement (8 of the 47); the rest on its first, from beside the
+	// edge. From this leave none came a frame sooner than the tilt's last frame: slowing
+	// down to 16 costs the fall the reach up the edge that a squish a frame sooner needs.
+	// The stage's runs found one such stop among 2,332 off a run (ROADMAP 4.34).
+	CHECK(stoppedOnLast == stopped);
+	CHECK(stoppedLate >= 4);
+	CHECK(stoppedSooner == 0);
+	// He left at 21 and was at 16 or under on the stop's frame, so under 16 and what a frame
+	// of air can take, 1.85, on the frame before it.
+	CHECK(fastestIntoStop <= 17.85f);
+	CHECK(fastestIntoStop < fast.forwardVel);
+	// The stopped catches lie further in than the moving ones of the same frame, and reach
+	// further down the edge than any moving catch.
+	CHECK(stoppedInnermost < movingLastInnermost - 2.0f);
+	CHECK(stoppedLowest < movingLowest - 5.0f);
+
+	// The stop needs 16 of speed or under. A Mario beside the squish edge, facing straight
+	// in, more than the floor's reach below the top (higher, the step in lands him on it):
+	// at 15 a frame's first quarter step is stopped and he has no speed left; at 17 it is a
+	// bonk.
+	{
+		const auto pyramid = AirStep::Pyramid::Of(-0.207264289f, 0.849281609f, -0.247810408f, HomeX, HomeY, HomeZ);
+		AirStep::Mario beside;
+		beside.x = -2303.06494f; beside.y = -3030.0f; beside.z = -497.133179f;
+		beside.vy = -24.0f;
+		beside.yaw = int16_t(-32768);
+		beside.action = ACT_FREEFALL;
+
+		AirStep::Mario slow = beside;
+		slow.forwardVel = 15.0f;
+		AirStep::Pyramid slowPyramid = pyramid;
+		slowPyramid.marioOnPlatform = false;
+		REQUIRE(AirStep::Frame(slow, slowPyramid, slow.yaw, 0.0f, false));
+		CHECK(slow.hitWall);
+		CHECK(slow.action == ACT_FREEFALL);
+		CHECK(slow.forwardVel == 0.0f);
+		CHECK(slow.x == beside.x);
+
+		AirStep::Mario quick = beside;
+		quick.forwardVel = 17.0f;
+		AirStep::Pyramid quickPyramid = pyramid;
+		quickPyramid.marioOnPlatform = false;
+		REQUIRE(AirStep::Frame(quick, quickPyramid, quick.yaw, 0.0f, false));
+		CHECK(quick.hitWall);
+		CHECK(quick.action == ACT_SOFT_BONK);
+	}
+
+	char line[300];
+	std::snprintf(line, sizeof(line), "the fast leave: %d catches moving, %d stopped (%d after a part of the frame's movement), the stopped ones in to z %.1f and down to x %.1f, the moving ones of the last frame in to z %.1f; the most speed into a stop %.2f",
+		moving, stopped, stoppedLate, double(stoppedInnermost), double(stoppedLowest), double(movingLastInnermost), double(fastestIntoStop));
+	MESSAGE(line);
 }

@@ -1,7 +1,12 @@
 #include <doctest/doctest.h>
 
+#include <cmath>
+
+#include <BitFsAreFixer.hpp>
+#include <BitFsObjects.hpp>
 #include <Scattershot_BitfsDr.hpp>
 #include <ScriptMath.hpp>
+#include <sm64/Trig.hpp>
 
 // The oscillation stage's root rule (ROADMAP 4.6): a solution of a pass with a pass after it
 // is a root the next pass can continue from only if a turnaround begun from its frame would
@@ -180,4 +185,131 @@ TEST_CASE("dr-oscillations: the first crossing's direction follows from the rest
 		CHECK(Scattershot_BitfsDr::CrossingAngle(first, 2, quadrant) != first);
 		CHECK(Scattershot_BitfsDr::CrossingAngle(first, 3, quadrant) == first);
 	}
+}
+
+// The one-cell rule (the maintainer, 2026-11-23; ROADMAP 4.6): with the hand-over's tilt held
+// to one value, the cell of the normal follows from the least difference between its axes,
+// and nothing picks it by hand. The normals are the committed setup's three crossings at a
+// tilt of 0.665, as the game has them: the fixer's target plus whole 0.01 steps, so their
+// differences lie 0.02 apart. At 0.3 the cell is the first of them; raising the difference
+// by a step gives the next; a normal under the difference is in no cell, in either corner.
+TEST_CASE("dr-oscillations: the tilt and the least difference between the axes name one cell of the normal")
+{
+	const float first[2] = { -0.177264154f, -0.487810194f };  // a difference of 0.311
+	const float second[2] = { -0.167264149f, -0.497810185f }; // 0.331
+	const float third[2] = { -0.157264143f, -0.507810175f };  // 0.351
+	const float under[2] = { -0.187264159f, -0.477810204f };  // 0.291
+
+	CHECK(BitfsDrMetrics::InFirstCell(first[0], first[1], 0.3f));
+	CHECK_FALSE(BitfsDrMetrics::InFirstCell(second[0], second[1], 0.3f));
+	CHECK_FALSE(BitfsDrMetrics::InFirstCell(third[0], third[1], 0.3f));
+	CHECK_FALSE(BitfsDrMetrics::InFirstCell(under[0], under[1], 0.3f));
+
+	CHECK_FALSE(BitfsDrMetrics::InFirstCell(first[0], first[1], 0.32f));
+	CHECK(BitfsDrMetrics::InFirstCell(second[0], second[1], 0.32f));
+	CHECK(BitfsDrMetrics::InFirstCell(third[0], third[1], 0.34f));
+
+	// The axes' sizes decide, not their signs or which is the steeper: the same cell in
+	// another corner, and with x the steeper axis.
+	CHECK(BitfsDrMetrics::InFirstCell(-first[0], first[1], 0.3f));
+	CHECK(BitfsDrMetrics::InFirstCell(first[1], first[0], 0.3f));
+}
+
+// The squish edge's corner (the maintainer, 2026-11-24: the edge is one setting and the same
+// stages serve either). The final run goes from the oscillation corner into a neighbouring
+// corner: the one with the other sign on z for an x-aligned squish edge (uscx), on x for a
+// z-aligned one (uscz). A crossing that runs toward it has the opposite end of the chord as
+// its roughTargetAngle. From corner 3 that is corner 4 for uscx and corner 2 for uscz; the
+// setup the config had before, uscz from corner 4, runs toward corner 1.
+TEST_CASE("dr-oscillations: the crossing toward the squish edge's corner follows from the corner and the edge")
+{
+	// The corner Mario runs toward after a crossing: the signs of the chord end opposite its
+	// roughTargetAngle.
+	auto runsToward = [](int16_t roughTargetAngle)
+	{
+		const int16_t heading = int16_t(roughTargetAngle + 0x8000);
+		const bool x = gSineTable[uint16_t(heading) >> 4] > 0;
+		const bool z = gCosineTable[uint16_t(heading) >> 4] > 0;
+		return x ? (z ? 1 : 2) : (z ? 4 : 3);
+	};
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(3, true)) == 4);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(3, false)) == 2);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(4, false)) == 1);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(4, true)) == 3);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(1, true)) == 2);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(1, false)) == 4);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(2, false)) == 3);
+	CHECK(runsToward(Scattershot_BitfsDr::SquishCornerCrossingAngle(2, true)) == 1);
+
+	// It is one of the corner's two chord ends, and the two edges have different ones.
+	for (int quadrant = 1; quadrant <= 4; quadrant++)
+	{
+		CAPTURE(quadrant);
+		const int16_t a = BitfsDrMetrics::RoughTargetAngleA(quadrant);
+		const int16_t b = BitfsDrMetrics::RoughTargetAngleB(quadrant);
+		const int16_t alongX = Scattershot_BitfsDr::SquishCornerCrossingAngle(quadrant, true);
+		const int16_t alongZ = Scattershot_BitfsDr::SquishCornerCrossingAngle(quadrant, false);
+		CHECK((alongX == a || alongX == b));
+		CHECK(alongZ == (alongX == a ? b : a));
+	}
+
+	// The two setups the config has had, uscx from corner 3 and before it uscz from corner
+	// 4, both have that crossing at the angle A, where a config without the setting has it.
+	CHECK(Scattershot_BitfsDr::SquishCornerCrossingAngle(3, true) == BitfsDrMetrics::RoughTargetAngleA(3));
+	CHECK(Scattershot_BitfsDr::SquishCornerCrossingAngle(4, false) == BitfsDrMetrics::RoughTargetAngleA(4));
+}
+
+// The first oscillation's deadline (ROADMAP 4.28). The leg runs against the rest's steeper
+// axis, so that axis of the normal steps toward flat by 0.01 on every frame until Mario is
+// back past the equilibrium point on it, and the stage refuses a normal under minAxis on an
+// axis. The frames left are the steps that axis can still take, counted in the game's float
+// arithmetic: 27 from the track movie's hand-over and 28 from the pyramid movie's, the two
+// the first oscillation was measured from, and 15 at the end of a leg of twelve frames.
+TEST_CASE("dr-oscillations: the first oscillation's frames left are the steps its leg's axis has above minAxis")
+{
+	const float trackRest[2] = { -0.217264295f, -0.327810347f };   // the fixer's hand-over on the track movie, z the steeper axis
+	const float pyramidRest[2] = { -0.227264181f, -0.337810338f }; // and on the pyramid movie
+
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(trackRest[0], trackRest[1], trackRest[0], trackRest[1], 0.05f) == 27);
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(pyramidRest[0], pyramidRest[1], pyramidRest[0], pyramidRest[1], 0.05f) == 28);
+
+	// Twelve frames into the leg, each a step of the game's own: x has grown, z has 15 left.
+	float normalX = trackRest[0], normalZ = trackRest[1];
+	for (int frame = 0; frame < 12; frame++)
+	{
+		normalX -= 0.01f;
+		normalZ += 0.01f;
+	}
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(normalX, normalZ, trackRest[0], trackRest[1], 0.05f) == 15);
+
+	// The axis is the rest's steeper one, also once the other axis has become the steeper,
+	// and the corner's signs do not matter.
+	CHECK(std::fabs(normalX) > std::fabs(normalZ));
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(-normalX, normalZ, -trackRest[0], trackRest[1], 0.05f) == 15);
+	// From a rest steeper on x the leg runs against x.
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(-0.2573f, -0.30f, -0.35f, -0.20f, 0.05f) == 20);
+
+	// A lower floor leaves more frames; a normal at or under the floor has none.
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(trackRest[0], trackRest[1], trackRest[0], trackRest[1], 0.02f) == 30);
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(-0.3f, -0.0378f, -0.2f, -0.3f, 0.0f) == 3);
+	CHECK(Scattershot_BitfsDr::FirstOscillationFramesLeft(-0.3f, -0.04f, -0.2f, -0.3f, 0.05f) == 0);
+}
+
+// The stages before the ending keep clear of the track platform (the maintainer,
+// 2026-11-24; BitFsObjects.hpp): Mario may not come within the clearance, in z, of the
+// platform's wall on the pyramids' side. The wall is at z = -306, so at the default of 50
+// the limit is z = -356.
+TEST_CASE("the stages before the ending keep Mario out of the track platform's reach")
+{
+	CHECK_FALSE(BitFsNearTrackPlatform(-356.0f, 50.0f)); // 50 from the wall: allowed
+	CHECK(BitFsNearTrackPlatform(-355.9f, 50.0f));       // nearer: refused
+	CHECK(BitFsNearTrackPlatform(-300.0f, 50.0f));       // over the platform's top
+	CHECK(BitFsNearTrackPlatform(200.0f, 50.0f));        // and anywhere past the wall
+	CHECK_FALSE(BitFsNearTrackPlatform(-408.0f, 50.0f)); // the +z edge of a flat pyramid's top
+	CHECK(BitFsNearTrackPlatform(-380.0f, 100.0f));      // a wider clearance
+	CHECK_FALSE(BitFsNearTrackPlatform(-300.0f, 0.0f));  // 0 asks nothing
+
+	// On by default in the fixer and in the oscillations.
+	CHECK(NormalSpecsDto().trackPlatformClearance == 50.0f);
+	CHECK(BitFsAreFixer::Args().trackPlatformClearance == 50.0f);
 }

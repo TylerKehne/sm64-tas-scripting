@@ -350,6 +350,24 @@ TEST_CASE("start names the stage a run begins at, or an oscillation pass of the 
 	CHECK_THROWS_WITH_AS(p.SetStart("first:1"), doctest::Contains("oscillation"), std::runtime_error);
 }
 
+// The squish edge the setup targets is stated once, at the top level (the maintainer,
+// 2026-11-24): "x" or "z", the axis the edge runs along (uscx, uscz). The oscillation stages
+// and the ending read it from the pipeline (Stages.cpp), so the same stages serve either.
+TEST_CASE("The top level names the squish edge the setup targets")
+{
+	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };
+	json config = BaseConfig();
+	CHECK_FALSE(parse(config).targetEdge.has_value());
+	config["targetEdge"] = "x";
+	CHECK(parse(config).targetEdge == std::optional<std::string>("x"));
+	config["targetEdge"] = "z";
+	CHECK(parse(config).targetEdge == std::optional<std::string>("z"));
+	config["targetEdge"] = "y";
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("targetEdge"), std::runtime_error);
+	config["targetEdge"] = 3;
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("targetEdge"), std::runtime_error);
+}
+
 TEST_CASE("A stage names the resource it runs on: the game by default, or the corner with its objects")
 {
 	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };
@@ -374,11 +392,39 @@ TEST_CASE("A stage names the resource it runs on: the game by default, or the co
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("lead"), std::runtime_error);
 	config["stages"][1].erase("lead");
 
-	// Mario alone is an empty list, said explicitly; a corner stage without the list is an error.
+	// Mario alone is an empty list, said explicitly; a corner stage with no list, its own or
+	// the top level's, is an error.
 	config["stages"][1]["objects"] = json::array();
 	CHECK_FALSE(parse(config).stages[1].objects.pyramid);
 	config["stages"][1].erase("objects");
+	CHECK_FALSE(parse(BaseConfig()).objects.has_value());
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("objects"), std::runtime_error);
+
+	// The top level's list is every corner stage's (the maintainer, 2026-11-24: one place to
+	// change); a stage that names its own has that one instead, whole, and a stage on the
+	// game has none.
+	config["objects"] = json::parse(R"(["pyramid", "otherPyramid", "bully"])");
+	p = parse(config);
+	REQUIRE(p.objects.has_value());
+	CHECK(p.objects->otherPyramid);
+	CHECK_FALSE(p.objects->trackPlatform);
+	CHECK(p.stages[1].objects.pyramid);
+	CHECK(p.stages[1].objects.otherPyramid);
+	CHECK(p.stages[1].objects.bully);
+	CHECK_FALSE(p.stages[1].objects.trackPlatform);
+	CHECK_FALSE(p.stages[0].objects.pyramid);
+	config["stages"][1]["objects"] = json::parse(R"(["trackPlatform"])");
+	p = parse(config);
+	CHECK(p.stages[1].objects.trackPlatform);
+	CHECK_FALSE(p.stages[1].objects.pyramid);
+	config["stages"][1]["objects"] = json::array();
+	CHECK_FALSE(parse(config).stages[1].objects.pyramid);
+	config["stages"][1].erase("objects");
+	config["objects"] = json::parse(R"(["pyramid", "lava"])");
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("lava"), std::runtime_error);
+	config["objects"] = "pyramid";
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("array"), std::runtime_error);
+	config.erase("objects");
 
 	config["stages"][1]["objects"] = json::parse(R"(["pyramid", "lava"])");
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("lava"), std::runtime_error);

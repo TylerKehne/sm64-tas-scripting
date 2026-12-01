@@ -462,6 +462,17 @@ pointers: the same 64-byte copy, without the undefined read. Each edit is marked
 locals of `act_hold_freefall` and `act_long_jump` are set on every path and were not
 reported.
 
+### GCC 14: `-Wmaybe-uninitialized` on a `std::optional` tested and read in one condition
+
+`std::optional<double> x = input ? input->Metric("pyraNormX") : std::nullopt;`, then
+`if (x && y && *x != 0.0 && *y != 0.0)`, is valid: each read comes after its own test.
+GCC 14.2 at `-O3` reported both reads as reads of an uninitialized value, an error under
+`-Werror` (2026-11-24, where the ending works out its corner in `Stages.cpp`). GCC 15,
+Clang 18 and 21, MSVC and clang-cl accepted it, and the same file reads another optional
+inside its own `if (x)` block without the warning. The form every compiler accepts takes
+the value at once, `input ? input->Metric("pyraNormX").value_or(0.0) : 0.0`, with a value
+the data cannot have standing for an absent one.
+
 ### `static` function declarations in a header
 
 `sm64/Surface.hpp` declared the decomp's file-local helpers (`get_floor_class`, ...) as

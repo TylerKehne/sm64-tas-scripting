@@ -42,8 +42,7 @@ public:
 
     // Three choices the example movies make and the moves above cannot (the maintainer,
     // 2026-11-21; ROADMAP 4.12), each a one-frame move the search draws, so that it can try
-    // them at any frame and keep what works. 0 leaves one out; with all three at 0 the stage
-    // draws exactly as it did before them.
+    // them at any frame and keep what works. 0 leaves one out of the draw.
     // The run out is what Mario does from a crossing to his turnaround; the way back is from
     // the turnaround's end to the next crossing.
     int runUpAxis = 0;        // RunUpAxis_1f: a frame of the run out up the slope, along the axis whose tilt has to flatten. Over 0, the uphill-turn phase draws by these weights too: the lead run, this frame, the turnaround (only after a frame that ran uphill) and the targeted move
@@ -65,7 +64,6 @@ enum class SpeedGates { BOTH, RUN, CROSSING };
 class NormalSpecsDto
 {
 public:
-    bool onlyMinMajor = true;
     // The tilt (|nX| + |nZ|) from which the oscillation's regime holds, a floor the tilt may
     // not fall below once it has been there (startXzSum, minXzSum by default; the swings' ends
     // build the tilt from the rest's own up to it), the tilt a solution of the last pass must
@@ -80,11 +78,16 @@ public:
     // regime, with its floor. 0 asks none (the regime from the rest on). Counted from the
     // rest, as the metric script counts.
     int minOscillations = 0;
-    // The forward speed at which the leg from the rest ends and the first swing begins (the
-    // game's turnaround needs 16). The swing can cross only if it reverses within a frame or
-    // two of the leg's end: an uphill frame, which costs about a unit of speed, then the
-    // turnaround, which the game refuses under 16; a leg handed over at 16 cannot (the census
-    // of 2026-10-04, ROADMAP 4.6).
+    // The forward speed at which the leg from the hand-over ends and the first oscillation
+    // begins: the least speed the first oscillation may turn around at. The game's
+    // turnaround needs 16, and an uphill frame before it costs about a unit, so a leg handed
+    // over at 16 cannot turn after one (the census of 2026-10-04, ROADMAP 4.6). From this
+    // speed on the search picks the turnaround's frame. A higher value only takes the
+    // earlier turnarounds away, and the first oscillation has a deadline that the hand-over
+    // sets (Scattershot_BitfsDr::FirstOscillationFramesLeft): at 27.5 the turnaround and
+    // the way back took about 19 frames after the leg, where the fixer's hand-overs left
+    // 14 to 20, and the first oscillation came from 3 hand-overs of 11; at 17.5 it comes
+    // from every one (2026-11-24, ROADMAP 4.28).
     float legExitSpeed = 16.0f;
     // The least height of Mario over the lava at the leg's end for the leg to count as a
     // solution (0: none). A diagnostic: at 60, where the leg's ends run 55 to 65, three
@@ -113,6 +116,14 @@ public:
     // crossings the normal sits 0.27 to 0.31 further along one axis than the other, the lag
     // its speed comes from; ours sat 0.13 to 0.19 after the turn at the +z end.
     float minCrossingAxisDiff = 0;
+    // Whether a solution of the last pass, a hand-over to the next stage, is held to one
+    // cell of the normal (the maintainer, 2026-11-23: the cell follows from the tilt and the
+    // difference, so nothing is picked by hand). The tilt window, minXzSum to maxExitXzSum,
+    // holds the sum of the two axes. Along one tilt the cells lie 0.01 apart on each axis,
+    // so their differences lie 0.02 apart, and the cell is the first whose difference is
+    // minCrossingAxisDiff or more (BitfsDrMetrics::InFirstCell). False: every cell from
+    // that difference up, and the stage hands on the fastest crossings of them all.
+    bool oneCell = false;
     // Where the speed rule compares crossings (SpeedRule above). REGIME, the committed
     // setting, from 2026-10-18; EVERYWHERE was the rule's first form (2026-10-10) and gave
     // fewer squish cancels when tried again (ROADMAP 4.12).
@@ -136,12 +147,13 @@ public:
     // none: the first leg from the rest.
     float handoverXzSum = 0;
     float restXzSum = 2.0f;
+    // The least a crossing's normal must have on one of its two axes, from the second
+    // crossing on (ValidateCrossingData's componentThreshold).
     float minMajor = 0;
-    float maxMajor = 0;
-    float regionsMajor = 0;
-    float minMinor = 0;
-    float maxMinor = 0;
-    float regionsMinor = 0;
+    // The least distance in z a state keeps from the track platform's wall on the pyramids'
+    // side (BitFsNearTrackPlatform, BitFsObjects.hpp; the maintainer, 2026-11-24). 50 by
+    // default, the reach of a wall; 0 asks none.
+    float trackPlatformClearance = 50.0f;
 };
 
 class BitfsDrMetrics : public Script<Sm64Resource>
@@ -192,6 +204,12 @@ public:
         bool xzSumStartedIncreasing = false;
         float maxXzSum = 0; // the highest tilt since the rest (the climb below the regime may sit one shift under it)
         bool ranUphill = false; // the slope took speed this frame: Mario's floor angle against his facing, as apply_slope_accel decides it
+        // While Mario is in a turnaround: it began after a frame that ran uphill, and every
+        // frame he has slowed on since ran uphill too. False outside a turnaround. A turnaround
+        // takes 4 of speed a frame, and the slope about 0.9 more while he faces uphill or 0.9
+        // less while he faces downhill. His facing is fixed while he slows and the pyramid keeps
+        // tilting under him, so one that began uphill can come to face downhill (ROADMAP 4.26).
+        bool turnaroundUphill = false;
         float legEndX = 0; // where the leg ended (the initial phase's exit): the first swing's progress toward its target is measured from here
         float legEndZ = 0;
         float legEndY = 0; // Mario's height there: what the first swing has over the lava is decided at the leg's end
@@ -209,6 +227,13 @@ public:
     // least componentThreshold on one axis and minCrossingAxisDiff apart.
     static bool ValidateCrossingData(const BitfsDrMetrics::CustomScriptStatus& state, float componentThreshold, float minCrossingAxisDiff, SpeedRule speedRule,
         SpeedGates speedGates = SpeedGates::BOTH);
+    // Whether a crossing's normal is in the first cell at or above a least difference
+    // between its axes: the difference from minCrossingAxisDiff up to one cell's step above
+    // it. The normal steps 0.01 an axis, so along one tilt (|nX| + |nZ| the same) the cells'
+    // differences lie CellDiffStep apart, and with the tilt held to one value this names
+    // one cell: the one a hand-over is held to (NormalSpecsDto::oneCell).
+    static constexpr float CellDiffStep = 0.02f;
+    static bool InFirstCell(float nX, float nZ, float minCrossingAxisDiff);
     // Whether the speed rule compares a crossing with the one two before it, from where each
     // is: in the regime or below it.
     static bool SpeedRuleCompares(SpeedRule speedRule, bool inRegime, bool earlierInRegime);
@@ -298,6 +323,28 @@ public:
     // 2026-10-17: one direction per oscillation, every pass holding to it; ValidateState).
     static int16_t FirstCrossingAngle(float restNormalX, float restNormalZ, int quadrant);
     static int16_t CrossingAngle(int16_t firstCrossingAngle, int oscillation, int quadrant);
+
+    // The roughTargetAngle after a crossing that runs toward the corner the squish edge is
+    // at, for an oscillation corner and a squish edge (true: the edge runs along x, uscx;
+    // false: along z, uscz). The final run goes from the oscillation corner along an edge of
+    // the platform into a neighbouring corner, and the squish is off that corner's far edge.
+    // So the squish edge's corner has the other sign on z for an x-aligned squish edge and
+    // on x for a z-aligned one. A crossing's roughTargetAngle is the chord end Mario came
+    // from, the end away from that corner. The oscillation stage calls a crossing that runs
+    // toward the squish edge's corner "far" (the maintainer, 2026-11-24: the edge is one
+    // setting, and the same stages serve either).
+    static int16_t SquishCornerCrossingAngle(int quadrant, bool squishEdgeAlongX);
+
+    // The frames the first oscillation has left from a state before its first crossing. The
+    // leg runs against the rest's steeper axis (LegDirection), so that axis of the normal
+    // steps toward flat by 0.01 on every frame, the leg's and the turnaround's too, until
+    // Mario is back past the equilibrium point on it. A normal under minAxis on an axis is
+    // refused (ValidateState), so the axis can take this many more steps: the rest of the
+    // leg, the turnaround and the way back have to fit in them. A turnaround takes a frame
+    // for every 3.3 of speed while Mario faces downhill, as he does on the first
+    // oscillation, and the way back six frames or more (ROADMAP 4.28). The steps are counted
+    // in the game's float arithmetic.
+    static int FirstOscillationFramesLeft(float normalX, float normalZ, float restNormalX, float restNormalZ, float minAxis);
 
     // Whether a crossing count is one a pass with this target makes (the maintainer's root
     // mixture, 2026-10-20): the target's parity, at or under it. A lineage ends at its first
@@ -396,7 +443,10 @@ private:
     // does, so the search goes on from wherever it got to (the turnaround not taken, the
     // stick must be held back from the facing; the walk lost; no crossing yet; a frame no
     // stick keeps the pyramid stepping on, 32% of the runs back in that census, where
-    // another move's yaw may still find one).
+    // another move's yaw may still find one). One case is refused whole, with nothing
+    // kept: a turnaround that was not uphill throughout (ROADMAP 4.26). The stage's
+    // validation refuses such a turnaround where a move ends in it, and this move plays
+    // on past its own.
     static constexpr float TargetTiltAbove = 0.015f;
     static constexpr float TargetDiffAbove = 0.05f;
     static constexpr float TargetCenterBand = 60.0f;

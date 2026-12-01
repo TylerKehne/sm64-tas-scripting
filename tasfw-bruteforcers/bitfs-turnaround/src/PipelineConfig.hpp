@@ -1,10 +1,10 @@
 #pragma once
 // The BitFS pipeline as declared in config.json: game resources, source movie, output
-// location, scattershot defaults, and an ordered list of named stages. README.md
-// ("Configuration") documents the schema. Relative paths resolve against the directory of
-// the config file, unless the file carries "baseDirectory" (the build writes one into the
-// copy it places next to the executable, so the committed file's relative paths keep
-// working from the build tree).
+// location, scattershot defaults, the corner's objects, and an ordered list of named
+// stages. README.md ("Configuration") documents the schema. Relative paths resolve against
+// the directory of the config file, unless the file carries "baseDirectory" (the build
+// writes one into the copy it places next to the executable, so the committed file's
+// relative paths keep working from the build tree).
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -30,10 +30,11 @@ struct StageConfig
 	std::optional<Visualization> visualize;   // the run's viewer (ROADMAP 4.4): the pipeline's viewer script, this stage's plot
 	// Which resource the stage runs on (README.md, "Configuration"): "game", the DLL, one
 	// copy per thread (the default); or "corner", the BitFS corner (ROADMAP 4.13), one per
-	// thread, each imported from the game at the stage's start frame with the objects the
-	// stage names ("objects": "pyramid", "otherPyramid", "trackPlatform", "bully"; required
-	// for the corner, an empty list for Mario alone). A corner stage's solutions are
-	// replayed on the game before they count (Stages.hpp, VerifyOnGame).
+	// thread, each imported from the game at the stage's start frame with its objects
+	// ("objects": "pyramid", "otherPyramid", "trackPlatform", "bully"; an empty list for
+	// Mario alone). The objects are the pipeline's, stated once at the top level, unless the
+	// stage names its own; a corner stage with neither is an error. A corner stage's
+	// solutions are replayed on the game before they count (Stages.hpp, VerifyOnGame).
 	std::string resource = "game";
 	BitfsCornerObjects objects;
 	// How many frames before startFrame the corner is imported ("lead", default 16): the
@@ -61,6 +62,8 @@ struct PipelineConfig
 	std::optional<std::filesystem::path> visualizer; // "visualizer": the viewer's path (analysis/visualizer.py), required by a stage's "visualize"
 	nlohmann::json visualizeDefaults;                // "visualize" at the top level: defaults a stage's own block overrides key by key
 	nlohmann::json scattershotDefaults;
+	std::optional<BitfsCornerObjects> objects; // "objects" at the top level: the corner's objects for every corner stage that names none of its own; absent when the config has none
+	std::optional<std::string> targetEdge;     // "targetEdge" at the top level: the squish edge the setup targets, "x" or "z", the axis the edge runs along (uscx, uscz). The oscillation stages name their crossings' directions by it and the ending takes its edge and its corner from it (Stages.cpp); absent when the config has none
 	std::vector<StageConfig> stages;
 	// "start" (ROADMAP 4.2): where a full run begins. The stage named, every earlier one
 	// skipped and its input read from the solutions file its input stage wrote; or, as

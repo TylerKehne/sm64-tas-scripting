@@ -51,6 +51,33 @@ namespace
 		resources.back().useCostModel = false;
 	}
 
+	// What a stage runs on, built as the pipeline builds it (main.cpp): the game itself, or
+	// for a stage on the corner one corner, loaded with the state a script exported from the
+	// game at the stage's start frame. The corner's level is read from the game once; the
+	// caller keeps it and passes it back in for the next stage.
+	struct StageResource
+	{
+		std::vector<BitfsCorner> corners; // one or none; built in place, like the pipeline's
+		std::vector<Sm64Resource*> pointers;
+
+		StageResource(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, std::shared_ptr<const BitfsCornerLevel>& level)
+		{
+			if (!stage.OnCorner())
+			{
+				pointers.push_back(&game);
+				return;
+			}
+			ImportedCorner imported = ImportCorner(game, pipeline, stage, level);
+			level = imported.level;
+			corners.reserve(1);
+			corners.emplace_back(level);
+			corners.back().load(imported.state.state);
+			corners.back().useCostModel = false;
+			corners.back().ReportRefusals(true);
+			pointers.push_back(&corners.back());
+		}
+	};
+
 	// Where a test's stages write their files (the oscillation stage's pass caches), away
 	// from the config's output directory, which a real run's caches live in.
 	fs::path TestOutputDirectory()
@@ -80,12 +107,21 @@ namespace
 		return it->second;
 	}
 
+	// How the oscillation stage names the first crossing from a hand-over, "far" or "near":
+	// far is the crossing that runs toward the squish edge's corner (FarCrossingAngle).
+	std::string FirstCrossingWord(const PipelineConfig& pipeline, const SolutionSet& rest, int quadrant)
+	{
+		const int16_t first = Scattershot_BitfsDr::FirstCrossingAngle(float(Metric(rest.solutions[0], "pyraNormX")), float(Metric(rest.solutions[0], "pyraNormZ")), quadrant);
+		return first == FarCrossingAngle(pipeline, quadrant) ? "far" : "near";
+	}
+
 	// The uscz setup the fixer's regime and the first oscillation were measured on (ROADMAP
 	// 4.6 and 4.8; config.json at git 065470c): the target normal in corner 4, exact, and the
 	// oscillation stage's values that a config for another corner sets differently. The
 	// cases that hold those measurements put these over the config's, so that they hold
 	// whichever setup the config carries (corner 3's since 2026-11-21, whose target holds
-	// only within 2 ULPs and whose first oscillation is scarcer by design).
+	// only within 2 ULPs). The config's own first oscillation has a case of its own, from
+	// five hand-overs (ROADMAP 4.28).
 	constexpr double MeasuredTargetNx = -0.1792;
 	constexpr double MeasuredTargetNz = 0.3929998875;
 	constexpr int MeasuredQuadrant = 4;
@@ -306,12 +342,6 @@ TEST_CASE("dr-oscillations: the first pass runs the swing's first leg from the c
 	const StageConfig& fixerStage = StageOfType(pipeline, "are-fixer");
 	StageConfig stage = StageOfType(pipeline, "dr-oscillations");
 	stage.args["maxOscillations"] = 1; // the lineup alone
-	// The leg is the last pass only when it counts as the way lastCrossingDirection asks, the
-	// opposite of the first crossing's. Asked the other way, the stage adds the first
-	// oscillation with its whole budget of shots (2026-10-17), which a config whose first
-	// crossing heads near does (corner 3's: over an hour on one thread).
-	if (stage.args.contains("firstCrossingDirection"))
-		stage.args["lastCrossingDirection"] = stage.args["firstCrossingDirection"].get<std::string>() == "far" ? "near" : "far";
 	stage.args["normalSpecs"]["startXzSum"] = 0.0; // the leg from the rest, whatever handover the config asks (a handover above the rest's tilt is the old lineup, a lottery measured in ROADMAP 4.6)
 	stage.args["firstShots"] = 200;    // 16 shots on 16 threads; a cap for one
 	stage.scattershot["deterministic"] = true;
@@ -326,6 +356,14 @@ TEST_CASE("dr-oscillations: the first pass runs the swing's first leg from the c
 	SolutionSet rest = RunStage(fixerContext);
 	REQUIRE(rest.solutions.size() == 1);
 	const ResourceWork before = resources[0].work;
+
+	// The leg is the last pass only when it counts as the way lastCrossingDirection asks, the
+	// opposite of the first crossing's, which the hand-over's normal fixes. Asked the other
+	// way, the stage adds the first oscillation with its whole budget of shots (2026-10-17:
+	// over an hour on one thread).
+	const std::string firstCrossing = FirstCrossingWord(pipeline, rest, stage.args.contains("quadrant") ? stage.args["quadrant"].get<int>() : 4);
+	stage.args.erase("firstCrossingDirection");
+	stage.args["lastCrossingDirection"] = firstCrossing == "far" ? "near" : "far";
 
 	StageContext context { pipeline, stage, pointers, resources[0], &rest };
 	SolutionSet output = RunStage(context);
@@ -375,10 +413,10 @@ TEST_CASE("dr-oscillations: the first pass runs the swing's first leg from the c
 	resumed.SetStart(stage.name + ":1");
 	StageConfig second = stage;
 	second.args["maxOscillations"] = 2;
-	// The way the one oscillation from this rest crosses, the first crossing's (the config
-	// states it; "far" from the uscz rest, whose leg runs to the -x -z end): asked the other
-	// way, the stage would add an oscillation at its start (2026-10-17) and run two passes.
-	second.args["lastCrossingDirection"] = stage.args.contains("firstCrossingDirection") ? stage.args["firstCrossingDirection"].get<std::string>() : std::string("far");
+	// The way the one oscillation from this rest crosses, the first crossing's: asked the
+	// other way, the stage would add an oscillation at its start (2026-10-17) and run two
+	// passes.
+	second.args["lastCrossingDirection"] = firstCrossing;
 	second.args["lastShots"] = 50; // the first oscillation's pass, as short as it goes: the start is what is checked, not a find
 	StageContext resumedContext { resumed, second, pointers, resources[0], &rest };
 	SolutionSet again = RunStage(resumedContext);
@@ -425,6 +463,10 @@ TEST_CASE("dr-oscillations: the first oscillation comes from the fixer's hand-ov
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
 	pipeline.threads = 1;
 	pipeline.outputDirectory = TestOutputDirectory();
+	// The measured setup names its crossings' directions as a config without a target edge
+	// does, far at the angle A of each corner, so the config's own edge is set aside: the
+	// passes each corner runs are then the ones the yields below were measured with.
+	pipeline.targetEdge.reset();
 	StageConfig fixerTemplate = StageOfType(pipeline, "are-fixer");
 	StageConfig drTemplate = StageOfType(pipeline, "dr-oscillations");
 	MeasuredFixerSetup(fixerTemplate);
@@ -533,6 +575,106 @@ TEST_CASE("dr-oscillations: the first oscillation comes from the fixer's hand-ov
 	}
 }
 
+// ROADMAP 4.28: the first oscillation comes from the fixer's hand-over whichever hand-over
+// that is, on the config's own oscillation settings. The fixer's search is exact to the
+// float, so a start a fraction of a unit off gives another rest: a hand-over a frame sooner
+// after the rest, an axis of the normal a step flatter. The first oscillation has a deadline
+// that the hand-over sets (Scattershot_BitfsDr::FirstOscillationFramesLeft): the axis its
+// leg runs against steps toward flat on every frame, and under minAxis the lineage ends, so
+// the leg, the turnaround and the way back have to fit in the frames that axis has. With
+// the leg ending at 27.5 of speed they took 27 to 30 frames where the hand-overs leave 25
+// to 30, and eight hand-overs of eleven gave the first oscillation nothing (2026-11-24).
+// With the leg ending as soon as Mario can turn around the search chooses the turnaround's
+// frame itself, and every one of them gives a first oscillation.
+// Here the fixer's tilt floor is varied for five hand-overs, taken 5 or 6 frames after the
+// rest at tilts of 0.525 to 0.585, and the config's own oscillation stage runs its leg and
+// its first oscillation from each, on the resource the config names (the corner: each
+// hand-over and each first oscillation's pool is then replayed on the game). One thread,
+// deterministic, so a failure replays. The every-corner case above puts the measured setup
+// over the config's; this one is on the config's own values, so a setting that takes the
+// first oscillation away from some hand-over fails here.
+TEST_CASE("dr-oscillations: the first oscillation comes from each of five hand-overs, on the config's own settings")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	pipeline.threads = 1;
+	pipeline.outputDirectory = TestOutputDirectory();
+	const StageConfig fixerTemplate = StageOfType(pipeline, "are-fixer");
+	const StageConfig drTemplate = StageOfType(pipeline, "dr-oscillations");
+	const int quadrant = drTemplate.args.contains("quadrant") ? drTemplate.args["quadrant"].get<int>() : 4;
+	const float minAxis = drTemplate.args.contains("normalSpecs") && drTemplate.args["normalSpecs"].contains("minAxis")
+		? drTemplate.args["normalSpecs"]["minAxis"].get<float>() : NormalSpecsDto().minAxis;
+	const int budget = 4000; // shots of the first oscillation's pass
+	// The least the pass must find within the budget: the 100 the next pass carries (the
+	// config's keepTop). Measured 2026-11-24 with the leg ending at 17.5: 1,000 (the pass's
+	// cap), 570, 356, 247 and 209 from the five hand-overs, in seven and a half minutes. A
+	// hand-over the first oscillation cannot use gives none: at 27.5 three of these five
+	// gave none in 20,000 shots on any seed, and the other two 0 to 23.
+	const int full = 100;
+	std::vector<LibSm64> games;
+	OneResource(pipeline, games);
+	std::shared_ptr<const BitfsCornerLevel> level;
+
+	for (double floor : { 0.48, 0.5, 0.52, 0.54, 0.56 })
+	{
+		CAPTURE(floor);
+		StageConfig fixerStage = fixerTemplate;
+		fixerStage.args["minXzSum"] = floor;
+		StageResource fixerOn(games[0], pipeline, fixerStage, level);
+		StageContext fixerContext { pipeline, fixerStage, fixerOn.pointers, games[0], nullptr };
+		SolutionSet rest = RunStage(fixerContext);
+		if (fixerStage.OnCorner())
+			CHECK(VerifyOnGame(fixerContext, rest) == 0);
+		REQUIRE_MESSAGE(rest.solutions.size() == 1, "the fixer hands over at the tilt floor ", floor);
+		const float restNx = float(Metric(rest.solutions[0], "pyraNormX"));
+		const float restNz = float(Metric(rest.solutions[0], "pyraNormZ"));
+
+		StageConfig stage = drTemplate;
+		// The leg, the first oscillation, then a last pass of one shot: the last pass is the
+		// one after the first oscillation when it is asked to cross the other way than the
+		// first crossing, which the leg from this hand-over's normal fixes.
+		stage.args.erase("firstCrossingDirection");
+		stage.args["lastCrossingDirection"] = FirstCrossingWord(pipeline, rest, quadrant) == "far" ? "near" : "far";
+		stage.args["maxOscillations"] = 3;
+		stage.args["shots"] = budget;
+		stage.args["lastShots"] = 1;
+		stage.args["passRetries"] = 0;
+		stage.scattershot["deterministic"] = true;
+		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.visualize.reset();
+		StageResource stageOn(games[0], pipeline, stage, level);
+		StageContext context { pipeline, stage, stageOn.pointers, games[0], &rest };
+		SolutionSet output = RunStage(context);
+
+		REQUIRE_MESSAGE(output.passSolutions.size() >= 2, "the leg and the first oscillation ran from the tilt floor ", floor);
+		char line[320];
+		std::snprintf(line, sizeof(line), "tilt floor %.2f: the hand-over %d frame(s) after the rest, normal (%.4f, %.4f), %d frames left for the first oscillation; the leg found %lld, the first oscillation %lld within %d shots",
+			floor, int(Metric(rest.solutions[0], "framesAfterRest")), restNx, restNz,
+			Scattershot_BitfsDr::FirstOscillationFramesLeft(restNx, restNz, restNx, restNz, minAxis),
+			(long long)output.passSolutions[0], (long long)output.passSolutions[1], budget);
+		MESSAGE(line);
+		CHECK(output.passSolutions[0] > 0);
+		CHECK(output.passSolutions[1] >= full);
+
+		// The first oscillation's whole pool, replayed on the game where the stage ran on the
+		// corner, as the pipeline replays a corner stage's solutions before they count.
+		fs::path poolFile = pipeline.PassFile(stage.name, 1);
+		poolFile.replace_extension(".pool.json");
+		REQUIRE(fs::exists(poolFile));
+		SolutionSet pool = SolutionSet::Load(poolFile);
+		CHECK(pool.solutions.size() == size_t(output.passSolutions[1]));
+		for (const SolutionRecord& solution : pool.solutions)
+		{
+			CHECK(Metric(solution, "currentOscillation") == 1);
+			for (const auto& entry : solution.m64Diff.frames)
+			{
+				CHECK_MESSAGE((entry.second.buttons & Buttons::A) == 0, "A pressed at frame ", entry.first);
+			}
+		}
+		if (stage.OnCorner())
+			CHECK(VerifyOnGame(context, pool) == 0);
+	}
+}
+
 // ROADMAP 4.8: the regime the fixer works in, locked down (measured 2026-10-06; README, the
 // are-fixer bullet, states it): every corner (the measured uscz target normal mirrored into
 // each, whatever target the config carries) at the tilt floor
@@ -580,8 +722,10 @@ TEST_CASE("are-fixer: the regime: every corner, the tolerances, the tilt floors 
 		cases.push_back({ quadrant, 0, 0.4, fixerTemplate.startFrame, "" });
 	for (int quadrant : { 1, 3, 4 })
 		cases.push_back({ quadrant, 0, 0.6, fixerTemplate.startFrame, "" });
-	cases.push_back({ 3, 0, 0.5, 3262, ", from the dive" });
-	cases.push_back({ 4, 0, 0.5, 3269, ", from the dive slide" });
+	// From the movie's own dive and dive slide, 12 and 19 frames after the stage's start
+	// (3262 and 3269 of the pyramid movie, 29 later in the track movie).
+	cases.push_back({ 3, 0, 0.5, fixerTemplate.startFrame + 12, ", from the dive" });
+	cases.push_back({ 4, 0, 0.5, fixerTemplate.startFrame + 19, ", from the dive slide" });
 	cases.push_back({ 4, 0, 0.5, fixerTemplate.startFrame, ", the hand-over named", -2110.0, -556.0 });
 	cases.push_back({ 4, 100, 0.5, fixerTemplate.startFrame, ", two fine frames", 0, 0, 2 });
 	cases.push_back({ 4, 1, 0.5, fixerTemplate.startFrame, ", the former normal at tolerance 1", 0, 0, 3, 0.17944f, 0.3936f });
@@ -1132,6 +1276,7 @@ namespace
 		float gameX = 0, modelX = 0, gameY = 0, modelY = 0, gameZ = 0, modelZ = 0;
 		float gameSpeed = 0, modelSpeed = 0, gameVy = 0, modelVy = 0;
 		bool gamePlatform = false, modelPlatform = false;
+		bool gameUnderFace = false; // the game's frame left Mario inside the top's square with the top not his floor: under the face, whose sides are ceilings there
 	};
 
 	// From a frame of a movie: a grid of sticks (64 yaws at 5 magnitudes, and neutral), each
@@ -1187,6 +1332,11 @@ namespace
 						check.gameSpeed = marioState->forwardVel;
 						check.gameVy = marioState->vel[1];
 						check.gamePlatform = marioState->marioObj->platform == pyramid;
+						const auto face = BitfsScEndingMetrics::Face::Of(pyramid);
+						bool inside = marioState->floor == nullptr || marioState->floor->object != pyramid;
+						for (const auto& side : { std::pair<int, int>(1, 0), std::pair<int, int>(-1, 0), std::pair<int, int>(0, 1), std::pair<int, int>(0, -1) })
+							inside = inside && face.EdgeOut(side.first, side.second, marioState->pos[0], marioState->pos[2]) - face.Out(side.first, side.second, marioState->pos[0], marioState->pos[2]) > -1.0f;
+						check.gameUnderFace = inside;
 						return true;
 					});
 				if (check.modelPlays)
@@ -1477,8 +1627,10 @@ namespace
 	};
 
 	// The search from the fourth example's last crossing on the game, one thread, deterministic:
-	// the movie's inputs before `replayBefore`, the stage's moves after.
-	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwest(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots)
+	// the movie's inputs before `replayBefore`, the stage's moves after, run as the thread
+	// class given, ReplayedEnding or one derived from it.
+	template <class TEnding>
+	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwestAs(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions)
 	{
 		PipelineConfig pipeline = PipelineConfig::Load(g_config);
 		pipeline.threads = 1;
@@ -1494,12 +1646,17 @@ namespace
 		stage.scattershot["pelletMaxFrameDistance"] = 50;
 		stage.scattershot["maxConsecutiveFailedPellets"] = 10;
 		stage.scattershot["maxShots"] = maxShots;
-		stage.scattershot["maxSolutions"] = 1;
+		stage.scattershot["maxSolutions"] = maxSolutions;
 		Configuration config = pipeline.ScattershotConfiguration(stage);
 		return Scattershot_BitfsScEnding::ConfigureScattershot(config)
 			.ImportResourcePerThread([&](int) -> Sm64Resource* { return &resource; })
 			.ConfigureMetricScript(args)
-			.Run<ReplayedEnding>(args, replayBefore);
+			.template Run<TEnding>(args, replayBefore); // the chain's type depends on the lambda above, a dependent type inside this template
+	}
+
+	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwest(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots)
+	{
+		return RunSouthwestAs<ReplayedEnding>(resource, args, replayBefore, maxShots, 1);
 	}
 }
 
@@ -1565,6 +1722,1006 @@ TEST_CASE("sc-ending: from the southwest example's leave, the fall to the catch 
 	MESSAGE(line);
 }
 
+// The air model plays a fall as well (ROADMAP 4.27): at every frame of the fourth example's
+// fall beside the squish edge, from its leave at 4443 to the frame before its catch, each of
+// 321 sticks played in the game gives the model's position, speed, vertical speed, action and
+// platform exactly, with B up and with B down, the dive in the air. A stick that takes Mario
+// in under the face, where the side is a ceiling over him, is stopped by the game there; the
+// model has that rule since 2026-11-30, so those sticks are the same too. They are counted
+// apart, to show that the frames have some.
+TEST_CASE("sc-ending: the air model is the game's on every frame of the southwest example's fall")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+	int played = 0;
+	int underFace = 0;
+	int underFaceDiffer = 0;
+	for (int64_t frame = SouthwestLeave; frame < SouthwestCatch; frame++)
+	{
+		for (uint16_t buttons : { uint16_t(0), uint16_t(Buttons::B) })
+		{
+			auto status = TopLevelScriptBuilder<AirGrid>::Build(m64).ImportResource(&resources[0]).Run(frame, buttons);
+			REQUIRE(status.checks.size() == 321u);
+			int mismatches = 0;
+			const AirCheck* first = nullptr;
+			for (const AirCheck& check : status.checks)
+			{
+				CHECK(check.modelPlays);
+				played++;
+				if (check.gameUnderFace)
+				{
+					underFace++;
+					underFaceDiffer += check.same ? 0 : 1;
+					continue;
+				}
+				if (!check.same)
+				{
+					mismatches++;
+					if (first == nullptr)
+						first = &check;
+				}
+			}
+			CHECK_MESSAGE(mismatches == 0, "frame ", frame, " buttons ", buttons, ": ", mismatches, " sticks differ from the model; the first, (", int(first->sx), ", ", int(first->sy), "): game action ",
+				first->gameAction, " at (", first->gameX, ", ", first->gameY, ", ", first->gameZ, ") speed ", first->gameSpeed, " vy ", first->gameVy, " platform ", first->gamePlatform,
+				"; model action ", first->modelAction, " at (", first->modelX, ", ", first->modelY, ", ", first->modelZ, ") speed ", first->modelSpeed, " vy ", first->modelVy, " platform ", first->modelPlatform);
+		}
+	}
+	char line[200];
+	CHECK(underFaceDiffer == 0);
+	std::snprintf(line, sizeof(line), "the fall's frames: %d sticks played, %d of them took Mario under the face, where %d differ from the model", played, underFace, underFaceDiffer);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The ending's search on the fourth example with the dive recover's landing stop as its
+	// solution, so that a run's solutions are its landings.
+	class RecoverLandings : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.approach == BitfsScEndingMetrics::Approach::DIVE_RECOVER && state.marioAction == ACT_FREEFALL_LAND_STOP;
+		}
+	};
+
+	// What a dive recover's flight did with the band, as the game has it.
+	struct RecoverFlown
+	{
+		int frames = 0;    // the frames from the dive to the landing stop
+		int aboveBand = 0; // of them, those at whose end the pyramid was not Mario's platform
+	};
+
+	// Each landing's path replayed (Apply) under the stage's metric script, which reads the
+	// game's own platform pointer on every frame.
+	class RecoverTrace : public TopLevelScript<Sm64Resource, BitfsScEndingMetrics>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<RecoverFlown> recovers; // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		RecoverTrace(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_startFrame);
+			for (const M64Diff& diff : _diffs)
+			{
+				RecoverFlown flown;
+				ExecuteAdhoc([&]()
+					{
+						Apply(diff);
+						const int64_t end = int64_t(GetCurrentFrame());
+						for (int64_t frame = _startFrame + 1; frame <= end; frame++)
+						{
+							const auto& state = GetMetrics(frame);
+							if (flown.frames == 0 && state.phase != BitfsScEndingMetrics::Phase::DIVE)
+								continue;
+							flown.frames++;
+							flown.aboveBand += state.onPlatform ? 0 : 1;
+						}
+						return true;
+					});
+				CustomStatus.recovers.push_back(flown);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		int64_t _startFrame;
+		const std::vector<M64Diff>& _diffs;
+	};
+
+	// The search from the example's last crossing with the stage's own moves, the run and the
+	// dive recover alone, then the flight of every landing it made.
+	std::vector<RecoverFlown> RunRecoverLandings(LibSm64& resource, bool landingBand, int maxShots)
+	{
+		BitfsScEndingArgs args = SouthwestArgs();
+		args.weightBrake = 0;
+		args.weightDiveSlide = 0; // the dive recover alone: the slide to the edge is the other use of a dive
+		args.landingBand = landingBand;
+		auto solutions = RunSouthwestAs<RecoverLandings>(resource, args, SouthwestCrossing, maxShots, 100000);
+
+		std::vector<M64Diff> diffs;
+		for (const auto& solution : solutions)
+		{
+			if (!solution.m64Diff.frames.empty())
+				diffs.push_back(solution.m64Diff);
+		}
+		PipelineConfig pipeline = PipelineConfig::Load(g_config);
+		M64 m64(SouthwestMovie(pipeline));
+		REQUIRE(m64.load());
+		auto trace = TopLevelScriptBuilder<RecoverTrace>::Build(m64)
+			.ImportResource(&resource)
+			.ConfigureMetricScript(args)
+			.Run(SouthwestCrossing, diffs);
+		return trace.recovers;
+	}
+}
+
+// The band asked of every dive (ROADMAP 4.11, 2026-11-22; the stage's default asks it of none). A
+// rollout within 4 units of the top keeps the pyramid Mario's platform, so it tilts toward
+// him; above that it tilts back toward flat, and the squish cancel needs that tilt. With
+// `landingBand` set the stage's model must find, before the dive is written, a held stick
+// whose flight keeps the band on every frame and lands in reach. The stage's search from the
+// fourth example's last crossing, run with the setting off and on, and every landing's
+// flight then read from the game: with it off some landings come from a flight with a frame
+// above the band; with it on none does, and the search still lands. One thread, deterministic.
+// 400 shots: the search with the setting on lands few dive recovers, and how many it lands in
+// a hundred shots changes with any change to the stage (7, 3 and 0 in turn over the changes of
+// 2026-11-29, ROADMAP 4.30, where 200, 400 and 800 shots gave 2, 7 and 8).
+TEST_CASE("sc-ending: with the band asked of every dive, no dive recover's flight leaves it")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	const int shots = 400;
+	const std::vector<RecoverFlown> free = RunRecoverLandings(resources[0], false, shots);
+	const std::vector<RecoverFlown> band = RunRecoverLandings(resources[0], true, shots);
+	REQUIRE(!free.empty());
+	REQUIRE(!band.empty());
+
+	size_t freeAbove = 0, bandAbove = 0;
+	for (const RecoverFlown& flown : free)
+		freeAbove += flown.aboveBand > 0 ? 1 : 0;
+	for (const RecoverFlown& flown : band)
+		bandAbove += flown.aboveBand > 0 ? 1 : 0;
+	CHECK(freeAbove > 0);
+	CHECK(bandAbove == 0);
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "with the band asked of no dive, %zu of %zu landings in %d shots came from a flight with a frame above it; asked of every dive, %zu of %zu",
+		freeAbove, free.size(), shots, bandAbove, band.size());
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The ending's search on the fourth example from its leave, with a landing back on the
+	// platform after the departure as its solution, so that a run's solutions are the
+	// landings it kept. With `Ruled` the stage's own validation judges every state; without,
+	// only the death rule does, so that the landings the stage refuses are found too.
+	template <bool Ruled>
+	class LandingsAfterDeparture : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool ValidateState() override
+		{
+			if (Ruled)
+				return Scattershot_BitfsScEnding::ValidateState();
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			return !MarioDeath::IsDying(*marioState);
+		}
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.departed && state.onPlatform && !(state.marioAction & ACT_FLAG_AIR);
+		}
+	};
+
+	// Each landing's path replayed (Apply), then one neutral frame: whether the landing was
+	// on a NUT spot, as the game shows it. The frame ends with Mario in the air and the
+	// fall's own step already taken, so with a vertical speed below zero; a step off by his
+	// own speed ends it in the air with none yet.
+	class LandingTrace : public TopLevelScript<Sm64Resource>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<bool> nutSpots; // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		LandingTrace(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_startFrame);
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			for (const M64Diff& diff : _diffs)
+			{
+				bool nutSpot = false;
+				ExecuteAdhoc([&]()
+					{
+						Apply(diff);
+						AdvanceFrameWrite(Inputs(0, 0, 0));
+						nutSpot = (marioState->action & ACT_FLAG_AIR) != 0 && marioState->vel[1] < 0.0f;
+						return true;
+					});
+				CustomStatus.nutSpots.push_back(nutSpot);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		int64_t _startFrame;
+		const std::vector<M64Diff>& _diffs;
+	};
+
+	// The search from the example's leave, the movie's inputs up to it, then every landing it
+	// kept: whether it was on a NUT spot.
+	template <bool Ruled>
+	std::vector<bool> RunLandings(LibSm64& resource, int maxShots)
+	{
+		const BitfsScEndingArgs args = SouthwestArgs();
+		auto solutions = RunSouthwestAs<LandingsAfterDeparture<Ruled>>(resource, args, SouthwestLeave, maxShots, 100000);
+
+		std::vector<M64Diff> diffs;
+		for (const auto& solution : solutions)
+		{
+			if (!solution.m64Diff.frames.empty())
+				diffs.push_back(solution.m64Diff);
+		}
+		PipelineConfig pipeline = PipelineConfig::Load(g_config);
+		M64 m64(SouthwestMovie(pipeline));
+		REQUIRE(m64.load());
+		auto trace = TopLevelScriptBuilder<LandingTrace>::Build(m64)
+			.ImportResource(&resource)
+			.Run(SouthwestCrossing, diffs);
+		return trace.nutSpots;
+	}
+}
+
+// After the departure a landing back on the platform ends the lineage, unless it is on a NUT
+// spot (ROADMAP 4.11, 2026-11-22; the maintainer: a landing that is not a hover or a NUT
+// spot is refused). A landing starts the fall again from no vertical speed, and the tilt
+// across the squish edge does not last a second fall: landed states were two thirds of the
+// stage's states after the departure and none was ever caught. The stage keeps a landing on
+// its first frame only, and only where a neutral frame from it drops Mario with no step of
+// his own. The stage's search from the fourth example's leave, with a landing as its
+// solution, run under the death rule alone and under the stage's validation, and a neutral
+// frame played after every landing found: without the rule some landings are not on a NUT
+// spot, with it every landing kept is. One thread, deterministic.
+TEST_CASE("sc-ending: after the departure a landing back on the platform ends the lineage unless it is on a NUT spot")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	const int shots = 20;
+	const std::vector<bool> free = RunLandings<false>(resources[0], shots);
+	const std::vector<bool> ruled = RunLandings<true>(resources[0], shots);
+	REQUIRE(!free.empty());
+
+	const size_t freeOther = size_t(std::count(free.begin(), free.end(), false));
+	const size_t ruledOther = size_t(std::count(ruled.begin(), ruled.end(), false));
+	CHECK(freeOther > 0);
+	CHECK(ruledOther == 0);
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "under the death rule alone %zu of %zu landings in %d shots were not on a NUT spot; under the stage's validation %zu of %zu",
+		freeOther, free.size(), shots, ruledOther, ruled.size());
+	MESSAGE(line);
+}
+
+namespace
+{
+	constexpr int64_t SouthwestLanding = 4441; // the fourth example's dive recover on its landing stop, the stop's first frame
+
+	// The ending's search on the fourth example from its landing stop, under the death rule
+	// alone, with a fall that has hovered twice as its solution: two frames after the
+	// departure in the air with the pyramid Mario's platform again.
+	class HoveringFalls : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool ValidateState() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			return !MarioDeath::IsDying(*marioState);
+		}
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.departed && state.strainBackFrames >= 2;
+		}
+	};
+
+	// What a fall's path did, read frame by frame.
+	struct HoverFlown
+	{
+		int leaveFrames = 0; // from the landing stop's first frame to the departure
+		float speedOff = 0;  // off the squish edge on the departure's frame
+		int hovers = 0;      // frames after the departure in the air with the pyramid his platform
+		int modelFrames = 0; // the fall's frames the air model played beside the game
+		int afterHover = 0;  // those that began with the pyramid his platform: the frames after a hover
+		int modelDiffer = 0; // those the model and the game ended apart on
+	};
+
+	// Each fall's path replayed (Apply) under the stage's metric script, which reads the
+	// game's own platform pointer on every frame.
+	class HoverTrace : public TopLevelScript<Sm64Resource, BitfsScEndingMetrics>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<HoverFlown> falls; // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		HoverTrace(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_startFrame);
+			for (const M64Diff& diff : _diffs)
+			{
+				HoverFlown flown;
+				ExecuteAdhoc([&]()
+					{
+						Apply(diff);
+						const int64_t end = int64_t(GetCurrentFrame());
+						bool departed = false;
+						int64_t departure = end;
+						for (int64_t frame = SouthwestLanding + 1; frame <= end; frame++)
+						{
+							const auto& state = GetMetrics(frame);
+							if (!departed && state.departed)
+							{
+								departed = true;
+								departure = frame;
+								flown.leaveFrames = int(frame - SouthwestLanding);
+								// The squish edge is the +z one: the speed off it is the speed's part along +z.
+								flown.speedOff = state.fSpd * float(std::cos(double(state.faceYaw) * 3.14159265358979323846 / 32768.0));
+							}
+							else if (departed && state.onPlatform && (state.marioAction & ACT_FLAG_AIR))
+								flown.hovers++;
+						}
+
+						// The air model on the fall's own frames: from the state before each of its
+						// inputs, the model's frame against the game's. The frame after a hover is
+						// the one the game does not carry Mario on (AirStep::Pyramid::marioOnPlatform).
+						using AirStep = BitfsScEndingMetrics::AirStep;
+						MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+						Object* objectPool = (Object*)(ReadState("gObjectPool"));
+						Object* pyramid = &objectPool[84];
+						Camera* camera = *(Camera**)(ReadState("gCamera"));
+						for (int64_t frame = departure; frame < end; frame++)
+						{
+							Load(uint64_t(frame));
+							if (!(marioState->action & ACT_FLAG_AIR))
+								continue;
+							auto predicted = AirStep::Mario::Of(marioState, pyramid);
+							auto predictedPyramid = AirStep::Pyramid::Of(pyramid);
+							const bool hovering = predicted.onPlatform;
+							const Inputs inputs = GetInputs(frame);
+							const auto intended = inputs.stick_x == 0 && inputs.stick_y == 0
+								? std::pair<int16_t, float>(marioState->faceAngle[1], 0.0f)
+								: Inputs::GetIntendedYawMagFromInput(inputs.stick_x, inputs.stick_y, camera->yaw);
+							if (!AirStep::Frame(predicted, predictedPyramid, intended.first, intended.second, (inputs.buttons & Buttons::B) != 0))
+								continue;
+							AdvanceFrameRead();
+							const bool same = marioState->action == predicted.action && marioState->pos[0] == predicted.x && marioState->pos[1] == predicted.y
+								&& marioState->pos[2] == predicted.z && marioState->forwardVel == predicted.forwardVel && marioState->vel[1] == predicted.vy
+								&& (marioState->marioObj->platform == pyramid) == predicted.onPlatform;
+							flown.modelFrames++;
+							flown.afterHover += hovering ? 1 : 0;
+							flown.modelDiffer += same ? 0 : 1;
+						}
+						return true;
+					});
+				CustomStatus.falls.push_back(flown);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		int64_t _startFrame;
+		const std::vector<M64Diff>& _diffs;
+	};
+
+	// The search from the example's landing stop, the movie's inputs up to it, with the slow
+	// leave and the fall to the catch as its moves, then the path of every fall that hovered.
+	std::vector<HoverFlown> RunHoveringFalls(LibSm64& resource, int maxShots)
+	{
+		BitfsScEndingArgs args = SouthwestArgs();
+		args.weightWalkOff = 0;
+		args.weightParallel = 0;
+		args.weightQuickturn = 0;
+		args.weightCUp = 0;
+		args.weightWait = 0;
+		args.weightNutStop = 0;
+		args.weightPunchCancel = 0;
+		args.weightStrainBack = 0;
+		args.weightAirDive = 0;
+		args.weightNutLand = 0;
+		auto solutions = RunSouthwestAs<HoveringFalls>(resource, args, SouthwestLanding, maxShots, 100000);
+
+		std::vector<M64Diff> diffs;
+		for (const auto& solution : solutions)
+		{
+			if (!solution.m64Diff.frames.empty())
+				diffs.push_back(solution.m64Diff);
+		}
+		PipelineConfig pipeline = PipelineConfig::Load(g_config);
+		M64 m64(SouthwestMovie(pipeline));
+		REQUIRE(m64.load());
+		auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
+			.ImportResource(&resource)
+			.ConfigureMetricScript(args)
+			.Run(SouthwestCrossing, diffs);
+		return trace.falls;
+	}
+}
+
+// The low-speed departure and the hover (ROADMAP 4.11, 2026-11-23; the maintainer: a hover is
+// easy with the right strain and a low-speed departure, and a dive recover that lands close
+// to the edge has that departure in time). A hover is a frame after the departure on which
+// Mario is in the air with the pyramid his platform again: the pyramid tilts toward him on
+// the next frame and not toward flat, and his fall goes on. From the fourth example's landing
+// stop, the stage's slow leave (LEAVE_SLOW) and its fall to the catch (FALL_TO_CATCH) are
+// drawn, and every fall that hovered twice is replayed and read from the game: the pyramid
+// was his platform on two air frames after the departure, and some such fall left within
+// two frames of the landing at 8 a frame or less off the edge. The air model is played beside
+// the game on every frame of these falls (ROADMAP 4.27, 2026-11-30): on the frame after a
+// hover the game does not carry Mario with the tilt, since he was not the pyramid's platform
+// at the tilt before, and the model has to leave him where he is too. One thread,
+// deterministic.
+TEST_CASE("sc-ending: the slow leave from a landing stop is over in two frames and the fall after it hovers")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	const int shots = 20;
+	const std::vector<HoverFlown> falls = RunHoveringFalls(resources[0], shots);
+	REQUIRE(!falls.empty());
+
+	size_t prompt = 0;
+	float slowest = 1000.0f;
+	for (const HoverFlown& flown : falls)
+	{
+		CHECK(flown.hovers >= 2);
+		if (flown.leaveFrames <= 2 && flown.speedOff <= 8.0f)
+		{
+			prompt++;
+			slowest = std::min(slowest, flown.speedOff);
+		}
+	}
+	CHECK(prompt > 0);
+
+	// And the air model plays these falls as the game does, the frame after a hover among
+	// them: there the game leaves Mario where he is while the pyramid tilts toward him.
+	int modelFrames = 0;
+	int afterHover = 0;
+	int modelDiffer = 0;
+	for (const HoverFlown& flown : falls)
+	{
+		modelFrames += flown.modelFrames;
+		afterHover += flown.afterHover;
+		modelDiffer += flown.modelDiffer;
+	}
+	CHECK(afterHover > 0);
+	CHECK(modelDiffer == 0);
+
+	char line[320];
+	std::snprintf(line, sizeof(line), "%zu falls in %d shots hovered twice; %zu of them left within two frames of the landing at 8 a frame or less, the slowest at %.2f; "
+		"the air model played %d of their frames, %d of them after a hover, and differed from the game on %d",
+		falls.size(), shots, prompt, double(slowest), modelFrames, afterHover, modelDiffer);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The frame of the fourth example's final run the slide's search takes over from: three
+	// frames before the example's own dive, Mario turning toward the squish edge at 33.9 of
+	// speed, 218 units inside it.
+	constexpr int64_t SouthwestSlideFrom = 4430;
+
+	// The ending's search on the fourth example with a slide's leave as its solution: the
+	// frame a dive held on its slide carries Mario off the platform. Every state is judged
+	// by the stage's validation, so a leave it keeps is one the stage keeps.
+	class SlideLeaves : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.departed && int64_t(GetCurrentFrame()) == state.departureFrame
+				&& state.approach == BitfsScEndingMetrics::Approach::DIVE_SLIDE;
+		}
+	};
+}
+
+// The slide to the edge (ROADMAP 4.27, 2026-11-24; the maintainer's idea): a dive with no pause
+// and no rollout, held on its slide until the slide carries Mario off the squish edge. The
+// slide runs up the slope there and slows by itself. From the fourth example's final run,
+// the movie's inputs up to three frames before its dive and then the stage's run and slide
+// moves alone, the search makes such leaves: each is named the slide's approach by the
+// metric script, leaves the platform from the slide, and passes the stage's validation,
+// which refuses a leave that moves off the edge faster than `maxLeaveSpeed`. One thread,
+// deterministic.
+TEST_CASE("sc-ending: a dive held on its slide carries Mario off the squish edge in a fall the stage keeps")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	BitfsScEndingArgs args = SouthwestArgs();
+	args.weightDive = 0;
+	args.weightBrake = 0;
+	const int shots = 20;
+	auto leaves = RunSouthwestAs<SlideLeaves>(resources[0], args, SouthwestSlideFrom, shots, 100000);
+	REQUIRE(!leaves.empty());
+
+	int64_t first = std::numeric_limits<int64_t>::max();
+	float slowest = 1000.0f;
+	for (const auto& leave : leaves)
+	{
+		const BitfsScEndingSolution& solution = leave.data;
+		CHECK(solution.approach == int(BitfsScEndingMetrics::Approach::DIVE_SLIDE));
+		CHECK(solution.leaveAction == ACT_DIVE_SLIDE);
+		CHECK(solution.departureFrame > SouthwestSlideFrom);
+		first = std::min(first, int64_t(solution.departureFrame));
+		slowest = std::min(slowest, solution.leaveSpeed);
+	}
+
+	// The example pauses three frames on its dive and the slide does not, so the slide's
+	// frames are three ahead of the movie's: the example's leave at 4443 is frame 4440 here.
+	char line[240];
+	std::snprintf(line, sizeof(line), "%zu slides in %d shots left the squish edge in a fall; the first %lld frame(s) after the frame the example's dive recover leaves on; the slowest slid at %.2f on its last frame",
+		leaves.size(), shots, (long long)(first - (SouthwestLeave - 3)), double(slowest));
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The ending's search on the fourth example with a run off's squish cancels as its
+	// solutions: those whose approach the metric script names RUN_OFF.
+	class RunOffCancels : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.squishCancel && state.approach == BitfsScEndingMetrics::Approach::RUN_OFF;
+		}
+	};
+}
+
+// The searched run off along the edge (ROADMAP 4.34, 2026-12-01). From the fourth example's
+// final run, the movie's inputs up to three frames before its dive and then the stage's moves
+// with the dive recover, the slide and the brake off, the search finds squish cancels off a
+// run: Mario leaves the squish edge walking at over 16 of speed, the metric script names the
+// approach RUN_OFF, and the probe cancels the squish in the game. From this run every such
+// fall is caught after five air frames or fewer, a frame sooner than the example's own fall,
+// and keeps its speed to the squish. The other kind of fall a run off has, the ceiling stop,
+// takes six air frames here, and from this run the tilt does not last them: none of 203
+// squish cancels in 300 shots had one. The stop itself is checked without the game
+// (test_bitfs_ending_geometry.cpp) and frame by frame against it (the case on the example's
+// fall above). One thread, deterministic.
+TEST_CASE("sc-ending: the searched run off leaves at over 16 and is caught after five air frames")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	BitfsScEndingArgs args = SouthwestArgs();
+	args.weightDive = 0;
+	args.weightDiveSlide = 0;
+	args.weightBrake = 0;
+	const int shots = 60;
+	auto cancels = RunSouthwestAs<RunOffCancels>(resources[0], args, SouthwestSlideFrom, shots, 100000);
+	REQUIRE(!cancels.empty());
+
+	int stopped = 0;
+	int moving = 0;
+	int sooner = 0; // squished after five air frames or fewer
+	float slowestLeave = 1000.0f;
+	float fastestLeave = 0.0f;
+	float fastestSquish = 0.0f;
+	for (const auto& cancel : cancels)
+	{
+		const BitfsScEndingSolution& solution = cancel.data;
+		CHECK(solution.approach == int(BitfsScEndingMetrics::Approach::RUN_OFF));
+		CHECK(solution.leaveAction == ACT_WALKING);
+		CHECK(solution.leaveSpeed > BitfsScEndingMetrics::RunOffSpeed);
+		CHECK(solution.departureFrame > SouthwestSlideFrom);
+		CHECK(std::fabs(solution.probeSpeed) >= args.squishMinSpeed);
+		CHECK(solution.probeHeight - BitfsScEndingMetrics::LavaHeight >= args.squishMinClearance);
+		if (solution.ceilingStop != 0)
+		{
+			CHECK(solution.fSpd == 0.0f);
+			stopped++;
+		}
+		else
+		{
+			moving++;
+			fastestSquish = std::max(fastestSquish, solution.fSpd);
+		}
+		sooner += solution.squishFrame - solution.departureFrame <= 5 ? 1 : 0;
+		slowestLeave = std::min(slowestLeave, solution.leaveSpeed);
+		fastestLeave = std::max(fastestLeave, solution.leaveSpeed);
+	}
+	CHECK(moving > 0);
+	CHECK(sooner == int(cancels.size()));
+
+	char line[320];
+	std::snprintf(line, sizeof(line), "%zu squish cancels off a run in %d shots, the leaves at %.2f to %.2f of speed: %d kept their speed to the squish, the fastest at %.2f, and %d ended in a ceiling stop; %d were squished after five air frames or fewer",
+		cancels.size(), shots, double(slowestLeave), double(fastestLeave), moving, double(fastestSquish), stopped, sooner);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// From a frame of a movie's run: what Z does with the stick at Mario's facing, with no
+	// stick and with the stick against his facing, and the speeds of the crouch slide and of
+	// the turnaround from there, a frame each, every one played and reverted.
+	class CrouchSlideTrace : public TopLevelScript<Sm64Resource>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			float speed = 0;               // Mario's speed on the frame
+			uint32_t withStick = 0;        // his action after Z with the stick at his facing,
+			uint32_t neutral = 0;          // with no stick,
+			uint32_t heldBack = 0;         // and with the stick against his facing
+			std::vector<float> slide;      // the crouch slide's speed after each frame: the stick at the facing on Z's frame, none after
+			std::vector<float> turnaround; // the turnaround's, the stick held against the facing
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		CrouchSlideTrace(int64_t frame, int frames) : _frame(frame), _frames(frames) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_frame);
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			CustomStatus.speed = marioState->forwardVel;
+			const auto ahead = Inputs::GetClosestInputByYawHau(marioState->faceAngle[1], 32, camera->yaw);
+			const auto back = Inputs::GetClosestInputByYawHau(int16_t(marioState->faceAngle[1] + 0x8000), 32, camera->yaw);
+
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(Inputs(Buttons::Z, ahead.first, ahead.second));
+					CustomStatus.withStick = marioState->action;
+					CustomStatus.slide.push_back(marioState->forwardVel);
+					for (int i = 1; i < _frames && marioState->action == ACT_CROUCH_SLIDE; i++)
+					{
+						AdvanceFrameWrite(Inputs(0, 0, 0));
+						CustomStatus.slide.push_back(marioState->forwardVel);
+					}
+					return true;
+				});
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(Inputs(Buttons::Z, 0, 0));
+					CustomStatus.neutral = marioState->action;
+					return true;
+				});
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(Inputs(Buttons::Z, back.first, back.second));
+					CustomStatus.heldBack = marioState->action;
+					CustomStatus.turnaround.push_back(marioState->forwardVel);
+					for (int i = 1; i < _frames && marioState->action == ACT_TURNING_AROUND; i++)
+					{
+						AdvanceFrameWrite(Inputs(0, back.first, back.second));
+						CustomStatus.turnaround.push_back(marioState->forwardVel);
+					}
+					return true;
+				});
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		int64_t _frame;
+		int _frames;
+	};
+}
+
+// The crouch slide (ROADMAP 4.33, 2026-11-30): Z on a run. The game reads Z on a walk only
+// after the brake and the turnaround (act_walking), so Z is a crouch slide with the stick
+// held and not back; with no stick the frame is the brake, and with the stick against the
+// facing at 16 of speed or more the turnaround. The slide is the dive's slide without the
+// dive: each frame it loses about a twelfth of its speed and what the slope takes along
+// its path, so it slows by itself, and by less the slower it is. The fourth example at
+// 4430, Mario running up the top at an angle to the slope at 33.85: the slide loses 4.0,
+// 3.9, 3.1 and 2.2 where a turnaround takes 4.9 on every frame. So from a run's speed the
+// turnaround is the faster brake, and the slide's use is that it needs no stop after it.
+TEST_CASE("sc-ending: Z on a run is a crouch slide with the stick held; it slows by itself, and by less than a turnaround")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+
+	const int frames = 4;
+	auto trace = TopLevelScriptBuilder<CrouchSlideTrace>::Build(m64).ImportResource(&resources[0]).Run(SouthwestSlideFrom, frames);
+	CHECK(trace.speed > 29.0f);
+	CHECK(trace.withStick == ACT_CROUCH_SLIDE);
+	CHECK(trace.neutral == ACT_BRAKING);
+	CHECK(trace.heldBack == ACT_TURNING_AROUND);
+	REQUIRE(trace.slide.size() == size_t(frames));
+	REQUIRE(trace.turnaround.size() == size_t(frames));
+	float lastLoss = 1000.0f;
+	for (int i = 0; i < frames; i++)
+	{
+		const float slideLoss = (i == 0 ? trace.speed : trace.slide[size_t(i) - 1]) - trace.slide[size_t(i)];
+		const float turnLoss = (i == 0 ? trace.speed : trace.turnaround[size_t(i) - 1]) - trace.turnaround[size_t(i)];
+		CHECK(slideLoss > 0.0f);      // the slide slows by itself, every frame,
+		CHECK(slideLoss < lastLoss);  // by less the slower it is,
+		CHECK(slideLoss < turnLoss);  // and by less than the turnaround,
+		CHECK(turnLoss > 4.7f);       // which takes 4.9 a frame up the slope
+		CHECK(turnLoss < 5.1f);
+		lastLoss = slideLoss;
+	}
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "from %.2f: the crouch slide %.2f, %.2f, %.2f, %.2f; the turnaround %.2f, %.2f, %.2f, %.2f",
+		double(trace.speed), double(trace.slide[0]), double(trace.slide[1]), double(trace.slide[2]), double(trace.slide[3]),
+		double(trace.turnaround[0]), double(trace.turnaround[1]), double(trace.turnaround[2]), double(trace.turnaround[3]));
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The fourth example's run toward the squish edge, three frames before the frame the
+	// slide's search takes over from, and the frames this script turns up the slope from
+	// there before its own dive: a dive recover from that frame lands on the platform.
+	constexpr int64_t SouthwestRecoverFrom = 4428;
+	constexpr int SouthwestRecoverTurn = 7;
+
+	// From a frame of a movie's run toward the squish edge: a dive recover of this script's
+	// own, played to its landing stop's first frame. First a turn straight up the slope,
+	// then the dive straight ahead with the pause buffer, as the stage's, and the rollout
+	// with the stick held at the facing. Then what each of four inputs makes of the
+	// landing's frame, played and reverted, and what the stage's metric script calls the
+	// landing and the stop after it.
+	class LandingFrameTrace : public TopLevelScript<Sm64Resource, BitfsScEndingMetrics>
+	{
+	public:
+		struct After
+		{
+			uint32_t action = 0;
+			uint32_t prevAction = 0; // the action before it: what the frame began as, where Mario ran off the edge on it
+			float speed = 0;
+		};
+		class CustomScriptStatus
+		{
+		public:
+			bool landed = false;
+			std::string flight; // the dive recover's frames, for a failure's message: the action, the speed and the distance inside the squish edge
+			float speed = 0;    // Mario's speed on the landing stop's first frame
+			float inside = 0;   // and how far inside the +z squish edge he is, by the face
+			BitfsScEndingMetrics::Phase phase = BitfsScEndingMetrics::Phase::SWING;
+			BitfsScEndingMetrics::Approach approach = BitfsScEndingMetrics::Approach::NONE;
+			After stick;     // a full stick at the facing
+			After stickZ;    // the same with Z
+			After stickBack; // a full stick against the facing
+			After stickB;    // a full stick at the facing, and B
+			After neutral;   // no stick
+			bool stopBoosted = true; // what the metric script calls the stop after the landing: boosted, and its phase
+			BitfsScEndingMetrics::Phase stopPhase = BitfsScEndingMetrics::Phase::SWING;
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		LandingFrameTrace(int64_t frame, int turnFrames) : _frame(frame), _turnFrames(turnFrames) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_frame);
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			Object* objectPool = (Object*)(ReadState("gObjectPool"));
+			Object* pyramid = &objectPool[84];
+			auto inside = [&]()
+			{
+				const auto face = BitfsScEndingMetrics::Face::Of(pyramid);
+				return face.EdgeOut(0, 1, marioState->pos[0], marioState->pos[2]) - face.Out(0, 1, marioState->pos[0], marioState->pos[2]);
+			};
+			auto note = [&]()
+			{
+				CustomStatus.flight += std::string(Sm64ActionName(marioState->action)) + " " + std::to_string(marioState->forwardVel) + " at " + std::to_string(inside()) + "; ";
+			};
+
+			// The turn: a full stick straight up the slope, or as far toward it as the game
+			// turns without a turnaround. Up the slope the top rises under the dive and the
+			// rollout as fast as they climb, so both are short.
+			for (int i = 0; i < _turnFrames; i++)
+			{
+				const int16_t uphill = atan2s(-pyramid->oTiltingPyramidNormalZ, -pyramid->oTiltingPyramidNormalX);
+				const int away = int(int16_t(uphill - marioState->faceAngle[1]));
+				const int16_t yaw = std::abs(away) > 0x4000 ? int16_t(marioState->faceAngle[1] + (away > 0 ? 0x4000 : -0x4000)) : uphill;
+				const auto turn = Inputs::GetClosestInputByYawHau(yaw, 32, camera->yaw);
+				AdvanceFrameWrite(Inputs(0, turn.first, turn.second));
+			}
+
+			const auto dive = Inputs::GetClosestInputByYawHau(marioState->faceAngle[1], 32, camera->yaw);
+			AdvanceFrameWrite(Inputs(Buttons::B | Buttons::START, dive.first, dive.second));
+			AdvanceFrameWrite(Inputs(0, 0, 0));
+			AdvanceFrameWrite(Inputs(Buttons::START, 0, 0));
+			AdvanceFrameWrite(Inputs(0, 0, 0));
+			note();
+			for (int i = 0; i < 16 && marioState->action != ACT_FREEFALL_LAND_STOP; i++)
+			{
+				const auto held = Inputs::GetClosestInputByYawHau(marioState->faceAngle[1], 32, camera->yaw);
+				AdvanceFrameWrite(Inputs(marioState->action == ACT_DIVE_SLIDE ? Buttons::B : 0, held.first, held.second));
+				note();
+			}
+			if (marioState->action != ACT_FREEFALL_LAND_STOP)
+				return false;
+
+			CustomStatus.landed = true;
+			CustomStatus.speed = marioState->forwardVel;
+			CustomStatus.inside = inside();
+			const auto landing = GetMetrics(int64_t(GetCurrentFrame()));
+			CustomStatus.phase = landing.phase;
+			CustomStatus.approach = landing.approach;
+
+			const auto ahead = Inputs::GetClosestInputByYawHau(marioState->faceAngle[1], 32, camera->yaw);
+			const auto back = Inputs::GetClosestInputByYawHau(int16_t(marioState->faceAngle[1] + 0x8000), 32, camera->yaw);
+			Play(Inputs(0, ahead.first, ahead.second), CustomStatus.stick, marioState);
+			Play(Inputs(Buttons::Z, ahead.first, ahead.second), CustomStatus.stickZ, marioState);
+			Play(Inputs(0, back.first, back.second), CustomStatus.stickBack, marioState);
+			Play(Inputs(Buttons::B, ahead.first, ahead.second), CustomStatus.stickB, marioState);
+			Play(Inputs(0, 0, 0), CustomStatus.neutral, marioState);
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(Inputs(0, 0, 0));
+					const auto stop = GetMetrics(int64_t(GetCurrentFrame()));
+					CustomStatus.stopBoosted = stop.boosted;
+					CustomStatus.stopPhase = stop.phase;
+					return true;
+				});
+			return true;
+		}
+		bool assertion() override { return CustomStatus.landed; }
+
+	private:
+		int64_t _frame;
+		int _turnFrames;
+
+		// One frame with an input, read and reverted.
+		void Play(Inputs inputs, After& after, MarioState* marioState)
+		{
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(inputs);
+					after.action = marioState->action;
+					after.prevAction = marioState->prevAction;
+					after.speed = marioState->forwardVel;
+					return true;
+				});
+		}
+	};
+}
+
+// The boost rests on one frame (ROADMAP 4.33, 2026-11-30; the maintainer's idea): a landing
+// stop's first frame still has the landing's speed. A stick on it turns the stop into a run
+// at that speed on the same frame, a stick with Z into a crouch slide at it, and a stick held
+// back into a turnaround at it; with no stick the stop takes the speed. The fourth example
+// from 4428: seven frames turned up the slope, a dive, and a rollout with the stick held
+// ahead, which lands 26 units inside the squish edge at 45.7. Mario runs off the edge on
+// the landing's frame whichever of the three he does, so each is read from the action the
+// fall came out of. No dive recover on this movie lands further inside: with any turn and
+// any held stick the rollout flies past the squish edge or lands within 26 units of it,
+// which is why the boost itself finds nothing here (ROADMAP 4.33). What the metric script
+// calls a landing that is run on from, boosted, is therefore not pinned by a test; the runs
+// on the pipeline's own hand-overs show it.
+TEST_CASE("sc-ending: on a landing stop's first frame a stick is a run at the landing's speed, with Z a crouch slide, held back a turnaround")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+
+	const BitfsScEndingArgs args = SouthwestArgs();
+	auto trace = TopLevelScriptBuilder<LandingFrameTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(SouthwestRecoverFrom, SouthwestRecoverTurn);
+	INFO("the dive recover's frames from the pause on: ", trace.flight);
+	REQUIRE_MESSAGE(trace.landed, "the dive recover did not land");
+	using Phase = BitfsScEndingMetrics::Phase;
+	using Approach = BitfsScEndingMetrics::Approach;
+
+	// The landing: a dive recover's, on the platform, with its speed.
+	CHECK(trace.phase == Phase::EDGE);
+	CHECK(trace.approach == Approach::DIVE_RECOVER);
+	CHECK(trace.speed > 40.0f);
+	CHECK(trace.inside > 0.0f);
+	CHECK(trace.inside < trace.speed); // a frame at that speed takes him off the edge
+
+	// A stick: the run at the landing's speed, which the slope changes by under a unit.
+	const bool ran = trace.stick.action == ACT_WALKING || trace.stick.prevAction == ACT_WALKING;
+	CHECK(ran);
+	CHECK(trace.stick.speed > trace.speed - 1.5f);
+	CHECK(trace.stick.speed < trace.speed + 1.5f);
+
+	// A stick and Z: the crouch slide, on the same frame, slower by its first frame's loss.
+	const bool slid = trace.stickZ.action == ACT_CROUCH_SLIDE || trace.stickZ.prevAction == ACT_CROUCH_SLIDE;
+	CHECK(slid);
+	CHECK(trace.stickZ.speed < trace.stick.speed);
+	CHECK(trace.stickZ.speed > trace.speed - 8.0f);
+
+	// A stick held back: the turnaround, which takes 4.9 a frame up the slope.
+	const bool turned = trace.stickBack.action == ACT_TURNING_AROUND || trace.stickBack.prevAction == ACT_TURNING_AROUND;
+	CHECK(turned);
+	CHECK(trace.stickBack.speed < trace.speed - 4.0f);
+	CHECK(trace.stickBack.speed > trace.speed - 6.0f);
+
+	// A stick and B: the run's dive, on the same frame, at the landing's speed and the
+	// dive's 15, 48 at the most. It is how a second dive recover begins with no frame of
+	// the run between. Up this slope the dive lands on its own frame, so the frame ends on
+	// its slide.
+	const bool dived = trace.stickB.action == ACT_DIVE || (trace.stickB.action == ACT_DIVE_SLIDE && trace.stickB.prevAction == ACT_DIVE);
+	CHECK(dived);
+	CHECK(trace.stickB.speed > 47.0f);
+	CHECK(trace.stickB.speed < 49.0f);
+
+	// No stick: the stop takes the speed, and the metric script carries nothing on.
+	CHECK(trace.neutral.action == ACT_FREEFALL_LAND_STOP);
+	CHECK(trace.neutral.speed == 0.0f);
+	CHECK(!trace.stopBoosted);
+	CHECK(trace.stopPhase == Phase::EDGE);
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "the landing at %.2f, %.1f inside the squish edge; after a stick %.2f, a stick and Z %.2f, a stick held back %.2f",
+		double(trace.speed), double(trace.inside), double(trace.stick.speed), double(trace.stickZ.speed), double(trace.stickBack.speed));
+	MESSAGE(line);
+}
+
 namespace
 {
 	// The fourth example's oscillations: its rest, and its fifth and sixth crossings as the dr
@@ -1573,6 +2730,21 @@ namespace
 	constexpr int64_t SouthwestFifthCrossing = 4326;
 	constexpr int64_t SouthwestSixthCrossing = 4356;
 	constexpr int SouthwestRunOutFrames = 10; // the example's run out from its fifth crossing
+
+	// What the stage's metric script needs to count the example's crossings from its rest: the
+	// leg's end at the turnaround's 16 of speed, a regime from the example's own tilt.
+	NormalSpecsDto SouthwestOscillationSpecs()
+	{
+		NormalSpecsDto specs;
+		specs.startXzSum = 0.70f;
+		specs.minXzSum = 0.70f;
+		specs.maxExitXzSum = 0.72f;
+		specs.speedRule = SpeedRule::OFF;
+		specs.minAxis = 0.05f;
+		specs.restXzSum = 0.677f;
+		specs.minMajor = 0.3f;
+		return specs;
+	}
 
 	// The dr stage's search from the example's fifth crossing with the first half of the
 	// oscillation in the example's order instead of drawn: the run out up the axis for the
@@ -1645,22 +2817,7 @@ namespace
 		stage.scattershot["maxSolutions"] = 100000;
 		Configuration config = pipeline.ScattershotConfiguration(stage);
 
-		// What the metric script needs to count the example's crossings from its rest: the
-		// leg's end at the turnaround's 16 of speed, a regime from the example's own tilt.
-		NormalSpecsDto specs;
-		specs.onlyMinMajor = true;
-		specs.startXzSum = 0.70f;
-		specs.minXzSum = 0.70f;
-		specs.maxExitXzSum = 0.72f;
-		specs.speedRule = SpeedRule::OFF;
-		specs.minAxis = 0.05f;
-		specs.restXzSum = 0.677f;
-		specs.minMajor = 0.3f;
-		specs.maxMajor = 0.601f;
-		specs.regionsMajor = 10000;
-		specs.minMinor = 0.19f;
-		specs.maxMinor = 0.2f;
-		specs.regionsMinor = 10000;
+		const NormalSpecsDto specs = SouthwestOscillationSpecs();
 
 		BitfsDrMoveWeights moves;
 		moves.keepFacing = 0.4; // the drawn frames of the way back may keep the facing too
@@ -1708,5 +2865,199 @@ TEST_CASE("dr-oscillations: the run up the axis, the turnaround facing down the 
 	char line[240];
 	std::snprintf(line, sizeof(line), "the example crosses on frame %lld at 31.06; with the three moves in its order, %zu crossings in %d shots, the fastest on frame %lld at %.2f (tilt %.3f)",
 		(long long)SouthwestSixthCrossing, crossings.found, shots, (long long)crossings.frame, double(crossings.speed), double(crossings.tilt));
+	MESSAGE(line);
+}
+
+namespace
+{
+	constexpr int64_t SouthwestSeventhCrossing = 4389; // 33 frames after its sixth
+
+	// The dr stage's search for one oscillation from the example's seventh crossing, with the
+	// stage's own draw. Of the stage's rules the death rule is kept, since the example's
+	// normal is off the 0.01 grid the others conserve; and with `turnaroundRule` the rule on
+	// the turnaround too, as the stage's validation states it: a state in a turnaround that
+	// has not been uphill throughout is refused.
+	class OneOscillation : public Scattershot_BitfsDr
+	{
+	public:
+		OneOscillation(Alias_Scattershot_BitfsDr& scattershot, NormalSpecsDto specs, BitfsDrMoveWeights moves, bool turnaroundRule)
+			: Scattershot_BitfsDr(scattershot, 8, specs, 3, 84, true, 0.0f, moves), _turnaroundRule(turnaroundRule) {}
+
+		bool ValidateState() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			if (MarioDeath::IsDying(*marioState))
+				return false;
+			return !_turnaroundRule || marioState->action != ACT_TURNING_AROUND || GetMetrics(GetCurrentFrame()).turnaroundUphill;
+		}
+
+		// The first crossing after the start ends the pellet.
+		bool IsSolution() override
+		{
+			return GetMetrics(GetCurrentFrame()).currentCrossing > GetMetrics(uint64_t(SouthwestSeventhCrossing)).currentCrossing;
+		}
+
+	private:
+		bool _turnaroundRule;
+	};
+
+	// What the turnaround in a crossing's path took, read from the game.
+	struct TurnaroundTaken
+	{
+		int frames = 0;            // the frames Mario slowed on
+		int downhillFrames = 0;    // of them, those that took under the turnaround's own 4 of speed: the slope gave some back
+		bool metricAgrees = true;  // on each of them the metric's ranUphill says what the speed says
+		bool metricUphill = false; // the metric's turnaroundUphill on the last of them
+	};
+
+	// Each crossing's path replayed (Apply) under the stage's metric script: for every frame
+	// Mario slowed on, the speed the frame took and what the metric says of it.
+	class TurnaroundTrace : public TopLevelScript<Sm64Resource, BitfsDrMetrics>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<TurnaroundTaken> turnarounds; // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		TurnaroundTrace(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_startFrame);
+			for (const M64Diff& diff : _diffs)
+			{
+				TurnaroundTaken taken;
+				ExecuteAdhoc([&]()
+					{
+						Apply(diff);
+						const int64_t end = int64_t(GetCurrentFrame());
+						for (int64_t frame = _startFrame + 1; frame <= end; frame++)
+						{
+							const float speedBefore = GetMetrics(frame - 1).fSpd;
+							const auto& state = GetMetrics(frame);
+							if (state.marioAction != ACT_TURNING_AROUND)
+								continue;
+							const bool tookMore = speedBefore - state.fSpd > 4.0f;
+							taken.frames++;
+							taken.downhillFrames += tookMore ? 0 : 1;
+							taken.metricAgrees = taken.metricAgrees && state.ranUphill == tookMore;
+							taken.metricUphill = state.turnaroundUphill;
+						}
+						return true;
+					});
+				CustomStatus.turnarounds.push_back(taken);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		int64_t _startFrame;
+		const std::vector<M64Diff>& _diffs;
+	};
+
+	// The search, then the turnaround of every crossing it made.
+	std::vector<TurnaroundTaken> RunOneOscillation(LibSm64& resource, int maxShots, bool turnaroundRule)
+	{
+		PipelineConfig pipeline = PipelineConfig::Load(g_config);
+		pipeline.threads = 1;
+		pipeline.outputDirectory = TestOutputDirectory();
+		StageConfig stage = StageOfType(pipeline, "dr-oscillations");
+		stage.m64 = SouthwestMovie(pipeline);
+		stage.startFrame = SouthwestSeventhCrossing;
+		stage.visualize.reset();
+		stage.scattershot["deterministic"] = true;
+		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.scattershot["seed"] = 6;
+		stage.scattershot["pelletsPerShot"] = 200;
+		stage.scattershot["pelletMaxScripts"] = 20;
+		stage.scattershot["pelletMaxFrameDistance"] = 50;
+		stage.scattershot["maxConsecutiveFailedPellets"] = 10;
+		stage.scattershot["maxShots"] = maxShots;
+		stage.scattershot["maxSolutions"] = 100000;
+		Configuration config = pipeline.ScattershotConfiguration(stage);
+
+		const NormalSpecsDto specs = SouthwestOscillationSpecs();
+		// The weights the oscillation stage had before the example movies' moves (ROADMAP
+		// 4.12), whose runs keep Mario's facing at the edge of the downhill half: the
+		// turnarounds that come to face downhill are mostly theirs.
+		BitfsDrMoveWeights moves;
+		moves.leadRun = 18;
+		moves.probeRun = 4;
+		moves.turnUphill = 1;
+		moves.turnAround = 1;
+
+		const float targetNx = -0.357264161f, targetNz = -0.207810417f;
+		auto solutions = Scattershot_BitfsDr::ConfigureScattershot(config)
+			.ImportResourcePerThread([&](int) -> Sm64Resource* { return &resource; })
+			.ConfigureMetricScript(SouthwestRest, 3, specs, 15, targetNx, targetNz, 84)
+			.Run<OneOscillation>(specs, moves, turnaroundRule);
+
+		std::vector<M64Diff> diffs;
+		for (const auto& solution : solutions)
+		{
+			if (!solution.m64Diff.frames.empty())
+				diffs.push_back(solution.m64Diff);
+		}
+		M64 m64(config.M64Path);
+		REQUIRE(m64.load());
+		auto trace = TopLevelScriptBuilder<TurnaroundTrace>::Build(m64)
+			.ImportResource(&resource)
+			.ConfigureMetricScript(SouthwestRest, 3, specs, 15, targetNx, targetNz, 84)
+			.Run(SouthwestSeventhCrossing, diffs);
+		return trace.turnarounds;
+	}
+}
+
+// ROADMAP 4.26: a turnaround of the oscillations after the first is uphill throughout, so
+// that it takes speed as fast as the game allows: 4.9 a frame while the slope takes speed,
+// 3.1 while it gives some back. Mario's facing is fixed while he slows and the pyramid keeps
+// tilting under him, so a turnaround that begins uphill can come to face downhill; the
+// stage's metric script carries that from frame to frame (turnaroundUphill) and the stage's
+// validation refuses a state it is false on. The stage's search from the southwest example's
+// seventh crossing, where 7 of its 20 turnarounds had such frames before the rule saw them,
+// run without the rule and with it: without, some crossings come from a turnaround with a
+// frame that took under 4 of speed, and the metric marks every one of them; with it, none
+// does. On every frame Mario slows on, the metric's reading of the slope is what the speed
+// shows. One thread, deterministic.
+TEST_CASE("dr-oscillations: a turnaround is uphill on every frame Mario slows on")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	const int shots = 100;
+	const std::vector<TurnaroundTaken> free = RunOneOscillation(resources[0], shots, false);
+	const std::vector<TurnaroundTaken> ruled = RunOneOscillation(resources[0], shots, true);
+	REQUIRE(!free.empty());
+	REQUIRE(!ruled.empty());
+
+	size_t freeDownhill = 0, ruledDownhill = 0;
+	for (const TurnaroundTaken& taken : free)
+	{
+		CHECK(taken.metricAgrees);
+		if (taken.downhillFrames > 0)
+		{
+			freeDownhill++;
+			CHECK(!taken.metricUphill);
+		}
+	}
+	for (const TurnaroundTaken& taken : ruled)
+	{
+		CHECK(taken.metricAgrees);
+		CHECK(taken.metricUphill);
+		ruledDownhill += taken.downhillFrames > 0 ? 1 : 0;
+	}
+	CHECK(freeDownhill > 0);
+	CHECK(ruledDownhill == 0);
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "without the rule %zu of %zu crossings in %d shots came from a turnaround with a downhill frame; with it %zu of %zu",
+		freeDownhill, free.size(), shots, ruledDownhill, ruled.size());
 	MESSAGE(line);
 }

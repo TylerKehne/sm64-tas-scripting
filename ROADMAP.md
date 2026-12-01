@@ -2004,6 +2004,73 @@ goals are (status as stated by the maintainer, 2026-09-08):
       pair changes whether a squish cancel happens there. Within a cell a pair moves the
       normal at most 0.005 on an axis, under 2 units of the squish edge's height (the
       top's half-width is 307) against the catch window's 20.
+      The sweep over the hand-over's cells, taken up from 4.12 when it closed
+      (2026-11-22; the maintainer: the lag is a setting, and the plan is to run over many
+      values of it). A cell is chosen in the config. The oscillation stages' tilt windows
+      (`minXzSum`, `maxExitXzSum`) set the sum, and `minCrossingAxisDiff` sets a floor on
+      the difference: at a tilt T a value D admits the crossings whose steeper axis is at
+      (T + D) / 2 or more. The stage hands on its fastest crossings, which are the ones
+      nearest that floor, so a run mixes neighbouring cells: with the floor at 0.27, 69,
+      29 and 2 of 100 hand-overs over three cells. `oneCell` holds a run to one cell,
+      the first whose difference is at that floor or over it (below). The first cells were
+      measured by hand on corner 3 (4.11, "The tilt raised by the config"). The committed
+      settings, a tilt of 0.665 with the normals (-0.177, -0.488) and (-0.167, -0.498),
+      64 and 34 of 100 hand-overs, give 63 to 119 squish
+      cancels in 500,000 shots, 20 to 30 of them by the dive recover (4.11). Three
+      settings of the floor at a tilt of 0.685 give 0, 0 and 1. At 0.705 the final
+      oscillation finds no crossing. Still to do: a way to run
+      the pipeline over a list of cells and collect, for each, the hand-overs (how many,
+      their speed, the run's peak) and the ending's squish cancels by approach. Today
+      that is a config copied and edited by hand for each cell, about 13 minutes a cell
+      on 16 threads (35 s for `dr`, 5 minutes for `dr-final`, 7 for the ending). The
+      other settings 4.12 left unmeasured vary the same way where they matter: the moves'
+      weights, `maxOscillations`, the rest's tilt, the speed rule. Two things to know
+      when reading a cell. A dive recover's squish cancels are one lineage a run (4.11).
+      And the ending's count differs by more than twice between two runs of the same
+      binary on the same hand-overs (121 and 46), so a cell wants several seeds, or a
+      count of lineages in place of squish cancels.
+      One cell a run (`oneCell`), since 2026-11-23. The maintainer asked for hand-overs
+      that are alike, and then whether the cell had to be picked at all. It does not.
+      The tilt window holds the sum of the two axes. Along one tilt the cells' differences
+      lie 0.02 apart. So the hand-over's cell is the first whose difference is
+      `minCrossingAxisDiff` or more. A solution of the last pass must be in it, as it
+      must have the window's tilt, and the rewind hands on only such solutions. At the
+      committed 0.3 the cell is (-0.177, -0.488); 0.32 gives (-0.167, -0.498). In a run
+      every crossing in a cell has the same two floats, so that is one exact normal. The
+      rule is on in the committed final oscillation stage. A run of it found 200
+      crossings in the cell and handed on the 100 fastest, and the ending from them
+      found 47 squish cancels, 28 by the dive recover and 19 by the brake. It is on as
+      well in the final oscillation stage of the ending off the +x edge (4.27), whose
+      cell is the same one with the two axes swapped, (-0.487, -0.177). It is off in
+      the `dr` stage: the final oscillation starts from its crossings, whatever
+      their cell. The rule replaced a check on four windows, two for
+      each axis, which the 2023 code had and no committed config had used since February
+      2024. Its values had to be set by hand for each cell, and the ones in the config
+      fitted none of this setup's crossings. The two one-cell runs below were made with
+      it, the windows set to each cell.
+      Without the rule the committed setup's final oscillation found 417 crossings
+      (one run): 199 at (-0.177, -0.488), 146 at (-0.167, -0.498) and 72 at (-0.157,
+      -0.508). Its 100 fastest were 64, 34 and 2 of them (63, 36 and 1 on 2026-11-21),
+      40 with a probed run of 37 or more. Most squish cancels come from the smaller
+      group, the 34 at (-0.167, -0.498). Over four runs with `landingBand` off, 380 of
+      482 came from them: 234 of the brake's 269, 133 of the dive recover's 199 and 13
+      of the run-off's 14.
+      Held to one cell (the final oscillation and the ending from the same `dr`
+      solutions, one run a cell, the runs sharing the machine): at (-0.177, -0.488)
+      the stage found 195 crossings and handed on 100, 30 of them with a run of 37 or
+      more, and the ending found 82 squish cancels, 6 by the brake from 5 lineages and
+      76 by the dive recover from 25. At (-0.167, -0.498) it found 153 and handed on
+      100, 8 of them with a run of 37 or more, and the ending found 163: 72 by the
+      brake from 39 lineages and 91 by the dive recover from 30. Every solution
+      replayed on the game. So each cell alone gives squish cancels by the brake and
+      by the dive recover. Neither cell covers what the two
+      do together. Over the 14 runs counted in 4.11 (1,861 squish cancels) the squish
+      cancels have 13 different normals at the squish: 6 reached from both crossings,
+      4 from (-0.167, -0.498) only and 3 from (-0.177, -0.488) only. One of the 4 is
+      the brake's second most frequent, (-0.307, -0.218), with 416 of its 1,457 squish
+      cancels. So the whole range needs a run for each cell, or the mix the stage
+      hands on without the rule. The two counts above are one run each, and a count
+      differs by more than twice between runs.
 - [ ] **4.7 A solutions database.** Store the input files (or compressed versions) with
       numerical data about each, queryable and filterable. Nothing exists yet; the per-stage
       solution files from 1.4 (`solutions/<stage>.json`: diffs plus named metrics) are the
@@ -2517,7 +2584,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       leaves Mario idle at 413 speed (negative in one example, so the speed is read either
       way) 110 to 114 above the lava; exactly along the ledge he lands on the lava and stays
       squished, 20 degrees in he is squished on the face with no speed, along Mario's facing
-      nothing transfers, and at 0.6 of the distance and over the bully never touches him. The
+      nothing transfers, and at 0.6 of the distance and over the bully never touches him
+      (its hurtbox reaches 63 units, 4.30). The
       DLL's collision data gives the top face: a square of half-width 307 whose center the
       tilt carries 307 units along the normal's horizontal part toward the low side, so the
       far edge stands about 230 out at the ending's tilts and the +z side dips under the
@@ -3043,7 +3111,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       outward by up to an eighth of a turn, a full or half stick); the recover's aim and
       landing are judged on the catch it is heading for (`ExpectedCatchFace`: the
       component across the edge stepped toward flat for `FramesToCatch` frames, no further
-      than the latest catch) where the run to the edge keeps the latest; the CSV gains
+      than the latest catch) where the run to the edge keeps the latest (on half its
+      draws since 2026-11-23, 4.27); the CSV gains
       `LeaveAction`, the action Mario left the platform from; and `ValidateState` refuses
       a frame that pressed START with Mario not on the dive slide (no move draws START,
       the dive recover's pause buffer is the one place it is written, in every stage).
@@ -3402,7 +3471,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       about 33 sticks for up to twelve frames each instead, in microseconds. Two tests:
       `test_bitfs_ending_geometry.cpp` pins the top's triangle, a floor, a rollout frame
       and a landing to the game's floats without the game, and `bitfs-turn --test` plays
-      321 sticks at each of the ten frames on the game. Measured on the committed
+      321 sticks at each of the ten frames on the game. (On all ten Mario had been on the
+      platform the frame before. On his first frame back on it the model carried him with
+      the tilt and the game does not: found and fixed 2026-11-30, 4.27, "The air model's
+      carry".) Measured on the committed
       settings from the maintainer's `dr-final` hand-over of 2026-10-20 (500,000 shots,
       16 threads, not deterministic, one run each, no export): before, 55 squish cancels,
       all the brake's, 222 seconds, 663.7 million frame advances, 66.8 million saves, 85.5
@@ -3658,7 +3730,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       the one that puts the top highest above him. Whether the next frame squishes is
       asked of the game, a neutral frame played and reverted: the face model's edge is
       good to a unit, the example's catch is 0.01 inside it, and a fall the model called
-      caught 0.34 outside it was not squished. Tests (`bitfs-turn --test`): "sc-ending:
+      caught 0.34 outside it was not squished. (That form stood until 2026-11-30. The
+      move now searches the fall in the air model and plays one fall in the game: 4.27,
+      "The searched fall, built".) Tests (`bitfs-turn --test`): "sc-ending:
       the stage's rules accept the southwest example and its probe finds the squish
       cancel" runs the stage's search with the movie's inputs for its moves and finds the
       squish cancel at 4449; "sc-ending: from the southwest example's leave, the fall to
@@ -3699,8 +3773,520 @@ goals are (status as stated by the maintainer, 2026-09-08):
       names. The estimate never refuses a state that could still work; it lets through
       leaves that come too late. Also open: the dive recover's own leave, the example's,
       was not found by the search in these runs. All 13 came from the brake approach.
+      The dive recover's share on corner 3, counted (the maintainer's run of 2026-11-21 on
+      the corner 3 config, 500,000 shots, from its CSV and `ending.json`): 121 squish
+      cancels, 82 by the brake, 36 by a run straight off the edge with neither, and 3 by
+      the dive recover. The dive recover itself is no longer rare: 5,974 dive slide rows
+      and 2,547 landing stops, 4 units inside the squish edge at the median. What is rare
+      is a catch after the landing: 26, against the brake's 716. The rows show why. The
+      tilt is 0.67 on every dive slide. It stays the same while the pyramid is Mario's
+      platform, and it drops 0.02 for each frame he is above the band. At the landing stop
+      it is 0.57 or 0.59 on 94% of the landings, so the rollout spends four to five frames
+      above the band. The brake's falls begin at 0.61 to 0.65, the dive recover's mostly
+      at 0.53 to 0.57. All 26 catches have the tilt of a fall that left the edge at about
+      0.63, which is a rollout above the band on two frames only; 125 of the 2,547 landing
+      stops (5%) kept 0.61 or more. The fourth example's rollout keeps the band on every
+      frame and leaves with its crossing's tilt, 0.705. So on this corner the dive
+      recover's squish cancels need rollouts that keep the band. This is read from the
+      tilt in the rows; no lineage was traced.
+      What decides the band is the dive (the maintainer, 2026-11-21: the whole recover can
+      stay in the band, depending on the normal; he has done it many times). The rollout
+      rises 30 on its first air frame, 26 on its second and 22 on its third. To stay
+      within 4 of the top, the floor under Mario has to rise about 26 a frame. The floor's
+      rise is how far he moves in the frame times the top's slope that way, and a stick
+      across his facing moves him up to 10 a frame sideways on top of his speed. The two
+      examples that end in a dive recover, traced (`dllcheck --trace`): the fourth example
+      runs from its crossing to 37.5, turns for seven frames at 0.9 of speed a frame and
+      dives at 31.1; the uscz example turns from 35.4 and dives at 30.7. Their slides are
+      at 46.1 and 45.9, and the top's steepest slope at the dive is 0.623 and 0.624. With
+      the best stick the floor rises 28.1 and 26.6 a frame under the first air frame. The
+      uscz example needs that stick: its rollout holds it 72 degrees off the facing, up
+      the slope, for the first two frames. Both land after three air frames with the
+      normal still stepping toward Mario. The run's 5,974 dives are at about 30 at the
+      median, where the game's least is 29, their slides at 44.9. The top's steepest slope
+      is 0.580 (0.568 to 0.591): the tilt is 0.665 where the examples have 0.705 and
+      0.686, and the normal's y is 0.815 where they have 0.80 and 0.79. With the best
+      stick the floor rises 25.3 at the median, and 26 or more on 463 dives (8%). Two air
+      frames into the rollout Mario is about 8 above the top at the median, and 2 of the
+      9,272 rollout rows are within the band. Played on with the best stick on each
+      frame, about 2% of the dives keep the band for all three air frames. The figures for
+      the run are arithmetic on the CSV's rows, good to about half a unit of height, not
+      the stage's air model. The `Dive` move does not aim for the band. It is offered
+      as soon as the turn could leave 29, counting half a unit of speed a frame for the
+      turn (`TurnSpeedCost`). It turns to a point of the catch's window and dives at once,
+      and on that day its gate asked only that some rollout lands in reach. `landingBand`
+      was drawn after the dive, once by `Rollout` and again by `Landing`, and on each frame
+      it took only a stick that, held to the landing, keeps the band and lands in the zone
+      (the gate asks for the band itself since 2026-11-22; the end of this item). So
+      the finding of 2026-10-21 above, that the rollout's first two frames cannot keep
+      the band, was about that day's dives, not about the game. What each lever is worth,
+      by the same arithmetic on the run's dives: as they are, 2% can keep the band; a
+      unit faster, 16%; with a tilt of 0.685, 28%; with the fourth example's 0.705, 74%.
+      Speed has little left to give on these roots. The hand-overs cross at 32.9 at the
+      median, and the run the dr stage probes from the crossing peaks at 36.7, where the
+      fourth example's peaks at 37.5. A turn of seven frames costs 6.3, which makes a dive
+      at 30.4, and the run's dives are at about 30 already.
+      The tilt raised by the config, measured (2026-11-22; scratch runs from the same
+      fixer solution, the `dr` and `dr-final` tilt windows moved up together, the ending
+      at its 500,000 shots, one run a setting; the maintainer's run above is the
+      unshifted setting). The `dr` stage keeps its speed: its crossings are at 29.5 with
+      the probed run peaking at 36.5 at a tilt of 0.625, at 29.4 and 36.3 at 0.645, at
+      30.7 and 35.4 at 0.665. The final oscillation does not. With both windows 0.02
+      higher it hands over 74 crossings at 0.685, all with the normal (-0.187, -0.498), at
+      24.6 with the run peaking at 30.2, where the unshifted setting hands over 100 at
+      32.9 and 36.7. The ending finds no squish cancel from them: 513 dive slides where
+      there were 5,974, and 17 catches by the brake where there were 716. With both
+      windows 0.04 higher the final oscillation finds no crossing at 0.705 in 200,000
+      shots, with that stage's `minCrossingAxisDiff` at its 0.3 or at 0.29, which admits
+      the fourth example's own crossing. At 0.685 the speed is lost to that rule, which
+      asks that a crossing's axes differ by 0.3. With 0.27 there, at the 0.02 setting, it
+      finds 421 crossings and hands over 100 at 30.7 with the run peaking at 35.5, most
+      with the normal (-0.207, -0.478). But the ending finds one squish cancel from those,
+      the brake's, with 37 catches by the brake and none by the dive recover. The reason
+      is the normal's z at the crossing. From the crossing on, z only flattens, a step a
+      frame, and the squish needs it at about 0.21, so the crossing's z is the number of
+      frames the ending has. The unshifted hand-overs cross at -0.488, and the brake's
+      falls are caught on their sixth frame with z at -0.218. These cross at -0.478, a
+      frame less, and a little slower: their falls are caught on the fifth frame or not
+      at all (57 rows reach a sixth). The 0.3 rule's crossings at 0.685 have a frame
+      more, -0.498, and are 8 slower. With 0.29 the final oscillation finds 232 crossings
+      and hands over 100, 82 of them with the normal (-0.197, -0.488), the unshifted z, at
+      27.9 with the run peaking at 33.7 (32.2 to 36.0, where the unshifted hand-overs' run
+      peaks at 35.7 to 38.4). The ending finds no squish cancel from those either: 9
+      catches by the brake, 10 by the run straight off, and 46 by the dive recover, its
+      most in any of these runs, of which the bully's push left 37 squished and knocked 9
+      back. So on this corner a hand-over has to bring three
+      things at once, the tilt, the z at the crossing and the speed, and at 0.685 the
+      final oscillation as it is brings two of them. The fourth example has all three at
+      0.705: (-0.207, -0.498) at 29.5, its run peaking at 37.5. The band did improve with
+      the tilt, by less than the arithmetic above said: 9 to 10% of the dives at 0.685
+      could keep it where the arithmetic said 28%, since the dives came out slower (the
+      slides at 44.4 to 44.6 against 44.9). With the 0.27 rule 12 of 2,741 landing stops
+      kept the whole tilt, the first in any of these runs. None was caught: that run's
+      dive recover falls begin with z at -0.248 at the median, two to three frames short
+      of a catch on the sixth or seventh frame.
+      What the rollout's steering could keep at the committed windows, by the same
+      arithmetic (2026-11-22). Played with the stick that keeps Mario lowest on each frame
+      without landing before the fourth, 2% of the maintainer's run's dives have no frame
+      above the band, 14% two or fewer, 83% three or fewer, and the rest four. The run's
+      landing stops had two or fewer on 0.2%, three or fewer on 5%, and four or five on
+      94%, and its 26 catches come from the 5%. No move steers for this. The `landingBand`
+      share of the recovers takes only flights with no frame above the band, which nearly
+      every dive rules out, and the rest choose the stick by where it lands or at random.
+      The arithmetic does not ask that the landing ends within reach of the squish edge,
+      so what the stage can reach is less.
+      The recover steered for the fewest frames above the band: tried and taken out again
+      (2026-11-22, on the maintainer's go). `HeldLanding` counted the frames of a held
+      stick's flight that end above the band, and the `landingBand` share of the recover's
+      moves took, of the sticks that land in the zone, those with the fewest, where they
+      had taken only flights with none and failed. Measured as the ending stage alone on
+      the corner resource from the maintainer's 100 hand-overs of 2026-11-21, 500,000
+      shots, 16 threads, one run each (docs/performance-changelog.md has the table). The
+      landings kept more tilt, as meant: three frames or fewer above the band on 5% of
+      the landing stops before, on 15% with the share at 0.5, on 39% with it at 1. Two or
+      fewer stayed rare, 0.2%, 0.2% and 0.7%, where the arithmetic above said 14%: the
+      arithmetic is about a unit of height too generous, and it does not ask the landing
+      to be near the edge. The squish cancels did not follow. The dive recover's were 3
+      and 3 in two runs before, 0 and 1 after; the stage's 121 and 46 before, 70 and 26
+      after; the time 9% more. What the runs show beside that. First, a dive recover's
+      squish cancels come as one cluster from one lineage: one dive and one leave, with
+      the fall's last frames a few units apart. The 3 of each run before are one such
+      cluster, and so are the 11 of a run of the unchanged stage with `landingBand` at 0.
+      So the stage finds about one dive recover lineage that cancels in 500,000 shots,
+      and 3 against 11 means nothing. Second, what turns a dive recover's catch into a
+      squish cancel is where it is caught, more than the tilt its landing kept. Over the
+      five runs, with z at -0.218 it was never cancelled, at any height (0 of 21). With z
+      at -0.228 or more, caught under 60 above the lava it was cancelled every time (14
+      of 14). Caught 60 or more above the lava, it was never cancelled with the normal
+      (-0.257, -0.228) (0 of 165), and 4 times of 8 with (-0.247, -0.238), a step of z
+      sooner. The steering added catches of the kind that never cancels, 115 in one run.
+      Third, the
+      first two air frames stay above the band whatever the stick: with every move
+      steering, 1 of 11,378 rollout rows was within the band two air frames in. The
+      floor's rise under the best stick is 25.3 a frame at the median dive and 26.9 at
+      the best, and the uscz example, which keeps the band, has 26.6 by the same
+      arithmetic, a value 53 of the run's 5,974 dives reach. Fourth, the dive is taken
+      further from the squish edge than a flight in the band reaches. The run's dive
+      slides are 164 to 212 from the edge, 194 at the median, where the fourth example's
+      is about 125, and its rollout, in the band, travels 150 toward the edge. From 194 a
+      flight that low comes down about 45 short of the edge, outside every landing zone,
+      so the recover has to take a higher, longer one. The `Dive` move dives as soon as
+      its turn is done and the edge is within 230 (`DrReach` and the landing's reach),
+      and it cannot wait: a frame run on toward the edge costs 0.9 of speed, and the
+      dives are at about 30 where the game asks 29. (Since 2026-11-24 the dive is taken
+      on the first frame from which the model lands a rollout in reach, from 300 of
+      the edge in: 4.27, "The dive recover on both edges".)
+      The dive taken only where its rollout keeps the band (2026-11-22, built on the
+      maintainer's go). A rollout above the band costs a step of tilt a frame, and the
+      falls after such landings were over half of a run's rows for a handful of catches
+      (417,017 of the 768,203 CSV rows of the maintainer's run, for 26 catches).
+      `landingBand` became the share of dives that are taken only where the stage's air
+      model finds a stick that, held from the dive's own frame to the landing, keeps the
+      pyramid Mario's platform on every frame and lands in reach. The committed config
+      had it at 1 from that day until 2026-11-23, when the maintainer set it to 0 and
+      then had it made a boolean (the item's end). The rollout's two moves no longer
+      draw whether to ask for the band.
+      Each takes only the band's flights wherever one exists from where it begins. The
+      half of them that asked for the band, and failed where there was no such flight,
+      is gone.
+      From the committed setup's hand-overs no dive passes. A count inside the gate, taken
+      out again after its run (500,000 shots from the maintainer's hand-overs of
+      2026-11-21): the dive's move began 93,128 times and finished its turn with the
+      dive's 29 and the edge in reach 56,401 times. For 16,661 of those some rollout
+      lands in reach, which is all the gate asked before. For none does one keep the band
+      as well. The band is lost on the rollout's first frame. Of the 41,184 dives that
+      land on their own frame, that frame ends 4 to 10 units above the top with the stick
+      that keeps it lowest, 5 to 7 for nine in ten, and the band is under 4. This is the
+      stage's model, which is exact. The arithmetic on the CSV's rows above was about a
+      unit of height too generous: it had 8% of the dives reaching the band's rise and
+      2% keeping the band, and on it the maintainer was told that about 1% of the dives
+      would be left. None is. So with the share at 1 the ending on this setup has no
+      dive recover. Before, the dive recover's squish cancels were 3, 3, 0, 0, 4 and 0 in
+      six runs, one or two lineages where there were any. The maintainer, shown this
+      (2026-11-22): the filter can stay. That stood for a day, until the two moves at
+      the item's end gave the dive recover its squish cancels.
+      Measured as the ending alone on the corner resource, 16 threads, 500,000 shots, from
+      those hand-overs, four runs before and four after in turn
+      (docs/performance-changelog.md has the table). The stage does less work for the
+      same result. A run takes 387 and 390 s where it took 444, with 1.14 billion frame
+      advances where there were 1.30 and 2.1 million blocks where there were 4.0. The
+      rows the dive recover wrote, 414,000 to 469,000 a run, are gone, and the brake's
+      go from about 255,000 to about 370,000. The squish cancels are 120, 93, 53 and 98
+      before and 74, 78, 139 and 80 after, with 188 in the run that carried the count:
+      the same within what runs differ by. So are the brake's lineages that reach one:
+      39, 40, 23 and 31 before, 32, 41, 59 and 43 after. Two runs of the binary before
+      the change with the dive recover switched off by its weight (`"dive": 0`) gave 130
+      and 70 with the same work as the runs after, so the dives that are tried and
+      refused cost nothing that shows.
+      On the fourth example's hand-over, at a tilt of 0.705, the same rule leaves the
+      dive recover in. A case of `bitfs-turn --test` ("with the band asked of every dive,
+      no dive recover's flight leaves it") runs the stage's search from the example's
+      last crossing, 400 shots, the brake off, and reads every landing's flight from the
+      game. With the setting off it lands 11 dive recovers, 8 of them from a flight
+      with a frame above the band. With it on it lands 7, none of them (the counts as
+      they stand since 4.30's change of 2026-11-29; the case ran 100 shots until then,
+      which with the setting on gave 7 landings, then 0 after that change). So the dive recover
+      comes back by itself once a hand-over is steep enough, and then only in the band.
+      Not verified: a build with GCC; the pipeline's other stages with the change (the
+      ending alone was run, from one set of hand-overs); the perf suite, which does not
+      run this stage.
+      Which catch is cancelled: the one under a steep side, and the stage tests that too
+      loosely (2026-11-22, read from the catches of the runs above; nothing built). The
+      game walks a squished Mario out from under the side face only while that face's
+      normal has its y above -0.5 (the steep side). The stage allows 0.003 below that
+      (`SteepSlack`), so that the game's rounding never makes it refuse a squish cancel
+      the game would make. Nine of the runs above had 5,793 catches, each with a push the
+      stage's own check expects to cancel. Take, for each, the side's normal y on the
+      frame of the squish, by the formula without the game's rounding. 4,226 are between
+      -0.503 and -0.5, and 1 of them was cancelled. Of the 1,567 above -0.5, 944 were:
+      43 of the 577 within a thousandth of -0.5, 616 of the 690 in the next two
+      thousandths, and 285 of the 300 beyond, the other 15 knocked back. So three
+      catches in four are under a side that is too flat by 0.0003 to 0.003, where no
+      push cancels, and the stage counts them as catches that can be cancelled.
+      This explains the catch's height above, where a dive recover's catch was
+      cancelled under 60 above the lava and not over it. At the normal with most of the
+      brake's catches, (-0.327, -0.218), a catch at 40 to 46 above the lava was
+      cancelled 445 times of 500, and one at 50 or more never (0 of 3,434). But the two
+      groups differ in the normal's y: about 0.84 for the catches that are cancelled,
+      0.85 or 0.86 for nearly all the others. A step of y moves the side's normal by
+      0.0025, which is the whole difference: with the squish frame's normal (-0.317,
+      0.85, -0.208) the side's normal y is -0.4978, and with 0.86 it is -0.5003. The
+      normal's y moves toward a goal that is lower the further Mario is from the
+      pyramid's center, and it rises a step a frame once he is off the platform. So the
+      catches that are cancelled are those that left from further out along the edge,
+      which is also where the edge is lower. The dive recover's catches are the same: 42
+      of its 46 in these runs were under a side that is not steep, and the 4 under a
+      steep one were all cancelled.
+      The stage plans for the wrong step in two places. `CatchPlacements` counts a catch
+      as one that can be cancelled down to -0.503. And `CatchAcross` gives the aim, the
+      wait and the time budget the last tilt across the squish edge at which the side is
+      still steep. It steps that one component with the same slack and holds the other
+      two as they are. On a frame out of the band all three step toward flat, and each
+      makes the side flatter: a step of the tilt across the edge moves the side's normal
+      y by 0.0085, a step of y by 0.0025 and a step of the other axis by 0.0011. By the
+      same formula, from a departure with the normal (-0.377, 0.79, -0.268) the plan puts
+      the last steep tilt at -0.178, nine steps of the tilt away. With every frame out of
+      the band the side stops being steep after six steps, at -0.208. So for such a fall
+      the plan allows three to four steps more than the game does (the same for a y of
+      0.78 to 0.81 and a tilt of -0.268 to -0.288). A squish cancel takes six or seven
+      steps from the departure: the squish cancels of 13 of the runs above, 1,336 of
+      them, were probed 5 frames after the departure 215 times and 6 frames 1,117 times,
+      and the squish is the frame after the probe's.
+      A fall can also come back over the platform (the maintainer, 2026-11-22): a frame
+      within the band, or a touch on a NUT spot. On such a frame the pyramid steps toward
+      Mario's goal, not toward flat. The tilt across the squish edge flattens just the
+      same, since his goal at that edge has the other sign. But the other axis and the y
+      move toward his goal, which near the corner is a steeper x and a y of about 0.80,
+      so the frame costs the side 0.005 to 0.007 where a frame out of the band costs
+      0.012. It gains no depth, since he is within 4 units of the top. The frames that
+      must be out of the band are those of the last fall, from the last frame the
+      pyramid was his platform down to the catch, where the top is more than 78 above
+      him. Of the 1,336 squish cancels, 4 had frames back on the platform, one lineage:
+      two frames in the band, and the squish on the seventh frame after the departure.
+      None touched down on a NUT spot.
+      The slack set to 0, as a scratch measurement that was not kept (two runs of the
+      ending as above): 121 and 92 squish cancels. The stage then stops counting the
+      catches that cannot be cancelled: the brake has 173 and 126 catches, 99 and 90 of
+      them cancelled, where it had 463 to 999. It finds no more squish cancels, since
+      the slack is a third of a step of the plan and the plan is off by three to four.
+      So the test alone is not what holds a run back; the leave has to be timed for a
+      catch under a steep side.
+      The frames back over the platform, counted (2026-11-22; the maintainer: there
+      should be more solutions, and these moves may not be drawn often enough or
+      accurately enough). Scratch counts inside the moves and the validation, taken out
+      after their runs; the ending alone as above, 500,000 shots a run.
+      How often they come. After the departure the stage drew 14.1 million moves. A
+      hover, a frame in the air with the pyramid Mario's platform again, came out of
+      43,592 of them, 0.3%. `NUT_LAND`, the one move that asks for one, was drawn
+      778,552 times and gave a hover 13,289 times; 482,591 times it gave a touch down
+      and the step off it. `NUT_STOP` was drawn 14,222 times and found no NUT spot once,
+      and 13,788 times with none in a second run; why is not looked into. The two moves
+      that play most falls kept off the platform by their own rules when this was
+      counted: `STRAIN_BACK` holds Mario a sweep clear of the edge, and `FALL_TO_CATCH`
+      left out any stick that put the pyramid under him (its first frames take a hover
+      now, below).
+      What becomes of them. In the second run the validation passed 6.6 million states
+      after the departure. 4.2 million of them had landed back on the platform, and not
+      one was a catch. A landing starts the fall again from no vertical speed, and the
+      tilt across the edge does not last a second fall. The same in the first run: 4.2
+      million states back on the platform, no catch.
+      The fall allowed to hover, as a scratch build that was not kept: for two falls in
+      three, `FALL_TO_CATCH` takes on its first frame or two a stick that leaves Mario
+      in the air over the platform, where one does. Four runs gave 102, 122, 63 and 72
+      squish cancels, the same as without it, none of them from a fall that hovered.
+      In the run that was counted, 2,405,198 falls asked for a hover and a stick gave
+      one to 44,188, under 2%; 9 of those ended on a catch. The states that had hovered
+      and not landed were 59,645, with 20 catches and 1 squish cancel among them. The
+      reason is the leave. The stage's departures go off the edge at 8.9 a frame at the
+      median (5.4 to 11.3 for eight in ten) and the edge sweeps 3.3, so the edge does
+      not come back under him. Arithmetic on the rows had said a stick could bring 38%
+      of the departures back; the game gives under 2%.
+      When the stage leaves. One run's 174,357 departures, each with its normal stepped
+      toward flat as a fall with no frame back on the platform steps it. 1% leave while
+      a fall of six frames still ends under a steep side, and 10% while a fall of five
+      does; the squish cancels found take five or six. Three departures in four have
+      the tilt across the edge between -0.228 and -0.258. A fall of six frames needs it
+      at -0.278 or -0.288 and one of five at -0.268 or -0.278, by the normal's y. That
+      is the plan's deadline, three steps late: the search fills the time its budget
+      allows, and nine departures in ten are too late when they leave.
+      A landing after the departure ends the lineage unless it is on a NUT spot
+      (2026-11-23, built on the maintainer's word of 2026-11-22: a landing that is not a
+      hover or a NUT spot can be refused; he has found both by hand, and a hover is easy
+      with the right strain and a low-speed departure). The stage's validation keeps a
+      landing back on the platform on its first frame only, and only where a neutral
+      frame from it, played and reverted, drops Mario with no step of his own
+      (`OnNutSpot`). The game's own order of a frame tells the two apart. It reads his
+      floor before his action. Where the frame's displacement has left him off the
+      platform, his ground action is cancelled to freefall at once and the fall's first
+      step runs on that same frame, so the frame ends with a vertical speed below zero.
+      Where his own speed steps him off the edge, the frame also ends in freefall, but
+      the fall's first step is the next frame's and the vertical speed is still zero
+      (the fourth example's leave at frame 4443 is such a step). `NUT_LAND`'s touch down
+      is held to the same test; until then it took any touch his speed stepped off
+      again, 480,000 a run. A hover is not a landing and is kept.
+      Measured as the ending alone as above, seven runs with the rule against six
+      without it (docs/performance-changelog.md has the table). The states that pass
+      the validation with a landing behind them fall from 4.2 million a run to 180, none
+      of them a catch. A run takes 363 s where it took 387 and 390, with 1.02 billion
+      frame advances where there were 1.14 and 1.5 million blocks where there were 2.15.
+      The squish cancels are 118, 85, 126, 176, 227, 142 and 128 with the rule and 74,
+      78, 139, 80, 188 and 118 without it: 143 a run against 113, with ranges that
+      overlap. The brake's lineages that reach one are 61 a run against 49, and its
+      catches 1,092 against 739. The shots the search spent on those landings go to
+      falls that never came back to the platform. A first form of the rule kept any
+      landing that a neutral frame left in the air again; 2.8 million landed states
+      still passed, since near the edge his own speed steps him off most landings the
+      frame after, and the stage did the same work as before.
+      A case of `bitfs-turn --test` holds the rule ("after the departure a landing back
+      on the platform ends the lineage unless it is on a NUT spot"): the stage's search
+      from the fourth example's leave with a landing as its solution, under the death
+      rule alone and under the stage's validation, and a neutral frame played after
+      every landing found. Under the death rule alone it finds 9 landings, none on a NUT
+      spot; under the stage's validation it keeps none.
+      Not verified: a build with GCC; the whole pipeline; and a landing on a NUT spot
+      that leads anywhere, since the 180 states are all there were and `NUT_LAND` found
+      no such touch in 380,009 draws.
+      The brake's and the run-off's slow departures are late (the same day; one run's
+      191,268 departures with the filter on, so none of them a dive recover's;
+      the speed off the edge against the frames of fall a steep side still allows).
+      4,494 leave the edge slower than its sweep of 3.3 a frame, and 105 of those in
+      time for a fall of five frames. Of the 18,337 that are in time, 15,404 leave at 8
+      a frame or more. Slowing down takes frames: on this setup the brake's departures
+      that are slow are late. The slow departure in time is the dive recover's, which
+      the next paragraphs have.
+      The dive recover lands in time, and the stage then leaves late (2026-11-23; the
+      maintainer: the slow departure should be on time with a dive recover that lands
+      close to the edge, and a brake should make it sometimes too, if not on the current
+      configs). The ending alone as above with `landingBand` at 0, so that a dive is
+      taken wherever its rollout lands in reach; scratch counts, taken out again.
+      It lands close and early. One run's 7,957 landing stops are 4.4 units inside the
+      squish edge at the median (0.5 to 11.8 for eight in ten), with the tilt across the
+      edge at -0.308 (-0.328 to -0.288). From the stop's normal, a fall of five frames
+      with every frame out of the band still ends under a steep side for 6,355 of them.
+      The rollout above the band has flattened the other two components by then: the other
+      axis is at -0.257 and the y at 0.863 at the median stop, where the brake's
+      departures have about -0.38 and 0.79.
+      Then the stage stands at the edge. Of the 1.75 million departures of the dive
+      recover that the validation saw, three in four came 5 to 8 frames after the
+      landing, and 3.6% within two; the fourth example leaves two frames after its
+      landing. The stage's leaves from a stop take three frames or more (the quickturn,
+      the leave along the edge, the punch cancel), and `WAIT_FOR_TILT` waits to the
+      plan's deadline, three steps late (above).
+      The late leaves are never caught. The falls of departures that were already too
+      late were 4.4 million states, with no catch. The falls of departures in time were
+      332,856 states, with no catch either, and the states that had hovered 1.24
+      million, with 216 catches and one squish cancel. On the fall's fifth frame or
+      later the top is 33 above Mario at the median, where the squish needs 78; the
+      brake's falls have 50, and 84 for their best tenth. The brake shows the same
+      split: its falls from departures in time were 155,341 states with 1,223 catches,
+      and those from late departures 1.1 million states with 10 catches and no squish
+      cancel.
+      Every squish cancel the dive recover made in these runs has one shape: a leave
+      one to three frames after the landing, at 8 a frame or less, then two hover
+      frames (one, once), and the probe 7 frames after the departure. The brake's and
+      the run-off's have another: a leave at 12 to 26 a frame, no hover, and the probe
+      5 or 6 frames after the departure.
+      The low-speed departure and the fall's hover, built (2026-11-23). Two moves for the
+      shape above. `LEAVE_SLOW` starts from a stop within 8 units of the squish edge,
+      which is as far as a walk's first frame goes. Where the stop still carries the
+      landing's speed, the move first plays one frame with no input, the stop's own,
+      which takes the speed to zero. Then it plays one frame of a walk off the edge. A
+      walk from a stop starts at the stick's magnitude, so the move plays 35 small
+      sticks in the game, from straight off the edge to 60 degrees either side, and
+      keeps the one that leaves the platform slowest. It is drawn about as often as the
+      other leaves from a stop together. And `FALL_TO_CATCH` takes its first frames,
+      none, one or two as drawn, as a hover where a stick gives one; until then it left
+      out every stick that put the pyramid under Mario. (Since 2026-11-30 the move
+      searches the fall, and its hover frames with it: 4.27.)
+      As scratch builds first, with `landingBand` at 0. The slow leave alone: the dive
+      recover made 19, 24 and 24 squish cancels a run from 6, 4 and 4 lineages, where
+      the runs before had 6 from 5 and 1 from 1. With the hover in the fall as well: 16,
+      30 and 188 from 13, 19 and 34 lineages. As built: 24, 22 and 20 squish cancels by
+      the dive recover from 12, 10 and 9 lineages, every one of the shape above. The
+      stage's squish cancels in all are 96, 119 and 63 there, where the runs before the
+      moves had 78 and 61. The brake's lineages are 21, 43 and 21, about half of what it
+      has with the filter on: the search spends its shots on the dive recover's falls
+      (10,000 landing stops a run), as it did before the filter.
+      With the filter on, where no dive passes, the moves change nothing that
+      shows: 149, 256, 98, 144, 223 and 216 squish cancels against 85 to 227 in the nine
+      runs before them, 142 on average; the brake's lineages 55 to 87 against 42 to 100;
+      and 1.02 billion frame advances either way. A run alone takes 366 to 382 s with the
+      moves and 363 to 380 s without, three runs each.
+      A case of `bitfs-turn --test` holds the two moves ("the slow leave from a landing
+      stop is over in two frames and the fall after it hovers"): from the fourth
+      example's landing stop, with the slow leave and the fall drawn, 19 falls in 20
+      shots hovered twice by the game's own platform pointer, each having left within
+      two frames of the landing at 8 a frame or less off the edge, the slowest at 1.99.
+      Not verified: a build with GCC; the whole pipeline; and a brake's stop that leaves
+      slowly in time, which the maintainer expects on other configs and these runs do
+      not show (the brake's squish cancels all left at 12 a frame or more).
+      The band filter off in the committed config (2026-11-23; the maintainer: the dive
+      recover's solutions are crucial, and the goal is not to optimize for any
+      particular solution but to explore the full range of states that are possible for
+      squish cancels). `landingBand` is off in the config and by default, so a dive is
+      taken wherever its rollout lands in reach. What that buys is the range. Take the
+      normal on the frame of the probe, to three decimals. With the filter on, the
+      squish cancels of eight runs have four normals between them, x from -0.337 to
+      -0.307 with z at -0.208 or -0.218, all the brake's and the run-off's. With it
+      off, the brake reaches the same four in five runs, and the dive recover six more
+      that no other approach reaches: x from -0.287 to -0.217 with z from -0.218 to
+      -0.238, three of them in every run. The dive recover reaches a squish cancel from
+      9 to 17 lineages a run. The cost is the search's work: a run takes about 45% more
+      time (481 s against 332 s, two runs of each in turn), with about 30% more frame
+      advances and twice the blocks; the brake's lineages are about half (21 to 43
+      against 55 to 87); and a run finds fewer squish cancels in all (63 to 119 against
+      98 to 256). docs/performance-changelog.md has the table.
+      The setting is a boolean since the same day (the maintainer: why is it not just a
+      boolean config). It had been a share from 0 to 1, the part of the dives that were
+      asked for the band, left over from the 50/50 draw of 2026-10-21. Once the dive's
+      gate took the setting over, only 0 and 1 were measured, and they are its false
+      and true: the paragraphs above keep the numbers they were measured with. The dive
+      no longer draws a random number for the setting, so a deterministic run of the
+      ending from a seed differs from one before the change, under the same rules.
+      What the ending needs of a hand-over, measured (2026-11-23). The maintainer swept
+      the two oscillation stages' settings in the working copy: the tilt windows 0.04
+      higher (`dr` 0.65 to 0.67, `dr-final` 0.69 to 0.71) and `minCrossingAxisDiff`
+      lower (by the last run 0.1 in `dr` and 0.17 in `dr-final`). Three runs of the
+      pipeline found no squish cancel of any kind, and not one fall caught where a push
+      could cancel it. The ending's code was not the cause. The build from before
+      `landingBand` became a boolean finds none from those hand-overs either. The
+      current build finds 199 from the hand-overs of 2026-11-21, 75 by the brake and 124
+      by the dive recover (one run). And run from the `dr` stage on with the committed
+      windows and rules, it hands over 64 crossings at (-0.177, -0.488) and 34 at
+      (-0.167, -0.498), as on 2026-11-21, and the ending finds 87: 51 by the brake, 22
+      by the dive recover and 14 by the run-off (one run), each with z at the departure
+      in the ranges below.
+      The hand-overs were the cause, on two counts. Both show in the line the final
+      oscillation stage logs when it hands over: `n (x, z)`, the crossings' normal, and
+      `run`, the speed their probed downhill run reaches.
+      The first is the tilt across the squish edge at the crossing, the normal's z on
+      this setup. It falls a step on every frame of the final run that the game plays,
+      and the side under the squish edge is steep only while about 0.21 of it is left.
+      The 659 squish cancels of five runs from the 2026-11-21 hand-overs came 27 to 30
+      frames after the crossing: the brake's 27 or 28, the dive recover's 28 to 30,
+      three of which its pause freezes. Every one came from a crossing with z at 0.488
+      or 0.498. The brake's left the platform with 0.268 to 0.288 of it, and the dive
+      recover's with 0.298 to 0.318, but for one at 0.288. The sweep's hand-overs had
+      0.438 to 0.468 at the crossing. Their falls began with 0.258 at the most for the
+      brake and 0.288 for the dive recover. So a fall ended on its fifth or sixth
+      frame, under a side that was no longer steep, with the top about 50 above Mario
+      where a squish needs 78: 206,753 rows after a departure in the last of the three
+      runs, and no catch. At a tilt T a crossing has z at (T + the axis difference) / 2,
+      so 0.488 of z asks a difference of 0.976 - T: 0.31 at 0.665, 0.27 at 0.705.
+      The second is speed. Of the 100 hand-overs of 2026-11-21, 24 gave all 659 squish
+      cancels. None of the 24 crossed under 30, and 657 of the squish cancels came from
+      the 42 hand-overs whose probed downhill run reached 37. The other two came from a
+      crossing with z at 0.498, which has a frame more than one at 0.488. That is the
+      only kind of crossing a slower run has worked from, over all the runs looked at
+      by the end of the day: 14 runs of the ending, on several builds of it, 1,861
+      squish cancels. Each of the 256 from a crossing at 0.488 came from a hand-over
+      whose run reached 37. Of the 1,605 from 0.498, 32 came from a slower run, down
+      to 31.2, 27 of them in the one run held to that normal (4.6, one cell a run).
+      The sweep's hand-overs
+      crossed at 29.2 at the median, with a run of 35.0, 36.6 at the most.
+      At the sweep's tilt the stage did not find the two together. Its 1,048 crossings
+      at 0.705 included 211 with z at 0.478 or 0.488, and those were its slow ones: a
+      run of 34.2 at the most. With the rule at 0.25 the stage handed on 100 crossings
+      of that kind (86 at (-0.227, -0.478), 14 at (-0.217, -0.488), a run of 34.7 at
+      the most), and the ending found nothing from them in 500,000 shots. Their falls
+      began with the same 0.258 and 0.288: the slower run took the frames that the
+      crossing had gained. So the difference rule alone does not bring the ending back
+      at that tilt. A crossing there needs the speed as well, and the speed comes from
+      the oscillations before it (4.12).
+      Open: a hand-over with the tilt, the z and the speed together, which is what the
+      dive's steepness, speed and distance all come from. The sweep is where to look
+      (4.6), 4.12 has how far the stage's oscillations reach, and the paragraph above
+      has what the ending needs of the hand-over in numbers. From such a hand-over
+      the dive recover is tried again with no change, since its gate passes wherever the
+      band can be kept. And, in the ending, the catch under a steep side, which three
+      catches in four miss by a step or less. Two parts: the steepness judged as the game
+      judges it, from the side's truncated vertices as the air model has the top's, in
+      place of the slack; and the plan's last steep tilt (`CatchAcross`) taken with the
+      normal's three components as they will stand at the catch, so that the leave is
+      timed for it. That is all three stepped toward flat over the frames of the last
+      fall only, and the other axis and the y stepped toward Mario's goal over any
+      frames back on the platform before it, so that the rule never refuses a hover in
+      the band or a NUT spot that the game would let through. The same deadline would
+      end the stage's standing at the edge after a landing, five to eight frames where
+      two are needed. With the filter off that is where the search's work goes: before
+      the two moves the dive recover's falls from late departures were 4.4 million
+      states a run with no catch, and its falls still take half of a run's blocks,
+      which is what the brake's lineages are lost to. And why `NUT_STOP` finds no NUT
+      spot on this edge. And a line in the ending's log at its start that gives, for
+      each cell of its hand-overs, the frames of tilt the squish edge has left (the
+      crossing's tilt across it down to the last steep one), beside the 27 to 30 the
+      final run takes: on 2026-11-23 the stage played all its shots from hand-overs
+      that had 23 to 26, and nothing in its log said why it found nothing.
 
-- [ ] **4.12 The hand-over's lag: speed against a normal further back.** Opened 2026-10-07
+- [x] **4.12 The hand-over's lag: speed against a normal further back.** Closed
+      2026-11-22 on the maintainer's word: the lag is a setting to sweep, not a question
+      the stage has to answer. `minCrossingAxisDiff` sets how far the normal is behind
+      Mario at a crossing and the tilt windows set the tilt, so together they choose the
+      crossing's normal, and the maintainer means to run the pipeline over many values of
+      them (4.6). The item's own bar, below, is met at the committed settings: the stage
+      hands over at a margin of 0.3, and the ending reaches the squish from those
+      hand-overs, with 40 to 121 squish cancels in 500,000 shots. Where the points it
+      left went is at the item's end. Opened 2026-10-07
       on the maintainer's word: the oscillation stage selects first of all for speed at the
       crossing, where the squish cancel is usually better served by giving up speed for a
       normal further back, behind Mario, so that he has the time to cross the platform to
@@ -4703,6 +5289,31 @@ goals are (status as stated by the maintainer, 2026-09-08):
       oscillations is about five frames longer, so the hand-over and the squish cancel
       come 30 to 50 frames later in the movie than with the old weights. A
       `maxOscillations` under 6 may give the same hand-overs sooner; not measured.
+      Ninth, what the ending on corner 3 needs of the hand-over, measured 2026-11-22
+      (4.11, "The tilt raised by the config"): the tilt, for the dive recover's band;
+      the normal's z at the crossing, which is the number of frames the ending has; and
+      the speed. Raising the tilt windows by 0.02 gives two of the three at each value of
+      `minCrossingAxisDiff` tried, 0.27, 0.29 and 0.3, and the ending then finds one
+      squish cancel or none where the committed windows give 121. By 0.04, at the fourth
+      example's 0.705, the final oscillation finds no crossing with the rule at 0.3 or at
+      0.29. The
+      rule and the tilt window together choose the crossing's normal: at a tilt T the
+      rule's value D admits the crossings with z at (T + D) / 2 or more, and the stage
+      hands on the fastest, which are those nearest that floor.
+      Closed (2026-11-22): where the nine points went. The turnaround that is uphill
+      throughout is 4.26, the one of them that is a change to the code. The weights, the
+      number of oscillations, the rest's tilt, the speed rule and `minEndClearance` are
+      settings like the lag: the sweep (4.6) varies them where they matter, and nothing
+      asks for them on their own. An oscillation that holds its tilt is the tilt window's
+      doing as far as the stage goes: on 2026-11-22 the `dr` stage kept its speed at each
+      window it was given, its crossings at 29.5, 29.4 and 30.7 at tilts of 0.625, 0.645
+      and 0.665. Past that the stage falls behind the corner movies. On corner 3 the
+      final oscillation found no crossing at the fourth example's 0.705 (4.11); on the
+      uscz setup at 0.71 the new weights make a tenth of the old weights' crossings, 1 to
+      3 slower than the corner movies'. That gap is the full steps, which stay (the sixth
+      point). The share of the search's work and `dr-final`'s shots are observations
+      with nothing to do. One decision is left for the day the uscz setup comes back:
+      its `dr-final` window at 0.67 to 0.69 with the new weights, or the old weights.
 - [x] **4.13 A BitFS resource: the pyramid corner of the game reimplemented from the decomp.**
       Opened 2026-10-11 on the maintainer's word: a resource that runs only what the
       squish-cancel search needs of the game (Mario's physics, the lava, the two tilting
@@ -4795,7 +5406,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `analysis/m64` (the fixer's dives and rollouts, the oscillations, the ending's
       leaves with their C-up) is played from the frame the movies leave the source, 3250,
       on the corner and on the game cut to the corner's objects, compared after every
-      frame; 40 of them in a test run, all with `TASFW_PARITY_MOVIE_LIMIT` 0. The whole
+      frame; 40 of them in a test run, all with `TASFW_PARITY_MOVIE_LIMIT` 0. Since
+      2026-11-24 the movies are sorted by the source movie each was made from, the tests'
+      movie or the track movie beside it (4.28): a movie follows its own source longest,
+      and the two sources part at the track platform, long before any stage's start. The
+      track movie's are played without the platform among the objects, on the corner and
+      on the cut game, because it moves there and the corner refuses that. The whole
       game is not the reference there because the way onto the pyramid passes a yellow
       coin (slot 23, on the pyramid's top; frame 3277 of the fixer's movies) that the
       corner has not got and Mario never meets on it: it changes his coin count and
@@ -5169,6 +5785,31 @@ goals are (status as stated by the maintainer, 2026-09-08):
       lowered them; which one is not established. Still to do: find it (the case is
       deterministic, so a build on each side of a change settles it), then either restore
       the yield or set the bar from what the first oscillation has to hand on.
+      Measured 2026-11-24 on the code with 4.26's, 4.27's and 4.28's changes: 253, 174,
+      292 and 265 in corners 1 to 4, so corner 2 is still under the bar. The track
+      platform rule of 4.28 is not what moved them: with it on and with it off
+      (`trackPlatformClearance` 50 and 0) the four numbers are the same.
+      Found 2026-11-24 (4.28): the first oscillation has a deadline, the frames the
+      axis its leg runs against has above `minAxis`, and the config's `legExitSpeed` of
+      27.5 left most hand-overs too few of them. Of eleven hand-overs in corner 3, three
+      gave a first oscillation at 27.5 (1 to 50 solutions in 20,000 shots) and eight
+      none; at 17.5 all eleven do (180 to 1,000). This case runs at 17.5 already, so the
+      deadline is not what holds its corner 2 under the bar. For comparison, a run of
+      the same kind from the committed hand-over in corner 3 (one thread, deterministic,
+      on the corner resource; 4.28's test case) finds 342 within 2,000 shots and 570
+      within 4,000, and from four other hand-overs 150 to 724 within 2,000. In corner 1
+      the leg finds 2 solutions, for the reason in 4.29.
+      Measured 2026-11-24 on the track movie, which the config names since that day:
+      149, 223, 284 and 264 in corners 1 to 4. There corner 1 is under the bar and
+      corner 2 is over it. The numbers above are the pyramid movie's. The fixer hands
+      over differently on the two movies in three corners, and the yield follows the
+      hand-over. Corner 1: a normal of (0.2292, 0.3230) taken 5 frames after the rest on
+      the track movie, against (0.2392, 0.3130) taken 6 after, where the leg found 2.
+      Corner 2: z at -0.2830 against -0.3230. Corner 4: taken 6 frames after the rest,
+      where the leg finds 2, against 5. Corner 3 has the same normal on both and gives
+      284 and 292. Each corner runs the same passes on both movies. So the hand-over
+      decides which corner is under the bar, not the corner itself, and the bar of 200
+      within 2,000 shots is near what a hand-over of this kind gives.
 - [x] **4.21 The dr stage's rewind under mixed tilts.** Done 2026-10-12, the maintainer's
       decision ("not a bad idea, and it should be minXzSum"): eligibility is the
       solution's (the exit tilt `minXzSum` and the step parity), the direction the pass's;
@@ -5248,6 +5889,2340 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `tasfw-scattershot`, so it waits for the maintainer's go (hard rule 10). Until then
       the ending's tests ask for a CSV of the forced rows alone, a large
       `csvSamplePeriod`, in the test directory.
+- [ ] **4.25 `--start` at the final oscillation stage runs it from a leg.** Found
+      2026-11-22 measuring the hand-over's tilt (4.11). The `dr-final` stage takes the
+      `dr` stage's crossings and adds one oscillation to each. Started with
+      `--start dr-final`, it does not: it treats the crossings as rests, runs a leg from
+      them, finds nothing within seconds ("the leg found 0 solution(s)") and the pipeline
+      stops. The cause is in `Stages.cpp`. A stage continues its input's lineages only
+      when the run's start stage is another stage, so that `--start <stage>:<n>` can read
+      the stage's own pass files instead. With no pass given the start pass is 0, and
+      pass 0 is the leg. `--start dr-final:6` does not work either: it asks for
+      `dr-final.oscillation5.json`, a pass file that stage never writes, since its first
+      pass is the oscillation after the input's. `--stage dr-final` followed by
+      `--stage ending` continues the crossings as a full run does, and so does
+      `--start dr`. Still to do: `--start` at such a stage with no pass begins at the
+      oscillation after the input's, with a case beside the stage's others in
+      `Tests.cpp`; the README ("Running the pipeline") says today that the first stage run
+      reads its input from the file its input stage wrote, which is what this stage should
+      then do.
+- [x] **4.26 A turnaround that is uphill throughout.** Done 2026-11-22. Carried over from
+      4.12 when it closed. The maintainer, 2026-11-21: a turnaround must be uphill, so
+      that it takes speed as fast as the game allows, which is 4.9 a frame while Mario
+      faces uphill and 3.1 while he faces downhill. Measured then, in one-oscillation
+      searches from the fourth example's crossings (4.12): from its seventh crossing, 7
+      of 20 turnarounds lost 3.1 a frame on some or all of their frames and took 6 to 8
+      frames where 5 would do; they made 1,003 of the 4,179 crossings. From its fifth,
+      all 17 were uphill.
+      Why the rule did not hold. A turnaround takes 4 of speed a frame. The slope takes
+      about 0.9 more while Mario faces uphill and gives 0.9 back while he faces
+      downhill. His facing is fixed while he slows, and the pyramid keeps tilting under
+      him, so the downhill direction changes. A turnaround that began uphill can come
+      to face downhill two or three frames in. Five of the seven did; the other two began
+      after a frame that gained speed. The stage had a rule against the second kind
+      only, and that rule almost never applied. The search checks a state only where a
+      move ends. The turnaround's move plays the whole turnaround, and the rule read the one
+      frame before the state it was checking, so it saw the frame a turnaround began
+      from only when the move stopped after a single frame. The draw, the weighted
+      choice of a state's next move, had two gaps as well. In the run phase
+      (`RUN_DOWNHILL`, from a crossing until the speed first falls) its check read the
+      frame before the last one. In the uphill-turn phase (`TURN_UPHILL`, from there to
+      the turnaround) the turnaround was offered with no check, unless the run up the
+      axis was on.
+      What was built. The stage's metric script has a new field, `turnaroundUphill`.
+      While Mario is in a turnaround it says whether the frame before the turnaround
+      ran uphill and every frame he has slowed on since did too. Each frame works it out
+      from the frame before, so the last frame of the turnaround's move carries the
+      answer for all of them. The stage refuses a state in a turnaround where the field
+      is false. The first oscillation stays free of the rule, as before (4.6). The
+      targeted oscillation's move plays on past its turnaround, so it reads the field
+      itself after the turnaround and refuses. The draw offers a later oscillation's
+      turnaround only after a frame that ran uphill, in both phases and whatever the
+      weights. The margin on the facing that this item had planned was not built. The
+      rule reads what the game did on each frame, so there is no margin to guess. A
+      margin in the draw would only spare the search the turnarounds the rule refuses,
+      and those are few: 2.5 to 2.9% of the turnarounds the search plays with the
+      committed weights.
+      Measured on the searches of 2026-11-21, run again before and after: one
+      oscillation from the example's fifth crossing (frame 4326) and from its seventh
+      (4389), 2,000 shots, one thread, deterministic, on the game, the conservation
+      check off. The binary before the change gave that day's numbers again exactly,
+      the 7 of 20 included. With the committed weights (lead run 6, turnaround 2, run
+      up the axis 12, face down slope 0.67, keep facing 0.4), seeds 6 to 8 together:
+      before, 8 of the 113 turnarounds from the fifth crossing had a downhill frame and
+      made 210 of the 2,297 crossings; from the seventh, 19 of 253 and 246 of 4,051.
+      After, none of 101 and none of 247. The crossings that such a turnaround leads to
+      are slow: 28.4 at best, where the uphill ones reach 29.8 to 31.1. What the search
+      finds is the same within what seeds differ by: 166 solutions before and 173 after
+      from the fifth crossing, 276 and 281 from the seventh. The fastest crossing that
+      passes the rules is 29.91 before and 29.95 after from the fifth. From the seventh
+      it is 31.06 and 29.94: the crossings over 31, in two of the three seeds before,
+      came from turnarounds that were uphill throughout, so the rule would keep them,
+      and the runs after did not find them. With the weights the stage had before the
+      example movies' moves (lead run 18, probe run 4, uphill turn 1, turnaround 1,
+      targeted oscillation 4), from the seventh crossing: 21 of 63 turnarounds had a
+      downhill frame or began after one, and made 4,880 of 14,052 crossings; after,
+      none of 44. Hardly anything from there passes the stage's rules either way: two
+      crossings at 14 before, from a downhill turnaround, and none after. From the
+      fifth crossing, where every turnaround was uphill before too, eleven seeds gave
+      370 solutions before and 429 after. The first three seeds alone had said 143 and
+      63. The crossings that pass come from two or three turnarounds in a run, and a
+      seed's count ran from 22 to 737 before and from 0 to 621 after, so three seeds
+      say nothing here. The stricter draw is part of the change for these weights; a
+      build with the rule and the old draw gave 466, the same within that spread.
+      Measured on the pipeline: the committed configuration, the `dr` and `dr-final`
+      stages from the same fixer solution, 16 threads, not deterministic, four runs
+      before and four after (seeds 6, 7, 8 and 6 again; docs/performance-changelog.md
+      has the table). Every solution was replayed on the game and its last turnaround
+      read frame by frame. Before, 629 of the 16,000 solutions of the `dr` stage's
+      second to fifth oscillations came from a turnaround with a downhill frame, and
+      216 of the 1,592 crossings the final oscillation found; 3 of the 400 hand-overs
+      to the ending did. The maintainer's run of 2026-11-21 shows the same: 134 of
+      4,000, 55 of 457, and 1 of its 100 hand-overs. After, none in any pass. The final
+      oscillation finds as many crossings in its 200,000 shots: 385, 410, 385 and 412
+      before, 353, 373, 374 and 454 after. The hand-overs are the same. The median
+      crossing speed of the 100 is 33.0 to 33.2 before and 33.1 to 33.5 after; the
+      fastest is 35.8 to 36.3 before and 35.7 to 36.5 after. The work is the same too.
+      The final oscillation advanced 886 million frames on average before and 881
+      million after, in 337 s and 346 s. The runs before took 324 to 346 s and the runs
+      after 342 to 350 s, and two of the four pairs are half a second apart, so the 3%
+      between the averages is within what runs of one binary differ by. The first
+      oscillation is unchanged: the leg and the first oscillation's pass, run
+      deterministically with the cost model off by both binaries, gave the same
+      solutions, blocks, scripts, frame advances, saves and loads, and solution files
+      that are byte for byte the same, in 125.1 s and 124.4 s.
+      A case of `bitfs-turn --test` holds the rule ("a turnaround is uphill on every
+      frame Mario slows on"): the stage's search from the example's seventh crossing
+      with the weights before the example movies' moves, 100 shots, without the rule
+      and with it. Without it, 22 of 158 crossings come from a turnaround with a frame
+      that took under 4 of speed, and the metric marks every one of them. With it, none
+      of 100 does. On every frame Mario slows on, the metric's reading of the slope
+      agrees with the speed the frame took. Of the stage's rules the case keeps the
+      death rule and this one, as the example's other case keeps the death rule, since
+      the example's normal is off the 0.01 grid the others conserve. The stage's own
+      check is what the pipeline runs above exercise.
+      Not verified: GCC was not built locally (MSVC and clang-cl build clean with
+      warnings as errors, and the framework's tests pass on both). The ending was not
+      run: its count differs between 46 and 121 on one binary and the same hand-overs
+      (4.11), and the hand-overs did not change. Of `bitfs-turn --test`, the three quick
+      oscillation cases were run; the every-corner case (50 minutes) searches the leg
+      and the first oscillation, which are unchanged, and was not run again. The perf
+      suite was not run: none of its tiers runs this stage.
+- [ ] **4.27 What the squish cancels cover.** Taken up 2026-11-23 on the maintainer's
+      word: the ending is to reach a wide range of the states a squish cancel is possible
+      from. That means Mario facing either way along the edge and every angle between,
+      speeds from 0 to over 20, every unit square of the area beside the edge and most
+      heights. Listing every one of them is 4.8's work, not this stage's. Runs of the
+      same compute are also to give much the same result. This item measures what the
+      ending covers, says why it is so little, and records what was built and what is
+      left.
+
+      **Reading what a run covers.** Each squish cancel now records Mario on the frame
+      before the squish: his position, facing and vertical speed, and the same in the
+      squish edge's own terms, which mean the same on every corner. `edgeFacing` is his
+      facing from straight off the edge, positive turned away from the target corner.
+      `edgeAlong` is his distance from the pyramid's home along the edge, positive away
+      from that corner. `edgeOutside` is how far past the edge he is, and
+      `heightAboveLava` his height. `scripts/ending_coverage.py` prints what a set of
+      solution files covers of each. It stays a script of its own: the pipeline is not
+      to print it (the maintainer, 2026-11-24: "I don't want to get too complex with
+      our flowchart"). It also counts cells: one cell for each combination
+      of the normal at the squish and of facing, speed, place along the edge and height,
+      in steps of 10 degrees, 2, 10 and 8. Given several files it says what share of
+      all their cells each file has, which is how alike the runs are.
+
+      **What the committed ending covered** (the +z edge, uscx), over the 55 runs kept
+      from 2026-11-22 and 23: 7,008 squish cancels, on several builds of the stage.
+      Facing: from about 40 degrees on the corner's side of straight off the edge to 70
+      on the other. None faced along the edge either way, and none faced the platform.
+      Speed: up to 22.5, and exactly 0 twice. Four of the runs kept their CSV, so the
+      place of their 531 squish cancels is known: 117 units along the edge, 104 of them
+      reached; up to 6 units outside it; 27 to 74 above the lava, 34 of those 48 units
+      reached. The runs are not alike: the four have 191 cells between them, and each
+      has 42 to 88 of them, a quarter to a half.
+
+      **Why so little: no frame to spare.** The side face under the squish edge must be
+      steep on the frame of the squish (its normal's y above -0.5), and it loses
+      steepness on every frame from the hand-over's crossing on. `framesToSpare`,
+      recorded with each solution, is the number of frames after the squish's own on
+      which the side would still have been steep. Of the 7,008 squish cancels, 6,967
+      have 0: the squish came on the last frame the tilt allowed. The other 41 have 1.
+      They all come from the day's fastest hand-overs (a crossing at 34.8 to 35.7, a
+      probed run of 37.4 to 38.4, z at 0.498) by a leave at 17 to 26 of speed, the kind
+      with the shortest fall. So a squish cancel is whatever gets Mario under the face
+      soonest. A leave that takes two frames more, a quickturn to another facing, a
+      slower fall: each fits only where something else gives its frames back. The
+      dive recover is the approach that can (the maintainer, 2026-11-23): it reaches
+      the edge sooner than a run that has to brake, and it stops within a frame of
+      landing. "The dive recover on both edges" below has what it does with them.
+
+      One brake solution, frame by frame, from the maintainer's run of 2026-11-23 (the
+      fastest hand-over, crossing at frame 3575 at 35.7 with the normal (-0.167, -0.498)).
+      One frame downhill. Five frames turning toward the edge, about 50 degrees at the
+      walk's 2,048 a frame. Twelve frames up to the edge, uphill, from 31.4 to 26.7 of
+      speed.
+      Two frames of turnaround and the leave at 12, on frame 3596. Seven frames of fall,
+      and the squish on frame 3603, 28 frames after the crossing. The side's normal y
+      over those frames: -0.250 at the crossing, -0.411 at the leave, -0.496 on the
+      squish's frame, -0.508 a frame later. A frame on the platform costs about 0.008 of
+      it, a frame in the air 0.012. The other kinds take as long. A dive recover leaves
+      21 to 24 frames after the crossing, three of them the pause's, on which nothing
+      tilts, and is squished 8 frames after the leave. A run-off leaves after 22 or 23
+      and is squished 6 later.
+
+      The hand-overs cannot give much more. The pool's 72 crossings with z at 0.508
+      are slower: a median probed run of 31.5, against 33.6 and 34.3 in the other two
+      cells. The ending from them alone found 18 squish cancels, from crossings at 31.9
+      to 32.9, each 30 frames after its crossing: the frame the tilt gained went to the
+      slower run. The maintainer's southwest example is at
+      the same limit: its side's normal y is -0.499 on the squish's frame and -0.511 a
+      frame later.
+
+      **The fall is not what limits it.** A check outside the game took 2,500 of one
+      run's 695,000 departures and tried every stick sequence of the fall from each, in
+      a copy of the air's arithmetic with the stage's catch test (the copy's catch test
+      agrees with the stage's on all 355 of the run's catches). It found no catch from
+      any of them. The run's own 355 catches are 1 in 2,000 departures, so a sample
+      this size should hold one or two; what the check rules out is a large number of
+      falls that better steering would have caught. The departures come too late, not
+      the sticks. The search's table shows the same. 70% of a run's blocks are states in
+      the air after the departure. For 40% of those, the tilt across the edge will be
+      under 0.208, the least any squish cancel had, by the first frame the fall could be
+      deep enough. Counted by the rule that refused them, most falls end because the
+      tilt across the edge is used up, on their seventh to ninth frame.
+
+      **The other edge has more.** The dr stage's own crossings, one oscillation before
+      the final one, run the other way along the chord, toward corner 2, with the larger
+      tilt on x: 0.427 to 0.527, at a tilt of 0.625. The same search from them, toward
+      corner 2 with the z-aligned +x edge as the squish edge (uscz), found 4,380 and
+      3,654 squish cancels in two runs of 500,000 shots, 473 and 438 seconds, every one
+      replayed on the game. The committed ending finds 87 to 199. The second of the two
+      runs was the config's stage `ending-uscz` as it stood on 2026-11-23, from these
+      crossings. No stage starts from them any more ("The same route for both edges"
+      below), so what follows is a measurement of those hand-overs. What its
+      3,654 cover: facing from 23 degrees on the corner's side to 72 on the other;
+      speed from -1.6 to 18.5, 49 at exactly 0 and 154 backward; every one of 99 units
+      along the edge; 51 of 53 units of height; 8 normals at the squish, with x at 0.177
+      to 0.207. The two runs have 822 cells between them, and each has 67% and 76% of
+      them, where four runs of the committed ending have 175 between them and 28% to 49%
+      each. Two things make the difference. The side under a z-aligned edge stays steep
+      about a frame longer: the brake solution above, its two components swapped, would
+      have the side's normal y at -0.492 a frame after its squish, where it has -0.508.
+      And these crossings carry up to 0.527 across the edge. So many more hand-overs
+      reach the edge in time, the slower leaves among them. They still have no frame to
+      spare: 79 of the 3,654 have one. Only the hand-overs with 0.487 or more across
+      the edge give anything, 27 of the stage's 1,000 in one run. The dive recover is
+      not caught from these hand-overs at all: a run's CSV has 97,000 rows of its falls
+      and no catch. The next part has why.
+
+      **The dive recover on both edges** (2026-11-24). The maintainer's points of
+      2026-11-23: the ending is to have the same logic for uscx and uscz, uscx being
+      the harder of the two; and the dive recover that lands close to the edge is the
+      approach with the most room for the precise kinds. It covers the distance fast
+      and stops within a frame of landing, so a quickturn and a leave along the edge
+      still fit. On the +z edge the dive recover gave a few squish cancels, on the +x
+      edge none. Two settings were the cause. Both had been tuned on the +z edge, and
+      both were found by counting where the rollouts land.
+
+      The aim assumed too much tilt. The run and the dive aim at the catch window, the
+      stretch of the squish edge that will stand at the right height when the squish
+      comes. Where that stretch lies depends on the tilt along the edge at that time.
+      The aim took that tilt to grow on every frame up to the fall. But a rollout flies
+      above the band for about five frames, and on those the pyramid steps toward flat.
+      Measured from the slide to the landing, the tilt along the edge fell from 0.304
+      to 0.266 on the +z edge and from 0.286 to 0.243 on the +x edge, where the aim
+      had it about 0.05 higher. So the recover landed where the edge would stand over
+      150 at the catch, too high for a squish cancel: 49% of its landings on the +z
+      edge, 75% on the +x edge. Now the aim counts the flight's frames as frames in
+      the air (`RecoverFlightFrames`). And a steered rollout picks its landing by the
+      height the edge will have there at the catch, drawn across the window, where it
+      used to pick by a place along the edge.
+
+      The dive came at a fixed distance. It was taken on the first frame within 230 of
+      the squish edge. How far a dive and its rollout carry depends on the slope under
+      them: about 215 on the +z edge, about 240 on the +x edge, where the top rises
+      more gently toward the squish edge. On the +x edge every rollout from 230 flew
+      past the edge: in 100,000 shots the model refused 77,293 dives for having no
+      stick that lands on the top, and 439 were taken. Now the dive is taken on the
+      first frame of the turned run from which the model lands a rollout in reach,
+      tried from 300 of the edge in (`DrDiveFrom`).
+
+      What the two changed on the +z edge, from the same hand-overs (the committed
+      setup's, three cells mixed; 500,000 shots a run). The dive recover's squish
+      cancels were 22, 85, 25, 16 and 30 in five runs before, from 6, 34, 14, 8 and 13
+      lineages. After, they were 80, 112 and 43, from 32, 33 and 27. Landings where the
+      edge stands at 150 or less at the catch went from 49% to between 83% and 94%.
+      The whole count of a run stayed within what it differs by between runs: 121 in
+      the last of them, 73 by the brake.
+
+      On the +x edge the dive recover now lands, 16,060 landings in a run from the dr
+      stage's crossings, and from those it is still never caught. Their tilt along the
+      edge is too small: 0.098 to 0.138 at the crossing, 0.14 to 0.25 at the landing.
+      Where the recover lands the edge stands 160 to 200 above the lava, and still 150
+      to 170 when the squish would come, where a squish cancel allows 150 at most. Its
+      falls fill the table as well: from the same hand-overs a run found 1,363 squish
+      cancels in 330 cells with the dive drawn, and 4,523 in 578 cells with it off.
+
+      **The same route for both edges** (2026-11-24). No script is specific to an
+      edge: the oscillation script and the ending script serve both, and the corner
+      and the edge are their arguments. That is how it is to stay (the maintainer,
+      2026-11-24: ideally the same scripts for both axes). What differed was the route
+      in the config. The ending off the +z edge
+      starts from the final oscillation stage. The ending off the +x edge started from
+      the dr stage's crossings, which are another kind of hand-over: a lower tilt,
+      every cell, no ranking by the probed run. For a day the config gave it a final
+      oscillation of its own, `dr-final-uscz` (taken out again, below): one more
+      oscillation from the final oscillation stage's hand-overs, so that the last
+      crossing ran toward corner 2 (`lastCrossingDirection` `near`). Every other
+      setting was `dr-final`'s, the tilt and the one-cell rule among them, so its cell
+      was `dr-final`'s with the two axes swapped, (-0.487, -0.177). A run found 85
+      crossings in that cell in 200,000 shots and about two and a half minutes, at 18.2
+      to 32.1 of speed, the probed run 19.6 to 39.4. `ending-uscz` took them. Two runs
+      of it from those 85
+      found 600 and 233 squish cancels, every one replayed on the game: 516 and 171 by
+      the brake, 77 and 52 by the dive recover, from 32 and 21 lineages, and 7 and 10
+      by a run-off. These are the first dive recover squish cancels off the +x edge.
+      The two runs have 207 cells between them, and each has 74% and 49% of them.
+
+      The ending from the dr stage's crossings is no longer a stage (the maintainer,
+      2026-11-24: not necessary in the context of the sweep). It differed from
+      `ending-uscz` only in its hand-overs: a tilt of 0.625 where the final
+      oscillation's is 0.665, and up to 0.527 of it across the squish edge where the
+      committed cell has 0.487. The tilt, and how it is split between the two axes,
+      are what the sweep varies (4.6), one cell a run. What those hand-overs showed
+      is useful for the sweep. More tilt across the squish edge is frames for the
+      brake: a run from them found 4,523 squish cancels with the dive recover not
+      drawn, and that run and a run of `ending-uscz` have 722 cells between them and
+      share 10. A larger `minCrossingAxisDiff` in a final oscillation stage gives the
+      same tilt across at the committed tilt: 0.38 gives the cell with 0.527 across
+      and 0.138 along, where those crossings had 0.098 along with it. Whether
+      crossings at such a difference come fast enough is for the sweep to show.
+
+      **The two stages for the +x edge are out of the config** (2026-11-24). The
+      maintainer, that day: the same scripts for uscx and uscz, an oscillation pipeline
+      that works whichever edge is targeted, and no stage for the +x edge running after
+      an ending that targets uscx. `dr-final-uscz` and `ending-uscz` were the same two
+      scripts under other settings, placed after the uscx ending so that one run gave
+      both edges. So the config ran stages for an edge it does not target. The config
+      is four stages again. The other edge is the same four stages with four settings
+      changed (README.md, "Targeting the other edge"): the oscillation stage ends its
+      last pass far, the final oscillation stage near, and the ending names corner 2 and
+      the z-aligned edge. Run that way (seed 6, the track movie, four minutes): 1,000
+      oscillation solutions at the sixth oscillation; 145 final hand-overs in 50,000
+      shots in the cell (-0.49, -0.18); and the ending's cap of 1,000 squish cancels in
+      126,000 shots, all replayed on the game, 980 by the brake, 11 by the dive recover
+      and 9 by a run-off. That is more than the two stages gave (87 hand-overs in
+      200,000 shots, and 233 to 600 squish cancels in 500,000). The final oscillation
+      there starts from the oscillation stage's 1,000 crossings, where `dr-final-uscz`
+      started from the 100 that `dr-final` hands on.
+
+      **The edge is one setting** (2026-11-24, the maintainer's go). The four settings
+      had to agree, and two of them were directions named by corner: `"far"` was one
+      fixed end of the chord in each corner, so it meant the squish edge's side for one
+      edge and the other side for the other. Now `targetEdge` is stated once at the
+      config's top level, `"x"` or `"z"`, as the corner's objects are. The oscillation
+      stages call a crossing that runs toward the squish edge's corner `"far"` and take
+      from the setting which end of the chord that is
+      (`Scattershot_BitfsDr::SquishCornerCrossingAngle`, `FarCrossingAngle`). The ending
+      takes its edge from the setting and its corner from the corner its input's
+      oscillations ran in. The ending's own `targetEdge` and `targetQuadrant` are out of
+      the config, and so is the dr stage's `firstCrossingDirection`, an optional check
+      that would have had to change with the edge; the stage prints the first crossing's
+      direction either way. A config without the setting behaves as before: the
+      every-corner case of `bitfs-turn --test`, which sets the edge aside, gives the same
+      counts pass for pass on the pyramid movie's config as before the change (253, 174,
+      292 and 265 first oscillations; 4.20). Run both
+      ways with that one line the only difference (seed 6, `dr-final` at 50,000 shots,
+      every solution replayed on the game): for `"x"`, `dr` ended at its fifth
+      oscillation toward corner 2, `dr-final` found 159 crossings in (-0.18, -0.49),
+      and the ending found 56 squish cancels in its 500,000 shots; for `"z"`, `dr` ended at its sixth
+      oscillation toward corner 4, `dr-final` found 137 crossings in (-0.49, -0.18),
+      and the ending reached its cap of 1,000 squish cancels, five minutes in all.
+
+      **Facing along the edge is at the limit.** The kind the maintainer's third
+      example shows (4.11): after the recover's landing a quickturn, a walk from idle
+      along the edge that leaves it in its own frame, and a dive in the air up the
+      edge. The quickturn takes two frames more than a plain leave. The dive up the
+      edge gives them back. The edge rises toward its high end, so the top rises over
+      a Mario who moves up it, and he is deep enough for the squish sooner. In the
+      example the edge rises 9 under him a frame, and the squish comes five frames
+      after the leave.
+
+      Counted on the +x edge from the `dr-final-uscz` hand-overs, where the dive
+      recover has the most tilt left. Most of its landings have 0.29 to 0.32 across
+      the edge. A leave from idle that faces 60 degrees or more from straight off, up
+      the edge, comes four frames after the landing at the soonest, with 0.25 to 0.28
+      across; a run's CSV has 1,150 of them. Their dives move 16 to 22 a frame up the
+      edge, and the edge rises about 6 a frame under them, since the tilt along the
+      edge is 0.26 to 0.29 after the recover's flight. After five frames in the air
+      the top is mostly 50 to 70 above them, where a squish needs 78. A frame later
+      most would be deep enough, with the tilt across then at 0.19 to 0.21, where the
+      least any squish cancel had on this edge is 0.197. So only the earliest
+      landings have this kind, and only on their last frame. No run has found one by
+      the dive recover. One run found one by the brake: 22.8 of speed, facing 65
+      degrees from straight off. Its tilt along the edge was 0.38, so the edge rose 8
+      a frame under it.
+
+      What gives the kind room is tilt along the squish edge at the hand-over. The
+      third example crosses at a tilt of 0.717, with 0.495 across and 0.222 along.
+      The committed final oscillation hands over at 0.665, with 0.487 across and
+      0.177 along. On the +z edge the side loses steepness a frame sooner, so the
+      kind is further off there.
+
+      Two things were tried and taken out again (2026-11-24). `LEAVE_ALONG` was made
+      to take the walk that leaves in its own frame and then, in two draws of three,
+      to dive up the edge on the fall's first or second frame. A run of each ending
+      found no squish cancel facing along the edge, and the dive recover's counts
+      were the lowest of any run since the two fixes: 20 off the +x edge, against 77
+      and 52, and 24 off the +z edge, against 80, 112 and 43. And a final oscillation
+      toward corner 2 at a tilt of 0.695 to 0.715, one oscillation on from the 0.665
+      hand-overs, found no crossing in its cell in 200,000 shots: the crossings it
+      made were at tilts of 0.65 to 0.69, most of them at 0.65 to 0.67.
+
+      **The slide to the edge: a dive held on its slide** (2026-11-24; the
+      maintainer's idea, offered with his own doubt, and built the same day). The idea: dive
+      and stay on the slide until it carries Mario off the squish edge, with no
+      rollout, no landing stop and no leave. The slide runs up the slope there, so it
+      slows down by itself. The hope was something between the brake and the dive
+      recover: some of the dive's speed on the way to the edge, without the precision
+      the recover's landing needs. The dive's frames in the air were to be flown
+      within the band, where they cost no tilt along the edge.
+
+      Measured in the game before anything was built, on the southwest example's own
+      run. 19 dives were tried: at the example's frames 4432 to 4435 (its own dive is
+      at 4433), facing up to two frames of turning either side of its facing, at 30.1
+      to 32.0 of speed, 104 to 170 units inside the squish edge. From each dive every
+      sequence of five sticks was played over the slide's frames: neutral, and a full
+      stick toward each of the four edges. States within 4 units and 2 of speed of
+      each other were merged. The slides are compared with the example's own dive
+      recover, which leaves the edge at 5.4 of speed and whose fall uses every frame
+      of tilt it has left.
+
+      When the slides leave the edge, against the frame the example leaves it. On the
+      same frame: 73 slides, the slowest at 18.6 of speed. One frame later: 544, the
+      slowest at 14.3. Two frames later: 333, the slowest at 8.9. Three: 270, at 8.5.
+      Four: 60, at 6.2. Five: 50, at 5.2.
+
+      A slide leaves facing 9 to 29 degrees from straight off, so nearly all of its
+      speed takes Mario away from the edge, and the stage refuses a leave that moves
+      away from the edge at more than 12 a frame (`maxLeaveSpeed`): the sweep moves
+      3.3. So a slide the sweep can still catch leaves two frames after the dive
+      recover does, on a setup that has no frame to spare. The cause is how each gets
+      rid of the dive's 46 of speed. The slide loses about 7 a frame at first and
+      about 4 near the end, seven frames to come under 10. The rollout keeps its 46
+      through four frames of air, and the landing stop takes all of it in one frame.
+
+      The brake was measured the same way, from the same run. From the example's
+      frame 4432 every sequence of six sticks was played to frame 4446: neutral, a
+      full stick at the facing, a full stick a frame of turning either side of it, a
+      full stick against the facing, and a small stick straight off the squish edge.
+      That is 2.2 million states after merging and 83,699 leaves over the squish
+      edge. The two are compared on leaves where the edge stands 110 or more above
+      the lava, by the speed away from the edge, with the brake's leaves facing
+      within 30 degrees of straight off, as the slide's do. The slowest leave on each
+      frame after the example's: one frame later, the slide 17.2 and the brake 16.5;
+      two, 11.8 and 11.9; three, 7.6 and 7.5; four, 5.7 and 3.3. So the slide leaves
+      on the same frame as the brake, at the same speed. The 15 of speed the dive
+      adds is gone again by the time Mario is slow enough to leave. A run off the
+      edge at an angle, with no brake at all, is a frame ahead of both: facing 57 to
+      80 degrees from straight off, it moves away from the edge at 8.3 two frames
+      after the example and at 4.0 three frames after.
+
+      The slide's leaves are also a narrow part of the brake's. They face 17 to 29
+      degrees from straight off, up the edge, where the edge stands 111 to 135 above
+      the lava. The brake's and the run-off's face from 22 degrees toward the corner
+      to 80 degrees up the edge, with the edge at 110 to 204. What the slide has is
+      that it arrives slow by itself: three frames after the example all 210 of its
+      leaves move away from the edge at 12 or less, against 196 of the brake's 3,066.
+      That turned out to matter most: the search reaches such leaves far more often
+      through the slide than through the brake (below).
+
+      Two more things showed. First, the slide curves down the slope, and that is
+      toward the low end of the squish edge. Where the edge stands under 100 above
+      the lava Mario does not fall off it. He steps down onto the lava, and is
+      squished there at once or thrown up by the lava (the lava boost): 1,547 of the
+      slides ended that way, and 1,330 left the edge into a fall. A squish there is
+      under an edge 79 to 101 above the lava, which is below the catch window.
+      Second, the dive does have frames in the air within the band, one or two of
+      them, when it heads straight at the squish edge, an eighth of a turn off the
+      steepest way up the top. Those dives reach the edge
+      one frame before the example leaves it. But from the run's line along the low
+      edge that heading ends at the squish edge's low end: all 82 of them stepped down
+      onto the lava, with the edge 70 to 93 above it. The example's own heading, and
+      every heading further up the edge, lands on the dive's own frame. To use the
+      frames in the band the run would have to turn toward the squish edge 60 to 80
+      units sooner, away from the low edge where it gains its speed.
+
+      Those measurements were scratch cases of `bitfs-turn --test`, removed again: one
+      setup, a grid of five sticks for the slide and six for the brake. On those
+      measurements alone the advice was not to build it. The runs of the built move
+      (below) show that advice was wrong.
+
+      **Built** (2026-11-24, on the maintainer's go). Two moves of the ending.
+      `DIVE_SLIDE` turns toward an aim on the squish edge, as the dive recover's dive
+      turns, and dives on the first frame from which a slide leaves the edge. It
+      finds that frame by playing: the dive and then the slide with one stick held
+      are played in the game and reverted, for each of nine sticks. A slide is
+      accepted when it carries Mario off the
+      squish edge into a fall, no faster off the edge than `maxLeaveSpeed`, with the
+      pyramid stepping fully on every frame. A dive from further out stops short of
+      the edge and a dive a frame later arrives faster, so the first frame that
+      leaves has the slowest leave its line has. There is no pause and no rollout.
+      `SLIDE` then plays the slide to the departure with one stick held: the first of
+      the nine, tried in their order from a drawn one on, whose slide leaves. The aim
+      is drawn across the catch window and as far again past its high end, since the
+      slide curves toward the edge's low end. The metric script names the approach
+      `DIVE_SLIDE`: a dive whose frame did not press the pause buffer's START and
+      which no rollout follows. The config's `moves.diveSlide` is its weight; it is
+      drawn half as often as the dive recover.
+
+      What it does on the committed edge: the ending alone, twice with each build,
+      from the same hand-overs, 500,000 shots, 16 threads, the corner resource, each
+      run alone, the two builds alternating. The hand-overs are the 100 of 2026-11-21 on
+      the pyramid movie, in the cells (-0.18, -0.49) and (-0.17, -0.50). Every squish
+      cancel was replayed on the game.
+
+      | | Before | With the slide |
+      |---|---|---|
+      | Squish cancels | 71, 136 | 853, 690 |
+      | Lineages | 44, 70 | 104, 101 |
+      | The slide's squish cancels, and their lineages | none | 743 from 40, 553 from 38 |
+      | The brake's | 41 from 27, 85 from 41 | 65 from 36, 115 from 51 |
+      | The dive recover's | 24 from 11, 51 from 29 | 32 from 24, 16 from 9 |
+      | A run-off's | 6 from 6, none | 13 from 4, 6 from 3 |
+      | Normals at the squish | 6, 7 | 10, 8 |
+      | Cells of the coverage | 46, 76 | 125, 113 |
+      | Frame advances | 1.042, 1.037 billion | 1.102, 1.118 billion |
+      | Blocks | 1.98, 2.02 million | 2.21, 2.31 million |
+      | Time | 373, 379 s | 410, 417 s |
+
+      Why so many, when a brake can leave on the same frame: in the stage it does not.
+      The stage's brakes leave most often with 0.248 to 0.238 of tilt left across the
+      edge, the slides with 0.278 to 0.268, three frames sooner. The slide's squish
+      cancels are all alike. The slide leaves with 0.308 or 0.298 across, at 10
+      to 14 of speed on its last frame. The fall takes seven frames with no hover.
+      Mario is squished at 0.228 or 0.218 across, at a speed of -1 to 5, facing 3 to
+      19 degrees toward the corner. Their two normals, (-0.277, -0.228) and
+      (-0.287, -0.218), came from no other approach in these runs. The two runs
+      before had one squish cancel slower than 1 and none moving backward; the runs
+      with the slide have 114 and 80 slower than 1, 19 and 23 of them moving
+      backward. The other approaches' counts are within what two runs of one build
+      differ by. The stage does 6% to 8% more frame advances and takes
+      10% longer.
+
+      On the +x edge the slide finds nothing yet. Measured the same way with
+      `"targetEdge": "z"`, from the 84 hand-overs of the two stages that were taken
+      out, in the cell (-0.49, -0.18), on the track movie: 575 and 594 squish cancels
+      before, 730 and 568 with the slide, none of them the slide's, for the same
+      amount of work (1.43 billion frame advances before, 1.40 and 1.46 billion
+      after). The slide
+      dives, slides and leaves there too, 6,022 leaves in a run, about a frame before
+      the brake's. But no fall after it is caught. Its falls need seven frames, as on
+      the +z edge. The brake's are caught after four or five there: the brake leaves
+      facing 23 degrees up the edge and moves 50 units up the rising edge as it
+      falls, so the top is far enough above it sooner. The slide leaves facing straight off,
+      14 units nearer the corner, and moves 20. On the +x edge the tilt along the
+      edge is larger (0.43 at the slide's leave), which pulls the slide further down
+      the edge and makes the edge rise faster along it.
+
+      Verified: MSVC and clang-cl build clean with warnings as errors. The
+      framework's tests pass on both, 123 cases and the 5 on the US game. The 14
+      `sc-ending` cases of `bitfs-turn --test` pass on MSVC, among them a new one:
+      from the southwest example's final run the stage's run and slide moves make
+      slide leaves the stage's validation keeps, the first two frames after the
+      example's dive recover leaves. The case on the band now runs the dive recover
+      alone, the slide's weight at 0, since both begin with a dive. Not verified: GCC
+      was not built locally. The perf suite was not run: none of its tiers runs this
+      stage. The full pipeline was not run; the stage ran alone from saved hand-overs,
+      on the pyramid movie for the committed edge, not on the track movie the config
+      names, whose current hand-overs give the ending nothing either way.
+
+      **Falls that cannot be squished in time** (2026-11-24). The maintainer wants the
+      single runs made good before any sweep, and found a rule that drops such falls
+      promising, as long as nothing is ruled out early. Most of a run's states are
+      falls: states in the air after the departure, four in five of them the fall's
+      first frame. Nearly all come to nothing, because the side under the squish edge
+      stops being steep before Mario is low enough.
+
+      The rule. A squish cancel has Mario at most 89 above the lava: with the catch's
+      slack the edge may stand 164 there at the most, and the top must be over 75
+      above him. Free fall is
+      the soonest he gets that low, and the squish is the frame after. Across the
+      squish edge the normal steps 0.01 toward flat on every frame whatever he does,
+      since a Mario at that edge pulls it the way flat does. So the tilt across the
+      edge on that frame is known, and a state is refused when the side under the edge
+      cannot be steep by then.
+
+      What decides the rule's worth is the hover. On a hover frame the tilt along the
+      edge and the normal's y step away from flat instead of toward it, and that keeps
+      the side steep for about 0.4 of a frame longer. The falls that fail are short by
+      little. Measured on a run of each ending, the rule would refuse 84% and 88% of
+      the states in the air if no more hover frames could come, 69% and 70% with one
+      more allowed for, 46% and 41% with two, 22% and 19% with three, 8% and 6% with
+      four, and 1% with as many as the fall has frames left.
+
+      An audit settled how many to allow for. In a scratch build nothing was refused.
+      Every state in the air was judged by each form of the rule, and the verdict was
+      carried along its lineage, so that each squish cancel said which forms would
+      have refused a state on its way. The fall's move sought up to four hover frames
+      where it seeks two. Two runs, one of each ending, found 90 and 482 squish
+      cancels.
+      - With no hover allowed for, 23 of each run's squish cancels would have been
+        lost, all of them the dive recover's, of its 61 and 42. Its squish cancels
+        have two hover frames, and a third to a half of them exist only through those.
+      - With two more allowed for at every state none was lost, and with three none.
+      - Forms that allow hovers only on the fall's first frames lost some. The hovers
+        come anywhere in its first four frames.
+      - 22,415 and 19,241 states had three hover frames. None had four. No squish
+        cancel had three.
+
+      Built: the rule with three hover frames, less those the fall has had
+      (`MaxHoverFrames` and `FallInTime` in the search, `SideSteepAfter` in the metric
+      script, with a case for the last in `tasfw-tests`). A landing on a NUT spot
+      starts the fall again, a frame later at the least and with two platform frames
+      more; the rule asks that case as well, so it refuses nothing a NUT spot could
+      save.
+
+      What it does, from two runs of 500,000 shots before and after on each edge, the
+      same hand-overs for both (the performance changelog has the table). On the +z
+      edge 15% fewer blocks and 7% fewer frame advances; on the +x edge 8% and 6%. The
+      squish cancels were 110 and 28 before and 50 and 86 after on the +z edge, 600
+      and 233 before and 526 and 564 after on the +x edge. So the counts do not move
+      by more than they differ between two runs of one build, which on the +z edge is
+      four times. The two runs before the rule are also the first from one-cell
+      hand-overs since the dive recover's fixes: 78 and 19 of their squish cancels are
+      the dive recover's, where the one run before the fixes had 28 of 47.
+
+      **Built** (2026-11-23). The solution's fields above and the script. The air model
+      plays a fall, with B the dive in the air, exact against the game on 3,852 sticks
+      over the six frames of the southwest example's fall (a case of
+      `bitfs-turn --test`). The stage `ending-uscz` in the committed config, beside the
+      ending (the maintainer, the same day: both uscx and uscz are to be supported). It
+      started from the dr stage's crossings then, and the +x edge's counts in this
+      paragraph are from those hand-overs.
+      And the run's aim (`RUN_TO_EDGE`). The run aims at the catch window, the
+      stretch of the squish edge that stands at the right height. While Mario is on the
+      platform the edge sinks at its corner end, so that stretch lies nearer the corner
+      the sooner the catch comes. Every draw used to aim at the middle of the window as
+      it will lie at the latest catch the squish cancel allows. Half the draws now aim
+      at a spot drawn across the window as it will lie at the first catch Mario can
+      reach, if he goes to the edge at once. On
+      the +x edge the stage reached 1,000 squish cancels in 77,000 and 98,000 shots with
+      it, against 184,000 and 206,000 without. On the +z edge two runs with it found 89
+      and 104, three without it 87, 104 and 192: no difference these can show.
+
+      **Built** (2026-11-24). The one-cell rule of the final oscillation stages (4.6).
+      The dive recover's two fixes above. The stage `dr-final-uscz`, and
+      `ending-uscz` on it (both taken out the same day, above). The rule for falls that
+      cannot be squished in time. Verified: MSVC and
+      clang-cl build clean with warnings as errors. The framework's tests pass on
+      both, 118 cases, among them the new ones for the one-cell rule and for the
+      side's steepness. The 13
+      `sc-ending` cases of `bitfs-turn --test` pass on MSVC. `--list` and `--dry-run`
+      take the new config, and both stages were run from a copy of it. Not verified:
+      GCC was not built locally. The perf suite was not run: none of its tiers runs
+      these stages. The full pipeline was not run from its first stage; the new
+      stages ran from saved hand-overs.
+
+      **Open**, the first the most likely to matter. The single runs come first, the
+      sweeps after (the maintainer, 2026-11-24).
+      - The dive in the fall. Today the fall is played two ways. One move plays the
+        whole fall, a stick a frame, to the catch, and never presses B. Another
+        presses B for one frame, the dive in the air. A squish cancel that needs both
+        comes about only when the search draws the one and then the other, from a
+        state it seldom picks. The fall's move is to choose the frame it dives on as
+        well. That frame is to be drawn across the whole fall (the maintainer,
+        2026-11-24: there may be benefit to diving late, staying inside the squish
+        cancel's range on the edge for longer). An early dive up the rising edge makes
+        the fall shorter, which pays for a quickturn: the route to facing along the
+        edge. A late dive keeps Mario near where he left the edge, inside the stretch
+        where a squish can be cancelled, and gives him 20 or more of speed just before
+        the squish. Either works only for a facing well off
+        straight off the edge, about 57 degrees or more: nearer straight off, the dive
+        carries him out of the sweep's reach.
+      - The slide to the edge gets its speed and its time from the hand-over; more
+        running frames give it neither. Its dive needs 29 of speed within about 130
+        units of the squish edge. The dive recover dives from 150 to 250 units out,
+        because its rollout carries over 200 units, and a slide from those states
+        stops short every time: 1,137 of 1,145 counted on the track movie's
+        hand-overs of 2026-11-24, 23:41; the other 8 were lost. The move turns toward
+        the edge and then runs straight at it, asking the game on every frame
+        whether a slide from there leaves. Those frames are uphill and cost about
+        half a unit of speed each, and that is where most attempts end, under 29.
+        Running more frames along the low edge before the turn was measured too
+        (2026-11-25, a scratch build, 40,000 shots on each of three hand-over sets,
+        every attempt played again with one to ten more frames of the run first).
+        Of the attempts that dive anyway, a later turn, most often one frame later,
+        made the slide leave a frame or more sooner in 6% to 7%; in the rest it
+        changed nothing or made the leave later. The search already draws the slide
+        from every frame of the run, so those later attempts are mostly tried
+        already.
+        - The 23:41 hand-overs (tilt 0.705, (-0.227, -0.478), crossing at 26.2, the
+          run's peak 31.2): 1 of 3,793 attempts dives, and one more with more
+          frames first. At the turn's end Mario runs at 28.95 on average.
+        - The track movie's hand-overs of 2026-11-25, 00:32 (tilt 0.665, all 100 at
+          (-0.177, -0.488), crossing at 31.3, peak 36.6): 7,881 of 18,861 attempts
+          dive. The slide leaves with 0.262 across the edge on average.
+        - The pyramid movie's hand-overs of 2026-11-21 (tilt 0.665, 63 at
+          (-0.177, -0.488) and 36 at (-0.167, -0.498), crossing at 32.9, peak
+          36.7): 6,199 of 14,089 attempts dive. The slide leaves with 0.276 across.
+        So on the 00:32 hand-overs the slide is about a frame late. Its falls are
+        caught at 0.228 across, where about 1 catch in 100 cancels, against about
+        9 in 10 at 0.238: that run's ending had 147 catches from the slide and one
+        squish cancel. The 2026-11-21 hand-overs have that frame from two sources:
+        36 of them cross with 0.01 more tilt across, and they cross 1.6 faster.
+        12% to 38% of the attempts stop running during the turn; which action they
+        end in was not looked into.
+      - The slide to the edge on the +x edge. It leaves there and no fall after it is
+        caught (above), where on the +z edge it brings most of a run's squish cancels.
+        Two things could change that, and neither was tried. One is an aim further up
+        the edge, so that the slide leaves where the brake's falls are caught, about
+        50 units on. The other is a leave that faces up the edge, so that the fall
+        moves up the rising edge as the brake's does; a slide's facing follows its
+        dive's heading.
+      - The falls again. The rule above is the safe form, and it refuses about a
+        fifth of the states in the air. With two hover frames allowed for it would
+        refuse about twice as many, and it lost none of the audit's 572 squish
+        cancels. But it would refuse a fall that needs a third hover frame, and the
+        game gives a third. Whether a fall with three can be squish cancelled at all
+        is not known: none was. That is the maintainer's call. To refuse more than
+        that, a state's own chance of a hover would have to be judged, since most
+        leaves are too fast for one. The one-frame air moves, whose blocks are over
+        half the table, are still to be measured against the fall as one move.
+      - Too few positions along the edge after the departure. The maintainer's point
+        (2026-11-29): when Mario leaves the edge slowly, facing straight off it, the
+        stick held across his facing is the best control over where he is. It moves
+        him up to 10 units a frame along the edge, either way. So one frame after
+        the departure he can be anywhere in a stretch of 20 units along the edge,
+        after two frames 40, after six frames 120. From one departure the search
+        reaches a small part of that: about 3 units after one frame, and 10 to 12
+        from the second frame to the sixth. Answered 2026-11-30 (below, "What one
+        departure allows, and what stood in the way"): most of those 120 units
+        cannot end in a squish cancel in the game, the stage's fall took little
+        of what can, and a mistake in the air model had shut the dive recover out.
+        The fall is searched since that day and takes what the game allows
+        ("The searched fall, built").
+
+        Measured that day with scratch builds: the ending alone, 500,000 shots a
+        run, from the three hand-overs of 13:50 (tilt 0.635, the normal
+        (-0.107, -0.528), crossing at 25 to 32). The three runs found 20, 19 and 48
+        squish cancels. Every number below is for a Mario who faces within 30
+        degrees of straight off the edge.
+        - Why the search reaches so little. Nearly every move in the air gives the
+          same next state every time it is played from a state, so playing it again
+          adds nothing.
+          - `FALL_TO_CATCH`, as it was that day, plays the whole fall at once. On
+            each frame it tries 17 sticks in the game and keeps one by a fixed rule. Only two things in it
+            are random: the height of the edge it wants to be caught at, and how
+            many hover frames it tries for. It saves one block, at the fall's end,
+            so the search has no block in the middle of the fall to try another
+            stick from.
+          - `STRAIN_BACK` plays one frame and saves a block. Its stick points
+            straight in toward the platform or straight out. For a Mario who faces
+            straight off the edge that is along his facing, so it moves him
+            nowhere along the edge.
+          - `AIR_DIVE`, `NUT_LAND` and the wait have nothing random in them either.
+          - The plain random frame is the one move with a random stick. It played
+            2.7% of the frames.
+
+          The block table is not the cause. After the departure it tells two
+          positions apart when they differ by a quarter unit.
+        - How often the stick is fully sideways. Of 3.7 million air frames at under
+          8 of speed, 17% moved Mario 9 units or more along the edge, 34% moved him
+          6 to 9, and 49% under 6. `FALL_TO_CATCH` played 78% of those frames. It
+          tries both full sideways sticks on every frame. But its rule asks first
+          which stick keeps Mario just outside the edge as the sweep moves the edge
+          outward, and the stick 45 degrees off his facing does that most often.
+          That stick moves him 7 units along the edge and changes his speed by
+          1.06. Of the move's 352,000 falls, 37% had no frame with a full sideways
+          stick and 1.7% had five or more. The fourth example's fall moves 54 units
+          up the edge in six frames, 9 a frame.
+        - How far apart the blocks from one departure are. For every departure at
+          under 8 of speed, the blocks that came from it were grouped by the frame
+          of the fall they are on. The number taken is the distance along the edge
+          between the two furthest apart. Its median, over the departures with ten
+          or more blocks on the frame:
+
+          | Frame of the fall | Stretch Mario can reach | Stretch the blocks cover |
+          |---|---|---|
+          | 1 | 20 | 3 |
+          | 2 | 40 | 10 |
+          | 3 | 60 | 10 |
+          | 4 | 80 | 11 |
+          | 5 | 100 | 11 |
+          | 6 | 120 | 12 |
+
+          So the blocks stop moving apart after the second frame. Over all the
+          departures, those with fewer blocks included, the median is 0 to 3 units
+          on every frame. The frames inside a `FALL_TO_CATCH` fall are further
+          apart, 16 units on the third frame and 38 on the sixth, mostly to one
+          side of the departure. None of those frames is saved as a block.
+        - Whether squish cancels are lost by it. From each state a fall started at,
+          three other versions of `FALL_TO_CATCH` were played next to the stage's
+          own and undone again, with the same two random numbers. Counted for each
+          version: the states from which its fall ended in a catch that a bully's
+          push can cancel. The two columns are Mario under 8 of speed and at 8 to
+          16.
+
+          | Version of the fall | Under 8 | 8 to 16 |
+          |---|---|---|
+          | The stage's own | 122 | 50 |
+          | Only the two full sideways sticks to pick from | 42 | 14 |
+          | The stage's rule, three times as loose about staying beside the edge | 78 | 27 |
+          | The stage's rule, 16 stick directions to pick from instead of 8 | 132 | 50 |
+
+          In the last row, 34 and 20 of the states are ones the stage's own fall
+          had no such catch from. Squish cancels came from 9 and 6 states with the
+          stage's own fall, and from 8 and 9 with the last row's, 3 and 6 of them
+          states the stage's own had none from.
+
+          So moving further sideways does not help by itself: the second and third
+          rows lose most of the catches. What helps is a second, different fall.
+          Whether a fall is caught depends on small differences in the sticks, and
+          from one state the search plays close to one fall. This was one run, so
+          the small counts are rough.
+
+        - Two changes, tried in scratch builds (2026-11-29, the same hand-overs,
+          500,000 shots a run, three runs of each, three runs at a time). The first
+          is the maintainer's idea: `FALL_TO_CATCH` plays one frame a call, so every
+          frame of a fall is a block, and the search can pick it again later and try
+          something else from it. In the second, `FALL_TO_CATCH` turns its 8 stick
+          directions by a random angle, up to the 45 degrees between two of them,
+          drawn once each time it is played. The same state then gives a different
+          fall each time.
+
+          | Run | Squish cancels | Lineages | Cells | Departures reached | Blocks, millions | Game frames, millions |
+          |---|---|---|---|---|---|---|
+          | The fall as it is | 32, 48, 6 | 9, 12, 6 | 13, 18, 5 | 417k, 424k, 484k | 2.4 to 2.6 | 1215 to 1302 |
+          | One frame a call | 10, 305, 0 | 5, 31, 0 | 7, 28, 0 | 159k, 170k, 134k | 4.8 to 5.0 | 940 |
+          | One frame a call, 5 times the weight | 24, 20, 25 | 5, 4, 10 | 8, 7, 9 | 153k, 179k, 179k | 4.6 to 4.9 | 1065 to 1121 |
+          | The fall as it is, sticks turned | 542, 237, 121 | 18, 18, 19 | 43, 26, 23 | 411k, 440k, 474k | 2.5 to 2.8 | 1247 to 1302 |
+          | The same, ended on the first frame the rules refuse | 93, 100, 138 | 10, 8, 10 | 18, 11, 15 | 504k, 407k, 393k | 2.5 to 2.6 | 844 to 861 |
+          | One frame a call, 5 times the weight, sticks turned | 1000, 355, none | 8, 4, none | 14, 15, none | 15k, 41k, none | 2.6, 8.3, 10 | 309, 1285, none |
+
+          The lineages and the cells are `scripts/ending_coverage.py`'s. A departure
+          counts as reached when an air move was played from it. At 5 times the
+          weight the one-frame move plays about three frames of a fall in four, as
+          the whole-fall move does today. Every squish cancel replayed on the game,
+          and every one had 0 frames to spare.
+          - The turned sticks, with the fall still one move, are the one clear
+            gain. Every run with them beat every run of the fall as it is, on squish
+            cancels, on lineages and on cells: about twice the lineages and two and
+            a half times the cells. The blocks and the game frames are the same.
+          - A block on every frame does spread the positions. One departure's
+            blocks are 34 to 38 units apart along the edge on the sixth frame of
+            the fall, against 10 to 12. But a shot picks its block at random from
+            the whole table (`SelectBaseBlock`). With a block on every frame of
+            every fall most of the table is in the air, so most shots start there
+            and few start on the run. The search reached under 40% as many
+            departures. No gain in lineages or cells shows.
+          - With the turned sticks as well, every frame of every fall is a new
+            block. One run found the stage's limit of 1,000 squish cancels after
+            108,597 shots, from 8 lineages. One found 355 from 4. The third reached
+            the block cap of 10,000,000 after 473,410 shots, and the process ended
+            with nothing written (4.14). These runs reached a tenth of the
+            departures or fewer. So this form finds many falls from few
+            departures: no more cells than the fall as it is.
+          - Ending a fall on the first frame the rules refuse saves a third of the
+            game frames, and it may cost lineages. Counted directly it costs next
+            to nothing: in the six runs that play the fall as one move without it,
+            6 of the 1,624 falls that ended in a squish cancel passed through a
+            frame the rules refuse. But the three runs with it found about half
+            the lineages, 10, 8 and 10 against 18, 18 and 19. That is not
+            explained, and three runs of each do not settle it. It bears on one
+            frame a call too, which ends a fall the same way: there the rules
+            judge every frame.
+          - Whether the squish cancels found are more spread out in position with
+            a block on every frame (the maintainer's question, 2026-11-29: the aim
+            is the whole range of squish cancels, and a lower count is a price
+            worth paying for a wider spread). They are not. Spread here is how far
+            apart the squish cancels are, not how many different places they
+            stand on (the maintainer's correction of a first count of occupied
+            units). Two measures: the stretch from the lowest value to the
+            highest, and the mean distance between two taken at random. All on
+            the frame before the squish, over all of a setting's runs.
+
+            The stretch, lowest to highest:
+
+            | Setting | Squish cancels | Lineages | Along the edge | Height above the lava | Speed | Facing, degrees |
+            |---|---|---|---|---|---|---|
+            | The fall as it is | 86 | 27 | 102 | 32 | 17 | 63 |
+            | One frame a call | 315 | 36 | 83 | 28 | 8 | 40 |
+            | One frame a call, 5 times the weight | 69 | 19 | 103 | 38 | 19 | 75 |
+            | The fall as it is, sticks turned | 900 | 55 | 107 | 46 | 19 | 79 |
+            | The same, ended on the first frame the rules refuse | 331 | 28 | 65 | 38 | 7 | 35 |
+            | One frame a call, 5 times the weight, sticks turned | 1,355 | 12 | 72 | 27 | 8 | 34 |
+
+            The distance outside the edge stretches over 3 to 4.5 units in every
+            setting. The stretch along the edge in each run: 102, 73 and 43 for
+            the fall as it is; 69, 99 and 49 for one frame a call at 5 times the
+            weight; 104, 104 and 98 for the fall as it is with turned sticks; 46
+            and 64 for one frame a call with turned sticks.
+
+            The mean distance along the edge between two squish cancels, and
+            between two lineages. A lineage is counted once there, at the mean of
+            its squish cancels, so that a departure with hundreds of squish
+            cancels weighs no more than one with a single one:
+
+            | Setting | Between two squish cancels | Between two lineages |
+            |---|---|---|
+            | The fall as it is | 40 | 35 |
+            | One frame a call | 29 | 24 |
+            | One frame a call, 5 times the weight | 40 | 35 |
+            | The fall as it is, sticks turned | 25 | 35 |
+            | The same, ended on the first frame the rules refuse | 11 | 18 |
+            | One frame a call, 5 times the weight, sticks turned | 12 | 25 |
+
+            - Without the turned sticks, one frame a call at 5 times the weight
+              is as spread out as the fall as it is, on every measure, with fewer
+              squish cancels and fewer lineages. It is not wider.
+            - With the turned sticks, one frame a call is narrower on every
+              measure: 72 units along the edge against 107, 27 of height against
+              46, 34 degrees of facing against 79.
+            - The turned sticks in the fall as one move do not lengthen the
+              stretch along the edge: 107 against 102 over three runs. What they
+              change is that every run covers that stretch, where one run in
+              three of the fall as it is did, and that the height and the facing
+              stretch further. Their squish cancels are closer together on
+              average, 25 against 40, because many more of them come from the
+              same departures. Between lineages the distance is the same, 35.
+            - From one departure the spread is the same in every setting. The
+              squish cancels of a lineage lie 3 to 5 units from their mean along
+              the edge (the standard deviation; the middle value over the
+              lineages with two or more is 3.2, 3.5, 2.8, 3.6, 5.1 and 3.6 in
+              the table's order). The widest stretch of any one lineage is 28 to
+              40 units. A block on every frame put a departure's blocks three
+              times as far apart, but not its squish cancels.
+
+            What a fall can change, and what it cannot. Within one lineage every
+            squish cancel has the same height above the lava, to a tenth of a
+            unit, and the same facing. That holds in every setting, in all 76
+            lineages that have more than one: a fall changes neither, and
+            all the falls of a lineage that end in a squish cancel are the same
+            length, since every squish cancel comes on the last frame the tilt
+            allows. So more falls from one departure can move the squish cancel
+            along the edge, by up to about 40 units, in and out of it by up to
+            4.5, and change Mario's speed by up to 7. The height, the facing, the
+            normal and the frame come from the departure. Covering those takes
+            more departures, and a block on every frame of the fall reaches
+            fewer.
+
+          - The fall move drawn less often (the maintainer's idea, 2026-11-29).
+            `FALL_TO_CATCH` still plays the whole fall, but at a weight where a
+            fall takes it at some point about one time in two. The other falls
+            are played a frame at a time by the other air moves. Each of their
+            frames is a block, which a later shot can pick.
+
+            The weight for that is `moves.fallToCatch` 0.22. A fall that ends
+            in a squish cancel is six frames in most cases (63 of 86 at weight
+            1, the rest five or seven), and every other air move plays one
+            frame, so such a fall draws a move six times. The weights in a draw
+            are 1 for the random frame, 1 for the wait, 6 for `STRAIN_BACK`, 2
+            for `AIR_DIVE` on a plain fall, 2 for `NUT_LAND` where the platform
+            is in reach, and 6 times the setting for `FALL_TO_CATCH`. At 1 the
+            fall move is 33 to 38% of a draw, and 91 to 94% over six draws. At
+            0.22 it is 10 to 12% of a draw, and 47 to 53% over six. This is
+            arithmetic, not a count from the runs.
+
+            Six runs at 0.22, and six at 0.22 with the turned sticks: the same
+            hand-overs, 500,000 shots a run, three runs at a time. Beside them
+            are the three runs of each at weight 1 from above. The stretches
+            and distances are measured as in the tables above.
+
+            | | Weight 1 | Weight 0.22 | Weight 1, sticks turned | Weight 0.22, sticks turned |
+            |---|---|---|---|---|
+            | Squish cancels a run | 32, 48, 6 | 31, 3, 24, 1, 7, 6 | 542, 237, 121 | 17, 614, 136, 5, 79, 128 |
+            | Lineages a run | 9, 12, 6 | 9, 3, 8, 1, 4, 4 | 18, 18, 19 | 6, 15, 8, 2, 7, 14 |
+            | Stretch along the edge, each run | 102, 73, 43 | 67, 90, 79, 0, 14, 95 | 104, 104, 98 | 80, 109, 101, 57, 95, 79 |
+            | Stretch along the edge, all runs | 102 | 99 | 107 | 109 |
+            | Stretch in height, all runs | 32 | 31 | 46 | 33 |
+            | Stretch in speed, all runs | 17 | 18 | 19 | 19 |
+            | Stretch in facing, degrees, all runs | 63 | 68 | 79 | 76 |
+            | Mean distance between two lineages | 35 | 34 | 35 | 36 |
+            | Widest stretch of one lineage | 34 | 27 | 38 | 40 |
+            | Departures reached a run | 417k to 484k | 263k to 361k | 411k to 474k | 300k to 346k |
+            | Departures with a catch a push can cancel, a run | 52 to 65 | 18 to 52 | 83 to 97 | 34 to 61 |
+            | Blocks a run, millions | 2.4 to 2.6 | 2.7 to 3.2 | 2.5 to 2.8 | 2.9 to 3.2 |
+            | Game frames a run, millions | 1215 to 1302 | 922 to 986 | 1247 to 1302 | 938 to 984 |
+
+            Every squish cancel replayed on the game, and every one had 0
+            frames to spare.
+            - The squish cancels are not further apart at 0.22, with the turned
+              sticks or without. Six runs at 0.22 together cover the stretch
+              that three runs at weight 1 cover, along the edge and in speed
+              and facing. With the turned sticks the stretch in height is
+              shorter, 33 against 46.
+            - A run finds about half the lineages: 4.8 a run against 9, and
+              with the turned sticks 8.7 against 18.3. Counts differ a lot
+              between runs, but both pairs agree, and the runs with the turned
+              sticks at weight 1 are steady at 18, 18 and 19.
+            - Why. A run reaches about 30% fewer departures: more of the block
+              table is in the air, so fewer shots start on the run. And fewer
+              of the departures it reaches get a catch that a push can cancel,
+              about 40% fewer a run. A fall played a frame at a time is mostly
+              `STRAIN_BACK`, whose stick points straight in or out, and a
+              block in the middle of such a fall gives the same next state
+              again when it is picked again.
+            - One departure's blocks are a little further apart: 14 to 16
+              units along the edge on the sixth frame of the fall, against 10
+              to 12 (one frame a call gave 34 to 38). The squish cancels of
+              one lineage are not: the widest stretch is 27 and 40 units,
+              against 34 and 38.
+
+          - What one departure allows, and what stood in the way (2026-11-30; the
+            maintainer's question: why the strain does not spread the squish
+            cancels, and whether that can be fixed for sure). Three causes, each
+            measured. The game allows only a short stretch of the edge from one
+            departure. The stage's fall move finds a small part of that stretch.
+            And a mistake in the air model had kept the dive recover from finding
+            squish cancels on these hand-overs at all.
+
+            How it was measured. A scratch build took a departure and played
+            every fall on a grid of sticks in the air model: 16 directions from
+            Mario's facing at a full and a half stick, and neutral, on every
+            frame, one state kept for each half unit of position and of speed.
+            Every state after which the next frame would squish him was then
+            played in the game with the bully's pushes, up to 8 states for each
+            unit along the edge. So "some fall" below means a fall on that grid
+            whose squish the game cancelled. From the same departure the stage's
+            own fall was played for every pair of its two random numbers, 303
+            falls, and again with its sticks turned by three angles. 209
+            departures were looked at: those the search found a squish cancel
+            from, and one in 150 of the others that still had seven frames of
+            tilt. The same hand-overs as above.
+
+            - The game's limit from a fast leave: a brake, a slide or a run off
+              the edge, at 7 to 12 of speed. 39 departures. Some fall cancels a
+              squish over 16.5 units of the edge at the median, 0.3 at the least
+              and 44.3 at the most. The game's test for a squish (the top more
+              than 78 above him, its side within 150 of the lava) would pass
+              over 95 units for a Mario at his height, if he could be there.
+
+              Why so little. Six frames of fall drop Mario 60 units, and the
+              squish needs the top 78 above him. The other 18 come from moving
+              up the edge, where the top stands higher. From the lowest place he
+              can fall from, where the edge is 100 above the lava, that is 29 to
+              32 units up the edge at the least. From a place where the edge is
+              115 to 128 above the lava it is 40 to 48. The most he can move up
+              the edge is 37 to 73 units. That depends on his facing, because
+              the stick has a second job: the edge moves out about 4.7 units a
+              frame, he leaves it faster than that, and the sweep only catches
+              him if he has slowed down enough to be beside it on the one frame
+              that counts. What the stick spends on slowing him it cannot spend
+              on moving him along the edge. A Mario who faces up the edge needs
+              less of it for slowing, since the stick across his facing then
+              pulls him in as well:
+
+              | Facing at the leave, from straight off the edge | Fall | Some fall cancels over |
+              |---|---|---|
+              | Within 9 degrees | 6 frames | 2 to 13 units, 17 once |
+              | 11 to 17 degrees up the edge | 6 frames | 19 to 33 |
+              | 23 to 29 degrees up the edge | 6 frames | 36 to 44 |
+              | Any of these, from higher up the edge | 6 frames | 6 to 19 |
+              | 7 to 12 degrees down the edge (the slide) | 7 frames | 22 to 40 |
+              | 55 degrees up the edge at 16 to 20 of speed | 5 frames | 0.3 to 21 |
+
+            - The game's limit from a slow leave: a dive recover's walk off its
+              landing stop, at 2 to 8 of speed, with two hover frames and seven
+              frames of fall. 57 departures. Some fall cancels a squish over
+              35.6 units at the median, 7.6 at the least and 44.5 at the most.
+              Here he can go either way, from 5 units down the edge to 32 up it.
+              The limit is the game's test for a squish itself. He leaves where
+              the edge stands about 150 above the lava and falls 84 in seven
+              frames, so he is 50 to 75 above the lava when the sweep covers
+              him. The top has to be 78 above him, and its side within 150 of
+              the lava. Only where the top stands in a range of about 10 units
+              of height are both true, and that range is 20 to 45 units of the
+              edge.
+
+            - Both limits come from the length of the fall, and the tilt sets
+              that: six frames from a brake's leave, seven from a slide's or
+              from a dive recover's with its two hovers. One more frame is 24
+              to 28 more units of depth. A brake's fall would no longer have
+              to move up the edge, and a dive recover's range would be about
+              three times as long. The stick cannot give that frame. The
+              hand-over can (the point on a frame to spare, below).
+
+            - Most departures have nothing to find. Of 22 sampled fast leaves
+              with seven frames of tilt, none had a squish cancel by any fall.
+              Of 89 sampled dive recover leaves, 8 had one.
+
+            - The stage's own fall. From the 39 fast leaves it cancels a squish
+              from 8, and from 21 when its sticks are turned as well. Over the
+              39, the stretch it covers is 0 at the median. From the 57 dive
+              recover leaves it cancels one from 44, over 10.6 units at the
+              median where the game allows 35.6, and with the turned sticks
+              from 55, over 22.3. These departures are ones the search had a
+              squish cancel from, through its other air moves, its turned
+              sticks or a fall begun a frame later. It has few from each: 2 a
+              departure at the median from a fast leave, 1 from a dive
+              recover's.
+
+              Why. On each frame the fall takes the stick that leaves Mario
+              nearest the line beside the edge after that one frame. A stick
+              along his facing changes his speed, and the speed moves him on
+              every frame after. A rule that looks one frame ahead does not
+              count that, so from a leave at 10 of speed it never slows him
+              enough.
+
+            - The air model's carry (found and fixed 2026-11-30). The game
+              carries Mario with the tilting pyramid only when he was its
+              platform on the frame before as well
+              (`oTiltingPyramidMarioOnPlatform`). On his first frame back on it
+              the pyramid tilts toward him and he stays where he is. The model
+              (`AirStep::Pyramid::Tilt`) carried him at once. Found through the
+              enumeration: of 27 states on the frame after a hover, none was
+              the game's. One of them in numbers: the model had Mario 3.3 units
+              lower and 2.8 off along his facing, landed, where the game has
+              him still in the air. The model's tests did not show it, because
+              on every frame they play Mario had been on the platform the frame
+              before.
+
+              What it did to the search. The stage steers the dive recover's
+              rollout and landing by the model, holding each stick to the end
+              of the flight in it. A flight that leaves the band and comes back
+              into it before it lands was predicted a few units off from that
+              frame on. Counted in a run of 120,000 shots: the steering ran
+              478,573 times, 14,888 of them from a frame the game does not
+              carry Mario on, and every earlier frame of such a flight was
+              predicted through one. The slide's own frames were never such a
+              frame.
+
+              The fix: `AirStep::Pyramid` carries the game's flag
+              (`marioOnPlatform`), read from the object, and moves Mario only
+              where it is set. A pyramid made from a normal alone takes him to
+              have been on it, as before. Tests: a frame after a hover is
+              pinned in `test_bitfs_ending_geometry.cpp` from the game's own
+              floats, and the hover case of `bitfs-turn --test` plays the model
+              beside the game on every frame of its falls: 21 frames, 9 of them
+              after a hover, none apart, and with the old carry 8 apart. In the
+              scratch build with the fix, 8,994 states on the first four frames
+              of 105 departures were all the game's, 2,701 of them hovers.
+              Before it, 2,066 of 2,870 were.
+
+              What the fix alone does: the stage as it is, the same hand-overs,
+              500,000 shots a run, three runs.
+
+              | | Before the fix | After the fix |
+              |---|---|---|
+              | Squish cancels a run | 32, 48, 6 | 174, 125, 218 |
+              | Lineages a run | 9, 12, 6 | 86, 63, 93 |
+              | Of them a dive recover's | 0, 0, 0 | 75, 55, 86 |
+              | Of them a brake's or a slide's | 9, 12, 6 | 11, 8, 7 |
+              | Stretch in facing, all runs, degrees | 63 | 135 |
+              | Stretch in height, all runs | 32 | 43 |
+              | Stretch along the edge, all runs | 102 | 80 |
+
+              Every squish cancel replayed on the game. The dive recover's all
+              have two hover frames and seven frames of fall, and lie in the
+              lower 44 units of the edge. The stretch along the edge of all
+              runs is shorter after the fix because these runs found no brake
+              as far up the edge as the earlier ones did, not because anything
+              was lost. What was written about the dive recover before this
+              date was measured with the model's mistake in it. It is to be
+              measured again where it still matters: the band (`landingBand`),
+              the +x edge's dive recovers that land and are never caught, and
+              the counts of 4.11.
+
+            - The fall searched in the air model, as a scratch build first (built
+              since: the next point).
+              The idea: do in the fall move what the enumeration did. From the
+              state the move is called on, every stick of a grid is played on
+              every frame in the model alone, and one state is kept for each
+              cell of position and speed. The states after which the next frame
+              squishes Mario where a push can cancel it are the falls this
+              departure has. One is drawn, evenly over where along the edge they
+              are, and its sticks are played in the game, which is asked
+              whether the next frame squishes him, as the stage's own fall asks
+              it. A fall that can never be squished is refused before any
+              search: he is too high above the lava on every frame the side is
+              still steep, or the edge never stands 78 over him anywhere he can
+              come to. That test turned away none of the 107 enumerated
+              departures that have a squish cancel.
+
+              What it looks for is the catch, by the tests the stage already
+              has (`CatchPlacements`): a state of the fall after which the
+              pyramid, a frame on, has its edge out over Mario, its top more
+              than 78 above him, its side within 150 of the lava and still
+              steep, and a place on the top where some push of the bully would
+              set him. It does not look for a place, a speed or a best fall,
+              and it does not judge the squish cancel: the move ends on the
+              catch and the probe judges it, as now.
+
+              What the draw is even over is open (the maintainer's). The
+              catches of one departure differ in three things, by the
+              enumeration: the place along the edge (19 units at the median
+              from a fast leave, 36 from a dive recover's), the speed (4.0 and
+              5.1) and how far inside the edge the sweep has him (3.7 and
+              4.5). The height, the facing, the fall's length and its hover
+              frames are the same for every catch of a departure. The scratch
+              build draws evenly over the place along the edge alone.
+
+              From one departure, on the grid of the enumeration: a squish
+              cancel from 34 of the 35 departures that have one (the one it
+              missed has half a unit of stretch). It covers 98% of the stretch
+              the game allows from a dive recover's leave at the median, and
+              89% from a fast leave (86% and 73% at the least). Of 100 calls
+              from such a departure, 89 to 100 ended in a squish cancel. On a
+              coarser grid, 8 directions and cells of 2 units along the edge,
+              it found one from 32 of 38. It missed three dive recover leaves
+              that have 14 to 36 units and three fast leaves that have 6 to 7.
+
+              In a run, as the stage's only fall move, with the fix, on a grid
+              between the two: 12 directions, cells of 2 units along the edge
+              and half a unit across it. That grid was not checked against the
+              enumeration. 100,000 shots a run, three runs, three at a time.
+              Beside it the fix alone at 500,000 shots.
+
+              | | The fix alone, 500,000 shots | The fix and the searched fall, 100,000 shots |
+              |---|---|---|
+              | Seconds a run | 1020, 999, 769 | 504, 760, 647 |
+              | Squish cancels a run | 174, 125, 218 | 636, 1419, 471 |
+              | Lineages a run | 86, 63, 93 | 117, 240, 65 |
+              | Of them a dive recover's | 75, 55, 86 | 106, 234, 62 |
+              | Of them a brake's or a slide's | 11, 8, 7 | 11, 6, 3 |
+              | Stretch along the edge of one lineage, median | 7.9 | 17.8 |
+              | Widest stretch of one lineage | 30 | 41 |
+              | Stretch along the edge, all runs | 80 | 65 |
+              | Stretch in height, all runs | 43 | 34 |
+              | Stretch in facing, all runs, degrees | 135 | 99 |
+              | Squish cancels with a frame of tilt to spare | 0 of 517 | 34 of 2,526 |
+
+              Every squish cancel replayed on the game. So in less time, and a
+              fifth of the shots, it finds as many lineages or more, and the
+              squish cancels of a lineage lie about twice as far apart. The
+              stretches of all runs are shorter because a fifth of the shots
+              reaches fewer brakes and fewer facings. They say nothing against
+              the move.
+
+              Its cost, as written. Of 700,000 to 910,000 calls a run, 81 to
+              88% were refused at once. Each of the others was searched, about
+              70 thousandths of a second each with three runs at a time, and 97
+              to 98% of those found nothing. That search was about 85% of a
+              run's time, and a shot took three to four times the stage's. What
+              is left to cut is the search from a departure that passes the
+              early test and still has nothing: a test of the same kind on
+              every frame of the search, and the tilt done once for all the
+              states of a frame where the model now does it for each. Not
+              measured: the search on the grid of the enumeration in a run,
+              which covers more of a fast leave's stretch and costs several
+              times as much.
+
+              What it does not change: the stretch one departure allows.
+
+            - The searched fall, built (2026-11-30, on the maintainer's word that
+              day: it is fine as long as no squish spot is preferred over
+              another from the whole run's point of view; compute may move to
+              falls that were little explored). `FALL_TO_CATCH` is now this
+              search. `BitfsScEndingMetrics::FallSearch` finds the catches of
+              the state the move is called on, and the stage's `FallToCatch`
+              draws one and plays its sticks. The fall that chose a stick a
+              frame at a time is gone.
+
+              The draw. First a place along the squish edge: every 2 units of
+              the edge that have a catch are as likely as any other, the ends
+              of the stretch as likely as its middle. Then a speed among the
+              catches at that place, in steps of 1. Then one of the catches
+              left. The move looks for no place, no speed and no best fall, and
+              it does not judge the squish cancel: it ends on the catch and the
+              probe judges it, as before.
+
+              What the air model lacked. The game does not let a falling Mario
+              move in under the pyramid's edge. Under the top, a quarter step
+              to a place where a side face is within 160 over him is not taken:
+              only his height changes, and the fall loses its speed
+              (`perform_air_quarter_step`, `AIR_STEP_HIT_WALL`). Less than 78
+              under the top he lands on it instead. So he is squished where the
+              sweeping edge comes over him, or where he came up to the edge and
+              it came over him a frame or two later. The model had no ceiling
+              and let him move in under the edge. In the scratch build that
+              showed as squish cancels that were not where the model had them:
+              71 of 246 falls played from one departure. The model now has the
+              pyramid's four sides as the game reads them
+              (`AirStep::Pyramid::FindCeil`; their order is the collision
+              data's, read from the game), the quarter step's rule, and the
+              game's own test for the squish (`Pyramid::Squishes`). The search
+              takes that test for a fall's end. The game has since squished
+              Mario on every catch the move played, one catch a call.
+
+              The model beside the game, in the scratch build: 79,518 frames of
+              falls from 405 departures, 20,647 of them stopped under the face
+              and 5,197 hovers. Every one was the game's, and the squish on the
+              next frame was the same on all 74,321 tried.
+
+              What keeps the search affordable. Most states have no catch ahead
+              of them. Of the 405 departures, 67 had a squish cancel by some
+              fall, and from 183 every squish is one no push cancels. As first
+              built the search played 47,000 states a call at the median
+              from a sampled departure, catch or no catch. It also kept 60,000
+              states a frame at the most, and so found nothing from 7 of 25
+              departures that have a squish cancel. So a state is now kept
+              only where a catch can
+              still come of it (`FallSearch::CanCatch`; the header has the
+              rules): the side still steep, Mario able to be at the edge by
+              then, the edge at a height there that squishes him, and room for
+              a push. That test let two cases through, found with a replay of
+              12,327 calls logged from a run. A fall in a dive, over 32 of
+              speed, was not judged at all. And the test took him to be stopped
+              under the edge on frames on which he is still too high for the
+              game to stop him there. With both fixed the search plays a
+              quarter of the states and finds the same catches on every one of
+              those calls.
+
+              | On the 12,327 logged calls | States played | Calls refused before any stick is played | Calls with a catch |
+              |---|---|---|---|
+              | The first rewrite | 15,473,417 | 6,813 | 205 |
+              | As built | 3,756,558 | 8,666 | 205 |
+
+              As built, a call plays 305 states on average, and the searches of
+              all 12,327 calls take 5.5 seconds on one thread. A search that
+              finds a catch plays about 8,000. Of the states played, 55% are
+              still in searches that find nothing: departures from which a
+              catch is nearly possible.
+
+              Against the enumeration, as built. 405 departures of one run: one
+              in 12 of those with seven frames of tilt, and every one the run
+              found a squish cancel from. 100 calls of the move from each.
+
+              | | |
+              |---|---|
+              | Departures with a squish cancel by some fall | 67 |
+              | Of them, the move found one | 67 |
+              | Departures where only the move found one | 7 |
+              | The move's stretch along the edge, median | 15.1 units; the enumeration's 12.7 |
+              | The move's stretch as a share of the enumeration's, median and least | 1.04 and 0.87 |
+              | Calls of 100 that end in a squish cancel, median and least | 91 and 10 |
+
+              Where the draws lie. Each call's own stretch of catches was cut
+              into fifths, from the edge's low end up. The catch played lay in
+              the five fifths on 20.5%, 19.0%, 20.1%, 18.8% and 21.5% of 3,986
+              calls. So no part of the stretch is preferred, and the ends get
+              their share. The squish cancels are 16.2%, 20.4%, 21.4%, 20.1%
+              and 22.0%: in the lowest fifth the game cancels 72% of the
+              catches played, in the others 93 to 98%. That is the room a push
+              has near the edge's low end, not the draw. The least a departure
+              yields, 10 calls of 100, comes from catches that need hover
+              frames at particular places. A hover tilts the pyramid toward
+              where Mario is, which decides whether the side is still steep at
+              the catch, and only some of a call's sticks hover there.
+
+              In a run. The same hand-overs as the fix alone above, 500,000
+              shots a run, three runs, three at a time.
+
+              | | The fix alone | The searched fall |
+              |---|---|---|
+              | Stretch along the edge, all runs | 80 | 116 |
+              | Stretch in height, all runs | 43 | 50 |
+              | Stretch in speed, all runs | 17 | 24 |
+              | Stretch in facing, all runs, degrees | 135 | 155 |
+              | Stretch along the edge of one lineage, median | 7.9 | 17.7 |
+              | Widest stretch of one lineage | 30 | 49 |
+              | Cells of the coverage a run has (`ending_coverage.py`) | 59, 53, 86 | 678, 523, 425 |
+              | Cells of the three runs together | 155 | 861 |
+              | Units along the edge with a squish cancel | 50 | 96 |
+              | Lineages a run | 86, 63, 93 | 1,851, 1,788, 956 |
+              | Of them a dive recover's | 75, 55, 86 | 1,705, 1,703, 925 |
+              | Of them a brake's | 11, 8, 7 | 142, 79, 26 |
+              | Of them a slide's or a run off's | 0, 0, 0 | 4, 6, 5 |
+              | Squish cancels with a frame of tilt to spare | 0 of 517 | 2,310 of 56,073 |
+              | Squish cancels moving backward | 2 | 10,414 |
+              | Squish cancels a run | 174, 125, 218 | 22,719, 22,206, 11,148 |
+              | Seconds a run, the replay on the game included | 1020, 999, 769 | 741, 754, 636 |
+              | Frame advances a run, millions | 1,373, 1,350, 1,381 | 630, 636, 621 |
+
+              Every squish cancel replayed on the game. Every stretch is wider
+              and no kind is fewer. The run is faster as well, though the
+              search is new work: the old fall played its sticks in the game,
+              and seven calls in ten are now refused before any frame. The
+              dive recover is nine in ten of the squish cancels, as it was
+              (476 of 517 before, 50,737 of 56,073 now), so the search has not
+              moved the run toward one kind. What it does not change is the
+              stretch one departure allows.
+
+              Tests. `test_bitfs_ending_geometry.cpp`: a frame stopped under
+              the face and four squish verdicts pinned from the game's floats;
+              and the search from a pinned departure, without the game: each of
+              its 2,606 catches is a fall the model plays to that very state,
+              and of 3,862 falls on random or changed sticks that end in a
+              catch, none is missing from the search's. `bitfs-turn --test`:
+              the fall's case now asks that the sticks taking Mario under the
+              face match the model too.
+
+              Not run: GCC (MSVC and clang-cl build clean, and the search's
+              counts are the same on both). The perf suite: none of its tiers
+              runs the ending. The +x edge (uscz): every number here is the
+              committed +z edge's. `bitfs-turn --test` beyond the ending's 14
+              cases.
+
+        Built: the fall searched in the air model (above). The fall move's weight
+        stays at 1 in the committed config.
+        Still open, each the maintainer's or a later measurement:
+        - The ending's cap on its solutions. The committed config ends the stage
+          at 10,000 squish cancels (`maxSolutions`). Two of the three runs above
+          had over 22,000 by their 500,000th shot, so they would have stopped
+          at about half their shots, before the later departures were reached.
+          Whether the stage stops there, or runs its shots out, is the
+          maintainer's.
+        - What is left of the search's cost. 55% of its states are in searches
+          that find nothing, from departures where a catch is nearly possible.
+          The bound judges those by the face's geometry, which is good to a unit
+          or three; the game's own triangles in the bound would tell more of
+          them apart.
+        - Departures that yield a squish cancel on few calls, 10 to 40 of 100:
+          their catches need hover frames at particular places. More sticks on
+          the frames that can hover would find those places more often.
+        - The +x edge (uscz). Not run with the searched fall.
+        Not tried, and less likely to matter now: the fall as one move that now
+        and then stops early and leaves a block inside the fall, and one frame a
+        call with enough shots to reach as many departures, which needs the block
+        cap raised and 4.14 fixed. Neither can widen what one departure allows.
+      - The spread between runs. Two runs of one build from the same 100 hand-overs
+        found 110 and 28 squish cancels on the +z edge, from 54 and 20 lineages; on
+        the +x edge 600 and 233. Runs of the same compute are to give much the same
+        result, and why one run finds four times another's is not known. The place to
+        look first is how many approaches of each kind reach the edge with tilt to
+        spare in each run, since a run's count follows its lineages.
+      - Squish cancels that face along the edge need tilt along the squish edge as
+        well (above), which is the hand-over's, for the sweep (4.6).
+      - The other kinds not reached. Facing the platform. Facing along the edge
+        toward the corner: a walk down the edge has the top sink under it, so its
+        fall is no shorter than a plain one. And exactly 0 on the +z edge, which
+        needs a fall whose last frames take a stick exactly across the facing: the
+        game's cosine of a quarter turn is exactly 0, so that stick leaves the speed
+        alone.
+      - A planned fall. Measured 2026-11-30 (above, "What one departure allows"): a
+        fall does have a choice, over 0.3 to 45 units of the edge, and the stage's
+        fall took little of it. The fall searched in the air model takes nearly all
+        of it, and is built ("The searched fall, built").
+      - What would give a frame to spare is the hand-over. 0.01 more tilt across the
+        squish edge at the crossing is a frame. So, roughly, is 2 more of speed on the
+        way to the edge, a run of about 500 units at about 30 a frame. The final
+        oscillation stage ranks its hand-overs by speed alone. Whether to rank them by
+        the frames they leave the ending is the maintainer's sweep (4.6).
+      - A target normal for the uscz ending. It runs without one, as the ending does.
+        Its squish cancels lie on the lattice the fixer sets for the uscx target, whole
+        0.01 steps from it on each axis, so a uscz target on that lattice needs nothing
+        new. A uscz target off it needs the fixer run for that target (4.8).
+- [ ] **4.28 The track platform started.** Taken up 2026-11-24 on the maintainer's
+      word: the pipeline's movie crosses the BitFS track platform on its way to the
+      pyramids without starting it, and the setup is wanted with it started. The movie,
+      a rule for the stages and a change to the layout check are done, and `config.json`
+      names the movie since 2026-11-24 (the maintainer's switch: the movie, the stages'
+      start at frame 3279, and the corner's objects without the platform). One thing is
+      open on it: the corner cannot move the platform. The first oscillation, which found
+      nothing from the track movie's hand-over at first, is done (below).
+
+      **The movie.** `movies/bitfs-pyramid-track-jp.m64`, the track movie, is the
+      pyramid movie (`bitfs-pyramid-jp.m64`) with the platform started. The
+      `BitFsStartTrackPlatform` script made it, through the `trackstart` tool
+      (docs/libsm64.md, "A movie with the track platform started", has the platform's
+      mechanics and the movie frame by frame). The platform starts once Mario has been
+      on it for 21 frames in a row and then never stops. The pyramid movie lands on its
+      edge at frame 3095 with 44.6 of speed and is off it at 3096. Staying 21 frames on
+      a platform 613 units wide allows under 29 units a frame, and the route after it
+      needs about 44 of speed, so the script has Mario walk one circle on it: 34 frames,
+      off the same edge with the same facing at 3129. The dive beside the edge, the
+      rollout and the walk after it are searched together for the earliest slide kick
+      that starts where the pyramid movie's does: frame 3165 against 3136. The circle
+      costs 33 frames, and 4 come back, because the platform has carried Mario 130
+      units on and his rollout lands 53 units higher on the slope. From the slide kick
+      on the track movie plays the pyramid movie's buttons 29 frames later, with its
+      sticks as they are on slides and steered in walks and in the air, and stays
+      within 2.5 units of it to the end. At the stages' start frame, 3279 against 3250,
+      Mario is 0.6 units off with the same speed, facing and action.
+
+      Two things had to be found out to follow the pyramid movie that closely
+      (docs/tasing.md, "Pitfalls"). A frame cannot be judged by the distance after it
+      alone: the stick that closes a gap by slowing Mario leaves him behind for good.
+      Judged that way he was 9 units off at the stages' start frame and a unit slower.
+      And the pyramid movie's slide kick lands on the first pyramid's edge with 0.6
+      units to spare, and its slide stops on a speed threshold, so a Mario slightly
+      behind lands 8 units further on and stops a frame early; he is held 1.5 units
+      ahead in that slide kick.
+
+      **The rule.** In the stages before the ending Mario may not come within 50 units
+      in z of the platform's wall on the pyramids' side (the maintainer, 2026-11-24):
+      `trackPlatformClearance` in the fixer's and the oscillation stages' arguments, 50
+      when absent, 0 for none (`BitFsNearTrackPlatform`, `BitFsObjects.hpp`). The
+      platform's track runs at z = 0 and its box reaches 306 units to that side, so the
+      wall is at z = -306 wherever the platform is and the limit is z = -356. A wall
+      reaches Mario from 50 units, so inside the limit he can neither touch the wall
+      nor be over the platform's top. The rule asks only his z, so it is the same on
+      either movie and at whatever frame the platform passes. In corner 3 it never
+      applies. A pyramid tilted toward +z by 0.2 or more has its top's +z edge inside
+      the 50 units, so in corners 1 and 4 the rule also refuses the part of the top
+      beside that edge. The `tilt-target` stage type has no such rule: the Tier D
+      workloads run it, and their counts are the baseline's.
+
+      **The layout check** no longer asks the platform's home, only its behavior
+      (`BitFsObjects.hpp`): once the platform has started, the game moves its home along
+      the track with it, every 300 units.
+
+      **Open: the corner and the moving platform.** The corner refuses a moving track
+      platform ("the track platform moving (its track balls)"), so on the track movie
+      the config's `objects` have to leave `trackPlatform` out. They are stated once at
+      the config's top level since 2026-11-24, for every corner stage, so that is one
+      line. Before the
+      ending the rule above keeps Mario out of the platform's reach, so the corner and
+      the game agree. In the ending they need not: a Mario who meets the platform on the
+      game does not meet it on the corner, and the replay on the game drops that
+      solution. Measured 2026-11-24 on the track movie with the fixer's `minXzSum` at 0.52: the oscillation stage reached its 1,000 solutions, the final oscillation handed over 100 crossings in its usual cell, (-0.18, -0.49), and the ending found 53 squish cancels in its 500,000 shots, all 53 of which replayed on the game. None of them met the platform, then; one run does not say how often one would. Done when: the corner moves the platform
+      as the game does. That is `platform_on_track_update_pos_or_spawn_ball` from the
+      decomp's `object_helpers.c`; this platform's parameters spawn no balls, so the
+      spawn can stay a refusal. The parity harness is then run on the track movie with
+      the platform among the objects, Mario on it and beside it.
+
+      **Done 2026-11-24: the first oscillation from the track movie's hand-over.** On
+      the track movie the pipeline did not get past the first oscillation ("no solutions
+      at target oscillation 1"). The cause was the config's `legExitSpeed` of 27.5. The
+      track movie only exposed it.
+
+      The first oscillation has a deadline. The leg runs against the steeper axis of
+      the hand-over's normal, z here, and that axis steps toward flat by 0.01 on every
+      frame until Mario is back past the equilibrium point on it. The stage refuses a
+      normal under `minAxis`, 0.05, on an axis. So the hand-over's z sets how many
+      frames the leg, the turnaround and the way back may take together: 25 to 30 from
+      the fixer's hand-overs. `legExitSpeed` is the speed at which the leg ends, and so
+      the least speed the first oscillation turns around at. At 27.5 the leg took 8 to
+      11 frames. The turnaround took 9, a frame for every 3.3 of speed, since Mario
+      faces downhill on the first oscillation. The way back took about 10, because he
+      stops 120 to 180 units past the point. That is 27 to 30 frames. A hand-over taken
+      a frame sooner after the rest, which has less speed and so a longer leg, or one a
+      step flatter on z, left too few. The fixer's search is exact to the float, so a
+      start 0.6 units off gives such a hand-over: the track movie's is taken 5 frames
+      after the rest where the pyramid movie's is taken 6, and its z is a step flatter.
+
+      Measured from the track movie's hand-over at 27.5: the leg ended soonest with 16
+      frames left and the turnaround with 7, and on the last frame Mario was still 43
+      to 100 units short of the point on z, getting 11 to 13 units nearer a frame.
+      Lowering `minAxis` to 0.02 or to 0 did not help (none in 10 runs): the limit was
+      not too high, the oscillation was too long. Lowering `legExitSpeed` did. The
+      first oscillation's solutions follow the frames left for the way back: full from
+      16 to 22, 321 to 364 at 24, 123 to 237 at 25, none at 27.5 (README.md, "The first
+      oscillation's deadline", has the table).
+
+      The eleven hand-overs, the dr stage run from each with the committed settings but
+      for `legExitSpeed`. The last two columns are the solutions of the first
+      oscillation's pass in its 20,000 shots, a number for each seed: seeds 31 to 33 at
+      27.5, with 6 and 34 to 36 on the first and third rows; seeds 51 and 52 at 17.5,
+      and 6, 31 and 32 on the first row. "At the hand-over" and "after the leg" are the
+      frames the first oscillation has left there, the second where the leg at 27.5
+      ended soonest:
+
+      | Movie, `minXzSum` | Frames after the rest | Normal (x, z) | Tilt | At the hand-over | After the leg | At 27.5 | At 17.5 |
+      |---|---|---|---|---|---|---|---|
+      | pyramid, 0.5 | 6 | (-0.2273, -0.3378) | 0.565 | 28 | 19 | 50, 24, 34, 9, 20, 12, 22 | 943, 981, 912 |
+      | track, 0.48 | 6 | (-0.2173, -0.3078) | 0.525 | 25 | 15 | 0, 0, 0 | 1,000, 1,000 |
+      | track, 0.5 | 5 | (-0.2173, -0.3278) | 0.545 | 27 | 16 | 0 on all seven | 1,000, 1,000 |
+      | track, 0.51 | 5 | (-0.2373, -0.3078) | 0.545 | 25 | 14 | 0, 0, 0 | 1,000, 1,000 |
+      | track, 0.52 | 6 | (-0.2373, -0.3478) | 0.585 | 29 | 20 | 1, 5, 5 | 534, 516 |
+      | track, 0.53 | 5 | (-0.2473, -0.3378) | 0.585 | 28 | 18 | 0, 0, 0 | 744, 765 |
+      | track, 0.54 | 6 | (-0.2573, -0.3278) | 0.585 | 27 | 19 | 23, 0, 6 | 381, 378 |
+      | track, 0.55 | 6 | (-0.2673, -0.3378) | 0.605 | 28 | 19 | 0, 0, 0 | 276, 267 |
+      | track, 0.56 | 5 | (-0.2573, -0.3278) | 0.585 | 27 | 17 | 0, 0, 0 | 669, 571 |
+      | track, 0.58 | 5 | (-0.2673, -0.3578) | 0.625 | 30 | 19 | 0, 0, 0 | 235, 180 |
+      | track, 0.5 and the pyramid movie's hand-over named (`restX`, `restZ`) | 5 | (-0.2673, -0.3378) | 0.605 | 28 | 18 | 0, 0, 0 | 358, 286 |
+
+      At 27.5 the six hand-overs with 18 frames or fewer after the leg gave nothing. Of
+      the five with 19 or 20, the three at a tilt up to 0.585 gave 1 to 50 and the two
+      over 0.6 gave nothing. The tilt sets a second limit: the leg's other axis
+      steepens on every frame, and the platform's low end goes under the lava (4.6).
+      That is also why the counts at 17.5 fall with the tilt. At 17.5 the dr stage went
+      on to its 1,000 solutions from every hand-over at a tilt up to 0.585, and to 282
+      to 395 from the three over 0.6. At 20 the counts are the same within a run's
+      spread (161 to 1,000).
+
+      What was changed. `legExitSpeed` is 17.5 in the config again, the value it had
+      until 2026-11-20, with the reason in its comment. The stage prints the frames the
+      first oscillation has left with the leg's result
+      (`Scattershot_BitfsDr::FirstOscillationFramesLeft`). A case of `bitfs-turn --test`
+      runs the leg and the first oscillation from five hand-overs on the config's own
+      settings, the fixer's tilt floor at 0.48 to 0.56: 1,000, 570, 356, 247 and 209
+      solutions within 4,000 shots, each replayed on the game, in seven and a half
+      minutes. A setting that takes the first oscillation away from some hand-over
+      fails there. The every-corner case could not catch this one, since it puts the
+      measured setup over the config's.
+
+      The committed config, run whole on the track movie (2026-11-24, seed 6, 16
+      threads): the fixer's hand-over at frame 3365; 1,000 oscillation solutions in 24
+      seconds; 100 final hand-overs in the usual cell, (-0.18, -0.49), at 22.4 to 35.6
+      of speed; 19 squish cancels off the +z edge, and 84 and 148 in two more runs of
+      that stage from the same hand-overs. Every solution of every stage replayed on
+      the game. That run also had the two stages for the +x edge the config carried
+      that day (87 hand-overs, 469 squish cancels, 27 minutes in all); they are out of
+      the config since (4.27). The rule in the stages is not involved in any of this:
+      in corner 3 it never applies.
+
+      Not built: a US track movie. `m64splice` would make one from `1keyU.m64` and the
+      track movie, as it made `bitfs-pyramid-us.m64`; nothing needs it yet.
+- [ ] **4.29 A hand-over that already runs at the leg's speed gives the first oscillation
+      two states to start from.** Found 2026-11-24 (4.28). The fixer hands Mario over
+      running, 5 or 6 frames after the rest. Taken 6 frames after it he already has the
+      17.5 of speed at which the leg ends, so the leg is over on its first frame. The
+      leg's pass then finds two solutions and fires all its shots looking for more
+      (20,000 in the committed config, about a second on 16 threads), and the first
+      oscillation starts from those two states, where a leg of a frame or two hands it
+      1,000. It still comes: 912 to 981 solutions in 20,000 shots from the pyramid
+      movie's hand-over, and 1,000, 356 and 247 within 4,000 from the three such
+      hand-overs of 4.28's test case. But it takes more shots. From the one hand-over
+      both were measured on, 1,000 first oscillations took 6,760 to 10,764 shots from
+      two states (`legExitSpeed` 16) and 2,534 to 5,019 from a pool (17.5). And from
+      the pyramid movie's hand-over the two states' first oscillations cross nearer the
+      middle of the chord, which costs the second oscillation's pass two to three times
+      its shots (docs/performance-changelog.md, 2026-11-24). The every-corner case's
+      corner 1 has the same two. Done when: the first oscillation's yield from such a
+      hand-over is measured against a leg made to last a frame or two (or a pool made
+      some other way from the hand-over), and the better one is in the script with its
+      numbers.
+- [x] **4.30 The squish probe tried only part of the pushes the game allows.** Found
+      2026-11-28, on the maintainer's question: does the probe test pushes near the
+      shortest one the game allows, and the range of directions at each distance? It
+      did neither, and a run rejected squishes that a push would cancel. Fixed
+      2026-11-29; what was built and what it changed is at the end of this item.
+
+      What the game allows. A bully knocks Mario back only when its centre is within 63
+      units of his. 63 is the small bully's hurtbox radius, and Mario has none
+      (`detect_object_hurtbox_overlap`; further out the bully carries
+      `INT_SUBTYPE_DELAY_INVINCIBILITY` and `interact_bully` does nothing). The knockback
+      then sets Mario 115 units from the bully's centre (73 + 37 + 5), on the line from
+      the bully to him. So a push, the distance the knockback moves him, is more than 52
+      units and at most 115. This is also why the first tests found that a bully at 0.6
+      of the 115 and over never touched him (4.11, 2026-10-06): 0.6 of 115 is 69.
+
+      What the probe tried until then. Three pushes, of 57.5, 69 and 80.5 units, each in
+      one direction: along the edge downhill, turned in so that Mario lands about 5.6
+      units inside the edge. That is the middle of the strip the squished walk can use,
+      from 2.5 to about 9 units inside. Nothing from 52 to 57.5 was tried, and nothing
+      over 80.5. `CatchPlacements` also refused a push that lands within 3 units of the
+      top's end, the corner where the squish edge stops. Every other bound added its
+      slack, so that the game's rounding never refuses a squish cancel. This one took
+      it off.
+
+      Measured with a sweep written into the probe for this and taken out again. It ran
+      on each frame on which the stage expects the squish on the next one, which is the
+      frame the probe runs on (a catch frame, below), where the side's normal y was over
+      -0.51 and Mario was in the air. There it tried 270 pushes in the game. The pushed
+      spot, where the push lands Mario, went from 47.5 to 115 units along the edge in
+      steps of 2.5, and from 1 to 10 units in over the platform in steps of 1. One run
+      of the committed ending from the hand-overs saved on 2026-11-25: 500,000 shots, 82
+      solutions, 155,504 distinct catch frames. The sweep did not change what the search
+      finds: the same run without it gave 86 solutions.
+
+      Some push cancels the squish on 186 of those frames. The probe's three cancel it
+      on 100. The 86 it misses are all near the low end of the squish edge, the corner
+      the push goes toward. Under a steep side, by how far along the edge the top's end
+      is from Mario:
+
+      | The top's end, units from Mario | Catch frames | Some push cancels | The three cancel |
+      |---|---|---|---|
+      | under 48 | 14,769 | 0 | 0 |
+      | 48 to 52 | 151 | 1 | 0 |
+      | 52 to 56 | 132 | 51 | 0 |
+      | 56 to 60 | 117 | 33 | 0 |
+      | 60 to 64 | 61 | 15 | 14 |
+      | 64 and over | 236 | 86 | 86 |
+
+      The falls come down at that end of the edge, most of them too near it for any
+      push. The game cancels a squish from 52 units out, and the probe finds none
+      nearer than 60: 5.5 units for its shortest push and 3 for the slack. The catch
+      frames are dense there, so those 8 units hold 84 of the 186.
+
+      - Distance. The shortest push on the grid, 52.5, cancels the squish on every one
+        of the 186. On half of them (95) the shortest and the longest push that cancel
+        it are under 10 units apart. No frame needed a push over 80.5 here. A long push
+        is for a Mario further under the top, and here the top was 78 to 96 above him:
+        the top falls 0.27 to 0.36 a unit along the edge, so 52 units already lower it
+        by 14 to 19.
+      - Direction. On 170 of the 186 a push aimed at the middle of the strip cancels
+        the squish, which is where the probe aims. On those the whole strip does, six
+        to eight of the ten depths tried. The other 16 are within a unit or two of the
+        top's end. There only the shallow end of the strip is left, one depth of the
+        ten (two on 2 of them): the least angle, at the least distance.
+      - By approach. The slide to the edge: some push cancels the squish on 145 frames,
+        the three on 60. The brake: 41 and 40. The dive recover: none. Of its 12,089
+        catch frames under a steep side, all but 2 are under 52 units from the top's
+        end, so no push reaches the top from them. That looked like the whole reason
+        its squish cancels are rare. It was not: see the runs after the change, below.
+      - The frame the probe runs on is not the problem. A second run asked the game on
+        every fall frame on which the stage expected no squish (the side's normal y
+        over -0.51, Mario in the air): 10.4 million frames in 40,000 shots, and the
+        game squished him after none of them. A run of 200,000 shots before it found
+        none either.
+      - The saved solutions agree. Of the 778 squish cancels of the run of 2026-11-25,
+        446 were made with the 57.5 push as the only one `CatchPlacements` offered.
+      - The 86 frames are not 86 lost squish cancels (worked out 2026-11-29). A move
+        that ends on a refused state is tried again with another stick, so one fall is
+        counted once for every retry. Grouped by fall (the same frame, height, vertical
+        speed and normal), the 186 frames are 21 falls. On 18 of them the three pushes
+        cancelled the squish on some frame, and 70 of the 86 missed frames belong to
+        one fall. So the loss was 3 falls of 21.
+      - The search also kept away from those catches. The fall to the catch ranked a
+        squish that `CatchPlacements` had no push for below not being squished at all.
+        So where it had the choice, it took a stick that was not caught within 60 units
+        of the end, and such a fall never showed among the catch frames at all.
+
+      The two examples' catch frames were swept on a finer grid (steps of 2.5 and 0.5,
+      the northeast and the southwest example, both at frame 4449). The squish is
+      cancelled with the pushed spot from 52.5 units along the edge, and 2.5 to 8.5
+      units in over the platform. Nothing at 50 or under cancels it. The far limit is
+      where the top stands 100 above the lava: 102.5 units along on the northeast
+      example, 92.5 to 95 on the southwest one.
+
+      Built 2026-11-29, on the maintainer's answers to two questions: a squish cancel
+      counts when only one push within a unit gives it, and a solution does not record
+      the range of pushes yet (both are 4.31). `CatchPlacements` offers 26 pushes,
+      evenly from the shortest the game allows to the longest: from the bully 0.1
+      inside its 63 units of reach, a push of 52.1, to the bully 0.1 from Mario's
+      centre, a push of 114.9. Each push goes in five directions: the pushed spot in
+      the middle of the strip, half a unit inside either end of it, and half a unit
+      outside either end, because the edge the strip is measured from is good to a
+      unit. The probe plays them in that order, the shortest push first, and stops at
+      the first that cancels the squish. The slack at the top's end is the edge's, 1
+      unit, and is added. `LeastEdgeHeight` uses the same shortest push, which puts
+      the low end of the aim's window of heights about 2 units lower. The bully's and
+      Mario's radii are read from the objects (`PushRange`). `Catch` in the CSV now
+      counts up to 130 pushes, so the viewer shows it as a range, not as checkboxes.
+
+      Checked:
+      - The 63. A case of the parity tests places the bully 40, 62, 62.9, 63.1, 64 and
+        100 units from Mario. It knocks him back from the first three and not from the
+        others, and the game and the corner agree after every one.
+      - The sweep again, on a finer grid (the pushed spot every 1.25 units along the
+        edge and every 0.5 in), a full run each. With three directions a push the
+        probe missed 2 of the 92 catch frames on which a push cancels the squish.
+        Both were at the top's very end, where the spot that cancels the squish is up
+        to a unit shallower than the strip's end by this geometry; hence the two
+        directions outside the strip. With five it missed none of 72, and cancelled
+        the squish on 3 frames where no push of the grid did. By fall: 25 and 29
+        falls in the two runs, and on every one the probe cancels the squish on some
+        frame.
+      - The direction decides now and then. In those two runs the probe cancelled the
+        squish on 165 frames. On 151 of them the first push it tried did it. On the
+        other 14 it took a later one, mostly another direction of the shortest push.
+      - The examples. The cases of `bitfs-turn --test` on the two example movies pass;
+        the first push tried cancels the squish on both.
+
+      What a run finds, before and after. The ending alone from the 38 hand-overs
+      saved on 2026-11-25, 500,000 shots, 16 threads, the corner resource; every
+      solution of every run replayed on the game. Four runs of the build before the
+      change, seven after it (two of them with three directions).
+
+      | | Before | After |
+      |---|---|---|
+      | Squish cancels | 82, 86, 40, 73 | 86, 59, 64, 71, 46, 51, 36 |
+      | Lineages | 17, 41, 16, 19 | 30, 31, 29, 28, 21, 32, 26 |
+      | The brake's squish cancels, and their lineages | 35 from 16, 56 from 38, 27 from 14, 37 from 13 | 68 from 19, 45 from 27, 41 from 21, 41 from 21, 33 from 18, 46 from 27, 23 from 15 |
+      | The slide's | 47 from 1, 30 from 3, 13 from 2, 36 from 6 | 12 from 5, 13 from 3, 19 from 5, 28 from 6, 13 from 3, 2 from 2, 5 from 3 |
+      | The dive recover's | none in any run | 6 from 6, 1 from 1, 4 from 3, 2 from 1, none, 3 from 3, 8 from 8 |
+      | Normals at the squish | 4 in every run | 5, 5, 5, 5, 4, 5, 5 |
+      | Cells of the coverage (`scripts/ending_coverage.py`) | 31, 42, 23, 30 | 34, 33, 37, 39, 29, 30, 28 |
+
+      - The dive recover has squish cancels now: 24 from 22 lineages in the seven
+        runs, none in the four before. All are at one normal, (-0.207, -0.218), which
+        no other approach reaches. In the two sweep runs every catch frame of the dive
+        recover on which the probe cancels the squish is 51.5 to 59.2 units from the
+        top's end, the band the three pushes refused. Its falls come down there.
+      - A run does not find more squish cancels: 40 to 86 before, 36 to 86 after. It
+        finds a few more lineages: 23 a run before on average, 28 after.
+      - The slide has fewer squish cancels for each lineage: 126 from 12 lineages
+        before, 92 from 27 after. A lineage's squish cancels differ only in the fall.
+        The likely reason, not verified: a fall whose catch was refused used to be
+        tried again with other sticks until one was caught further up the edge, each
+        a state of its own, and now the first catch is the solution.
+      - Time and work do not differ in a way that shows. Taken in turn, each run
+        alone: the build before 504 and 457 s, the build after 516 and 403 s, with
+        1.21 to 1.26 billion frame advances in each. The game's own cost of a frame
+        advance went from 3.1 to 2.6 microseconds over those four runs, so the
+        machine's drift is larger than any difference between the builds.
+
+      The band case of `bitfs-turn --test` (4.11) runs 400 shots since this change. At
+      100 shots its search with `landingBand` on landed 7 dive recovers before the
+      change and none after it, because the lower end of the aim's window moves a
+      deterministic search's draws; at 200, 400 and 800 shots it lands 2, 7 and 8.
+
+      Not verified: a build with GCC; the other edge (`"targetEdge": "z"`); the stages
+      before the ending, which the change does not touch. The perf suite does not run
+      the ending (its Tier D stages are `tilt-target`).
+- [ ] **4.31 How much room a squish cancel leaves the bully.** The maintainer's two
+      decisions on 4.30 (2026-11-29). A squish cancel counts when only one push within
+      a unit gives it, but such squish cancels are to be tracked eventually. And a
+      solution is to record the range of pushes that cancel its squish, eventually.
+      Neither is built. What there is: the probe stops at the first push that cancels
+      the squish and records that one (`probeIndex`, `probeDx`, `probeDz`), and the
+      CSV's `Catch` counts the pushes the geometry admits, not the ones the game
+      confirms. What 4.30's sweep found: of 186 catch frames on which some push cancels
+      the squish, 95 have under 10 units between the shortest and the longest push that
+      does, and 16 have one depth of ten a unit apart, at the shortest push only. Done
+      when: a solution carries the pushes that cancel its squish, as played in the game
+      (the shortest and the longest distance, and the directions at them), and
+      `scripts/ending_coverage.py` counts a run's squish cancels by it.
+- [ ] **4.32 Most falls are caught too near the low end of the squish edge for any
+      push.** Found 2026-11-28 (4.30). A push moves Mario at least 52 units toward the
+      low end of the squish edge and has to land him on the top. In 4.30's run, 14,769
+      of the 15,466 catch frames under a steep side were under 48 units from that end.
+      By approach, under 52 units from it: the dive recover 12,087 of 12,089, the slide
+      to the edge 2,809 of 3,199, the brake 24 of 178. The reason is the route. The
+      final run comes along the -x edge into corner 4, and corner 4 is the low end of
+      the +z edge, so Mario arrives at the end the catch has to be away from. The aim
+      and the window rule know the edge's height and not this room: `LeastEdgeHeight`
+      asks that the top stand over 100 where the shortest push lands him, as if the
+      edge went on past its end. On the committed setup the edge still stands about
+      125 at its low end, so the height never refuses a state there. Pruning near the
+      corner was studied once on another setup and dropped at 0.4% (4.11); there the
+      edge fell under 100 before its end, here the end comes first. Not assessed:
+      whether an aim and a window rule that ask for the 52 units bring more falls into
+      the catch window, or only refuse the ones that miss it. Done when: measured, the
+      share of a run's falls that can still get 52 units from the end when they leave,
+      and a run with the aim's low end at that room against one without, by squish
+      cancels and lineages per approach, the dive recover's first.
+- [ ] **4.33 The boost and the crouch slide.** Built 2026-11-30 on the maintainer's
+      word: a move for the dive recover that uses its speed to make the brake's approach
+      faster, and the crouch slide as an option after such a landing. Both are in the
+      ending. On the committed setup neither finds a squish cancel, the boost is off in
+      the committed config, and the reasons are measured below.
+
+      **The boost.** A dive recover taken early for its speed, not to land at the squish
+      edge. The dive adds 15 to Mario's speed, 48 at most, and the rollout keeps it. A
+      landing stop's first frame still has that speed, and a stick on it turns the stop
+      into a run at that speed on the same frame. A walk reaches 32 by itself. On the
+      tilted top the game does not slow a faster run back to 32: such a run changes only
+      by what the slope gives or takes, under a unit a frame. So the run after the
+      landing can be at the edge sooner than a run at 30 to 35, and brake there. The
+      moves: `BOOST_DIVE` (the turn toward the squish
+      edge, as far as the speed allows, and the dive with the pause buffer), then
+      `ROLLOUT` and `LANDING` as after the dive recover's dive, then on the landing's
+      first frame `RUN_TO_EDGE` (the run goes on), `CROUCH_SLIDE` or `HOLD_BACK` (a
+      turnaround at that speed). The metric script calls the frames after such a landing
+      boosted (`boosted` in its status, `Boosted` in the CSV, `boosted` in a solution;
+      `scripts/ending_coverage.py` puts "boosted" before the approach's name). The run
+      after it is the run again (`SWING`), so every approach the stage has may follow
+      it. A boosted run's brake is offered as much further out as a turnaround from its
+      speed needs (`BoostBrakeReach`).
+
+      The stage tells a boost from the dive recover by where the rollout can land. The
+      dive recover's dive is taken only where some held stick lands within 30 units of
+      the squish edge (`DrLandingReach`). The boost's is taken only where none does and
+      one lands with room to slow down in. The room depends on the landing's speed
+      (`SlideRoom`): what a crouch slide from that speed covers straight up the top
+      before it is down to the speed a leave may have, 130 units from 46 and 60 from 32.
+      The rule that refused a dive recover's landing further inside than 30 units (4.11,
+      2026-10-12) now keeps such a landing on its first frame, which is the boost's, and
+      refuses the stop after it.
+
+      **The crouch slide.** Z on a run, with the stick held and not back. It is the
+      dive's slide without the dive. The move `CROUCH_SLIDE` runs toward an aim on the
+      squish edge and presses Z on the first frame from which a slide, played in the
+      game with one stick held, carries Mario off the squish edge no faster than
+      `maxLeaveSpeed`. `SLIDE` is its second move, as it is the slide to the edge's. It
+      is offered on a boost's landing frame and on the boosted run after it. The
+      approach is `CROUCH_SLIDE` in a run's CSV and solutions. The random frame no
+      longer presses Z: with the crouch slide an action the stage keeps, a random Z
+      would begin one anywhere on the run, with nothing to follow it.
+
+      **The mechanics, pinned** (`bitfs-turn --test`, two cases on the fourth example).
+      A landing at 45.69, 26 units inside the squish edge: after a stick 44.83 (the run,
+      less the slope's 0.86), after a stick and Z 39.68 (the crouch slide, on the same
+      frame), after a stick held back 40.83 (the turnaround, 4.86), with no stick 0. From
+      a run at 33.85 across the slope: the crouch slide 29.83, 25.91, 22.79, 20.55, the
+      turnaround 28.93, 24.02, 19.11, 14.19. So the crouch slide brakes harder than a
+      turnaround only when it is fast and headed straight up the slope. From a run's own
+      speed the turnaround is the faster brake. Z with no stick is the brake, and with
+      the stick back the turnaround. And a rollout does not land sooner for a stick held
+      back: on the same dives it landed with the stick held ahead and flew past the edge
+      with it neutral or held back, because a slower Mario has less of the slope rising
+      under him each frame.
+
+      **Measured on the committed setup.** The ending alone from the 30 hand-overs of
+      2026-11-30 (normal (-0.087, -0.528), crossings at 20 to 33 of speed), 250,000
+      shots, 16 threads, the corner resource, `maxSolutions` raised so that no run ends
+      early, the runs taken in turn (off, on, off, on, off, on):
+
+      | | Boost off | Boost on (`boost` 1, `crouchSlide` 1) |
+      |---|---|---|
+      | Squish cancels | 403, 689, 664 | 333, 147, 118 |
+      | Lineages | 91, 86, 151 | 31, 41, 46 |
+      | of the dive recover | 66, 65, 106 | 23, 30, 37 |
+      | of the brake | 21, 20, 42 | 7, 10, 7 |
+      | of the slide to the edge | 4, 1, 3 | 1, 1, 2 |
+      | after a boost | | 0, 0, 0 |
+      | Boost landings | | 2,426, 1,488, 2,588 |
+      | Time | 141, 123, 146 s | 115, 136, 130 s |
+      | Blocks | 1.84, 1.75, 2.01 million | 1.42, 1.76, 1.60 million |
+
+      With the boost on, a run has about a third of the lineages. The boost's dive is
+      offered on most frames of the early run, and a pellet that draws it either fails
+      or follows a boost, which ends without a squish cancel, so the run's own
+      approaches get fewer pellets. With both weights at 0 the stage finds about as
+      many lineages as before the change: 86 to 151 in 250,000 shots, against 229 in
+      the maintainer's run of 500,000 shots that day. A build of the
+      stage as it was before the change was not run beside these. Every squish cancel
+      was replayed on the game.
+
+      **Why a boost does not fit there.** Three things, each measured.
+      - Room. A crossing is 388 units from the squish edge, and Mario heads 40 to 55
+        degrees off the line to it, four or five frames of turning. A turn costs about
+        half a unit of speed a frame and the crossings are at 27 to 32, so the dive's 29
+        allows only part of it. The dive and the rollout then carry 140 units or more.
+        The boosts land 38 to 120 units inside the squish edge (the median 66), at 24 to
+        42 of speed (the median 30.5), at frames 3615 to 3633 (the median 3626). The dive
+        recover lands at the edge at frames 3616 to 3637 (the median 3629). So a boost
+        is there two or three frames sooner, and 66 units short.
+      - Where the boosted run goes. Counted in a run of 60,000 shots, in a build with
+        counters that was not kept: 5,118 boosted states kept on the platform, 3,103
+        departures from them, none kept. 1,984 left the platform without being past
+        the squish edge: 1,697 of them at the -x edge, the one the run follows, and 287
+        at the squish edge but still inside it by the face. The dive is taken before
+        the turn is done, so the flight and the run after it still head toward the -x
+        edge, and a turnaround keeps moving the way Mario faces while it slows. 821 left
+        faster than `maxLeaveSpeed`. 243 left where the fall could not
+        be squished while the side is steep, and 55 where the edge does not stand in the
+        catch's window of heights.
+      - The tilt. The squish needs the low end of the squish edge down to 150 above the
+        lava. That comes from the tilt along the edge, which grows a step on every frame
+        Mario is on the platform toward its low side, and shrinks a step on every frame
+        he is above the band. The boosts land with 0 to 0.1 of it, the dive recovers
+        with 0.1 to 0.2. A scratch model of the tilt alone, the normal stepped as the
+        game steps it and the edge's height read from the face, says the same. On the
+        run, the edge is low enough over a stretch of 12 units for a leave 21 frames
+        after the hand-over and over 75 units at 24 frames, and after that the side is
+        no longer steep. With four frames above the band the first such stretch comes
+        at 26 frames. So a flight costs about two frames of that tilt for each of its
+        own, and being at the edge sooner gains nothing by itself: the squish is
+        possible on about four frames, and the pyramid's tilt says which. In the runs
+        above every squish cancel has no frame to spare, or one.
+
+      The fourth example has no room either. From its last crossing the search made no
+      boost in 400 shots. Of 288 dive recovers played by hand from its final run (twelve
+      start frames, none to seven frames turned up the slope first, the rollout's stick
+      held ahead, neutral or back), nine landed, all 10 to 26 units inside the squish
+      edge.
+
+      **The crouch slide from the plain run**, tried and not kept. Offered wherever the
+      slide to the edge is, with no boost before it, three runs of 250,000 shots took
+      211, 211 and 213 seconds against 123 to 146, and had 22, 27 and 65 lineages
+      against 86 to 151. One of them made 87,759 crouch slides and 307,733 states in the
+      air after them: 13 were caught and none cancelled. From a run's speed the slide
+      slows less than a turnaround, so it is at the edge no sooner than a brake.
+
+      **A second dive recover after a boost** (the maintainer, 2026-12-01: in place of
+      the crouch slide, another pause-buffered dive recover after any number of frames
+      of the boosted run, none included, this one to the landing zone at the squish edge
+      and further up the edge). Built on the dive recover's own three moves, its first under a
+      name of its own, `SECOND_DIVE`: from the boost's landing frame, where a stick and B are the run at the
+      landing's speed and its dive on the same frame, or from the boosted run after it.
+      It asks no turn. It dives on the first frame from which the air model lands a
+      rollout in the zone at the squish edge, and until then it runs on toward the aim.
+      `ROLLOUT` and `LANDING` follow as they follow any dive. "Further up the edge" is
+      built as a later catch. A second dive recover is at the edge before the tilt
+      allows a squish, so the catch comes later, and by then the edge has sunk and
+      stands in the catch's window further up. So the dive's aim and the landing spot
+      the rollout steers for are worked out for a later frame than the dive recover
+      uses. How much later is drawn for each dive: a share of the frames the tilt still
+      has (`Recover.wait`, `AimFrames`). A share of none gives the dive recover's own
+      aim. A share of all gives the last frame on which the side under the edge is
+      steep. The boost's own recover steers for it too. On a share of boosts, the second
+      dive's weight among the three things that may follow a boost, it keeps only the
+      landings from which the shortest dive recover comes down before the squish edge.
+      The shortest is a dive straight ahead and a rollout with the stick held ahead
+      (`Recover.secondDive`, `HeldFlight.diveRoom`). The config's `moves.secondDive` is
+      its weight. The metric script calls a dive from a landing frame boosted, as it
+      does a run from one.
+
+      On the committed setup it is never taken. Counted in a run of 60,000 shots from
+      the 31 hand-overs of 2026-11-30 23:37 (the same normal, crossings at 22 to 33 of
+      speed), `boost` 1, in a build with counters that was not kept: the boost's
+      recover chose a stick on 26,511 frames, and on none of them did any stick's
+      landing leave a second dive recover room. The landing with the most room was 40 to 80 units
+      inside the squish edge on 19,016 of those frames, 80 to 120 on 7,493, under 40 on
+      2, and never over 120. A dive recover covers 125 units toward the edge at the
+      least: the one the landing-frame test plays on the fourth example goes from 150
+      units inside the edge to 26 with a dive and three frames of rollout at 45. So the
+      second dive was not offered once, and its own frames have not been played in the
+      game by any run or test. The maintainer's run of 2026-11-30 23:42 with `boost` at
+      2 shows the same as the runs above: 1,250 squish cancels in 79 lineages, none
+      after a boost, 2,977 boost landings 38 to 95 units inside the squish edge.
+
+      Whether the second dive recover is too fast, coming down at once and short of the
+      zone, so that less speed would give it air frames to steer in (the maintainer's
+      question, 2026-12-01): no, it is the other way round. Counted at every boost
+      landing of a run of 100,000 shots from the 72 hand-overs of 2026-12-01 00:51, in a
+      build with counters that was not kept, with the second dive recover played in the
+      air model on each of the recover's sticks. 7,292 landings, 20 to 100 units inside
+      the squish edge, 5,187 of them 60 to 80, at 24 to 36 of speed. 6,072 have the
+      dive's 29. From 4,677 of those the dive is past an edge of the top at the end of
+      its own frame. From the other 1,395 the dive never lands on its own frame, and on
+      every stick it is past the squish edge before a rollout can come down, 9 units
+      past it at the mean when it leaves the top. Entered at 33 or at 29 of speed the
+      dive ends the same way: from no landing does any stick land in the zone or short
+      of it. So the second dive recover does not come down too soon. It does not come
+      down before the edge at all: a boost lands 60 to 80 units from the edge, and the
+      dive alone covers 45 a frame. Less speed makes a rollout fly longer, so it would
+      carry further.
+
+      **In the CSV** (the maintainer, 2026-12-01: the new moves are to show there). The
+      ending's CSV has a last column, `Move`: the move that made the row, by its name in
+      the stage (`BOOST_DIVE`, `CROUCH_SLIDE`, `SECOND_DIVE` and the rest; `NO_SCRIPT` is
+      the random frame, `-` the first row). The search still knows which move it applied
+      when it writes a row, so the stage reads it there and the framework is unchanged.
+      Every row after a boost is written, where other rows are written one in ten unless
+      the stage forces them. A boost's own dive, rollout and
+      landing were written already, as rows of the dive's phase and a dive recover's
+      landing: its dive's row has `Move` `BOOST_DIVE`, and its landing is a `LANDING` row
+      over 30 units inside the squish edge. A row is written only where a move ends in a
+      block the search had not seen, so a move that fails, or ends in a state the stage
+      refuses, has none. Seen in a run of 100,000 shots with the boost on: 35 `BOOST_DIVE`
+      rows, 19 `CROUCH_SLIDE` rows, 816 rows after a boost (263 of them `RUN_TO_EDGE`,
+      the run on from the landing, and 211 `HOLD_BACK`), and no `SECOND_DIVE` row, since
+      that move is never taken.
+
+      `Move` names the move that ended on a row, so on a squish cancel's row it is
+      usually the fall. The column that says which way Mario came is `Approach`. It is
+      carried to every later row of the lineage, the squish cancel's included, and it
+      names the boost too (the maintainer, 2026-12-01): after a boost the value is `BOOST_BRAKE`, `BOOST_CROUCH_SLIDE`, `BOOST_DIVE_RECOVER` (the second dive
+      recover) or `BOOST_DIVE_SLIDE`, and `BOOST` while the boosted run has no approach
+      yet. The metric script still keeps the approach and the boost apart
+      (`approach`, `boosted`; a solution has both), and the CSV's value is made of the
+      two (`BitfsScEndingMetrics::ApproachName`). Seen in a run of 100,000 shots from the
+      72 hand-overs of 2026-12-01 00:51 (normal (-0.117, -0.518)) with the boost on: 344
+      `BOOST` rows, 508 `BOOST_BRAKE`, 12 `BOOST_CROUCH_SLIDE`, and 8,684 squish cancels,
+      none of them with a `BOOST` approach. Those hand-overs give a boost no more room:
+      1,934 boost landings 38 to 90 units inside the squish edge.
+
+      **Open.**
+      - No test runs the boost's dive or the metric script's naming of a boosted frame:
+        no committed movie has a state a boost fits. Both were seen in the runs above
+        (the boosted states counted, the CSV's `Boosted` rows by phase and approach).
+      - The second dive recover has not run at all: not its dive after a boost, not the
+        later catch its aim is taken on, not the metric script's naming of a dive from
+        a landing frame. What is checked is that it builds, that the stage with the
+        boost off is unchanged (the deterministic searches of `bitfs-turn --test` find
+        the same solutions in the same blocks and scripts as before it), that the
+        boost's steering for it runs (the 26,511 frames above), and in the game that a
+        stick and B on a landing stop's first frame are a dive at the landing's speed
+        plus 15 (`bitfs-turn --test`). It needs a boost that lands 125 units or more
+        from the squish edge at 29 of speed or more.
+      - Not run: GCC, the +x edge (`"targetEdge": "z"`), and any hand-over on which a
+        boost has room. The dr stage's last crossing runs toward the target corner, not
+        toward the squish edge, so it does not make one.
+      - Not assessed: whether a run straight at the squish edge from the hand-over
+        brings the brake there sooner than the run along the low edge does.
+        `RUN_TO_EDGE` is offered only once the edge is within the dive recover's reach,
+        and the run along the low edge also builds the tilt along the squish edge.
+      - The perf suite was not run: none of its tiers runs the ending.
+
+      Done when: the maintainer has decided whether the moves stay (the boost, the
+      crouch slide and the second dive recover), and either a setup on which a boost
+      lands with room has been run with them, or the item is closed on the measurements
+      above.
+- [ ] **4.34 The run off along the edge.** Taken up 2026-12-01 on the maintainer's
+      question. In the viewer one squish cancel of his run stood alone, at x -2196.6,
+      z -496.4: about 7 units further in from the squish edge than every other squish
+      cancel that far up it. He asked for its cause, and for more squish cancels there.
+
+      **What the outlier was.** A brake that braked for one frame. Mario ran at the +z
+      edge at 27, a neutral frame slowed him to 22, and three frames of a stick up the
+      edge turned him 2048 a frame. He ran off at 21, facing 56.5 degrees up the edge
+      (solution 9289 of that run; its movie's name begins `9289_-0.307264`). A fall from
+      such a leave moves about 19 units a frame up the rising edge. After five air
+      frames he was 94 units up it, where the top stood far enough above him for the
+      squish. A slow leave's fall moves 40 to 70 units and needs six air frames. So the
+      squish came a frame sooner: the tilt was a step steeper, the edge had swept one
+      frame less, and the squish cancel had a frame of tilt to spare. Of that run's
+      32,667 squish cancels it was the only one off a brake with a frame to spare, and
+      one of 6 after a fall of five frames.
+
+      **Why it stood alone.** The leave needs the same stick three to five frames in a
+      row. The move with that stick, `PARALLEL`, was one frame a draw, one draw in nine
+      after a brake, and half its draws point down the edge. The outlier's frames were
+      a neutral frame, a random frame and two such draws. Of 115,589
+      departures off a brake or a run in that run's CSV, 243 left at 18 of speed or
+      more, and 4 of those on a frame early enough for a frame to spare. The fall's
+      search (`FALL_TO_CATCH`) is not what limits it. From the outlier's own departure
+      it finds five-frame catches over 7 units of the edge and six-frame ones over 21.
+      A search of every fall on the same sticks, with no state refused ahead of time,
+      was run from two leaves made from the outlier's approach, a unit and 4 units from
+      its own. From the first both searches find the same catches, 11 of five frames
+      and 33 of six. From the second, 5 units lower on the edge at the same speed and
+      facing, both find none.
+
+      **What the game allows.** Measured in the air model alone, which is the game's
+      (4.27): a Mario put a unit and a half outside the squish edge at the top's
+      height, at each of 71 places along it, 27 speeds (4 to 30) and 17 facings (straight
+      off to straight up the edge), on the tilt of the outlier's leave and on the tilts
+      a frame sooner and one, two and three frames later. Each fall was searched. The
+      outlier's own departure, entered by hand, gave what the game's state gave.
+      - On the outlier's frame a slow leave (4 to 15 of speed) has a catch from 2,380 of
+        the leaves tried, all after six air frames, none with a frame to spare. A fast
+        leave (16 to 30, facing 51 to 79 degrees up the edge) has one from 1,804, and
+        from 957 of those a five-frame fall with a frame to spare. Those 957 leave where
+        the edge stands 101 to 116 above the lava, the lowest 35 units of it that a
+        walk can leave from. Their catches lie from x -2237 to x -2186 at z -498 to
+        -493: the stretch the outlier is in.
+      - A frame later no leave has a frame to spare. Fast leaves have five-frame falls
+        from 1,864 of the leaves tried, up to x -2156.
+      - Two frames later no slow leave has a catch. Fast leaves facing 51 to 84 degrees
+        still have one, from 923 of the leaves tried, up to x -2166. Three frames later
+        no leave has a catch.
+      - A frame sooner, slow leaves at 4 to 11 of speed facing within 34 degrees of
+        straight off have a frame to spare as well.
+      - About a tenth of the fast leaves with a catch move out from the edge at 12 to
+        12.8 a frame, over the stage's `maxLeaveSpeed` of 12. None moves out faster.
+
+      **Built first: the held stick.** `PARALLEL` holds its stick: for one to six frames
+      as drawn, or until Mario is in the air. Nothing else changed. A draw whose first
+      frame leaves the platform plays that one frame, as before.
+
+      **Measured, the held stick.** The ending alone, 500,000 shots, from the hand-overs
+      of the maintainer's run of 2026-12-01, on the working tree's config (its `moves`
+      weights: `boost` 2, `dive` 0.1, `fallToCatch` 0.22), two runs at a time. Squish
+      cancels, with lineages in brackets:
+
+      | run | after a five-frame fall | further up the edge than x -2188.5 | off a brake, a frame to spare | all | coverage cells |
+      |---|---|---|---|---|---|
+      | the maintainer's | 6 (3) | 0 | 1, the outlier | 32,667 (1,027) | |
+      | before, 1 | 6 (3) | 7 (4) | 1, at x -2287 | 37,221 (1,112) | 1,749 |
+      | before, 2 | 18 (3) | 10 (5) | 0 | 39,511 (1,559) | 1,767 |
+      | held, 1 | 220 (15) | 188 (10) | 25 (1), x -2199 to -2192, z -497 to -495 | 44,598 (1,218) | 1,767 |
+      | held, 2 | 192 (13) | 156 (8) | 16 (1), x -2211 to -2201, z -493 to -490 | 40,285 (1,378) | 1,798 |
+
+      Departures off a brake or a run at 18 of speed or more, in the CSV: 247 and 239
+      before, 1,052 and 855 held. Of those, early enough for a five-frame fall to be
+      caught: 112 and 126 before, 496 and 401 held. On the outlier's frame or sooner:
+      6 and 9 before, 25 and 19 held. Every solution replayed on the game. The other
+      kinds of squish cancel did not change in a way that two runs each can show. The
+      brake's coverage cells were 372 and 368 before, 389 and 382 held. Its lineages
+      were 295 and 275 before, 264 and 228 held, with 208 in the maintainer's run. The
+      brake's squish cancels faced up to 59 degrees up the edge before, and up to 66
+      and 70 held.
+
+      Also tried, and left out: `PARALLEL` offered from the run as well, where the
+      brake is offered, so that the run-off needs no braking frame. Two runs gave
+      five-frame falls from 10 and 13 lineages. Neither had a frame to spare off a
+      brake at the upper end of the edge. That is no more than the held stick alone.
+
+      **The maintainer's decision (2026-12-01).** Build the move that searches the leave,
+      for two kinds of fall. One is the outlier's. The other slows to under 16 of speed
+      in the air and, on its last frame of movement, hits the side face on a late
+      quarter step, which sets its speed to 0. A run's results are to show both: squish
+      cancels whose speed was set to 0 and squish cancels that kept theirs.
+
+      **The ceiling stop.** In the air the game does not take a quarter step to a place
+      under the top where a side face is a ceiling within 160 over it
+      (`perform_air_quarter_step`). Only Mario's height changes, and the game treats the
+      frame as a hit against a wall. A fall then loses its speed at 16 or under, and
+      bonks over 16 (`common_air_action_step`). The bonk is `ACT_SOFT_BONK`, an
+      invulnerable action: the game lets no bully touch an invulnerable Mario, so
+      nothing knocks him back and the squish is not cancelled. So a run off, which
+      leaves at over 16, has to slow down in the air before a side face can stop it.
+      The air model has had the rule since 4.27. The fall's search now says which of
+      its catches end that way (`FallSearch::Catch::stopped`).
+
+      From the outlier's own departure the fall's search, with its grid of sticks
+      turned to four angles, finds three kinds of catch:
+      - 174 after five air frames, each with a frame of tilt to spare, at z -497.1 to
+        -495.0. The outlier is one.
+      - 209 after six air frames that keep their speed, at z -492.9 to -490.0.
+      - 180 after six air frames that end in a ceiling stop, at z -496.0 to -492.8,
+        from x -2211 to x -2189.
+      So both kinds asked for lie where the outlier lies, 3 to 7 units further in than
+      the other falls of the same leave. A stop leaves Mario at the edge as it stood on
+      that frame, and the next frame's sweep goes over him there. A Mario who is still
+      moving is caught between that edge and the next. Both kinds also need the same
+      leave, one with seven frames of tilt left. A leave a frame later has five-frame
+      falls with nothing to spare and stops at z -492 to -488.
+
+      With the grid at one angle (the test below) the same departure has 96 catches
+      that keep their speed and 47 stops. Every stop is on the fall's last frame. 8 of the
+      47 come on a later quarter step, after a part of that frame's movement; the other
+      39 on its first, from beside the edge. The fastest fall had 17.81 of speed on the
+      frame before its stop. From this leave no stop has a frame of tilt to spare:
+      slowing down to 16 costs the fall the reach up the edge that a squish a frame
+      sooner needs.
+
+      **What a run had of them.** In the maintainer's run 334 of the 32,667 squish
+      cancels had no speed at the squish, 4 of them off a run at over 16. Near the
+      outlier (x over -2215, z under -492) it had 4 squish cancels from 3 lineages: the
+      outlier and 2 with no speed among them.
+
+      **Built: the searched leave** (`RUN_OFF`, the config's `moves.runOff`). From a run
+      at over 16 of speed, within 150 units of the squish edge, the move plays 18
+      leaves in the game and reverts each: none, one or two frames of the stick held
+      back, then one of six sticks up the edge, from 34 degrees off straight off the
+      edge to the edge's own line, held until Mario is in the air, ten frames at the
+      most. A leave counts when he falls off the squish edge from a run at over 16, no
+      faster off the edge than `maxLeaveSpeed`, the pyramid stepping fully on every
+      frame. Sticks that end in the same leave count once. The leaves are then taken in
+      a drawn order, and the first whose fall has a catch ahead is kept, by the fall's
+      own search, which stops at its first catch when that is all it is asked. Each
+      leave with a catch is as
+      likely as another, and no kind of fall is asked for: a leave's falls are whatever
+      the game allows from it. The move ends on the departure, so the departure has a
+      row in the CSV. On a run off's departure the fall's move, `FALL_TO_CATCH`, is the
+      only move offered, as the rollout is after the dive's slide.
+
+      With it:
+      - The metric script names a leave from a run at over 16 the approach `RUN_OFF`,
+        whatever came before it. Such a leave was `BRAKE` or `NONE` until now.
+      - The CSV has a `CeilingStop` column and a solution a `ceilingStop`: Mario's fall
+        was stopped by a side face and he has no speed. The metric script reads it from
+        the game's state: no speed forward and none on either axis. A frame of air
+        without a stop leaves that only when the frame before already had under 0.35 of
+        speed, which is what the air's drag takes.
+      - `scripts/ending_coverage.py` counts, by approach, the squish cancels with a frame
+        of tilt to spare and the ceiling stops.
+
+      **The first version, and what it cost.** At first the move was drawn from the run
+      and from the brake, twice as often as the random frame, within 100 units of the
+      edge, and the fall after it was drawn by its weight like any other air move.
+      Counted in scratch builds over 60,000 shots:
+      - 198,275 calls, 2,151 kept: 1 call in 92. In 156,554 calls no stick made a leave
+        at all. A failed move ends the pellet.
+      - 72,587 of the calls came from the brake, where the move was 2 of 11 draws.
+        They kept 1,079 leaves. The move plays its own braking frames, so each of
+        those leaves can also be had from the run before the brake.
+      - The move took 99 s of the run's 787 s of CPU time, 72 s of it the leaves
+        played in the game.
+      - In the two full runs the fall's move made 19 in 20 of the run offs' squish
+        cancels and all but one of their ceiling stops. But it was 1 draw in 8 after a
+        departure, at the working config's `fallToCatch` of 0.22. From 136 and 289
+        departures with seven frames of tilt left, 47 and 102 squish cancels came
+        near the outlier.
+
+      So the move is now drawn from the run alone, as often as the random frame; it
+      reaches 150 units, since the leaves from 90 units out were kept as often as nearer
+      ones; and the fall is the next move after a run off. Counted again over 60,000
+      shots: 88,695 calls, 1,098 kept, 60 s of 930 s of CPU time. The fall's move took
+      247 s where it had taken 112 s: it now follows every run off, and a fast leave's
+      fall is the largest to search.
+
+      A rule on the tilt was measured and not built. It would offer the move only
+      while the tilt lasts the frames to the edge, five air frames and the squish's
+      frame. It drops 67,079 of the 198,275 calls and none of the 2,151 kept leaves.
+      But five air frames as the shortest fall is measured on this setup, not derived.
+      What can be derived, three air frames from the lowest height a walk leaves at,
+      drops 839 calls.
+
+      **Measured, the searched leave.** The ending alone, 500,000 shots, the same
+      hand-overs and working config as above, two runs at a time. Squish cancels, with
+      lineages in brackets. A lineage is counted here as one departure: the same
+      frame, speed and facing at the leave. "Near the outlier" is x over -2215 and z
+      under -492. The last column is the coverage cells of the whole run and, in
+      brackets, those the run offs have. "Held, 3" and "built, 3" ran side by side,
+      for the cost below.
+
+      | run | run off | five air frames or fewer | a frame to spare | ceiling stop | near the outlier | further up than x -2188.5 | all | cells |
+      |---|---|---|---|---|---|---|---|---|
+      | the maintainer's | 628 (24) | 5 (2) | 1 (1) | 4 (4) | 4 (3) | 0 | 32,667 (1,027) | 1,466 (53) |
+      | held, 1 | 873 (40) | 220 (15) | 25 (1) | 33 (5) | 55 (2) | 188 (10) | 44,598 (1,218) | 1,767 (90) |
+      | held, 2 | 953 (31) | 190 (11) | 16 (1) | 58 (5) | 9 (5) | 156 (8) | 40,285 (1,378) | 1,798 (100) |
+      | held, 3 | 1,398 (41) | 35 (11) | 0 | 21 (6) | 2 (2) | 29 (8) | 38,059 (1,059) | 1,374 (105) |
+      | first version, 1 | 1,609 (158) | 1,418 (118) | 5 (4) | 46 (18) | 47 (11) | 988 (88) | 30,742 (1,059) | 1,409 (134) |
+      | first version, 2 | 6,445 (244) | 2,913 (142) | 40 (13) | 225 (46) | 102 (12) | 1,254 (111) | 66,999 (1,753) | 2,079 (217) |
+      | built, 1 | 20,690 (533) | 14,044 (398) | 845 (36) | 812 (55) | 449 (50) | 8,879 (288) | 75,785 (1,449) | 1,895 (418) |
+      | built, 2 | 20,675 (549) | 12,925 (398) | 954 (32) | 764 (71) | 479 (45) | 7,750 (299) | 67,370 (1,956) | 1,965 (383) |
+      | built, 3 | 19,549 (505) | 14,875 (368) | 529 (24) | 756 (52) | 481 (37) | 9,724 (264) | 61,392 (1,853) | 2,147 (321) |
+
+      The columns from "five air frames" to "ceiling stop" count the run offs' squish
+      cancels. In the rows before the approach was named, a run off is a leave from a
+      walk at over 16, and a ceiling stop a squish cancel with no speed.
+
+      - Near the outlier the built runs have 449, 479 and 481 squish cancels. 182, 210
+        and 97 of them had a frame of tilt to spare, from 20, 17 and 10 lineages. 116,
+        137 and 187 ended in a ceiling stop, from 11 lineages each. So a run shows both
+        kinds there, and the CSV tells them apart.
+      - Next to none is both. Of the 2,332 ceiling stops off a run in the three built
+        runs, one had a frame of tilt to spare: a leave at 22.5 facing 49 degrees up
+        the edge, stopped after five air frames at x -2219, z -493.9.
+      - Half of a run's ceiling stops come on a later quarter step, as the maintainer
+        described them. The 756 off a run in "built, 3" were played back in the game.
+        388 were stopped after a part of that frame's movement, up to 14 units of it.
+        368 were stopped on the frame's first quarter step, with no movement on it.
+        The 187 near the outlier were all stopped on the first quarter step. Those
+        stopped later in the frame lie at z -490 to -488, off leaves a frame later,
+        but for the one that had tilt to spare.
+      - The fall as the only move after a run off cost no kind of squish cancel that
+        shows in the cells. The one-frame air moves had made 1 in 20 of the first
+        version's run-off squish cancels. Of the 257 cells those runs' run offs have,
+        30 are not among the built runs' 579. One built run has 51 to 113 such cells
+        that the other two lack, so 30 is within what two runs differ by.
+      - Every run off's squish cancel came through the fall's move, and every solution
+        replayed on the game.
+      - 330, 293 and 259 of the run offs' cells are cells no other approach has in that
+        run. The held runs had 42, 68 and 55 such cells.
+      - The other approaches did not change in a way three runs each can show.
+        Lineages, held then built: the brake 226, 197 and 160, then 207, 205 and 158;
+        the dive recover 664, 883 and 559, then 411, 940 and 921; the slide to the edge
+        288, 267 and 299, then 297, 258 and 267.
+      - A run makes 793 to 895 different run offs. 108 to 128 of them leave with seven
+        frames of tilt left, the outlier's kind; 524 to 559 with six; 161 to 208 with
+        five.
+
+      **The model beside the game.** Both kinds are found by the fall's search in the
+      model, so its catches were played in the game, in a scratch build that was not
+      kept: from five leaves made from the outlier's approach, every catch the search
+      finds with its grid of sticks turned to four angles. Of 12,059 catches, 11,360
+      keep their speed, 459 are stopped on a frame's first quarter step and 240 on a
+      later one. Every one ended in the game where the model said, to the last bit of
+      position and speed, and the game squished Mario on the next frame.
+
+      **The cost.** One pair, the build before the move ("held, 3") and the built one
+      ("built, 3"), run at the same time from the same hand-overs, 500,000 shots each:
+
+      | | search | CPU time | frame advances | saves | loads | scripts | blocks | squish cancels |
+      |---|---|---|---|---|---|---|---|---|
+      | before | 462 s | 6,606 s | 897,290,759 | 58,599,377 | 136,061,875 | 36,192,225 | 4,528,917 | 38,059 |
+      | built | 544 s | 8,093 s | 938,108,245 | 58,569,323 | 148,088,746 | 37,400,976 | 5,094,456 | 61,392 |
+
+      The search takes 18% longer for the same shots, and 22% more CPU time. Most of
+      it is spent outside the game: that share of the CPU time went from 33% to 44%.
+      Two things account for it. The fall's move now follows every run off, and a fast
+      leave's fall is the largest the model searches: in the 60,000-shot counts above
+      it took 247 s where it had taken 112 s. And the move itself took 60 s there, 48 s
+      of it the leaves played in the game. A squish cancel costs less than before:
+      113 a second of search against 82. One pair is one measurement; the counts of
+      squish cancels vary by a factor of two between runs.
+
+      **Tests.** Without the game (`test_bitfs_ending_geometry.cpp`): on the outlier's
+      tilt its leave has falls of five frames with a frame to spare and of six with
+      none, a slow leave from the same stretch has falls of six only, and two frames
+      later the slow leave has no catch and a fast leave still has its five-frame
+      falls. And the two kinds of that leave: catches that keep their speed, and
+      catches that end in a ceiling stop, each on the fall's last frame, some after a
+      part of that frame's movement, the stopped ones further in; a Mario beside the
+      edge is stopped at 15 of speed and bonks at 17. On the game (`bitfs-turn --test`):
+      from the southwest example's final run the search, with the dive recover, the
+      slide and the brake off, finds 11 squish cancels off a run in 60 shots. Each
+      leaves walking at over 16, is named `RUN_OFF` and is caught after five air frames
+      or fewer. From that run no fall ends in a ceiling stop, in 203 squish cancels of
+      300 shots: a stop takes six air frames there, and the tilt does not last them.
+
+      **Open.**
+      - A ceiling stop with a frame of tilt to spare is rare: one in three runs, and
+        none in the model from the outlier's leave. Not assessed: which leaves have
+        one, and whether a move could look for them.
+      - The squish cancels near the outlier need a leave with seven frames of tilt
+        left. A run makes 108 to 128 such leaves, and how many depends on the
+        hand-over and on the run before the leave, as for every approach (4.27).
+      - The run takes 18% longer. The fall after every run off is most of that. Drawn
+        less often it would cost less and find fewer; not measured in between.
+      - `maxLeaveSpeed` at 13 would let through the tenth of the fast leaves it refuses
+        now. Not run. It is a setting, so the maintainer decides it.
+      - The built runs ended with 61,392 to 75,785 squish cancels, under the working
+        config's `maxSolutions` of 100,000. A run from more hand-overs could end at
+        that cap before its shots are fired (the known problems in AGENTS.md).
+      - The move fails 99 calls in 100. The rule on the tilt above would spare a third
+        of those calls. Not built: its five air frames are measured, not derived.
+      - Half of `PARALLEL`'s draws hold the stick down the edge, toward the target
+        corner. Off a brake no squish cancel found faced more than 34 degrees that way.
+        A dive recover's slow leave does, down to 75. Not assessed: whether the draws
+        down the edge find anything after a brake.
+      - Not run: GCC, the +x edge (`"targetEdge": "z"`), and the cases of
+        `bitfs-turn --test` that are not the ending's. The perf suite was not run:
+        none of its tiers runs the ending.
+
+      Done when: the maintainer has looked at both kinds in a run of his own, and the
+      open points are decided or have items of their own.
+
 ## Phase 5: toward a game- and console-agnostic framework
 
 Not scheduled. Listed so decisions in earlier phases do not paint us into a corner.

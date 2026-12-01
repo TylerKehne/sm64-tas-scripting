@@ -90,13 +90,20 @@ namespace
 		return {
 			{ "fSpd", data.fSpd }, { "pyraNormX", data.pyraNormX }, { "pyraNormY", data.pyraNormY }, { "pyraNormZ", data.pyraNormZ },
 			{ "xzSum", data.xzSum },
-			{ "approach", double(data.approach) }, { "leaveAction", double(data.leaveAction) }, { "leaveSpeed", data.leaveSpeed },
+			{ "approach", double(data.approach) }, { "boosted", double(data.boosted) },
+			{ "leaveAction", double(data.leaveAction) }, { "leaveSpeed", data.leaveSpeed },
 			{ "leaveYaw", double(data.leaveYaw) }, { "leaveCUp", double(data.leaveCUp) }, { "quickturn", double(data.quickturn) },
 			{ "leaveEdgeDistance", data.leaveEdgeDistance }, { "strainBackFrames", double(data.strainBackFrames) },
 			{ "nutLandings", double(data.nutLandings) }, { "departureFrame", double(data.departureFrame) },
 			{ "squishFrame", double(data.squishFrame) }, { "probeIndex", double(data.probeIndex) },
 			{ "probeDx", data.probeDx }, { "probeDz", data.probeDz }, { "probeSpeed", data.probeSpeed }, { "probeHeight", data.probeHeight },
-			{ "probeNormX", data.probeNormalX }, { "probeNormZ", data.probeNormalZ }
+			{ "probeNormX", data.probeNormalX }, { "probeNormZ", data.probeNormalZ },
+			// Mario on the frame before the squish, for the coverage report (scripts/ending_coverage.py).
+			{ "marioX", data.marioX }, { "marioY", data.marioY }, { "marioZ", data.marioZ },
+			{ "faceYaw", double(data.faceYaw) }, { "ySpeed", data.ySpeed },
+			{ "edgeAlong", data.edgeAlong }, { "edgeOutside", data.edgeOutside },
+			{ "heightAboveLava", data.heightAboveLava }, { "edgeFacing", double(data.edgeFacing) },
+			{ "framesToSpare", double(data.framesToSpare) }, { "ceilingStop", double(data.ceilingStop) }
 		};
 	}
 
@@ -145,6 +152,20 @@ namespace
 				return platform;
 		}
 		ConfigError("\"platform\" in " + where + " must be the slot of a tilting pyramid (BitFsObjects.hpp: 84 or 83), not " + std::to_string(platform));
+	}
+
+	// The "trackPlatformClearance" argument of the stages before the ending, the fixer and
+	// the oscillations (the maintainer, 2026-11-24): the least distance in z a state keeps
+	// from the track platform's wall on the pyramids' side (BitFsNearTrackPlatform,
+	// BitFsObjects.hpp). 50 when absent, the distance a wall reaches Mario from; 0 asks
+	// none. The tilt-target stage type has no such rule: the perf suite's Tier D workloads
+	// run it, and their counts are the baseline's.
+	float TrackPlatformClearance(const json& a, const StageContext& context, const std::string& where)
+	{
+		const float clearance = float(ArgNumber(a, "trackPlatformClearance", context.input, 50.0, where));
+		if (clearance < 0.0f)
+			ConfigError("\"trackPlatformClearance\" in " + where + " must be 0 (no rule) or more");
+		return clearance;
 	}
 
 	// The "bully" argument: the gObjectPool slot of the bully the ending's squish probe moves,
@@ -326,7 +347,7 @@ namespace
 		const json& a = context.stage.args;
 		RejectUnknownKeys(a,
 			{ "equilibriumFrame", "quadrant", "platform", "minOscillationFrames", "targetNx", "targetNz", "maxOscillations", "minOscillations",
-				"firstShots", "shots", "lastShots", "lastMaxSolutions", "keepTop", "lastKeepTop", "passRetries", "handOverFallback", "requireIncrementParity", "minFirstCrossingSpeed", "firstCrossingDirection", "lastCrossingDirection", "normalSpecs", "moves" },
+				"firstShots", "shots", "lastShots", "lastMaxSolutions", "keepTop", "lastKeepTop", "passRetries", "handOverFallback", "requireIncrementParity", "minFirstCrossingSpeed", "firstCrossingDirection", "lastCrossingDirection", "normalSpecs", "moves", "trackPlatformClearance" },
 			where);
 
 		int64_t equilibriumFrame = int64_t(ArgNumber(a, "equilibriumFrame", context.input, where));
@@ -363,11 +384,22 @@ namespace
 		// chord, the squish edge's corner, which the ending stage needs; "near", the other way,
 		// for a stage whose oscillations a second oscillation stage continues with one more,
 		// which then ends far. A crossing's roughTargetAngle is the end the normal steps toward,
-		// the one Mario came from, so the far way is the angle A of the quadrant.
+		// the one Mario came from. Which end the squish edge's corner is at follows from the
+		// setup's target edge, the config's top-level "targetEdge" (FarCrossingAngle; the
+		// maintainer, 2026-11-24: the edge is one setting and the same stages serve either).
 		std::string lastCrossingDirection = ArgString(a, "lastCrossingDirection", "far", where);
 		if (lastCrossingDirection != "far" && lastCrossingDirection != "near")
 			ConfigError("\"lastCrossingDirection\" in " + where + " must be \"far\" or \"near\", not \"" + lastCrossingDirection + "\"");
-		const bool wantFinalA = lastCrossingDirection == "far";
+		const bool farIsA = FarCrossingAngle(context.pipeline, quadrant) == BitfsDrMetrics::RoughTargetAngleA(quadrant);
+		const bool wantFinalA = (lastCrossingDirection == "far") == farIsA;
+		// The corner Mario runs toward as he leaves a crossing with this roughTargetAngle, for
+		// the stage's log: his heading is the opposite chord end.
+		auto cornerToward = [](int16_t roughTargetAngle)
+		{
+			const bool towardX = gSineTable[uint16_t(roughTargetAngle) >> 4] < 0;
+			const bool towardZ = gCosineTable[uint16_t(roughTargetAngle) >> 4] < 0;
+			return towardX ? (towardZ ? 1 : 2) : (towardZ ? 4 : 3);
+		};
 		// The first crossing's direction, which the leg's own fixes from the rest's normal
 		// (Scattershot_BitfsDr::FirstCrossingAngle; the maintainer, 2026-10-17: one direction
 		// per oscillation, settled at the stage's start, every pass holding to it, the script
@@ -415,9 +447,8 @@ namespace
 		const json& specsJson = RequireObject(a, "normalSpecs", where);
 		const std::string specsWhere = where + ".normalSpecs";
 		RejectUnknownKeys(specsJson,
-			{ "onlyMinMajor", "startXzSum", "minXzSum", "legExitSpeed", "legMinClearance", "maxXzSum", "maxExitXzSum", "minEndClearance", "minCrossingAxisDiff", "speedRule", "speedGates", "minAxis", "minLavaClearance", "maxRetreat", "handoverXzSum", "minMajor", "maxMajor", "regionsMajor", "minMinor", "maxMinor", "regionsMinor" }, specsWhere);
+			{ "startXzSum", "minXzSum", "legExitSpeed", "legMinClearance", "maxXzSum", "maxExitXzSum", "minEndClearance", "minCrossingAxisDiff", "oneCell", "speedRule", "speedGates", "minAxis", "minLavaClearance", "maxRetreat", "handoverXzSum", "minMajor" }, specsWhere);
 		NormalSpecsDto specs;
-		specs.onlyMinMajor = ArgBool(specsJson, "onlyMinMajor", true, specsWhere);
 		specs.minXzSum = float(ArgNumber(specsJson, "minXzSum", context.input, specsWhere));
 		specs.startXzSum = float(ArgNumber(specsJson, "startXzSum", context.input, double(specs.minXzSum), specsWhere));
 		if (specs.startXzSum > specs.minXzSum)
@@ -438,6 +469,11 @@ namespace
 			ConfigError("\"maxExitXzSum\" in " + specsWhere + " must not be below \"minXzSum\"");
 		specs.minEndClearance = float(ArgNumber(specsJson, "minEndClearance", context.input, 0.0, specsWhere));
 		specs.minCrossingAxisDiff = float(ArgNumber(specsJson, "minCrossingAxisDiff", context.input, 0.0, specsWhere));
+		// The hand-overs held to one cell of the normal (the maintainer, 2026-11-23): the first
+		// at or above minCrossingAxisDiff, at the tilt the exit window holds.
+		specs.oneCell = ArgBool(specsJson, "oneCell", false, specsWhere);
+		if (specs.oneCell && specs.minCrossingAxisDiff <= 0.0f)
+			ConfigError("\"oneCell\" in " + specsWhere + " needs \"minCrossingAxisDiff\", the difference between the normal's axes the cell starts at");
 		// Where the "gain speed each crossing" rule compares a crossing with the one two before
 		// it (the maintainer, 2026-10-19): "regime" (both in the regime), "everywhere" (both
 		// below it or both in it, never across its edge) or "off".
@@ -465,11 +501,7 @@ namespace
 		specs.minLavaClearance = float(ArgNumber(specsJson, "minLavaClearance", context.input, 0.0, specsWhere));
 		specs.maxRetreat = float(ArgNumber(specsJson, "maxRetreat", context.input, double(INFINITY), specsWhere));
 		specs.minMajor = float(ArgNumber(specsJson, "minMajor", context.input, specsWhere));
-		specs.maxMajor = float(ArgNumber(specsJson, "maxMajor", context.input, specsWhere));
-		specs.regionsMajor = float(ArgNumber(specsJson, "regionsMajor", context.input, specsWhere));
-		specs.minMinor = float(ArgNumber(specsJson, "minMinor", context.input, specsWhere));
-		specs.maxMinor = float(ArgNumber(specsJson, "maxMinor", context.input, specsWhere));
-		specs.regionsMinor = float(ArgNumber(specsJson, "regionsMinor", context.input, specsWhere));
+		specs.trackPlatformClearance = TrackPlatformClearance(a, context, where);
 
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		using Solution = ScattershotSolution<Scattershot_BitfsDr_Solution>;
@@ -534,8 +566,8 @@ namespace
 			carriedSets[targetOscillation] = std::move(set);
 		};
 		// The last pass's exit rules, which a solution must meet to leave the stage: the regime's
-		// tilt (minXzSum, and no more than maxExitXzSum) and the step parity. The rewind below
-		// hands on only such solutions.
+		// tilt (minXzSum, and no more than maxExitXzSum), with oneCell the one cell of the normal,
+		// and the step parity. The rewind below hands on only such solutions.
 		auto meetsExitRules = [&](const SolutionRecord& record)
 		{
 			auto metric = [&](const char* name)
@@ -545,6 +577,7 @@ namespace
 			};
 			return metric("xzSum") >= double(specs.minXzSum)
 				&& metric("xzSum") <= double(specs.maxExitXzSum)
+				&& (!specs.oneCell || BitfsDrMetrics::InFirstCell(float(metric("pyraNormX")), float(metric("pyraNormZ")), specs.minCrossingAxisDiff))
 				&& (!requireIncrementParity || std::fmod(std::fabs(metric("incrementFrames0")), 2.0) == std::fmod(std::fabs(metric("incrementFrames2")), 2.0));
 		};
 		// Each pass's whole pool, before the hand-over trims it, kept by pass and written beside
@@ -670,14 +703,16 @@ namespace
 				ConfigError("stage \"" + context.stage.name + "\": its input's solution has no pyraNormX and pyraNormZ, the rest's normal the first crossing's direction is read from");
 			const int16_t firstAngle = Scattershot_BitfsDr::FirstCrossingAngle(float(*restNx), float(*restNz), quadrant);
 			const bool firstA = firstAngle == BitfsDrMetrics::RoughTargetAngleA(quadrant);
+			const bool firstFar = firstA == farIsA;
 			char normal[64];
 			std::snprintf(normal, sizeof normal, "(%.4f, %.4f)", *restNx, *restNz);
-			if (!firstCrossingDirection.empty() && (firstCrossingDirection == "far") != firstA)
+			if (!firstCrossingDirection.empty() && (firstCrossingDirection == "far") != firstFar)
 				ConfigError("\"firstCrossingDirection\" in " + where + " asks \"" + firstCrossingDirection + "\" but the leg from the rest's normal " + normal
-					+ " crosses " + (firstA ? "far" : "near") + " first (it runs along the rest's steeper axis, away from the lower edge)");
+					+ " crosses " + (firstFar ? "far" : "near") + " first (it runs along the rest's steeper axis, away from the lower edge)");
 			settleLastPass(1, firstA);
-			std::printf("dr-oscillations: the first crossing heads %s (roughTargetAngle %d after it; the leg from the rest's normal %s), the last pass at %d\n",
-				firstA ? "far" : "near", int(firstAngle), normal, maxOscillations - 1);
+			std::printf("dr-oscillations: the first crossing heads %s, toward corner %d (roughTargetAngle %d after it; the leg from the rest's normal %s), the last pass at %d, toward corner %d\n",
+				firstFar ? "far" : "near", cornerToward(firstAngle), int(firstAngle), normal, maxOscillations - 1,
+				cornerToward(wantFinalA ? BitfsDrMetrics::RoughTargetAngleA(quadrant) : BitfsDrMetrics::RoughTargetAngleB(quadrant)));
 		};
 		std::vector<Solution> solutions;
 		if (startOscillation == 0)
@@ -699,6 +734,20 @@ namespace
 				std::printf("dr-oscillations: the leg found %llu solution(s)", (unsigned long long)solutions.size());
 				if (!solutions.empty())
 					std::printf(", speed %.2f to %.2f, tilt %.3f to %.3f", std::ranges::min(speeds), std::ranges::max(speeds), std::ranges::min(tilts), std::ranges::max(tilts));
+				// The first oscillation's deadline, where the leg runs from the rest (not the old
+				// lineup): the frames the axis the leg runs against can still step toward flat
+				// before the script refuses it. The turnaround and the way back have to fit in
+				// them, so a first oscillation that finds nothing is read against this number
+				// first (Scattershot_BitfsDr::FirstOscillationFramesLeft; README.md, "The first
+				// oscillation's deadline"). The most over the leg's solutions: the pass keeps
+				// states past the leg's end too, and the earliest end has the most left.
+				if (!solutions.empty() && !(specs.handoverXzSum > specs.restXzSum + 0.005f))
+				{
+					auto left = solutions | std::views::transform([&](const Solution& s)
+						{ return Scattershot_BitfsDr::FirstOscillationFramesLeft(s.data.pyraNormX, s.data.pyraNormZ, float(*restNx), float(*restNz), specs.minAxis); });
+					std::printf("; the first oscillation has %d frames left where the leg ends soonest (the normal's %s above minAxis %.2f)",
+						std::ranges::max(left), std::fabs(*restNz) >= std::fabs(*restNx) ? "z" : "x", specs.minAxis);
+				}
 				std::printf("\n");
 			}
 			cachePass(0, solutions);
@@ -909,12 +958,28 @@ namespace
 		// corner is the one across the corner's other edge, the run's; the piped-in solutions must
 		// be oriented toward the squish edge, their last crossing's run heading at it.
 		{
+			// The edge is the stage's own "targetEdge", or the setup's, the config's top-level
+			// one, stated once for every stage (the maintainer, 2026-11-24), or "z".
+			std::string edge = ArgString(a, "targetEdge", context.pipeline.targetEdge ? *context.pipeline.targetEdge : std::string("z"), where);
+			// The target corner is the stage's own "targetQuadrant", or it follows from the
+			// edge and the corner the oscillations ran in, which the input's solutions carry
+			// as the signs of their normal: the other sign on z for an x-aligned squish edge,
+			// on x for a z-aligned one. An input without the normal has 0 here, which no
+			// corner has. The values are taken at once: GCC 14.2 reports a std::optional tested
+			// and read in one condition as a read of an uninitialized value (docs/compilers.md).
+			const double inputNx = context.input ? context.input->Metric("pyraNormX").value_or(0.0) : 0.0;
+			const double inputNz = context.input ? context.input->Metric("pyraNormZ").value_or(0.0) : 0.0;
+			if (!a.contains("targetQuadrant") && inputNx != 0.0 && inputNz != 0.0 && (edge == "x" || edge == "z"))
+			{
+				const int targetSignX = (inputNx > 0.0 ? 1 : -1) * (edge == "z" ? -1 : 1);
+				const int targetSignZ = (inputNz > 0.0 ? 1 : -1) * (edge == "x" ? -1 : 1);
+				args.targetQuadrant = targetSignX > 0 ? (targetSignZ > 0 ? 1 : 2) : (targetSignZ > 0 ? 4 : 3);
+			}
 			const int target = args.targetQuadrant;
 			if (target < 1 || target > 4)
 				ConfigError("\"targetQuadrant\" in " + where + " must be 1 to 4 (the corner: 1 is +x +z, 2 is +x -z, 3 is -x -z, 4 is -x +z)");
 			const int signX = BitfsScEndingMetrics::CornerSignX(target);
 			const int signZ = BitfsScEndingMetrics::CornerSignZ(target);
-			std::string edge = ArgString(a, "targetEdge", "z", where);
 			int oscSignX = signX;
 			int oscSignZ = signZ;
 			if (edge == "z") { args.squishEdgeX = signX; args.squishEdgeZ = 0; oscSignX = -signX; } // the z-aligned edge faces along x
@@ -923,6 +988,7 @@ namespace
 				ConfigError("\"targetEdge\" in " + where + " must be \"x\" or \"z\", the axis the squish ledge runs along (uscx, uscz), not \"" + edge + "\"");
 			args.oscQuadrant = oscSignX > 0 ? (oscSignZ > 0 ? 1 : 2) : (oscSignZ > 0 ? 4 : 3);
 			edge = std::string(args.squishEdgeX + args.squishEdgeZ > 0 ? "+" : "-") + (args.squishEdgeX != 0 ? "x" : "z") + " (the " + edge + "-aligned edge)";
+			std::printf("sc-ending: the final run goes from corner %d toward corner %d, the squish edge %s\n", args.oscQuadrant, args.targetQuadrant, edge.c_str());
 			// The oscillation solutions end at a crossing, Mario running toward one chord end while
 			// the normal, caught up, steps toward the other: their roughTargetAngle is that other end,
 			// so his heading is its opposite (the ends differ by a half turn). Measured on the
@@ -948,14 +1014,12 @@ namespace
 		args.landingTargeted = ArgNumber(a, "landingTargeted", context.input, args.landingTargeted, where);
 		if (args.landingTargeted < 0.0 || args.landingTargeted > 1.0)
 			ConfigError("\"landingTargeted\" in " + where + " must be between 0 and 1, the share of dive recovers steered to a drawn landing spot");
-		args.landingBand = ArgNumber(a, "landingBand", context.input, args.landingBand, where);
-		if (args.landingBand < 0.0 || args.landingBand > 1.0)
-			ConfigError("\"landingBand\" in " + where + " must be between 0 and 1, the share of dive recover moves that take only sticks keeping the band");
+		args.landingBand = ArgBool(a, "landingBand", args.landingBand, where);
 		if (a.contains("moves"))
 		{
 			const json& moves = RequireObject(a, "moves", where);
 			const std::string movesWhere = where + ".moves";
-			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "fallToCatch" }, movesWhere);
+			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "fallToCatch", "leaveSlow", "diveSlide", "boost", "crouchSlide", "secondDive", "runOff" }, movesWhere);
 			args.weightDive = ArgNumber(moves, "dive", context.input, args.weightDive, movesWhere);
 			args.weightBrake = ArgNumber(moves, "brake", context.input, args.weightBrake, movesWhere);
 			args.weightWalkOff = ArgNumber(moves, "walkOff", context.input, args.weightWalkOff, movesWhere);
@@ -969,6 +1033,12 @@ namespace
 			args.weightPunchCancel = ArgNumber(moves, "punchCancel", context.input, args.weightPunchCancel, movesWhere);
 			args.weightAirDive = ArgNumber(moves, "airDive", context.input, args.weightAirDive, movesWhere);
 			args.weightFallToCatch = ArgNumber(moves, "fallToCatch", context.input, args.weightFallToCatch, movesWhere);
+			args.weightLeaveSlow = ArgNumber(moves, "leaveSlow", context.input, args.weightLeaveSlow, movesWhere);
+			args.weightDiveSlide = ArgNumber(moves, "diveSlide", context.input, args.weightDiveSlide, movesWhere);
+			args.weightBoost = ArgNumber(moves, "boost", context.input, args.weightBoost, movesWhere);
+			args.weightCrouchSlide = ArgNumber(moves, "crouchSlide", context.input, args.weightCrouchSlide, movesWhere);
+			args.weightSecondDive = ArgNumber(moves, "secondDive", context.input, args.weightSecondDive, movesWhere);
+			args.weightRunOff = ArgNumber(moves, "runOff", context.input, args.weightRunOff, movesWhere);
 		}
 		if (args.probeFrames < 1 || args.probeWindow < 0)
 			ConfigError("\"probeFrames\" in " + where + " must be at least 1 and \"probeWindow\" at least 0");
@@ -1136,7 +1206,7 @@ namespace
 		const json& a = context.stage.args;
 		RejectUnknownKeys(a,
 			{ "targetNx", "targetNz", "tolerance", "minNormal", "maxNormal", "farNormal", "quadrant", "minXzSum", "restX", "restZ", "fineFrames", "sticksPerFrame",
-				"verifyPerRound", "maxRounds" },
+				"verifyPerRound", "maxRounds", "trackPlatformClearance" },
 			where);
 
 		BitFsAreFixer::Args args;
@@ -1156,6 +1226,7 @@ namespace
 		args.sticksPerFrame = int(ArgNumber(a, "sticksPerFrame", context.input, args.sticksPerFrame, where));
 		args.verifyPerRound = int(ArgNumber(a, "verifyPerRound", context.input, args.verifyPerRound, where));
 		args.maxRounds = int(ArgNumber(a, "maxRounds", context.input, args.maxRounds, where));
+		args.trackPlatformClearance = TrackPlatformClearance(a, context, where);
 
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		M64 m64 = LoadMovie(config);
@@ -1201,7 +1272,7 @@ namespace
 		{ "tilt-target", "TiltTargetShot: reach a target pyramid normal (one pass; chain passes through input)", RunTiltTarget },
 		{ "are-fixer", "BitFsAreFixer: from a dive onto the platform, a dive recover whose rest sets the x axis of the pyramid's normal to the target's ARE, then a run and turn that set z, handing Mario over running", RunAreFixer },
 		{ "dr-oscillations", "Scattershot_BitfsDr once per target oscillation, filtering between oscillations", RunDrOscillations },
-		{ "sc-ending", "Scattershot_BitfsScEnding: the ending from the oscillations' last crossing: the final run, the approach (dive recover or brake), the leave (walk off, parallel, quickturn, C-up, wait) and the squish test", RunScEnding },
+		{ "sc-ending", "Scattershot_BitfsScEnding: the ending from the oscillations' last crossing: the final run, the approach (dive recover, slide to the edge or brake), the leave (walk off, parallel, quickturn, C-up, wait) and the squish test", RunScEnding },
 		{ "pyramid-osc-approach", "single-threaded BitFsPyramidOscillation + BitFsScApproach from the start frame", RunPyramidOscApproach },
 		{ "export", "no search; passes its input through (use with \"export\": true)", RunExport },
 	};
@@ -1252,6 +1323,13 @@ void ExportSolutionSet(const StageContext& context, const SolutionSet& set)
 	M64 m64 = LoadMovie(config);
 	TopLevelScriptBuilder<ExportSolutions>::Build(m64).ImportResource(context.resources[0]).Run(set.startFrame, diffs, directory);
 	std::printf("exported %llu movie(s) to %s\n", (unsigned long long)diffs.size(), directory.string().c_str());
+}
+
+int16_t FarCrossingAngle(const PipelineConfig& pipeline, int quadrant)
+{
+	return pipeline.targetEdge
+		? Scattershot_BitfsDr::SquishCornerCrossingAngle(quadrant, *pipeline.targetEdge == "x")
+		: BitfsDrMetrics::RoughTargetAngleA(quadrant);
 }
 
 ImportedCorner ImportCorner(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, std::shared_ptr<const BitfsCornerLevel> level)
