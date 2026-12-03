@@ -303,8 +303,8 @@ namespace
 
 		TiltTargetShotArgs args;
 		args.InitialFrame = int64_t(ArgNumber(a, "initialFrame", context.input, double(context.stage.startFrame), where));
-		args.TargetNx = float(ArgNumber(a, "targetNx", context.input, where));
-		args.TargetNz = float(ArgNumber(a, "targetNz", context.input, where));
+		args.TargetNx = float(ArgNumberOrTopLevel(a, "targetNx", context.input, context.pipeline.targetNx, where)); // the stage's own, or the setup's at the config's top level
+		args.TargetNz = float(ArgNumberOrTopLevel(a, "targetNz", context.input, context.pipeline.targetNz, where));
 		args.Neighborhood = int(ArgNumber(a, "neighborhood", context.input, 100, where));
 
 		std::string errorType = ArgString(a, "errorType", "adjusted", where);
@@ -356,14 +356,17 @@ namespace
 			ConfigError("\"quadrant\" in " + where + " must be 1 to 4 (the corner: 1 is +x +z, 2 is +x -z, 3 is -x -z, 4 is -x +z)");
 		int platform = PyramidSlot(a, context, where);
 		int minOscillationFrames = int(ArgNumber(a, "minOscillationFrames", context.input, 15, where));
-		float targetNx = float(ArgNumber(a, "targetNx", context.input, where));
-		float targetNz = float(ArgNumber(a, "targetNz", context.input, where));
+		// The setup's target normal, the one the adjusted remainder error conserved is measured
+		// against: the stage's own "targetNx" and "targetNz", or the config's top-level ones
+		// (the maintainer, 2026-12-01: stated once for the fixer and the oscillation stages).
+		float targetNx = float(ArgNumberOrTopLevel(a, "targetNx", context.input, context.pipeline.targetNx, where));
+		float targetNz = float(ArgNumberOrTopLevel(a, "targetNz", context.input, context.pipeline.targetNz, where));
 		int maxOscillations = int(ArgNumber(a, "maxOscillations", context.input, 5, where));
 		// The oscillation the tilt regime begins at (the maintainer, 2026-10-17): the
 		// oscillations before it are outside the regime whatever the tilt, so the regime's
 		// floor, its speed comparisons and its bins begin there (NormalSpecsDto::minOscillations).
-		// 0 asks none. In a stage that continues another's it counts the oscillations this
-		// stage adds, as maxOscillations does.
+		// The window rule does not go by it. 0 asks none. In a stage that continues another's
+		// it counts the oscillations this stage adds, as maxOscillations does.
 		int minOscillations = int(ArgNumber(a, "minOscillations", context.input, 0, where));
 		if (minOscillations < 0)
 			ConfigError("\"minOscillations\" in " + where + " must be at least 0");
@@ -430,7 +433,7 @@ namespace
 		{
 			const json& movesJson = RequireObject(a, "moves", where);
 			const std::string movesWhere = where + ".moves";
-			RejectUnknownKeys(movesJson, { "leadRun", "probeRun", "turnUphill", "turnAround", "targetCrossing", "runUpAxis", "faceDownSlope", "keepFacing" }, movesWhere);
+			RejectUnknownKeys(movesJson, { "leadRun", "probeRun", "turnUphill", "turnAround", "targetCrossing", "runUpAxis", "faceDownSlope", "keepFacing", "runningLoop", "diveRecover" }, movesWhere);
 			moves.leadRun = int(ArgNumber(movesJson, "leadRun", context.input, moves.leadRun, movesWhere));
 			moves.probeRun = int(ArgNumber(movesJson, "probeRun", context.input, moves.probeRun, movesWhere));
 			moves.turnUphill = int(ArgNumber(movesJson, "turnUphill", context.input, moves.turnUphill, movesWhere));
@@ -439,20 +442,45 @@ namespace
 			moves.runUpAxis = int(ArgNumber(movesJson, "runUpAxis", context.input, moves.runUpAxis, movesWhere));
 			moves.faceDownSlope = ArgNumber(movesJson, "faceDownSlope", context.input, moves.faceDownSlope, movesWhere);
 			moves.keepFacing = ArgNumber(movesJson, "keepFacing", context.input, moves.keepFacing, movesWhere);
+			// The running loop (the maintainer, 2026-12-02): the reversal at the run out's end
+			// as a loop Mario runs, drawn beside the turnaround at this weight. 0, the default,
+			// leaves it out.
+			moves.runningLoop = ArgNumber(movesJson, "runningLoop", context.input, moves.runningLoop, movesWhere);
+			// The dive recover turn (the maintainer, 2026-12-02): the reversal as a pause-buffered
+			// dive recover up the slope and a quickturn, drawn beside the run out's moves at this
+			// weight. 0, the default, leaves it out.
+			moves.diveRecover = ArgNumber(movesJson, "diveRecover", context.input, moves.diveRecover, movesWhere);
 			if (moves.leadRun < 0 || moves.probeRun < 0 || moves.turnUphill < 0 || moves.turnAround < 0 || moves.targetCrossing < 0
-				|| moves.runUpAxis < 0 || moves.faceDownSlope < 0 || moves.keepFacing < 0)
+				|| moves.runUpAxis < 0 || moves.faceDownSlope < 0 || moves.keepFacing < 0 || moves.runningLoop < 0 || moves.diveRecover < 0)
 				ConfigError("\"moves\" in " + where + " must not be negative");
 		}
 
 		const json& specsJson = RequireObject(a, "normalSpecs", where);
 		const std::string specsWhere = where + ".normalSpecs";
 		RejectUnknownKeys(specsJson,
-			{ "startXzSum", "minXzSum", "legExitSpeed", "legMinClearance", "maxXzSum", "maxExitXzSum", "minEndClearance", "minCrossingAxisDiff", "oneCell", "speedRule", "speedGates", "minAxis", "minLavaClearance", "maxRetreat", "handoverXzSum", "minMajor" }, specsWhere);
+			{ "startXzSum", "minXzSum", "maxDropBelowRest", "tiltRule", "legExitSpeed", "legMinClearance", "maxXzSum", "maxExitXzSum", "minEndClearance", "minCrossingAxisDiff", "oneCell", "speedRule", "speedGates", "minAxis", "minLavaClearance", "maxRetreat", "handoverXzSum", "minMajor" }, specsWhere);
 		NormalSpecsDto specs;
 		specs.minXzSum = float(ArgNumber(specsJson, "minXzSum", context.input, specsWhere));
 		specs.startXzSum = float(ArgNumber(specsJson, "startXzSum", context.input, double(specs.minXzSum), specsWhere));
 		if (specs.startXzSum > specs.minXzSum)
 			ConfigError("\"startXzSum\" in " + specsWhere + " must not exceed \"minXzSum\"");
+		// Which rule holds the tilt (the maintainer, 2026-12-01 and 02): "floors", the three
+		// floors, which a stage without the setting has; or "window", the window rule, for a
+		// stage that continues another's oscillations (TiltRule).
+		const std::string tiltRule = ArgString(specsJson, "tiltRule", "floors", specsWhere);
+		if (tiltRule == "floors")
+			specs.tiltRule = TiltRule::FLOORS;
+		else if (tiltRule == "window")
+			specs.tiltRule = TiltRule::WINDOW;
+		else
+			ConfigError("\"tiltRule\" in " + specsWhere + " must be \"floors\" or \"window\", not \"" + tiltRule + "\"");
+		// The floors' drop below the rest's own tilt (0.05 when absent, the rule's fixed
+		// number until 2026-12-01); where startXzSum is lower than the rest's tilt less this,
+		// the floor is startXzSum (Scattershot_BitfsDr::TiltFloor). The window rule does not
+		// read it.
+		specs.maxDropBelowRest = float(ArgNumber(specsJson, "maxDropBelowRest", context.input, double(specs.maxDropBelowRest), specsWhere));
+		if (specs.maxDropBelowRest < 0.0f)
+			ConfigError("\"maxDropBelowRest\" in " + specsWhere + " must be 0 or more");
 		// The old lineup's handover (0: none), against the rest's own tilt from the input's
 		// solution: above it, the initial phase runs the tilt up to it first.
 		specs.handoverXzSum = float(ArgNumber(specsJson, "handoverXzSum", context.input, 0.0, specsWhere));
@@ -514,7 +542,7 @@ namespace
 			return Scattershot_BitfsDr::ConfigureScattershot(config)
 				.ImportResourcePerThread([&](auto threadId) { return context.resources[threadId]; })
 				.PipeFrom(input)
-				.ConfigureMetricScript(equilibriumFrame, quadrant, specs, minOscillationFrames, targetNx, targetNz, platform)
+				.ConfigureMetricScript(equilibriumFrame, quadrant, specs, minOscillationFrames, targetNx, targetNz, platform, moves.runningLoop > 0, moves.diveRecover > 0)
 				.Visualize(visualize)
 				.Run<Scattershot_BitfsDr>(targetOscillation, specs, quadrant, platform, finalPass, minFirstCrossingSpeed, moves);
 		};
@@ -866,9 +894,15 @@ namespace
 				// wrote them, records with their metrics (a pipe-in keeps only the inputs, and the
 				// next stage reads the metrics: the direction, the hand-over frame), from this run
 				// or from the pool files of the run a start at a later oscillation resumed.
+				// Only this stage's own passes are read. A stage that continues another's
+				// oscillations begins after the input's latest, so a pool file under its name
+				// from before that was left by an earlier run, under whatever config that run
+				// had (2026-12-01: dr-final, having found nothing at oscillation 12, handed the
+				// ending the 46 hand-overs a run two hours older had left at oscillation 10).
+				const int firstOwnPass = continuesInput ? inputOscillation + 1 : 0;
 				SolutionSet fallback;
 				std::string fallbackPasses;
-				for (int pass = targetOscillation - 1; handOverFallback && pass >= 0; pass--)
+				for (int pass = targetOscillation - 1; handOverFallback && pass >= firstOwnPass; pass--)
 				{
 					if ((maxOscillations - 1 - pass) % 2 != 0)
 						continue;
@@ -1210,8 +1244,9 @@ namespace
 			where);
 
 		BitFsAreFixer::Args args;
-		args.targetNx = float(ArgNumber(a, "targetNx", context.input, where));
-		args.targetNz = float(ArgNumber(a, "targetNz", context.input, where));
+		// The setup's target normal: the stage's own, or the config's top-level one.
+		args.targetNx = float(ArgNumberOrTopLevel(a, "targetNx", context.input, context.pipeline.targetNx, where));
+		args.targetNz = float(ArgNumberOrTopLevel(a, "targetNz", context.input, context.pipeline.targetNz, where));
 		args.tolerance = int(ArgNumber(a, "tolerance", context.input, args.tolerance, where));
 		args.minNormal = float(ArgNumber(a, "minNormal", context.input, args.minNormal, where));
 		args.maxNormal = float(ArgNumber(a, "maxNormal", context.input, args.maxNormal, where));

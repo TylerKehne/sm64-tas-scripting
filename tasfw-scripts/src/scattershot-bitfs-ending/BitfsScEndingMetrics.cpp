@@ -341,6 +341,21 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
             break;
         }
 
+        // Running again: an oscillation's dive recover turn, not the ending's approach
+        // (the oscillation stage's DiveRecoverTurn: a landing stop, a quickturn and the way
+        // back). The script reads every frame from the fixer's hand-over on, the
+        // oscillations among them, as it reads their turnarounds in the brake's phase. A
+        // walk at over the run off's speed that is still gaining is a run, wherever the
+        // stop before it was.
+        if (CustomStatus.onPlatform && action == ACT_WALKING && marioState->forwardVel > RunOffSpeed
+            && marioState->forwardVel > last.fSpd)
+        {
+            CustomStatus.phase = Phase::SWING;
+            CustomStatus.approach = Approach::NONE;
+            CustomStatus.quickturn = false;
+            break;
+        }
+
         // The quickturn: a minimum-magnitude stick for one frame takes a landing or braking
         // stop into walking at zero speed, and a released stick then takes that straight to
         // idle, where the stop's own animation would have held Mario for several frames.

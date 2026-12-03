@@ -3,6 +3,7 @@
 // error is a std::runtime_error whose message starts with "config: " and names the offending
 // key and where it was found.
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -22,5 +23,8 @@ const nlohmann::json& RequireObject(const nlohmann::json& parent, const char* ke
 // metric from the first solution of the stage's input set.
 double ArgNumber(const nlohmann::json& args, const char* key, const SolutionSet* input, const std::string& where);
 double ArgNumber(const nlohmann::json& args, const char* key, const SolutionSet* input, double fallback, const std::string& where);
+// A number the config states once at its top level for every stage ("targetNx"): the stage's
+// own when its args have the key, else the top level's. In neither, it is an error.
+double ArgNumberOrTopLevel(const nlohmann::json& args, const char* key, const SolutionSet* input, const std::optional<double>& topLevel, const std::string& where);
 bool ArgBool(const nlohmann::json& args, const char* key, bool fallback, const std::string& where);
 std::string ArgString(const nlohmann::json& args, const char* key, const std::string& fallback, const std::string& where);

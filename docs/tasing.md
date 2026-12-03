@@ -401,7 +401,10 @@ There is no general-purpose script runner. The ways to run a new script on the g
 - **As a stage of `bitfs-turn`**, for anything that is or feeds the pipeline. A stage type
   is one function `SolutionSet Run(StageContext&)` in `Stages.cpp` plus a row in
   `g_stageTypes` (name, description for `--list`, function); it reads its arguments from
-  the stage's `args` with `ArgNumber`, `ArgBool`, `ArgString` after `RejectUnknownKeys`,
+  the stage's `args` with `ArgNumber`, `ArgBool`, `ArgString` after `RejectUnknownKeys`
+  (and `ArgNumberOrTopLevel` for a number the config states once at its top level, such
+  as the target normal: the stage's own value when its `args` have one, else the top
+  level's),
   builds its run on `context.resources` (one `LibSm64` per thread, already constructed),
   and returns solutions as diffs plus named metrics (`ToSet`, with a `Metrics(...)`
   overload per solution type so a search's numbers reach the JSON and the next stage's

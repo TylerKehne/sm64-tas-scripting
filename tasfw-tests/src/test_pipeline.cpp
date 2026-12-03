@@ -368,6 +368,34 @@ TEST_CASE("The top level names the squish edge the setup targets")
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("targetEdge"), std::runtime_error);
 }
 
+// The setup's target normal is stated once too (the maintainer, 2026-12-01): "targetNx" and
+// "targetNz" at the top level, the two axes of one normal. The fixer and the oscillation
+// stages read it through ArgNumberOrTopLevel (Stages.cpp): a stage's own value comes first,
+// and a value in neither place is an error that names both.
+TEST_CASE("The top level names the setup's target normal, and a stage's own comes first")
+{
+	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };
+	json config = BaseConfig();
+	CHECK_FALSE(parse(config).targetNx.has_value());
+	CHECK_FALSE(parse(config).targetNz.has_value());
+
+	config["targetNx"] = -0.347264161;
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("targetNz"), std::runtime_error); // one axis without the other
+	config["targetNz"] = -0.207810417;
+	PipelineConfig p = parse(config);
+	CHECK(p.targetNx == std::optional<double>(-0.347264161));
+	CHECK(p.targetNz == std::optional<double>(-0.207810417));
+
+	// The first stage's args name their own targetNx (-0.1) and no targetNz.
+	const json& args = p.stages[0].args;
+	CHECK(ArgNumberOrTopLevel(args, "targetNx", nullptr, p.targetNx, "t") == -0.1);
+	CHECK(ArgNumberOrTopLevel(args, "targetNz", nullptr, p.targetNz, "t") == -0.207810417);
+	CHECK_THROWS_WITH_AS(ArgNumberOrTopLevel(args, "targetNz", nullptr, std::nullopt, "t"), doctest::Contains("top level"), std::runtime_error);
+
+	config["targetNx"] = "left";
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("targetNx"), std::runtime_error);
+}
+
 TEST_CASE("A stage names the resource it runs on: the game by default, or the corner with its objects")
 {
 	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };

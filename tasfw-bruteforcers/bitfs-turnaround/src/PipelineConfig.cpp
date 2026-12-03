@@ -180,7 +180,7 @@ static BitfsCornerObjects ParseObjects(const json& parent, const std::string& wh
 
 PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDirectory)
 {
-	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "visualize", "scattershot", "objects", "targetEdge", "stages", "start" }, "the top level");
+	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "stages", "start" }, "the top level");
 
 	PipelineConfig pipeline;
 	pipeline.baseDirectory = root.contains("baseDirectory")
@@ -233,6 +233,17 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		if (edge != "x" && edge != "z")
 			ConfigError("\"targetEdge\" at the top level must be \"x\" or \"z\", the axis the squish edge runs along (uscx, uscz), not \"" + edge + "\"");
 		pipeline.targetEdge = edge;
+	}
+
+	// The setup's target normal, stated once (the maintainer, 2026-12-01: the fixer and the
+	// oscillation stages all work toward the same normal, so one place to change). A stage
+	// whose args name their own has those instead (Stages.cpp).
+	if (root.contains("targetNx") || root.contains("targetNz"))
+	{
+		if (!root.contains("targetNx") || !root.contains("targetNz"))
+			ConfigError("\"targetNx\" and \"targetNz\" at the top level are the two axes of one normal: the config has only one of them");
+		pipeline.targetNx = Require<double>(root, "targetNx", "the top level");
+		pipeline.targetNz = Require<double>(root, "targetNz", "the top level");
 	}
 
 	if (!root.contains("stages") || !root.at("stages").is_array() || root.at("stages").empty())

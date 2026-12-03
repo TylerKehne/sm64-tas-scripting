@@ -64,6 +64,7 @@ struct PipelineConfig
 	nlohmann::json scattershotDefaults;
 	std::optional<BitfsCornerObjects> objects; // "objects" at the top level: the corner's objects for every corner stage that names none of its own; absent when the config has none
 	std::optional<std::string> targetEdge;     // "targetEdge" at the top level: the squish edge the setup targets, "x" or "z", the axis the edge runs along (uscx, uscz). The oscillation stages name their crossings' directions by it and the ending takes its edge and its corner from it (Stages.cpp); absent when the config has none
+	std::optional<double> targetNx, targetNz;  // "targetNx" and "targetNz" at the top level: the setup's target normal, the one the squish cancel needs. The fixer and the oscillation stages read it when their own args name none (Stages.cpp); the ending does not, its own target being optional; absent when the config has none
 	std::vector<StageConfig> stages;
 	// "start" (ROADMAP 4.2): where a full run begins. The stage named, every earlier one
 	// skipped and its input read from the solutions file its input stage wrote; or, as

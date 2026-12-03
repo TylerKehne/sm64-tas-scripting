@@ -6239,6 +6239,38 @@ goals are (status as stated by the maintainer, 2026-09-08):
       oscillation toward corner 4, `dr-final` found 137 crossings in (-0.49, -0.18),
       and the ending reached its cap of 1,000 squish cancels, five minutes in all.
 
+      **The target normal is one setting too** (2026-12-01, the maintainer's ask). The
+      fixer and both oscillation stages each named the same `targetNx` and `targetNz`.
+      Now the two are stated once at the config's top level, as the edge is. A stage
+      whose args name their own has those instead, so the perf suite's configs and the
+      tests, which name them per stage, are unchanged. The ending does not read the top
+      level's. Its own target is optional and means something else: it pins the normal
+      on the squish frame, and without it a squish cancel at any normal on the
+      hand-over's lattice counts, which is how the committed config runs it. Checked on
+      the fixer stage alone, from a copy of the config with its output elsewhere: with
+      the top level's target it solves on that target's lattice; with a target of its
+      own it takes its own; with none in either place the config is refused, and the
+      message names both places.
+
+      **The tilt's floor below the rest is a setting** (2026-12-01, the maintainer's
+      ask). An oscillation stage refused any tilt more than 0.05 below the rest's own,
+      the tilt at the fixer's hand-over (4.6). That number is now `maxDropBelowRest` in
+      `normalSpecs`, 0.05 when absent. The rule also changed: where `startXzSum` is
+      lower than the rest's tilt less that number, the tilt may fall as far as
+      `startXzSum`. The floor is the lower of the two
+      (`Scattershot_BitfsDr::TiltFloor`, with a test). So a rest handed over well above
+      the regime's floor no longer keeps the oscillations up at its own tilt. A config
+      whose `startXzSum` is at or above the rest's tilt less 0.05 runs as before. One
+      case of `bitfs-turn --test` sets `startXzSum` to 0, the leg's, and so has no floor
+      below the rest any more. It passes. Its rewind check failed on a config whose
+      fixer rests above the `dr` stage's exit ceiling (a rest at 0.675 over a ceiling of
+      0.62), because the leg's solutions were then outside the exit window. The case now
+      lifts that ceiling itself, as it already lowered the floor. The long cases, the
+      first oscillation in every corner and from five hand-overs, were not run again.
+      For some hours that evening the setting and `TiltFloor` were gone, while one
+      rule held the tilt in every oscillation stage (4.35). They are back since
+      2026-12-02 as part of the `dr` stage's floors.
+
       **Facing along the edge is at the limit.** The kind the maintainer's third
       example shows (4.11): after the recover's landing a quickturn, a walk from idle
       along the edge that leaves it in its own frame, and a dive in the air up the
@@ -8222,6 +8254,1312 @@ goals are (status as stated by the maintainer, 2026-09-08):
 
       Done when: the maintainer has looked at both kinds in a run of his own, and the
       open points are decided or have items of their own.
+
+- [x] **4.35 A stage that continues another judges its roots by the tilt they had
+      before it.** Found 2026-12-01 in the maintainer's run of that day: `dr-final` made
+      no block. Every shot ended with its 84 roots and nothing else. Done the same day,
+      in two steps. First `dr-final` judged the tilt at its crossing only ("Decided and
+      built" below). Then one rule on every frame, the window rule, took that gate's
+      place ("Reworked the same day" below). That evening it held the tilt in every
+      oscillation stage. Since 2026-12-02 it is `dr-final`'s alone, and `dr` has the
+      three floors again ("`dr` back on the floors" below).
+
+      **What happened.** The fixer handed over at a tilt of 0.675 (`minXzSum` 0.63). The
+      `dr` stage had its regime's floor at 0.6, so its lineages were in the regime from
+      the hand-over on, and it brought the tilt down to 0.615, where its exit window
+      was. `dr-final` had its regime's floor at 0.64, and its regime begins at its
+      roots' oscillation. So by its own settings the roots, at 0.615, were below the
+      regime. Two of its rules then refused every state that came from a root:
+
+      - The climb rule. Below the regime the tilt may be at most 0.02 under the highest
+        tilt the lineage has had. That highest tilt is counted from the fixer's
+        hand-over, so it was 0.675 or more, and the rule asked for 0.655.
+      - The floor below the rest (`maxDropBelowRest`, `Scattershot_BitfsDr::TiltFloor`):
+        the lower of the rest's tilt less the drop and the stage's `startXzSum`. With
+        the drop at 0 that was 0.64; at 0.05 it is 0.625.
+
+      **Measured.** `dr-final` alone, from that run's 84 hand-overs, 1,000 shots each:
+
+      | `dr-final` setting | Floor | Climb rule | Blocks |
+      |---|---|---|---|
+      | as configured | 0.64 | on | 84 |
+      | `maxDropBelowRest` 0.07 | 0.605 | on | 84 |
+      | `startXzSum` 0.6 | 0.6 | off, the roots are in the regime | 121,887 |
+
+      So the climb rule alone refuses every state, and with the drop under 0.06 the
+      floor does too. The last row was run to find the cause. It is not a setting to
+      keep: whether that stage then reaches its exit window was not measured.
+
+      **The cause.** Both rules compare a state with what its lineage did before the
+      stage began. The crossings already follow another principle (the maintainer,
+      2026-10-18): a stage judges the crossings it makes, and the input's crossings
+      stand as the input's stage judged them. The same for the tilt would be: in a
+      stage that continues another, the highest tilt so far is counted from the stage's
+      roots, and the floor below the rest is no higher than a root's own tilt. Which
+      form the two rules take is the maintainer's decision.
+
+      **Decided and built** (2026-12-01, the maintainer: "the tilt gate for dr-final
+      should be enforced at the crossing only"). An oscillation stage has a setting for
+      where its tilt floors are judged, `tiltGate` in `normalSpecs`: `"everyFrame"`,
+      which is what every stage did and what a stage without the setting does, or
+      `"crossing"`, only on the frame of a crossing. The floors are three: the regime's,
+      the one below the rest, and the climb rule. They are one function now,
+      `Scattershot_BitfsDr::TiltPasses`, with a test on this run's numbers. The
+      committed `dr-final` has `"crossing"`; `dr` is unchanged. At `dr-final`'s crossing
+      the exit window decides, as before. Between crossings the tilt was free at first.
+
+      **No step down from a start below the window** (2026-12-01, the maintainer: "the
+      rule is too permissive. If the tilt starts below the window, it should not be
+      allowed to decrease"). Free between crossings, the search spent states on tilts
+      further and further under the window: from roots at 0.615 the sampled states went
+      down to 0.535. Now, with the gate at the crossing, an oscillation that started
+      below the exit window, under `minXzSum`, may not have its tilt go down on any
+      frame. That is taken literally: a step down after a step up is refused too, not
+      only a tilt under the start. An oscillation that started in the window or above
+      it is free between crossings. The metric script carries the two facts from frame
+      to frame, since a state is checked only where a move ends: the tilt the
+      oscillation started at (`oscillationStartXzSum`, the tilt at the crossing before)
+      and whether the tilt has gone down since (`tiltFellSinceCrossing`). The test
+      covers the rule.
+
+      Measured, `dr-final` alone from the same 84 hand-overs with the gate at the
+      crossing: 147,583 blocks in 1,000 shots, where there were 84. In its configured
+      50,000 shots: 2,305,465 blocks and 1 hand-over, in 137 seconds, in the cell
+      (-0.14, -0.52), crossing at 25.95 of speed with a probed run of 30.06, and it
+      replays on the game. So the stage works again, and it finds little. The sampled
+      states say why. Near the crossing most of them still have the roots' tilt, 0.615:
+      3,107 at the cell's place on the larger axis, against 87 one step up and 33 at
+      the window's 0.655, two steps up. The window, the cell and the difference between
+      the axes are settings the maintainer sweeps (4.6).
+
+      With the rule against a step down, from the 82 hand-overs of a later run of the
+      maintainer's (not the same roots, so the two counts are not a comparison): 50,000
+      shots, 1,776,072 blocks and 2 hand-overs in 103 seconds, both in (-0.14, -0.52),
+      crossing at 25.70 and 21.53 with probed runs of 31.26 and 31.12, and both replay
+      on the game. No sampled state is under the roots' 0.615 any more. At the cell's
+      place on the larger axis there are 4,476 sampled states at 0.615, 93 one step up
+      and 45 at the window's 0.655.
+
+      **Reworked the same day: one rule, on every frame** (2026-12-01, the maintainer:
+      "It should be checked every frame as originally. If the tilt is below the window,
+      it shall not decrease. If the tilt is above the window, it shall not dip below the
+      window floor. I believe this rule can uniformally be applied, although the window
+      floor definition can change depending on the situation"). With the gate at the
+      crossing, an oscillation that started in the window or above it was free between
+      crossings. In the maintainer's run of that evening `dr` handed over at 0.675,
+      above `dr-final`'s window of 0.64 to 0.66, so nothing kept `dr-final`'s states at
+      the window on the way to the crossing.
+
+      The rule as built that evening, in every oscillation stage and on every frame
+      of an oscillation (since the next day it is `dr-final`'s alone, below): a
+      tilt below the window floor may not go down, and a tilt at or above it may not
+      go below it. The window floor is `startXzSum`. It is the exit window's low end,
+      `minXzSum`, unless the config puts it lower. The rule compares a frame with the
+      frame before it and with the floor. It never looks at what the lineage did
+      earlier, which is what had made the old floors refuse `dr-final`'s roots. So one
+      rule serves a stage that starts from the rest and a stage that continues
+      another's oscillations, with its roots below its window or above it.
+
+      That evening it took the place of the three floors and of that day's two
+      settings: `tiltGate` and `maxDropBelowRest` were gone, and a config that named
+      one was refused for an unknown key. What it changes for a stage that has it:
+
+      - A tilt at or above the floor is held as the regime's floor held it.
+      - A tilt below the floor may not go down at all. Before, it could be 0.02 under
+        the highest tilt the lineage had had (the climb rule, 2026-09-26), and
+        `maxDropBelowRest` under the rest's.
+      - `minOscillations` no longer delays the floor. It still says where the regime
+        begins for the speed rule and the bins.
+      - The rule is judged on every frame, the frames inside a move that plays
+        several included. The old floors were read where a move ended.
+
+      How it is built. `BitfsDrMetrics::TiltStepAllowed` is the rule for one frame.
+      The metric script judges each frame and carries the answer, `windowRuleBroken`.
+      The flag starts again on the frame after a crossing. A pass's roots are
+      crossings, so a pass judges the frames it makes and not the frames its roots
+      came by. The leg's frames are not judged. The stage's validation refuses a state
+      with the flag set. The metrics that only the old floors read are gone.
+
+      Tests. The rule for one frame is in `test_bitfs_dr_rules.cpp`. The carried flag
+      has a case of `bitfs-turn --test`, on the game: the stage's search for one
+      oscillation from the southwest example's seventh crossing, whose tilt is 0.708,
+      without the rule and with it, then every crossing's path replayed and each of
+      its frames judged by the rule. With the floor at 0.70, under the crossing's
+      tilt: without the rule 68 of 158 crossings had a frame that breaks it and the
+      tilt went down to 0.668; with it none of 144 did, and the tilt never left 0.708
+      downward. With the floor at 0.80, over the crossing's tilt: 37 of 281 without
+      the rule, none of 250 with it. In all four searches the flag was set on exactly
+      the paths that had such a frame.
+
+      Measured, the binary before the rework against the one after, on the working
+      config of that evening: the fixer at 0.675, `dr` with its window at 0.66 to 0.68
+      and 6 oscillations, `dr-final` at 0.64 to 0.66. 16 threads, not deterministic,
+      the two binaries running at the same time, so the seconds compare within a pair
+      only.
+
+      *`dr-final` alone*, 50,000 shots, three runs of each binary from each set of
+      saved `dr` hand-overs. The ranges are over the three runs.
+
+      | Roots | Binary | Hand-overs | Blocks | Seconds | Fastest crossing | Fastest probed run |
+      |---|---|---|---|---|---|---|
+      | 100 at 0.675, a step above the window | old | 57, 57, 59 | 918,000 to 928,000 | 87 to 93 | 34.4 to 35.1 | 39.4 to 39.8 |
+      | | new | 61, 64, 56 | 753,000 to 762,000 | 71 to 76 | 34.4 to 35.0 | 38.9 to 39.8 |
+      | 100 at 0.655, the window's own tilt | old | 58, 55, 56 | 1,388,000 to 1,394,000 | 104 to 107 | 35.0 to 35.1 | 39.5 to 40.5 |
+      | | new | 59, 63, 65 | 1,074,000 to 1,119,000 | 83 to 86 | 35.0 to 35.1 | 39.6 to 40.5 |
+      | 86 at 0.635, a step below it | old | 44, 46, 43 | 1,499,000 to 1,547,000 | 114 to 121 | 36.0 | 37.8 to 38.6 |
+      | | new | 44, 41, 46 | 1,521,000 to 1,538,000 | 116 to 121 | 35.9 to 36.0 | 38.6 to 39.5 |
+
+      From roots in the window or above it the rule makes about a fifth fewer blocks in
+      about a fifth less time, for the same hand-overs. The blocks that are gone are
+      states under the window, which the gate at the crossing had left free. The roots
+      at 0.655 are the 100 fastest of 152 from one run of `dr` with its window at 0.64
+      to 0.66. From roots below the window nothing changes: there the rule of that
+      afternoon already refused a step down. Every hand-over of every run replays on the game.
+
+      *`dr` on the working config*, where the rest is above the floor. Deterministic,
+      20,000 shots a pass. The leg and the first two oscillations are the same work in
+      both binaries: 2, 12 and 34 solutions in 3, 792 and 179,494 blocks and 200,002,
+      417,661 and 3,209,492 scripts, and the three pool files are the same byte for
+      byte. The third oscillation was stopped after 6,000 shots, the two still equal
+      at 301,825 blocks. So the rework does not change this stage on this config.
+
+      *`dr` from a rest below its floor*, the one place where the rule is stricter
+      than the floors it replaced. The fixer at 0.575 (`minXzSum` 0.53), `dr` with its
+      window at 0.61 to 0.63 and the working config's other settings, three runs of
+      each binary. The old binary ran with `maxDropBelowRest` at its default of 0.05.
+
+      | | Old floors | The rule |
+      |---|---|---|
+      | First oscillation, crossings in 20,000 shots | 430, 448, 445 | 443, 447, 445 |
+      | Oscillation 2, shots to its 1,000 crossings | 4,724, 4,343, 5,633 | 7,259, 8,835, 7,540 |
+      | Oscillation 3, the same | 3,084, 2,144, 2,387 | 20,000 (978 found), 4,997, 12,530 |
+      | Oscillation 4, the same | 1,175, 1,729, 2,169 | 15,230, 2,603, 2,116 |
+      | Last pass, crossings in the window in 20,000 shots | 868, 838, 817 | 438, 576, 587 |
+      | Their fastest and median speed | 35.9 to 36.2, 30.7 to 31.1 | 35.6 to 35.7, 30.6 to 31.2 |
+      | The stage, seconds | 80, 80, 81 | 124, 86, 95 |
+
+      So the stage gets through under the rule, at the same speeds, and it costs
+      shots. The middle passes took between the same number of shots and thirteen
+      times as many to fill, twice as many at the median, and one of the nine did not
+      fill (978 of 1,000). The last pass found a half to three quarters as many
+      crossings. The two populations differ as the rule says they must. Under the old
+      floors a fifth to two fifths of each middle pass's crossings were back at the
+      rest's 0.575: the tilt had come down a step. Of the 100 roots the last pass
+      started from, 47 to 85 were below the window (15 to 29 at 0.575, 32 to 59 at
+      0.595). Under the rule no crossing after the first oscillation is under 0.595,
+      and the last pass's roots are 12 to 56 at 0.595 and 38 to 64 at 0.615, the
+      window's tilt. Which of the paths the rule refuses made the difference in the
+      counts was not looked at. A config that wants the old freedom from a low rest
+      puts `startXzSum` under the rest's tilt: the floor is then below every state,
+      and the exit window alone decides at the last pass. Not run.
+
+      *The first oscillation from rests below the floor.* The pipeline has a case for it
+      (`bitfs-turn --test`, "the first oscillation comes from each of five hand-overs,
+      on the config's own settings"). It takes five hand-overs of the fixer at tilts
+      of 0.535 to 0.575, all below `dr`'s floor of 0.66 on the working config, and asks
+      for 100 crossings in 4,000 shots from each. One thread, deterministic. Under the
+      rule it passes, with 1,000, 749, 849, 473 and 196. The binary before the rework
+      fails it on the same config, with 364, 0, 0, 528 and 0. The cause, confirmed
+      the next day by the fix (below): the
+      working config had `maxDropBelowRest` at 0, which put the old floor at the rest's
+      own tilt with nothing allowed under it. The tilt is a sum of two floats, and at
+      one tilt that sum differs in its last digits from step to step along the chord.
+      From these rests it comes out up to 0.00000018 lower a few steps on, which is
+      under such a floor. The window rule allows 0.001 for it.
+
+      Not run for the rework: GCC, the other long cases of `bitfs-turn --test` (the
+      first oscillation in every corner, the fixer's regime), the ending from the new
+      hand-overs, and the perf suite, whose tiers do not run these scripts. The rows
+      of 4.36 for roots at `dr-final`'s own tilt and above it were measured with the
+      gate at the crossing. The table of `dr-final` alone above has those two cases
+      again under the rule, with the same hand-overs.
+
+      **`dr` back on the floors** (2026-12-02, the maintainer: "revert to the old
+      behavior on dr"). The window rule stays `dr-final`'s. The `dr` stage has the three
+      floors again, with `maxDropBelowRest`, as before the rework. A stage chooses with
+      `tiltRule` in `normalSpecs`: `"floors"`, which a stage without the setting has,
+      or `"window"`, which the committed `dr-final` has. `tiltGate` stays gone. Both
+      rules are judged on every frame after the leg, by one function,
+      `Scattershot_BitfsDr::TiltPasses`. The metric script computes what each reads:
+      for the floors whether the tilt has begun to rise and the highest it has been,
+      for the window rule the carried flag, now named `windowRuleBroken`. The committed
+      config's `dr` stage is line for line what it was before the rework.
+
+      Checked by deterministic pairs of runs, which must give the same files byte for
+      byte, and did:
+
+      - `dr` on the working config, four passes of 3,000 shots, against the binary from
+        before the rework: 2, 10, 3 and 45 solutions in 3, 693, 87,573 and 141,520
+        blocks in both.
+      - `dr` from a rest below its floor (the fixer at 0.575, the window at 0.61 to
+        0.63, the default drop of 0.05), four passes of 4,000 shots, against the same
+        binary: 2, 348, 800 and 286 solutions in 3, 10,787, 321,138 and 355,088 blocks
+        in both.
+      - `dr-final` from the 100 roots at 0.675, 2,000 shots, against the binary that
+        had the window rule in every stage: 19 solutions in 168,619 blocks in both.
+
+      One thing differs from the floors as they were, a fix. The floor below the rest
+      now allows 0.001 under it. With `maxDropBelowRest` at 0 and a rest below
+      `startXzSum`, that floor is the rest's own tilt. The tilt is a sum of two
+      floats, and at one tilt the sum differs in its last digits from step to step
+      along the chord, so states at the rest's own tilt came out up to
+      0.0000002 under the floor and were refused. That is what failed the
+      five-hand-overs case of `bitfs-turn --test` on the working config (above: 364,
+      0, 0, 528 and 0 first oscillations). With the allowance the same case gives
+      1,000, 749, 849, 473 and 196 and passes. The allowance changes nothing where the
+      floor is not at a tilt the stage visits: the three pairs above were run with it.
+      The tilt moves in steps of 0.02, so 0.001 lets no step through.
+
+      Run on the final build: MSVC and clang-cl, both without warnings, and
+      `scripts\test.ps1` on both; of `bitfs-turn --test` the window rule's case, the
+      turnaround's, the leg's and the five hand-overs'. Not run: GCC, the other long
+      cases of `bitfs-turn --test`, a whole pipeline run, and the perf suite, whose
+      tiers do not run these scripts.
+
+      **Fixed the same day: the rewind read an earlier run's pool files.** Having found
+      nothing at oscillation 12, `dr-final` handed the ending 46 hand-overs at
+      oscillation 10. They came from `dr-final.oscillation10.pool.json`, which a run
+      two hours older had written, from another fixer hand-over and under another
+      config. The rewind looked for pool files of every earlier pass under the stage's
+      name. A stage that continues another has no earlier pass of its own: its first is
+      the one after the input's latest. The rewind now reads only the stage's own
+      passes (`Stages.cpp`, `firstOwnPass`). Checked on `dr-final` alone with that old
+      file in its output folder: before, "handing on the 46 solution(s)"; after, no
+      solutions and nothing handed on. The rewind of a stage started at a later
+      oscillation (`--start dr:6`) still reads the pool files of the run it resumes;
+      the leg's case of `bitfs-turn --test` checks that and passes.
+
+      Done when: `dr-final` makes blocks from hand-overs whose tilt is below the
+      fixer's rest, under the form of the two rules the maintainer chooses, with a test.
+      Met 2026-12-01, as measured above, and met again under the rule that replaced
+      the two ("Reworked the same day"). Not run: GCC, the long cases of
+      `bitfs-turn --test` other than those named above, and the perf suite. Its Tier C
+      runs frozen copies of the scripts, which this change does not touch, and its
+      Tier D only the `tilt-target` stage.
+
+- [ ] **4.36 What the stages before `dr-final` can change about its hand-overs.**
+      Assessed 2026-12-01 on the maintainer's question: with `dr-final`'s settings
+      fixed, can the settings of the stages before it give faster hand-overs? Not
+      faster than the working config already has. Its fastest hand-over crosses at
+      36.0, and no setting of `dr` or of the fixer gave more. What those settings do
+      change is below. Nothing was built and no setting was changed; the choices are
+      the maintainer's.
+
+      **The setup.** The working config of that evening. The fixer hands over at a
+      tilt of 0.675. `dr` runs 12 oscillations with its exit window at 0.62 to 0.64
+      and `minCrossingAxisDiff` 0.35. `dr-final` has its window at 0.64 to 0.66, 0.38
+      and `oneCell`, which is the cell (-0.137, -0.518). The tilt moves in steps of
+      0.02, so `dr` hands over at 0.635 and `dr-final` at 0.655, one step higher.
+      Every run below is the built pipeline on a copy of that config with the named
+      settings changed: 16 threads, not deterministic, one run each unless a count is
+      given.
+
+      **The grid.** `dr`'s window against its `minCrossingAxisDiff`, `dr-final`
+      untouched. A window here is `startXzSum` and `minXzSum` at its low end and
+      `maxExitXzSum` 0.02 above. Each cell has `dr-final`'s hand-overs, then the
+      fastest crossing and the fastest probed run among them.
+
+      | `dr` window | 0.25 | 0.30 | 0.35 | 0.38 |
+      |---|---|---|---|---|
+      | 0.58 to 0.60 | none | none | none | none |
+      | 0.60 to 0.62 | 3: 24.7 / 31.5 | 3: 25.2 / 30.7 | none | 1: 20.8 / 30.6 |
+      | 0.62 to 0.64 | 48: 36.0 / 38.6 | 45: 35.9 / 38.6 | 44: 36.0 / 37.8 | 45: 36.0 / 38.4 |
+      | 0.64 to 0.66 | 58: 34.8 / 40.3 | 59: 34.8 / 40.3 | 55: 35.1 / 39.6 | `dr` ends at oscillation 2 |
+      | 0.66 to 0.68 | 56: 34.3 / 39.7 | 59: 34.5 / 39.7 | `dr` ends at oscillation 3 | `dr` ends at oscillation 2 |
+      | 0.68 to 0.70 | `dr` ends at oscillation 2 | `dr` ends at oscillation 2 | `dr` ends at oscillation 2 | `dr` ends at oscillation 2 |
+
+      Where `dr` ends early at 0.66 to 0.68, its rewind hands on 2 roots from
+      oscillation 1, and `dr-final` makes 4 and 2 hand-overs from them, crossing at
+      20.5.
+
+      **The window decides the hand-over.** What counts is how many tilt steps lie
+      between `dr`'s hand-over and `dr-final`'s window. Counting also the runs
+      further down, which give `dr-final` roots at one tilt in other ways:
+
+      | `dr` hands over | Runs | Hand-overs | Fastest crossing | Fastest probed run | Crossing at 35.5 or more | At 34 or more |
+      |---|---|---|---|---|---|---|
+      | two or three steps below | 10 | 0 to 3 | 26.0 at most | 32.5 at most | 0 | 0 |
+      | one step below (the working config) | 14 | 42 to 55 | 35.9 to 36.0 | 37.8 to 38.7 | 2 to 6 | 6 to 13 |
+      | at `dr-final`'s tilt | 17 | 52 to 69 | 34.2 to 35.1 | 39.5 to 40.4 | 0 | 5 to 14 |
+      | one step above | 2 | 56 to 59 | 34.3 to 34.5 | 39.7 | 0 | 3 to 4 |
+
+      So the working window is the one that gives the fastest crossing, and the only
+      one that gives any at 35.5 or more. From two steps below `dr-final` finds next
+      to nothing: it can raise the tilt one step at its crossing, hardly ever two
+      (4.35 has the same). Above 0.68 `dr` itself does not get past its second
+      oscillation.
+
+      These rows were measured with `dr-final`'s tilt judged at its crossing only. The
+      window rule took that gate's place later the same day (4.35). Under it the rows
+      for one step below, `dr-final`'s own tilt and one step above were run again,
+      three runs each, and gave the same hand-overs: 41 to 46 with the fastest at 35.9
+      to 36.0, 59 to 65 at 35.0 to 35.1, and 56 to 64 at 34.4 to 35.0. The row for two or
+      three steps below was not run again.
+
+      **The difference decides how `dr` itself holds up.** Where `dr` gets through,
+      its difference changes nothing about `dr-final`'s hand-overs (the rows above).
+      It changes how many crossings `dr`'s own passes find. At the working window,
+      oscillations 3 to 11:
+
+      | `minCrossingAxisDiff` | Crossings found, pass by pass |
+      |---|---|
+      | 0.25 | 903, 825, 421, 201, 130, 82, 27, 96, 89 |
+      | 0.30 | 409, 510, 210, 168, 76, 107, 65, 59, 146 |
+      | 0.35 | 148, 161, 82, 35, 59, 26, 34, 42, 70 |
+      | 0.38 | 24, 78, 30, 35, 10, 15, 3, 12, 30 |
+
+      A pass that finds nothing ends the stage or rewinds it, so a pass at 3 is one
+      unlucky run from that. One window higher the numbers are lower still (0.35:
+      45, 43, 17, 13, 10, 4, 4, 2, 46), and 0.38 finds nothing at oscillation 2. A
+      higher window has fewer cells with a large difference: the larger axis stops
+      at about 0.527 at every tilt, because further out is under the lava.
+
+      **Why the window matters.** The speed at a crossing comes from the way back,
+      about 0.9 a frame once over 32: 18 frames of way back give about 34.1, 19 about
+      35.0 and 20 about 35.9. Three things set how many frames the way back has.
+
+      - *The frames of the oscillation.* `dr-final`'s oscillation lasts until the
+        root's smaller axis has stepped up to the exit cell's 0.518. The lower a
+        root's tilt, the smaller that axis is, since the larger one stops at 0.527
+        or a step short of it whatever the tilt: 0.108 at 0.635, 0.128 at 0.655,
+        0.158 at 0.675. So the oscillation is 43 frames from one step below, 41
+        from the window's own tilt and 40 from one step above.
+      - *The platform's edge.* Speed at the root does carry over: a faster root runs
+        out further, and the way back is longer for it. Roots from oscillation 3,
+        crossing at 29.6 at most, gave 35.1; roots from oscillation 5 on, at 33 to
+        35, gave 36.0, and there it stops. The run out is up the slope and ends at
+        the platform's far edge (the maintainer's reading, 2026-12-01). Every
+        hand-over of the working config's run was traced on the game: 43 of the 46
+        turnarounds end within 40 units of an edge, 22 at the median, and the run
+        out has slowed from 30 to 35 down to 24 to 27 by then. From the window's own
+        tilt the turnaround ends 43 units from the edge at the median, and from one
+        step above 55: there the frames run out before the platform does.
+      - *The lava.* From one step below, the tilt rises on the frame before the
+        crossing, when Mario is past the equilibrium point on one axis and not yet on
+        the other. That is further into the low corner. The five fastest crossings
+        are 0.2 to 2.8 units above the lava. From the window's own tilt the fastest
+        are 2.2 to 8.0 above it. The probed run goes on down the slope, so what it
+        gains follows that height: over the 81 hand-overs of six runs that cross at
+        33 or more, nothing under 1 unit, 1.8 at 1 to 2 units, 2.7 at 2 to 4, 3.6 at
+        4 to 6 and 5.4 at 6 to 9 (the medians). That is why the runs from the
+        window's own tilt reach 40 and those from one step below stop at 38.7.
+
+      **Where `dr` built its roots does not matter, only the tilt it hands them over
+      at.** A `dr` with a low floor makes some crossings a step or two higher, and
+      `dr-final` from those does what it does from a `dr` at that tilt. From a floor
+      of 0.58 or 0.60, roots at 0.635: 36.0 both times. Roots at 0.655, from floors
+      of 0.58 to 0.62: 34.2 to 35.1 in six runs. Roots at 0.615: 3 hand-overs. As
+      whole runs, `dr` with its floor at 0.60 or 0.62 and its exit window at 0.64
+      to 0.66 gave 34.3 / 40.4 and 35.0 / 39.5. So building the oscillations lower
+      and raising the tilt at the end gains nothing beyond the one step that
+      `dr-final` makes.
+
+      **Other settings of the earlier stages, none of which changed the
+      hand-overs.** At `dr`'s window 0.64 to 0.66 with 0.25, where the base is
+      34.8 / 40.3 and 34.8 / 40.4 in two runs:
+
+      - 6 oscillations in place of 12: 34.2 / 39.8. At the working window, roots
+        from oscillation 5, 7 and 11 all gave 35.9 or 36.0, in six runs.
+      - The speed rule off: `dr`'s passes stay full (425 to 746 crossings) and its
+        roots are slower, crossing at 28.2 at the median. `dr-final`: 35.1 / 39.6.
+      - The fixer's hand-over at 0.615 (`minXzSum` 0.57): 34.9 / 40.1. At 0.695
+        (`minXzSum` 0.67) the first oscillation found nothing, in one run.
+
+      **What the ending makes of the two kinds.** The ending as configured, 500,000
+      shots, from the hand-overs of two grid runs. Every squish cancel replayed on
+      the game.
+
+      | Hand-overs from | Squish cancels | Lineages | Cells | A frame to spare | Two | Soonest squish after the crossing |
+      |---|---|---|---|---|---|---|
+      | one step below (0.62 to 0.64, 0.35): 44 | 78,027 | 3,386 | 2,055 | 5,419 | 90 | 26 frames (474 of them) |
+      | `dr-final`'s tilt (0.64 to 0.66, 0.35): 55 | 73,119 | 3,227 | 2,124 | 2,358 | 116 | 27 frames |
+
+      One run each, and an ending's counts vary two to three times between runs, so
+      the two are level by these. The lineages and cells are
+      `scripts/ending_coverage.py`'s. What does hold in both runs is how soon the
+      squish comes for a hand-over's crossing speed:
+
+      | Crossing | Soonest squish after it |
+      |---|---|
+      | 36.0 | 26 frames |
+      | 34.1 to 35.1 | 27 |
+      | 32.4 to 33.8 | 27 to 29, mostly 28 |
+      | 31.1 to 31.5 | 29 or 30 |
+      | under 31 | 29 to 32, mostly 30 |
+
+      So a frame is worth 1.5 to 2 of crossing speed, and the crossing's speed is
+      what counts, not the probed run's: a hand-over that crosses at 36.0 with a run
+      that gains nothing gave 9,329 squish cancels and the soonest squish, and
+      hand-overs with runs of 39.5 behind crossings at 33 to 34 squish at 27 or 28.
+      The need for a probed run of 37 was measured on crossings with z at 0.488 and
+      0.498 (4.11). At this cell's 0.518, hand-overs whose run gains nothing still
+      give squish cancels: 685 from one that crosses at 29.5, 1,327 from one at
+      30.7. By the spacing above, one frame sooner than the working config's best
+      would take a crossing of about 38, and nothing here reached it.
+
+      **A hand-over with both kinds.** `dr-final` from roots at 0.635 and 0.655
+      together, as an exit window of 0.62 to 0.66 in `dr` would hand them on: 62 to 74
+      hand-overs, 16 to 22 of them crossing at 33 or more, in three runs. The fastest
+      was 35.8, 35.0 and 35.1, so the crossings at 36 are not reliably among them.
+      The ending was not run from one.
+
+      **Open, the maintainer's.**
+
+      - `minCrossingAxisDiff` in `dr`: 0.25 or 0.30 gives `dr-final` the same
+        hand-overs as 0.35, and `dr` more crossings in nearly every pass, two to six
+        times as many in the early ones.
+      - Whether `dr` runs 6 oscillations. The hand-over comes about 240 movie frames
+        sooner and the stage takes about a third of the time.
+      - Whether a hand-over of both kinds is wanted, for the hand-overs between 33
+        and 35 it adds.
+
+      Not done: the ending from more than two hand-over sets or more than once from
+      either; any window of `dr-final` but the working one, so what holds for higher
+      tilts is not measured; the +x edge.
+
+      Since no setting gives more, the maintainer turned to new moves. The first, the
+      running loop, was built on 2026-12-02 and gives no hand-over on this setup
+      (4.38). Its runs also measured what this item left fixed: the fastest crossing
+      in each cell `dr-final` can hold its hand-overs to, from a difference of 0.24
+      to 0.40 (4.38, "The difference on both stages"). The second, the dive recover
+      turn, was built the same day. It gives crossings at 37 to 39, with less
+      tilt across the squish edge and several frames later. The ending finds
+      squish cancels from its hand-overs in the thousands, once a fault in how
+      the ending read them was fixed (4.39).
+
+      Done when: the maintainer has decided the first two.
+
+- [ ] **4.37 A search with `csvSamplePeriod` 0 still tries to write its forced
+      rows.** Found 2026-12-01 while running the ending with the CSV off. With the
+      period at 0 the search opens no CSV. A state its script forces into the CSV
+      (`ForceAddToCsv`) still goes to the export, which does not ask whether a file
+      is open (`ScattershotThread::AddCsvRow`). The write fails, is tried five times
+      under the export's critical section, and each try prints two lines. An ending
+      of 500,000 shots printed 466,000 error lines in its first six minutes. The
+      search's results are not affected; its time is, and its log is unreadable.
+      Not fixed: the export should return at once when no CSV is open.
+
+      Done when: a search with the period at 0 writes and prints nothing for a
+      forced row, with a test on the mock resource.
+
+- [ ] **4.38 The running loop.** Built and measured 2026-12-02, on the maintainer's
+      idea. On this setup it gives no hand-over, so it is off unless a config gives it
+      a weight. Whether the move stays in the code is the maintainer's to decide.
+
+      **The idea.** The speed at a crossing comes from the way back, and a turnaround
+      starts the way back at 8 (4.12, 4.36). Mario could reverse by running a loop
+      instead. He slows on a few frames of a turnaround, breaks it off into a walk,
+      and turns as far as a walk turns, 2048 a frame, round through the downhill
+      until he faces the way he has to run back. That takes more frames than a
+      turnaround. But he goes into it with part of his speed, and he faces downhill
+      on most of its frames, so he gains on them.
+
+      **The move.** `RunningLoop` (`Scattershot_BitfsDr`), all of it in one draw. Its
+      weight is the stage's `moves.runningLoop`, beside the turnaround's in the
+      uphill-turn phase, on the oscillations after the first. At 0, which it is when
+      absent, the move is never drawn and takes no random number, so the stage is
+      what it was. Only the weight is a setting. The ranges below are constants
+      beside the move's declaration (`Scattershot_BitfsDr.hpp`), so changing one
+      needs a rebuild.
+
+      - A climb, added the same day on the maintainer's second idea (below): up to
+        four frames straight up the slope before the brake and up to six after it,
+        both counts drawn. A climb frame is kept only while the pyramid goes on
+        tilting the oscillation's way, which ends at the equilibrium point.
+      - The brake: one to three frames with the stick straight back, the count
+        drawn. Each has to face uphill, as the stage asks of a turnaround (4.26).
+      - The loop: the stick 45 degrees from the facing, on the side of the downhill
+        that the way back's heading is on. That stick is not held back, so Mario
+        walks, turning 2048 a frame.
+      - The cutoff: the loop ends when his facing is within a drawn angle, 11 to 90
+        degrees, of the heading the way back holds, which is the facing nearest the
+        chord end that still runs downhill. The way back's own moves go on from
+        there. At 90 degrees or less the stick they hold is not held back from the
+        facing, so they do not start a turnaround.
+      - The move is refused whole when a frame of the brake or the loop does not
+        keep the pyramid stepping, when Mario dies, leaves the pyramid or stops in
+        the brake, or when he already faces the heading's own side of the downhill.
+
+      The stage picks its moves by the phase the metric script gives a frame. After
+      a brake of two or three frames the phase is the way back's, as it is after a
+      turnaround, so the way back's moves are drawn next. After a brake of one frame
+      the phase would stay the turnaround's, and the stage would draw only the
+      turnaround. So where the stage draws the loop, the metric script puts the
+      first walking frame after a one-frame brake in the way back's phase
+      (`BitfsDrMetrics`, its `runningLoop`). A stage that does not draw the loop
+      keeps the phases it had.
+
+      **What the game does, which a test holds** (`bitfs-turn --test`, "the running
+      loop slows on a turnaround's frames, then walks and turns 2048 a frame, in the
+      way back's phase"; the same numbers on MSVC and Clang). From 28.28, a frame with
+      the stick held back leaves 23.38. The next frame, with the stick 45 degrees from
+      the facing, is a walk at 23.04 that turned 2048. The stage's move, from the
+      southwest example's run out, finished 9 loops in 100 shots, 1, 6 and 2 of them
+      after a brake of 1, 2 and 3 frames, and 4 with a climb after the brake. Every
+      brake frame took 4 to 6 of speed. Every frame after it was a walk in the way
+      back's phase: the climb's frames first, then the loop's, each a turn of 2048
+      the same way. The longest loop went in at 16.89 and came out at 29.06 after
+      15 frames.
+
+      **What was measured.** `dr-final` alone, 50,000 shots a run, on the working
+      config of that day, from two sets of `dr` roots saved for 4.36: 70 roots one
+      tilt step below `dr-final`'s window, and 46 roots at its tilt. 16 threads, not
+      deterministic. The move was run first without the climb, then with it.
+
+      | Roots | Loop | Hand-overs | Fastest crossing | At 35.5 or more | From a loop |
+      |---|---|---|---|---|---|
+      | one step below | off | 44, 42, 44 | 36.0, 36.0, 36.0 | 4, 4, 4 | |
+      | one step below | no climb, weight 2 | 43, 40, 50 | 36.0, 36.0, 35.9 | 1, 3, 1 | 0 |
+      | one step below | no climb, weight 4, the run out wandering | 54 | 35.9 | 3 | 0 |
+      | one step below | with the climb, weight 4 | 51, 47, 37 | 35.9, 36.0, 36.0 | 2, 3, 3 | 0 |
+      | one step below | with the climb, weight 2 | 47 | 35.9 | 3 | 0 |
+      | at its tilt | off | 65, 60, 62 | 34.9, 34.9, 35.1 | 0 | |
+      | at its tilt | no climb, weight 2 | 62, 60, 56 | 34.8, 34.9, 35.0 | 0 | 0 |
+      | at its tilt | no climb, weight 4, the run out wandering | 57 | 35.1 | 0 | 0 |
+      | at its tilt | with the climb, weight 4 | 57, 63, 59 | 34.9, 34.9, 35.1 | 0 | 0 |
+      | at its tilt | with the climb, weight 2 | 63 | 35.1 | 0 | 0 |
+
+      Each hand-over's last oscillation was traced on the game (`dllcheck --trace`).
+      A hand-over is from a loop when the frames of its turnaround are followed by a
+      walk, and from a turnaround when they are followed by the stop. All 846
+      hand-overs of the 16 runs that drew the loop are from a turnaround. With the
+      loop drawn at weight 2 a run plays a seventh to a sixth fewer moves and makes
+      a tenth to an eighth fewer blocks in the same shots, since a refused move ends
+      its pellet (docs/performance-changelog.md, 2026-12-02).
+
+      **Without the climb the loop does not fit.** Counters in the move, taken out
+      again after the runs, say what became of every loop drawn. Over six runs of
+      `dr-final`:
+
+      | Brake | Drawn | Finished |
+      |---|---|---|
+      | none: the loop alone, played beside each draw and taken back | 610,482 | 0 |
+      | 1 frame | 203,743 | 6 |
+      | 2 frames | 203,206 | 311 |
+      | 3 frames | 203,533 | 4,861 |
+
+      The others ran off the platform. One run drew 20,981 loops with a 3-frame
+      brake. 2,104 were refused in the brake. 11,740 left the top over its low edge,
+      two thirds of them on the loop's eighth to twelfth frame. 5,039 reached the
+      lava inside the edge. 1,445 left over the far edge, on the loop's first seven
+      frames. 653 finished.
+
+      The loops that finished had not turned all the way either. A loop is finished
+      when Mario's facing is within the drawn cutoff of the heading, so it can
+      still have up to 90 degrees to turn. Of 1,538 looked at, none had under 39
+      degrees left, and each ended at the bottom of the platform: 0 to 70 units
+      above the lava, and 0 to 64 units from the top's low edge. Two runs counted
+      the states that passed the stage's rules after a loop. None was later than
+      frame 35 after the crossing, where the oscillation takes 41 or 43 frames. No
+      loop was followed by a crossing, in any cell of the normal.
+
+      The reason is room. For the whole oscillation Mario has to stay on the low
+      side of the equilibrium point, or the pyramid starts tilting back before the
+      crossing is due. The lava is below him there. Where he reverses, that leaves
+      a band about 165 units deep between the equilibrium point and the lava. In
+      the two fastest hand-overs traced it is 160 and 168 units, measured along z
+      from the equilibrium point on the turnaround's first frame to where the final
+      run begins, which is at the lava's level. A walk turns 2048 a frame at any
+      speed, so a loop is as wide as it is fast: its radius is 5.1 times the speed.
+      After a 3-frame brake Mario goes in at 12.6 and comes out at 26 about twelve
+      frames later. By then he still has 80 degrees to turn, he has come 180 to 190
+      units down the platform from where the move began, and he is at the lava. A
+      longer brake would leave under 8. A turnaround already does better than
+      that: it stops in five frames and walks off at 9.7, facing down the slope
+      from its first frame.
+
+      **The run out is not the cause.** The search's run outs keep 60 to 100 units
+      further down the platform than the equilibrium point, which is more than they
+      must, and it costs the loop that much room. So for two runs the run out was
+      made to wander. Half of its frames up the axis were steered at random
+      instead, up to a frame's turn either way, and the loop's weight was 4. The
+      random steering was a temporary option and is not in the code. These are the
+      table's "wandering" rows. As before, about 1 loop in 120 finished, 1,599 and
+      1,431 of them. None got further: frame 35 at the latest, and no crossing.
+
+      **The climb: more loops fit, and they come too early.** The maintainer's second
+      idea, the same day: turn uphill before the loop, for more room. A climb can go
+      as far as the equilibrium point and no further. Above it the pyramid's tilt
+      falls, which the stage's rule for the tilt refuses. So the climb can gain the 60
+      to 100 units the run outs keep below that point. Six runs with the climb in the
+      move, the weight at 4, and the same counters.
+
+      More loops fit. By how far below the equilibrium point the loop began, in two
+      of the runs:
+
+      | Units below the point | Finished of those played, one run | The other run |
+      |---|---|---|
+      | 0 to 20 | 4 of 7,539 | 2 of 8,147 |
+      | 20 to 40 | 596 of 5,745 | 384 of 5,915 |
+      | 40 to 60 | 780 of 7,130 | 536 of 6,952 |
+      | 60 to 80 | 462 of 8,388 | 271 of 7,874 |
+      | 80 to 100 | 84 of 9,833 | 52 of 9,045 |
+      | over 100 | 0 of 18,015 | 0 of 16,147 |
+
+      Begun 20 to 60 units below the point, one loop in ten to fourteen finishes.
+      Without the climb, where loops began 60 units or more below it, one in 120
+      did. Within 20 units nearly none does. The loop's first frames run level
+      while the point comes down toward Mario, and a frame within about 6 units of
+      the point does not keep the pyramid stepping, which the stage asks of every
+      frame. The finished loops also got further round: within 21 degrees of the
+      heading at best, where it was 39.
+
+      But a loop fits only early in the oscillation. The room below the equilibrium
+      point shrinks on every frame: the point moves down the platform about 6 units a
+      frame, and the lava comes up the low side as the tilt grows. By the frame the
+      loop began, counted from the crossing, for loops that began within 60 units of
+      the point, in two more of the runs:
+
+      | Loop began on frame | Finished of those played, one run | The other run |
+      |---|---|---|
+      | 10 to 15 | 964 of 5,937 | 580 of 4,630 |
+      | 16 or 17 | 245 of 3,187 | 213 of 3,016 |
+      | 18 or 19 | 82 of 3,950 | 94 of 3,733 |
+      | 20 | 2 of 2,311 | 6 of 2,425 |
+      | 21 or later | 0 of 4,551 | 3 of 6,816 |
+
+      A loop takes 16 to 19 frames. The crossing is due on frame 43 from the roots
+      one step below and on frame 41 from those at the tilt, and the final run before
+      it takes five or six frames. So a loop that is to arrive on time has to begin
+      on about frame 17 to 21. Of the 272 finished loops looked at that began on
+      frame 18 or later, the best ended at the lava with 43 degrees still to turn.
+      The loops that fit begin on frames 10 to 17 and are over by frames 27 to 35.
+      Mario is then at the lava's level with seven frames or more to wait and nowhere
+      to spend them. No state after a loop was later than frame 37, and no loop was
+      followed by a crossing in any of the six runs.
+
+      **A loop is not faster than a turnaround over the same frames.** For every
+      finished loop, the stage's plain turnaround and the run back at the minimum
+      downhill angle were played from the same state and taken back. Few of those
+      runs back were still going after as many frames as the loop took, since most
+      had crossed or left the platform by then. Where one was, in two runs:
+
+      | Brake | Pairs | Frames from the state | Loop's speed | Turnaround's way back |
+      |---|---|---|---|---|
+      | 3 frames | 85, 54 | 18 | 25.9, 25.7 | 25.6, 26.3 |
+      | 2 frames | 29, 10 | 19 | 28.9, 28.7 | 26.0, 25.9 |
+      | 1 frame | 1, 3 | 18 to 19 | 31.3, 31.5 | 24.9, 26.0 |
+
+      On that frame the loop still has 72 to 85 degrees to turn. A turnaround stops
+      in five or six frames and then faces downhill at once, gaining 1.6 a frame. A
+      loop keeps the speed the brake left for its first few frames, while it turns
+      round to face downhill, and gains only from there. So after a 3-frame brake a
+      loop is no faster than the turnaround it replaces. After a 2-frame brake it is
+      about 3 faster, and after a 1-frame brake about 6, from few pairs. Those are
+      the loops that need the most room: of the loops that finished in one run,
+      1,531 had a 3-frame brake, 464 a 2-frame brake and 46 a 1-frame brake.
+
+      **The difference on both stages does not change it.** The maintainer's third
+      idea, the same day: draw the loop in `dr-final` only, and choose
+      `minCrossingAxisDiff` on both stages for it, a lower one on `dr` to give the
+      loop room. Six runs of `dr-final` with the loop at weight 2, from the roots of
+      `dr` runs at a difference of 0.25, 0.30 and 0.35, at both tilts. `dr-final`
+      took every cell from a difference of 0.24 up (`oneCell` off), so a loop
+      followed by a crossing in any cell from z 0.448 up would have counted.
+
+      | Roots | `dr`'s difference | Loops drawn | Finished | Finished, of those begun 20 to 60 units below the point | Followed by a crossing |
+      |---|---|---|---|---|---|
+      | one step below | 0.25 | 69,804 | 1,433 | 988 of 12,843 | 0 |
+      | one step below | 0.30 | 89,775 | 2,750 | 1,999 of 18,341 | 0 |
+      | one step below | 0.35 | 62,569 | 1,830 | 1,322 of 11,830 | 0 |
+      | at its tilt | 0.25 | 126,181 | 2,380 | 1,900 of 29,409 | 0 |
+      | at its tilt | 0.30 | 100,668 | 2,004 | 1,574 of 21,586 | 0 |
+      | at its tilt | 0.35 | 64,077 | 1,244 | 920 of 11,879 | 0 |
+
+      No more loops finish from the roots of a lower difference, and no loop was
+      followed by a crossing in any cell. A root's cell only sets where the final
+      oscillation starts. On every frame of that oscillation the normal's x shrinks
+      by 0.01 and its z grows by 0.01, so every root goes through the same normals,
+      and the room below the equilibrium point is the same at the same normal. A
+      root from a lower difference starts further along, with fewer frames to run
+      out in before the room is gone.
+
+      These runs also counted what ends a lineage after a finished loop. The way
+      back's next move found no frame it could play 13,780 times: Mario is at the
+      top's low edge and still turning, and one frame on he is off the top. He was
+      over the lava 2,494 times and dying 812 times. 272 times the way back's
+      stick was held back from his facing, which began a turnaround.
+
+      The same runs show what each cell gives without the loop, since all their
+      hand-overs are from turnarounds. The fastest crossing in each cell, from the
+      roots of `dr` at 0.25, 0.30 and 0.35:
+
+      | Cell of the normal | Difference | Roots one step below | Roots at its tilt |
+      |---|---|---|---|
+      | (-0.207, -0.448) | 0.24 | 32.6, 32.6, 32.7 | 31.4, 31.5, 31.5 |
+      | (-0.197, -0.458) | 0.26 | 33.4, 33.4, 33.4 | 31.6, 31.7, 31.7 |
+      | (-0.187, -0.468) | 0.28 | 33.7, 33.5, 33.7 | 32.7, 32.8, 32.9 |
+      | (-0.177, -0.478) | 0.30 | 34.4, 34.4, 33.9 | 33.0, 33.0, 33.1 |
+      | (-0.167, -0.488) | 0.32 | 34.7, 34.6, 34.7 | 33.2, 33.8, 33.2 |
+      | (-0.157, -0.498) | 0.34 | 34.9, 34.9, 34.9 | 34.0, 34.1, 34.1 |
+      | (-0.147, -0.508) | 0.36 | 35.8, 35.8, 35.9 | 34.2, 35.0, 34.2 |
+      | (-0.137, -0.518) | 0.38 | 35.1, 35.9, 36.0 | 34.2, 34.2, 34.9 |
+      | (-0.127, -0.528) | 0.40 | none | 32.8, 35.1, 33.2 |
+
+      A crossing one cell sooner comes one frame sooner and has 0.01 less on z.
+      From the roots one step below, the cell at 0.36 gives about the fastest
+      crossing the working 0.38 gives. With `oneCell` off the solutions are spread
+      over the cells, so each cell has fewer than a run held to it would find.
+
+      **Other tilt windows: lower ones suit the loop better, and none is enough.** On
+      the maintainer's question, the same day. One run of `dr-final` at each of five
+      tilts, with the loop at weight 2. Each run starts from saved `dr` roots at
+      that tilt (24, 71, 70, 46 and 63 of them) and has its window at the roots' own
+      tilt, with every cell from a difference of 0.24 up allowed.
+
+      | Tilt | Loops drawn | Finished | Finished, of those begun 20 to 60 units below the point | Least turn a finished loop had left | Latest state after a loop | Followed by a crossing |
+      |---|---|---|---|---|---|---|
+      | 0.595 | 38,159 | 865 | 583 of 5,516 | 31 degrees | frame 35 | 0 |
+      | 0.615 | 62,478 | 1,758 | 1,228 of 10,716 | 15 degrees | frame 38 | 0 |
+      | 0.635 | 69,180 | 1,880 | 1,351 of 12,978 | 16 degrees | frame 36 | 0 |
+      | 0.655 | 63,718 | 1,209 | 887 of 12,032 | 43 degrees | frame 36 | 0 |
+      | 0.675 | 89,515 | 1,352 | 1,134 of 20,986 | 43 degrees | frame 35 | 0 |
+
+      From 0.635 down, about one well-started loop in nine finishes. At 0.615 and
+      0.635 the best came within 15 and 16 degrees of the heading; at 0.595 it was
+      31, from fewer loops. At 0.655 and 0.675 one in 14 to 18 finishes, and the
+      best had 43 degrees left. At every tilt a loop fits only when it begins by
+      about frame 17 to 19 after the crossing, and at none was a loop followed by a
+      crossing. The nearest was at 0.615. Of 600 finished loops looked at there, the
+      best began on frame 15, 21 units below the equilibrium point. It went in at
+      13.1 after a 3-frame brake and ended on frame 34 at 31.5, 5 units above the
+      lava with 20 degrees still to turn. A 3-frame brake is the kind that is no
+      faster than a turnaround over the same frames (above). The loops after a
+      2-frame brake were further from fitting: the best of them there had 38
+      degrees left, and at the other tilts 45 to 57.
+
+      The same runs give the fastest crossing in each cell without the loop, by
+      the tilt. These are roots at the window's own tilt, one run each, with the
+      solutions spread over the cells:
+
+      | z at the crossing | 0.595 | 0.615 | 0.635 | 0.655 | 0.675 |
+      |---|---|---|---|---|---|
+      | 0.458 | 33.0 | 33.2 | 32.7 | 31.7 | 30.6 |
+      | 0.468 | 33.2 | 33.4 | 33.5 | 32.8 | 31.8 |
+      | 0.478 | 34.0 | 33.6 | 33.7 | 33.1 | 32.0 |
+      | 0.488 | 33.0 | 34.5 | 33.9 | 33.9 | 32.1 |
+      | 0.498 | 33.2 | 34.7 | 34.7 | 34.1 | 33.3 |
+      | 0.508 | 33.0 | 33.9 | 35.0 | 35.0 | 33.2 |
+      | 0.518 | 32.6 | 33.2 | 35.1 | 35.0 | 33.5 |
+      | 0.528 | 30.8 | 32.7 | 33.2 | 32.8 | none |
+
+      **The `dr` stage.** Measured without the climb. One run with the weight at 2
+      beside one without, on the working config. Its early oscillations are slower,
+      so more loops finish: 19,868 of 243,217 drawn, and 19,696 of the 243,217
+      played with no brake. They end at the lava there too: of 400 looked at, each
+      was 0 to 34 units above it with 59 degrees or more still to turn. Two loops
+      were followed by a crossing. Both had the normal's axes 0.24 apart, under the
+      0.35 the stage asks, so neither counted. The stage's passes found 11, 15, 28,
+      26 and 61 crossings with the loop and 11, 20, 29, 28 and 66 without. The
+      fastest hand-over was 35.1 both times.
+
+      **Open, the maintainer's.** Whether `RunningLoop` stays in the code, off, as
+      the boost does (4.33), or comes out. It changes nothing while its weight is 0.
+      It can give something only on a platform with room below the equilibrium point
+      for the whole loop, which this one does not have: no loop that finished here
+      had under 21 degrees still to turn. And the loop needs a brake of two frames
+      or fewer, since after three it is no faster than a turnaround. On 2026-12-02
+      the maintainer kept the move for now, to try other settings with it himself.
+
+      Not done: the perf suite (no framework code changed, and its Tier D workloads
+      run another stage type); a deterministic pair of runs before and after with
+      the weight at 0; GCC; the +x edge; the ending, since no hand-over changed; the
+      `dr` stage with the climb; the ending from hand-overs held to an earlier cell
+      than the working one, which the table above says costs little crossing speed
+      at 0.36. The ending needs 0.488 on z at the crossing (4.11), which is the
+      cell at 0.32.
+
+      Done when: the maintainer has decided whether the move stays.
+
+- [ ] **4.39 The dive recover turn.** Built and measured 2026-12-02, on the
+      maintainer's second idea for a new move. It works in the game, and it gives
+      crossings at 37 to 39 where a turnaround's are at 33 to 36. Those crossings
+      have less tilt across the squish edge and come several frames later. What
+      they are worth to the ending was measured wrong at first. Until a fix later
+      that day the ending took the turn's dive recover for its own approach, and
+      such a hand-over gave next to nothing ("The ending read the turn as its own
+      approach", below). With the fix the ending finds squish cancels from these
+      hand-overs in the thousands, of more kinds than from turnaround hand-overs
+      out of the same roots. The move is off unless a config gives it a weight.
+      It then needs three more things of the stage: a window floor under its dip, an
+      exit cell it can reach, and, from slower roots, a weight on the probe's run
+      ("What a stage needs", below). An exit cell fewer than three tilt steps under
+      the roots is reached late and from one root ("One exit cell two steps under
+      the roots", below). Whether it stays in the code is the maintainer's to
+      decide.
+
+      **The idea.** A turnaround takes Mario's speed a frame at a time, and the way
+      back then starts at 8. A pause-buffered dive recover (PBDR) up the slope stops
+      him at once where it lands, and a quickturn lets him leave facing any way. So
+      he should have more frames to build speed on the way back. The dive has to go
+      up the slope, so he turns uphill first. The maintainer also expected the way
+      back to curl, for more distance to gain speed over.
+
+      **The move.** `DiveRecoverTurn` (`Scattershot_BitfsDr`), all of it in one draw.
+      Its weight is the stage's `moves.diveRecover`, beside the run out's moves on the
+      oscillations after the first, from any walking frame at 29 of speed or more. At
+      0, which it is when absent, the move is never drawn and the stage does exactly
+      the work it did (measured, below). Only the weight is a setting. The ranges are
+      constants beside the move's declaration (`Scattershot_BitfsDr.hpp`).
+
+      - The turn uphill: up to eight frames with the stick up the slope, within 22.5
+        degrees of straight up. The count and the heading are drawn.
+      - The dive: B and START with the stick held. The dive's frame pauses the game.
+        The next three frames release B, unpause and return, and the level does not
+        run on them. So B can be pressed again on the slide's first frame.
+      - The rollout: that press, then the flight, with the stick held forward or 45
+        degrees toward straight uphill, drawn.
+      - The stop: a frame with no stick on the landing stop, which takes the
+        landing's speed.
+      - The quickturn: one frame of the smallest stick the game reads, then a frame
+        with no stick. Mario is idle after it.
+      - The wait: up to ten more frames standing, drawn.
+      - The leave: a full stick within 112.5 degrees of the floor's downhill, drawn.
+        From idle Mario faces where the stick points at once, and walks at 8.
+      - The move is refused whole when a frame of it does not keep the pyramid
+        stepping, when Mario dies, when the dive has not landed on its own frame, or
+        when the rollout has not landed after eight frames.
+
+      The metric script has two rules for the move, only where the stage draws it
+      (`BitfsDrMetrics`, its `diveRecover`). A dive puts the frame in the dive
+      recover's phase even while the run has lost no speed yet. And the way back's
+      phase begins on the quickturn's idle frame. A stage that does not draw the move
+      keeps the phases it had.
+
+      **What the game does, which a test holds** (`bitfs-turn --test`, "the dive
+      recover turn dives up the slope with the pause buffer, stops on its landing,
+      and leaves from idle in the way back's phase"; the same numbers on MSVC and
+      Clang). From the southwest example's sixth crossing the stage's move finished
+      47 turns in 300 shots. Each dived at 29.0 and had 44.2 at the end of the dive's
+      frame, which ended on the slide. On the next three frames nothing in the level
+      moved. The rollout was in the air for 5 frames and carried Mario 266 to 283
+      units, and the tilt fell 4 or 5 steps of 0.02 on the way. The landing stop had
+      its speed for one frame and none on the next. Then came one frame at under 1 of
+      speed, 1 to 11 idle frames, and a walk at about 9, in the way back's phase. The
+      example is only just fast enough for this: its Mario crosses at 31 and has 29.0
+      left after the turn.
+
+      **How it was measured.** `dr-final` alone, 50,000 shots a run, 16 threads, not
+      deterministic, on a snapshot of the working config of 2026-12-01, from the `dr`
+      roots saved for 4.36: 46 roots at `dr-final`'s tilt (0.655), 70 one step below
+      it, and roots from a `dr` at a difference of 0.25 and 0.30. The exit cell was
+      left open (`oneCell` off, a difference of 0.24 or more), so every crossing
+      counts and is listed by where it crossed. A temporary build counted what became
+      of every call of the move; the counters are not in the code. The move was
+      tightened twice on the way (its aim from 34 to 22.5 degrees, the stick in the
+      rollout's air, the wait), and the counts below are the version named.
+
+      **What a dive recover takes.** These runs had the working config's weights, in
+      which every move of the run out loses speed, so Mario dived at 29 to 30. A
+      faster dive does better; see "What a stage needs" below. One run of the move
+      without the wait, 22,701 calls: 2,961 lost a frame of the turn, 8,211 were
+      under 29 of speed after it, 8,651 dived and had not landed at the end of the
+      dive's frame, 1,273 flew longer than eight frames, 282 failed a later frame,
+      and 1,323 finished.
+
+      - The turn is long. At a crossing Mario faces about 90 degrees from straight
+        uphill, and only a dive within about 40 degrees of it lands on its own
+        frame. So the turn takes five to eight frames, and he loses half a unit to
+        a unit of speed on each. Roots that cross at 33 to 35 dive at 29.6 on
+        average, five to ten frames after the crossing. Roots much under 33 are
+        under 29 after the turn.
+      - The flight is long too. The rollout is in the air for 5 to 8 frames and
+        lands about 300 units from where he dived, at the platform's far side.
+        It is up to 16 units over the top on the way, so it is above the
+        pyramid's 4-unit band for 4 to 7 frames, and the tilt falls 0.02 on each:
+        0.08 to 0.14 in all. Of 2,487 rollouts that landed, none kept the band on
+        every frame, the 108 within 10 degrees of straight uphill included. The
+        stick in the air matters: with none he is above the band for 7 frames,
+        with it forward for 5, with it 45 degrees toward uphill for 4 or 5.
+      - From the dive to the leave the level runs 11 to 14 frames, and the pause
+        adds three to the movie. He leaves at 9.2 to 9.6.
+
+      **What the dive recover replaces.** In all 42 hand-overs
+      of one earlier run, the turnaround took 5 frames, from 24.5 to 26.5 of speed.
+      The run out before it took 17 to 20 frames and lost speed all the way, since
+      the game counts it as uphill. A dive needs 29, which that run out has only in
+      its first few frames. So the dive recover does not take the turnaround's
+      place. It takes the place of most of the run out as well: it crosses the
+      platform at 44 where the run does 25 to 31. Traced frame by frame, the fastest
+      dive recover lineage leaves on the oscillation's 18th level frame, and the
+      fastest turnaround lineage starts back on its 24th.
+
+      **Under the stage's tilt rule those turns were all refused.** With the window
+      floor at the working 0.64, every turn that finished was refused for its dip:
+      2,204 in four runs, at windows of 0.64 to 0.66 and 0.66 to 0.68. The `dr` stage, under
+      the floors, finished one turn in 12,932 calls and refused it.
+
+      **With the window floor at 0.5 the lineages come back.** `startXzSum` 0.5 lets
+      the tilt dip. The exit window was left at the working 0.64 to 0.66, or opened
+      to 0.62 to 0.66. The lineage wins the tilt back at its end: on the last frames
+      before the crossing Mario is past the equilibrium point on x while the point
+      on z has not reached him, so both axes grow and the tilt rises 0.02 a frame.
+      In the traced lineage that is four frames, from 0.555 to 0.635. A turnaround
+      lineage has one such frame. The crossings come at every tilt from the dip's
+      low point up to the roots' own. The fastest are one or two steps under the
+      roots'.
+
+      The fastest crossing by the normal's z at the crossing, which is the tilt
+      across the squish edge. Without the wait: seven runs, 26,273 turns finished,
+      159,401 crossings after one. With the wait: four runs, 25,301 turns, 180,753
+      crossings. The turnaround's row is the fastest in the same eleven runs.
+
+      | z at the crossing | 0.428 | 0.448 | 0.468 | 0.478 | 0.488 | 0.498 | 0.508 | 0.518 |
+      |---|---|---|---|---|---|---|---|---|
+      | dive recover, no wait | 38.4 | 39.5 | 39.2 | 38.2 | 38.9 | none | none | none |
+      | crossings | 28,325 | 23,387 | 2,511 | 927 | 286 | 0 | 0 | 0 |
+      | dive recover, with the wait | 38.5 | 38.5 | 39.4 | 38.2 | 38.0 | 38.3 | 37.6 | 33.1 |
+      | crossings | 21,182 | 22,938 | 17,268 | 13,152 | 9,080 | 5,705 | 2,514 | 131 |
+      | turnaround | 33.5 | 33.7 | 34.6 | 35.2 | 35.5 | 35.7 | 35.8 | 36.0 |
+
+      Two things make the dive recover lineage faster. It starts back about five
+      frames sooner. And it has more room to run back in. The frames above the band
+      have set the normal's z back, so the equilibrium point on z is nearer the
+      middle of the platform, and the way back can start higher up and curl deeper
+      before it has to cross. That is the curl the maintainer expected. In the
+      traced lineage Mario runs back for 26 frames, from 9.6 to 39.2. In the
+      fastest turnaround lineage he runs back for 20, from 9.7 to 36.0. The room is
+      read off those two traces; it was not counted over all the lineages.
+
+      The frames above the band also make its z lower. A frame on the platform adds
+      0.01 to z, and a frame above the band takes 0.01 off, so 4 or 5 such frames
+      leave z 0.08 to 0.10 behind. Standing after the landing wins z back, a frame
+      for each 0.01. The speed goes down as z comes back: with the wait the
+      crossings reach 0.508 at 37.6, and at 0.518 they are slower than a
+      turnaround's.
+
+      **The frames.** The oscillation of a dive recover hand-over is 46 to 50 movie
+      frames, three of them the pause: 46 for the fastest, at z 0.448, and 47 to 50
+      for 22 hand-overs at 0.488 and over. The usual hand-overs' is 38 to 42. So the
+      hand-over comes 5 to 9 frames later.
+
+      **The ending, as first measured.** These runs were made before the fix
+      described under "The ending read the turn as its own approach", below. The
+      ending then took every hand-over with a dive recover turn in it for a Mario
+      standing at the squish edge, and offered it only the moves that leave the
+      platform. So the dive recover rows of this table measure that fault, not the
+      hand-overs. They are kept as the record of what was run.
+
+      150,000 shots a run, three runs at a time, each from one kind
+      of hand-over out of the same `dr-final` runs. A dive recover hand-over here is
+      one that crosses at 36.2 or more, which no turnaround did.
+
+      | Hand-overs | Crossing | Squish cancels | Lineages | Hand-overs that gave one | Crossing to squish |
+      |---|---|---|---|---|---|
+      | 44 usual, z 0.508 and 0.518 | 33.0 to 35.0 | 15,622 | 7,820 | 33 | 26 to 33 frames |
+      | 88 dive recover, z 0.458 to 0.478 | 36.2 to 38.4 | 17 | 17 | 1 | 26 |
+      | 60 slower, the same cells | 33.0 to 34.9 | 0 | | | |
+      | 58 dive recover, z 0.478 | 36.4 to 38.2 | 212 | 178 | 2 | 26 |
+      | 22 dive recover, z 0.488, one at 0.508 | 36.2 to 38.9 | 187 | 134 | 1 | 26 to 27 |
+      | 26 dive recover, z 0.488 | 36.2 to 37.9 | 68 | 65 | 1 | 27 |
+      | 22 slower, z 0.488 | 34.1 to 34.7 | 0 | | | |
+      | 9 dive recover, z 0.498 | 36.5 to 37.4 | 1,018 | 930 | 1 | 27 to 28 |
+      | 20 slower, z 0.498 | 34.1 to 35.0 | 968 | 636 | 6 | 26 to 29 |
+
+      The last four rows are from three more `dr-final` runs with the move as it
+      is, on the build that went into the tree.
+
+      Each set of dive recover hand-overs gave squish cancels from one or two of
+      its hand-overs, and none had a frame of tilt to spare. Three later sets,
+      still before the fix, gave none at all in 150,000 shots each. How the few
+      in this table came about under the fault was not looked into.
+
+      **What the trade is.** For the ending a hand-over is worth its tilt across the
+      squish edge and its speed. After the crossing z falls 0.01 a frame, so 0.01
+      less z at the crossing is one frame less of the tilt the squish needs. And a
+      frame in the ending is worth 1.5 to 2 of crossing speed (4.36). The dive
+      recover's best trade is 37.6 at z 0.508 against 36.0 at z 0.518: a frame of
+      tilt given for a frame of speed gained, at 5 to 9 more frames of movie. From
+      slower roots and with the probe's run ("What a stage needs", below) the turn
+      does a little better: at z 0.51 its crossing is up to 1.6 faster than a
+      turnaround's from the same roots, for seven more frames of movie. What the
+      ending makes of such hand-overs is under "The ending read the turn as its
+      own approach".
+
+      **Without the pause** the slide has a frame of its own before B can be pressed
+      again. Four runs, 129,107 calls: of the dives that landed on their own frame,
+      8,250 in all, no rollout had landed after eight frames, so no turn finished.
+      Not looked into further.
+
+      **What a stage needs for the move, and the probe's run.** Added the same day,
+      after the maintainer turned the move on in `dr-final` with turnarounds off and
+      got no hand-over. His roots were 103 crossings out of a `dr` of five
+      oscillations at a window of 0.66 to 0.68: tilt 0.677, crossing at 30.3 in the
+      middle and 33.0 at most. Every row of his run's CSV was a state still on the
+      run out, so no turn had got through. One setting was changed at a time, on
+      those roots, 50,000 shots a run:
+
+      | `dr-final` | Crossings | What the CSV and the hand-overs show |
+      |---|---|---|
+      | as he had it: window floor 0.64, one exit cell at a difference of 0.38 | 0 | 9 of 8,811 rows are states after a turn |
+      | window floor 0.5 | 0 | 33,282 rows are states after a turn and 214 are crossings, none in the cell |
+      | and the cell opened to a difference of 0.30 or more | 49 | all from dives at 29.1 to 29.2 |
+      | and the probe's run at 4 | 203 and 308 | dives at 29.2 to 31.1, from 8 roots |
+
+      So three things stopped it, and none was a weight of his.
+
+      - The window floor. With the floor at 0.64 a turn may lose one step of tilt
+        from those roots, and most lose three or four. With the weights 2, 8, 12, 6
+        of the table below, a floor of 0.64 gave 4 crossings, 0.60 gave 313, and
+        0.50 gave 197 and 253.
+      - The exit cell. At that tilt a difference of 0.38 is the cell with z at 0.52,
+        where the move's crossings are rare and slow. Their z is 0.48 to 0.51.
+      - The roots' speed. A dive needs 29 after the turn, and the run out's moves in
+        that config all lose speed, so only the fastest root dived. The probe's run
+        (`probeRun`, 0 in the working config) is a frame downhill at the least angle
+        from the facing. With a weight it is drawn after the crossing, Mario gains
+        speed on it, and then he turns and dives. Roots down to 28.4 dived.
+
+      The probe's run also changes the dive. A faster dive lands its rollout
+      sooner, so the flight loses less tilt, and from 31.1 the rollout kept the
+      band. The 100 hand-overs of one such run, each played back frame by frame.
+      A step of tilt is 0.02:
+
+      | Tilt lost in the flight | Hand-overs | Dived from | Frames in the air | Fastest crossing | z at the crossing |
+      |---|---|---|---|---|---|
+      | none | 22 | 31.1 | 2 | 33.3 | 0.51 |
+      | 2 steps | 10 | 30.6 | 4 | 35.1 | 0.51 |
+      | 3 steps | 59 | 30.5 to 31.6 | 4 to 5 | 36.5 | 0.48 to 0.50 |
+      | 4 steps | 9 | 29.0 to 29.9 | 4 to 5 | 36.7 | 0.48 to 0.49 |
+
+      As before, the less tilt the flight loses, the higher z is at the crossing
+      and the slower the crossing.
+
+      The weights, on the same roots with the floor at 0.5 and the cell open. Each
+      row is one run. A cell has the number of crossings and the fastest of them.
+
+      | Lead run, probe's run, run up the axis, dive recover | Crossings | z 0.48 | z 0.49 | z 0.50 | z 0.51 | z 0.52 |
+      |---|---|---|---|---|---|---|
+      | 6, 4, 12, 6 | 308 | 152, 36.9 | 113, 37.0 | 32, 35.8 | 9, 35.8 | 2, 33.9 |
+      | 2, 8, 12, 6 | 253 | 114, 36.6 | 67, 37.0 | 56, 36.3 | 16, 34.5 | none |
+      | 2, 12, 12, 6 | 277 | 123, 37.3 | 98, 37.6 | 51, 35.6 | 5, 34.1 | none |
+      | 2, 8, 6, 12 | 311 | 104, 37.3 | 118, 37.5 | 70, 36.5 | 19, 34.6 | none |
+      | 0, 8, 12, 6 | 313 | 125, 36.5 | 122, 37.5 | 37, 35.6 | 27, 35.5 | 2, 34.1 |
+      | 2, 8, 12, 6, and the uphill turn at 6 | 201 | 104, 37.7 | 74, 37.0 | 23, 33.2 | none | none |
+      | turnarounds only: 6, 0, 12, turnaround 2 | 414 | 105, 33.2 | 96, 33.2 | 97, 34.0 | 86, 34.2 | 30, 34.4 |
+      | turnarounds with the probe's run: 2, 8, 12, turnaround 2 | 408 | 106, 33.2 | 103, 33.2 | 91, 33.3 | 86, 34.2 | 22, 34.3 |
+      | both: 2, 8, 12, 6, turnaround 2 | 575 | 187, 34.9 | 153, 36.1 | 116, 36.2 | 85, 34.6 | 34, 34.4 |
+
+      The weights matter little once the probe's run has one. The uphill turn's own
+      move is not needed, since the dive recover turn turns uphill itself, and the
+      one run with it found fewer crossings. The probe's run does nothing for a
+      turnaround's crossings. From these roots the dive recover's crossings are
+      about 2 to 4 faster than a turnaround's at z 0.48 to 0.50 and up to 1.6 faster
+      at 0.51. At 0.52 the turnaround's are the faster. The dive recover's
+      oscillation takes 43 to 47 frames there, and the turnaround's 34 to 40.
+
+      **One exit cell two steps under the roots.** Later the same day the
+      maintainer ran `dr-final` with the move on, turnarounds off and 500,000
+      shots. It found nothing until close to the end, and then dozens at once.
+      His `dr` had handed over 847 roots at a tilt of 0.697. They crossed at 27.2
+      in the middle, 19 of them at 31 or more, none at 32. His `dr-final` had the
+      window floor at 0.64, the exit window at 0.64 to 0.66 and one exit cell at
+      a difference of 0.38. That is the cell (-0.137, -0.520), two tilt steps
+      under the roots. The weights were 2, 8, 12 and 6 for the lead run, the
+      probe's run, the run up the axis and the dive recover.
+
+      Two runs on those settings, on a temporary build that counted what became
+      of every call of the move (the counters are not in the code):
+
+      | | Run 1 | Run 2 |
+      |---|---|---|
+      | Calls of the move | 577,564 | 582,174 |
+      | Turns that finished | 57,714 | 61,111 |
+      | of those, passed by the tilt rule | 55,065 | 58,326 |
+      | whose flight lost no tilt | 24,729 | 24,069 |
+      | whose flight lost one step | 4,439 | 4,127 |
+      | whose flight lost two steps | 25,897 | 30,130 |
+      | Solutions | 39 | 29 |
+      | Roots they came from | 1 | 1 |
+      | Shot of the first and of the tenth | 166,590 and 192,320 | 56,700 and 61,700 |
+      | Crossing speed | 25.9 to 33.3 | 28.0 to 33.1 |
+
+      So the tilt rule is not what holds the stage back on these settings: 19
+      finished turns in 20 pass it. With the probe's run Mario dives at 30 to
+      34, and such a flight loses two steps of tilt at the most. What holds it
+      back is that the cell can be reached in one way only, and that way is
+      short of frames.
+
+      - On the way back the tilt can be won back but not given up. It rises
+        0.02 on every frame on which Mario is past the equilibrium point on x
+        while the point on z has not reached him. It would fall 0.02 on a frame
+        in the other order. At this cell the other order is not possible: the
+        place he would have to be is 9 to 20 units under the lava.
+      - So only a turn that lost exactly two steps can cross in the cell. A
+        turn that lost less is over the cell's tilt and cannot come down to it.
+        A turn that lost more is under the window floor and is refused.
+      - The frame of the cell's crossing is fixed by the root. The normal steps
+        0.01 a frame on each axis, so it reaches the cell 31 to 38 frames after
+        the root's crossing: 38 from a root that crossed with x at 0.497, 31
+        from one at 0.427. A step of tilt won back would add two frames, and
+        here none is won back.
+      - The turn takes about 20 of those frames. Of run 1's 25,897 turns that
+        lost two steps, 3,137 left the landing with 16 frames to go and 1,842
+        with 15. They are then 225 to 300 units from where the crossing has to
+        be. A way back that starts at 8 cannot pass 33.7 in 17 frames.
+      - So only the roots with the most frames get there. In run 2 all 1,130
+        crossings in the cell came from one root's turns. Until the search has
+        built that root's lineage far enough, it finds nothing.
+
+      Turnarounds do not reach the cell from these roots at all. With the dive
+      recover at 0 and the turnaround at 2, a run of 500,000 shots found
+      nothing. A run with both on found nothing either.
+
+      The same roots and weights under other exit windows, 500,000 shots a run.
+      Each row is one run, but for the first, which is the two runs above. One
+      exit cell at a difference of 0.38. The speeds are of every crossing the
+      run found.
+
+      | Exit window | Window floor | Steps under the roots | The cell's z | Crossings | First at shot | Roots | Middle and fastest | At 33 or more |
+      |---|---|---|---|---|---|---|---|---|
+      | 0.64 to 0.66 | 0.64 | 2 | 0.52 | 39 and 29 | 166,590 and 56,700 | 1 | 29.2 and 31.2, 33.3 | 4 and 6 |
+      | 0.64 to 0.66 | 0.50 | 2 | 0.52 | 11 | 143,000 | 2 | 29.0, 33.9 | 1 |
+      | 0.62 to 0.64 | 0.62 | 3 | 0.51 | 83 | 71,200 | 6 | 30.7, 34.5 | 15 |
+      | 0.60 to 0.62 | 0.60 | 4 | 0.50 | 133 | 2,860 | 15 | 29.5, 34.8 | 11 |
+      | 0.58 to 0.60 | 0.58 | 5 | 0.49 | 152 | 6,640 | 24 | 29.0, 33.5 | 9 |
+
+      And two runs with a wider exit window, where a crossing counts in any of
+      its cells. A cell has its crossings, the fastest, and how many were at 33
+      or more.
+
+      | Exit window, window floor | Crossings | First at shot | z 0.52 | z 0.51 | z 0.50 | z 0.49 | z 0.48 |
+      |---|---|---|---|---|---|---|---|
+      | 0.62 to 0.66, 0.50 | 175 | 5,070 | 11, 34.1, 2 | 164, 36.5, 54 | | | |
+      | 0.56 to 0.66, 0.56 | 773 | 2,220 | 14, 35.0, 5 | 183, 36.6, 53 | 193, 35.5, 45 | 197, 33.3, 7 | 186, 33.1, 2 |
+
+      The cell two steps under the roots has 11 to 39 crossings in a run
+      whatever the window floor, and none at 35. A cell three or more steps
+      under them has 83 to 197, from 6 to 24 roots. The cell at z 0.51 does
+      best with the window floor below it: 164 and 183 crossings, 17 to 20 of
+      them at 35 or more, where the floor at the cell's own tilt gave 83 and
+      none at 35. With the floor lower a turn may lose more tilt and win a step
+      back before the crossing, and each step won back gives the way back two
+      more frames.
+
+      Two changes to the move were tried in a scratch copy of the tree and not
+      kept. One dived on the first frame a dive would land: 14,600 turns
+      finished where the move as it is finishes about 58,000, and most had lost
+      three steps or more. The other planned the way back from the cell's
+      crossing: 2 to 6 solutions on the maintainer's settings against 29 and 39,
+      and 42 against 133 at the window two steps lower.
+
+      **The ending read the turn as its own approach.** Found the same day. The
+      ending's metric script reads every frame from the fixer's hand-over on,
+      the oscillations among them. A dive recover turn has the frames of the
+      ending's own dive recover approach: a dive with the pause buffer, a
+      rollout and a landing stop. The script then held that Mario stood at the
+      squish edge after his approach, for good. A turnaround's frames look like
+      the ending's brake, and the script already went back to the run's phase
+      when Mario ran again after one. It had no such rule after a landing stop.
+      So the ending offered a hand-over with a dive recover turn in it only the
+      moves that leave the platform.
+
+      A census shows it. Each hand-over is replayed under the ending's metric
+      script, and the script is read on the hand-over's last frame. Of 229
+      hand-overs with a dive recover turn, from three `dr-final` runs, all 229
+      were in the edge's phase with the dive recover for their approach. Of 100
+      turnaround hand-overs all were in the run's phase. The ending from each of
+      the three sets found no squish cancel in 150,000 shots.
+
+      The fix is one rule in the script's phase for the edge
+      (`BitfsScEndingMetrics::CalculatePhase`). A walk on the platform at over
+      the run off's 16 that is still gaining speed is the run's phase again,
+      with no approach. With it all 229 are in the run's phase. A test holds it
+      (`bitfs-turn --test`, "a dive recover turn in the oscillations is not the
+      ending's approach once Mario runs again"): it replays the 47 turns of the
+      move's own test under the ending's metric script and runs Mario down the
+      slope after each. 45 of the 47 run again and are in the run's phase from
+      the walking frame at 16.0 to 17.5 of speed. The other two leave their
+      landing facing the edge beside it and walk off the platform, and are
+      judged up to there. The same numbers on MSVC and Clang. With the rule
+      taken out, the case fails 90 of its 236 checks. The census's script is not
+      in the code.
+
+      The case starts the ending's metric script two frames after the example's
+      crossing, for a reason that is the game's. Mario is 0.17 above the lava at
+      that crossing. The search's first frame from it takes him a step further
+      down, to the lava's height. The lava is his floor at the end of that one
+      frame and the pyramid is not his platform, so the script reads a
+      departure, as the glossary defines one. He does not burn: on the next
+      frame he is walking on the pyramid again, 4 units up. None of the 329
+      real hand-overs of the census had such a frame.
+
+      The rule changes nothing for the hand-overs the ending had before. A
+      deterministic pair of ending runs from 100 turnaround hand-overs, 10,000
+      shots, the cost model off, the build before the rule against the build
+      with it: the same 12 solutions byte for byte, 136,832 blocks, 1,949,839
+      scripts, 49,566,433 frame advances, 10,086 saves and 2,690,429 loads in
+      both.
+
+      The ending with the rule, 150,000 shots a run, three runs at a time. The
+      dive recover sets are what the `dr-final` runs of the tables above handed
+      over. The turnaround set is from the same `dr` roots, with turnarounds at
+      the roots' own tilt. Each set was run twice. The first run of a dive
+      recover set was on a scratch build with the rule, the second on the
+      tree's. The turnaround set's first run was before the rule and its second
+      with it.
+
+      | Hand-overs | Crossing | Squish cancels | Lineages | Cells of the coverage | With a frame of tilt to spare | With two |
+      |---|---|---|---|---|---|---|
+      | 29 dive recover, z 0.52, tilt 0.657 | 28.0 to 33.1 | 6,305 and 9,229 | 409 and 355 | 381 and 337 | 301 and 13 | 0 |
+      | 100 dive recover, 93 at z 0.51 and 7 at 0.52 | 33.8 in the middle, 36.5 at most | 20,372 and 17,316 | 1,016 and 1,253 | 1,026 and 1,042 | 638 and 398 | 5 and 13 |
+      | 100 dive recover, z 0.48 to 0.51 | 31.1 to 35.8 | 8,738 and 7,402 | 582 and 679 | 593 and 671 | 107 and 363 | 8 and 7 |
+      | 100 turnaround, z 0.50 and 0.51, tilt 0.697 | 28 to 29 in the middle, 31.2 at most | 4,119 and 5,729 | 215 and 441 | 104 and 317 | 0 and 10 | 0 |
+
+      Every dive recover set gave squish cancels by all four approaches: the
+      run off, the slide to the edge, the ending's own dive recover and the
+      brake. The turnaround set gave none by the slide, whose dive needs 29 of
+      speed near the edge. The squish cancels with two frames of tilt to spare
+      all came off the ending's own dive recover. This roadmap records none
+      with two before these runs.
+
+      The two kinds of hand-over are not alike in more than the turn. The dive
+      recover hand-overs have 0.13 to 0.14 of tilt along the squish edge and the
+      turnaround hand-overs 0.19 to 0.20, and the turnaround set's crossings
+      are slower. So the table says what each reversal's hand-overs gave the
+      ending out of the same roots. It does not say what the turn alone is
+      worth at a given tilt and speed.
+
+      **A weight of 0 costs nothing.** A deterministic pair of `dr-final` runs,
+      2,000 shots, the cost model off so that every count is exact, the build before
+      the move against the build with it: the same 25 solutions byte for byte,
+      161,686 blocks, 1,210,964 scripts, 139,401,855 frame advances, 2,017 saves and
+      3,923,702 loads in both.
+
+      **Open, the maintainer's.**
+
+      - Whether `DiveRecoverTurn` stays in the code, off, as the running loop does
+        for now (4.38).
+      - The tilt rule. A turn whose flight loses tilt passes only with `startXzSum`
+        under the dip, which loosens the window rule for every lineage of the
+        stage. A rule that left the dive recover's own frames out of the window
+        rule would let the window floor stay where it is. It was not built: the
+        window rule is the maintainer's (4.35), and this would change what it
+        says.
+      - Where `dr-final`'s exit cell lies under the roots when the move is on.
+        Two steps under them the cell is reached late, from one root, and at 33
+        at the most. Three or more steps under them it is reached within a few
+        thousand shots, from many roots, and at up to 36.6 ("One exit cell two
+        steps under the roots"). The windows and the difference are the
+        maintainer's to sweep (4.12).
+
+      Not done: the perf suite (no framework code changed, and its Tier D workloads
+      run another stage type); GCC; the +x edge; the `dr` stage with a lowered
+      floor; more than two ending runs from a set of hand-overs; more than one
+      run for a row of the weights' table or of the exit windows' tables; a `dr`
+      that hands over one tilt step higher (an exit window of 0.70 to 0.72),
+      which would put the maintainer's exit cell three steps under the roots;
+      the ending from turnaround hand-overs at the dive recover hand-overs' tilt
+      and speed, which would say what the turn alone is worth; why a run with
+      both reversals on found nothing at the maintainer's cell; how the first
+      ending table's few squish cancels came about under the fault; whether a
+      walking frame with the lava for Mario's floor should be a departure when
+      it comes in the oscillations (no hand-over of 329 had one); a comparison
+      of the two reversals from one state over the same frames, as 4.38 has for
+      the loop (the comparison here is by lineage within the same runs); why the
+      dive without the pause does not land.
+
+      Done when: the maintainer has decided whether the move stays.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

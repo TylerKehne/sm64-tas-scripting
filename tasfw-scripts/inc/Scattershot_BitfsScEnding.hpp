@@ -142,7 +142,10 @@ public:
     // maintainer, 2026-10-12; past the platform's edge it is a departure like any). BRAKE:
     // from the first braking frame; back to SWING if Mario accelerates again
     // (the oscillation stage's own turnarounds look like a brake until they do). EDGE: stopped
-    // on the platform after an approach. AIR: from the departure on, whatever Mario does.
+    // on the platform after an approach; back to SWING, with no approach, once Mario walks at
+    // over the run off's 16 and is still gaining (the oscillation stage's dive recover turn
+    // looks like the dive recover's approach until he does). AIR: from the departure on,
+    // whatever Mario does.
     // The approach names how Mario came to the edge. A dive is the dive recover's when its
     // frame pressed the pause buffer's START or a rollout follows it. Without either it is
     // the slide to the edge's (DIVE_SLIDE): the dive is held on its slide, which stays in the

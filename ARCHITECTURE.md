@@ -470,11 +470,28 @@ Stage types, in the order the committed config uses them:
    `FaceDownSlope_1f`, the frame a turnaround stops on, with the stick just past the angle
    the game counts as held back, on the downhill side, so that the way back, from the
    turnaround to the next crossing, begins down the slope; and `KeepFacing_1f`, a frame of
-   the way back that does not turn), the tilt kept
+   the way back that does not turn; and, off unless the config gives it a weight,
+   `RunningLoop`, ROADMAP 4.38: the reversal as a loop Mario runs, a few frames up the
+   slope for room, a turnaround's first one to three frames, and then a walk that
+   turns 2048 a frame, round through the downhill until he faces the way he has to
+   run back; and `DiveRecoverTurn`, ROADMAP 4.39, off in the same way: the reversal as
+   a pause-buffered dive recover up the slope, a stop on its landing and a quickturn,
+   after which he leaves facing any way), the tilt kept
    in the corner's
-   quadrant (`minAxis`), never a swing's amplitude below the rest's own, below the regime's
+   quadrant (`minAxis`), never more than `maxDropBelowRest` below the rest's own (0.05, a
+   swing's amplitude; where `startXzSum` is lower than that floor, the tilt may fall as
+   far as `startXzSum`, the lower of the two), below the regime's
    tilt climbing with at most one shift of 0.02 outstanding against its highest yet, and,
-   once it has reached the regime's (`startXzSum`), never below that again; a turnaround
+   once it has reached the regime's (`startXzSum`), never below that again (these three
+   floors are the stage's rule for the tilt, `Scattershot_BitfsDr::TiltPasses`, judged on
+   every frame after the leg. A stage with `tiltRule` at `window` has the window rule in
+   their place, as the final oscillation stage does, ROADMAP 4.35: a tilt below the
+   window floor, `startXzSum`, may not go down, and a tilt at or above it may not go
+   below it, `BitfsDrMetrics::TiltStepAllowed`. The floors compare a state with what its
+   lineage did earlier, which refuses the roots of a stage that continues another's
+   oscillations; the window rule compares a frame with the one before it and with the
+   floor only. The metric script judges each frame and carries the answer from frame to
+   frame as `windowRuleBroken`, which starts again after a crossing); a turnaround
    is uphill throughout: it begins only from a frame Mario ran uphill, the metric's
    `ranUphill`, the slope having taken speed, and he runs uphill on every frame he slows
    on, which the chord's ends allow for every oscillation that starts at a crossing (uphill a
@@ -499,7 +516,10 @@ Stage types, in the order the committed config uses them:
    with `oneCell` they must cross at one normal, the first cell of the lattice whose two
    axes differ by `minCrossingAxisDiff` or more at that tilt.
 3. **sc-ending** (`Scattershot_BitfsScEnding`), piped from the oscillation solutions, its
-   metrics from the fixer's hand-over frame: the final run along the edge into the target
+   metrics from the fixer's hand-over frame (so its metric script reads the oscillations'
+   frames too; a turnaround there looks like the ending's brake and a dive recover turn
+   like its dive recover, and the script is back in the run's phase, with no approach,
+   once Mario runs again after either, ROADMAP 4.39): the final run along the edge into the target
    corner, the approach (a dive recover whose rollout is steered in the air by a model of
    the game's own arithmetic to a landing within a zone inside the squish edge, within 4
    units of the top all the way wherever a flight can be (`landingBand`, when on, refuses
@@ -548,7 +568,11 @@ Stage types, in the order the committed config uses them:
    and the edge are settings, and a config targets one edge, stated once at its top level
    (`targetEdge`). The oscillation stages name their crossings' directions by it and the
    ending takes its edge from it and its corner from its input (README.md, "Targeting the
-   other edge"). A stage finds its input by name, so it
+   other edge"). The setup's target normal is stated once there too (`targetNx`,
+   `targetNz`), for the fixer and the oscillation stages. A stage's own values come
+   first. The ending does not read the top level's: its own target is optional, and
+   without one a squish cancel at any normal on the hand-over's lattice counts. A stage
+   finds its input by name, so it
    can take the solutions of a stage that ran several stages before it.
 
 The stages before the ending keep clear of the track platform (ROADMAP 4.28): the fixer's

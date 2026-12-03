@@ -4,6 +4,109 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-02: the ending's metric script goes back to the run's phase after a dive recover turn (ROADMAP 4.39)
+
+Not a framework change. The ending's metric script (`BitfsScEndingMetrics::CalculatePhase`)
+runs on every frame of the ending's search. It has one more rule in its phase for the edge:
+a walk on the platform at over 16 of speed that is still gaining is the run's phase again,
+with no approach. Before it, a hand-over that had a dive recover turn in its oscillations was
+read as standing at the squish edge, and the ending found next to nothing from it.
+
+The rule changes nothing for hand-overs without such a turn. A deterministic pair of
+`ending` runs shows it: 10,000 shots, 16 threads, the corner resource, the cost model off so
+that every count is exact, from 100 turnaround hand-overs. One run is the build before the
+rule, the other the build with it.
+
+| build | solutions | blocks | scripts | frame advances | saves | loads |
+|---|---|---|---|---|---|---|
+| before the rule | 12 | 136,832 | 1,949,839 | 49,566,433 | 10,086 | 2,690,429 |
+| with the rule | 12 | 136,832 | 1,949,839 | 49,566,433 | 10,086 | 2,690,429 |
+
+The 12 solutions are the same byte for byte. From hand-overs with a dive recover turn the
+work is not comparable, and is not meant to be: the ending searched only leaves from them
+before, and found 0 squish cancels in 150,000 shots from each of three sets, where it finds
+6,305 to 20,372 with the rule. The perf suite was not run: no code under `tasfw-core`,
+`tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads run the
+`tilt-target` stage.
+
+## 2026-12-02: the oscillation stage's dive recover turn, off in the committed config (ROADMAP 4.39)
+
+Not a framework change. The oscillation stage has a second new move, `DiveRecoverTurn`
+(`moves.diveRecover`): Mario reverses on the run out with a pause-buffered dive recover up
+the slope and a quickturn. Its weight is 0 when absent and 0 in the committed config.
+
+At 0 the stage does exactly the work it did. A deterministic pair of `dr-final` runs shows
+it: 2,000 shots, 16 threads, the corner resource, the cost model off so that every count is
+exact (`resources.costModel` false), from 46 saved `dr` roots. One run is the build before
+the move, the other the build with it.
+
+| build | solutions | blocks | scripts | frame advances | saves | loads |
+|---|---|---|---|---|---|---|
+| before the move | 25 | 161,686 | 1,210,964 | 139,401,855 | 2,017 | 3,923,702 |
+| with the move, weight 0 | 25 | 161,686 | 1,210,964 | 139,401,855 | 2,017 | 3,923,702 |
+
+The 25 solutions are the same byte for byte. With the cost model on, as the pipeline runs,
+the same pair had the same solutions, blocks, scripts and loads, and differed by 0.02% in
+frame advances and 0.05% in saves: there the resource decides its saves by measured time.
+
+With the weight at 2, in a stage where the move can pass: the window floor (`startXzSum`)
+at 0.5, the exit window at 0.62 to 0.66, every exit cell from a difference of 0.24 counted.
+Two pairs, each run at the same time: `dr-final` alone, 50,000 shots, 16 threads, the
+corner resource, the cost model on, from the saved roots (46 at the stage's tilt, 70 one
+step below it).
+
+| roots | dive recover | search | CPU time | frame advances | saves | loads | scripts | blocks | hand-overs |
+|---|---|---|---|---|---|---|---|---|---|
+| at its tilt | off | 107 s | 1,612 s | 244,424,248 | 35,754,841 | 66,403,660 | 18,279,864 | 755,641 | 1,530 |
+| at its tilt | 2 | 109 s | 1,652 s | 247,706,934 | 36,016,082 | 67,648,255 | 18,773,266 | 899,390 | 2,797 |
+| one step below | off | 123 s | 1,826 s | 274,306,476 | 39,147,052 | 77,013,790 | 21,918,159 | 1,048,024 | 1,518 |
+| one step below | 2 | 118 s | 1,761 s | 264,455,081 | 38,565,103 | 73,196,450 | 20,306,235 | 1,025,192 | 1,728 |
+
+The move costs next to nothing in time: 2% more for one pair, 4% less for the other. It
+adds hand-overs, since its lineages cross in cells the turnaround's seldom reach. What
+those hand-overs are worth to the ending is in ROADMAP 4.39, measured again after the
+entry above.
+Under the committed tilt rule nearly every dive recover turn is refused (a run from
+roots at 0.677 under a window floor of 0.64 made 4 crossings, where a floor of 0.60 made
+313), so there the weight would only cost. The perf suite was not run: no code under `tasfw-core`,
+`tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads run the
+`tilt-target` stage.
+
+## 2026-12-02: the oscillation stage's running loop, off in the committed config (ROADMAP 4.38)
+
+Not a framework change. The oscillation stage has a new move, `RunningLoop`
+(`moves.runningLoop`): Mario reverses at the end of the run out by running a loop. He may
+climb a few frames up the slope, he slows on a turnaround's first one to three frames, and
+then he walks, turning 2048 a frame. Its weight is 0 when absent and 0 in the committed
+config. At 0 the move is never drawn, and the draw takes the same one random number as
+before, so a stage without it searches as it did. That follows from how a draw works
+(`ScattershotThread::DrawOption` skips a weight of 0); no deterministic pair of runs was
+made to show it.
+
+With the weight at 2, beside the turnaround's 2, the lead run's 6 and the run up the axis's
+12. Four pairs, each run at the same time: `dr-final` alone, 50,000 shots, 16 threads, the
+corner resource, from saved `dr` roots (70 one tilt step below its window, 46 at its tilt).
+The first two pairs are the move as first built, without the climb. The last two are the
+move as it is.
+
+| roots | loop | search | CPU time | frame advances | saves | loads | scripts | blocks | hand-overs |
+|---|---|---|---|---|---|---|---|---|---|
+| one step below | off | 113 s | 1,640 s | 248,340,832 | 31,105,401 | 75,955,966 | 21,169,729 | 1,471,897 | 42 |
+| one step below | 2, no climb | 102 s | 1,491 s | 228,814,914 | 27,048,223 | 68,439,595 | 18,089,106 | 1,320,103 | 50 |
+| at its tilt | off | 93 s | 1,345 s | 208,391,617 | 25,979,788 | 57,120,210 | 17,531,659 | 626,351 | 60 |
+| at its tilt | 2, no climb | 85 s | 1,235 s | 192,213,644 | 23,192,133 | 50,582,970 | 14,987,390 | 545,465 | 56 |
+| one step below | off | 114 s | 1,655 s | 251,548,625 | 33,475,087 | 77,028,868 | 21,612,731 | 1,484,701 | 44 |
+| one step below | 2, with the climb | 101 s | 1,467 s | 226,761,267 | 27,119,313 | 67,278,180 | 17,628,681 | 1,293,478 | 47 |
+| at its tilt | off | 88 s | 1,324 s | 206,163,677 | 28,021,921 | 55,961,504 | 17,152,881 | 617,398 | 62 |
+| at its tilt | 2, with the climb | 79 s | 1,197 s | 191,736,849 | 23,740,379 | 50,273,701 | 14,826,751 | 555,704 | 63 |
+
+A run with the loop takes about 10% less time for the same shots and does less with them:
+14 to 18% fewer moves played and 10 to 13% fewer blocks. Most loops are refused, and a
+refused move ends its pellet. No hand-over came from a loop in any run, so on this setup
+the weight only costs (ROADMAP 4.38). The perf suite was not run: no code under
+`tasfw-core`, `tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads
+run the `tilt-target` stage.
+
 ## 2026-12-01: the ending's searched run off: 18% more time for the same shots (ROADMAP 4.34)
 
 Not a framework change. The ending has a new move, `RUN_OFF` (`moves.runOff`): from a run

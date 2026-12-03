@@ -48,6 +48,18 @@ public:
     int runUpAxis = 0;        // RunUpAxis_1f: a frame of the run out up the slope, along the axis whose tilt has to flatten. Over 0, the uphill-turn phase draws by these weights too: the lead run, this frame, the turnaround (only after a frame that ran uphill) and the targeted move
     double faceDownSlope = 0; // FaceDownSlope_1f: the frame the turnaround stops on, the stick just past the game's held-back angle on the downhill side, so the way back begins down the slope. Its weight beside the way back's two moves, which weigh 1 each
     double keepFacing = 0;    // KeepFacing_1f: a frame of the way back that does not turn, beside the same two moves
+
+    // RunningLoop: the reversal at the end of the run out as a loop Mario runs, in the
+    // turnaround's place (the maintainer, 2026-12-02; Scattershot_BitfsDr::RunningLoop).
+    // Its weight beside the run out's moves in the uphill-turn phase, where the turnaround
+    // is drawn; 0 leaves it out, and the stage is then as it was without the move.
+    double runningLoop = 0;
+
+    // DiveRecoverTurn: the reversal as a pause-buffered dive recover up the slope and a
+    // quickturn, in the turnaround's place (the maintainer, 2026-12-02;
+    // Scattershot_BitfsDr::DiveRecoverTurn). Its weight beside the run out's moves; 0
+    // leaves it out, and the stage is then as it was without the move.
+    double diveRecover = 0;
 };
 
 // Where the "gain speed each crossing" rule compares a crossing with the one two before it
@@ -60,23 +72,51 @@ enum class SpeedRule { OFF, REGIME, EVERYWHERE };
 // downhill run's peak against the peak that earlier swing reached; the run only; or the
 // crossing only.
 enum class SpeedGates { BOTH, RUN, CROSSING };
+// Which rule holds a stage's tilt (the config's tiltRule; the maintainer, 2026-12-01 and
+// 02). Both are judged on every frame after the leg.
+// FLOORS, the default, the dr stage's: three floors (Scattershot_BitfsDr::TiltPasses). Once
+// the tilt has been in the regime it stays at or above startXzSum; it is never under
+// TiltFloor, a drop below the rest's own tilt; and below the regime, once it has begun to
+// rise, it is at most 0.02 under the highest tilt the lineage has had. They compare a
+// state with what its lineage did earlier, so a stage that continues another's
+// oscillations from roots at a lower tilt than the fixer's hand-over refuses every state
+// on its first frame under them (ROADMAP 4.35).
+// WINDOW, the final oscillation stage's: the window rule (BitfsDrMetrics::TiltStepAllowed).
+// A tilt below the window floor, startXzSum, may not go down, and a tilt at or above it
+// may not go below it. It compares a frame with the one before it and with the floor
+// only, so it is the same whether the stage's roots are below its window or above it.
+enum class TiltRule { FLOORS, WINDOW };
 
 class NormalSpecsDto
 {
 public:
-    // The tilt (|nX| + |nZ|) from which the oscillation's regime holds, a floor the tilt may
-    // not fall below once it has been there (startXzSum, minXzSum by default; the swings' ends
-    // build the tilt from the rest's own up to it), the tilt a solution of the last pass must
-    // have at its crossing (minXzSum), and how far into the corner's quadrant each axis of the normal must
-    // stay (minAxis: the fixer guarantees the rest's lattice steps reversibly from its
-    // minNormal on, and short of it the search roams the platform; ROADMAP 4.6).
+    // The tilt (|nX| + |nZ|) from which the oscillation's regime holds (startXzSum,
+    // minXzSum by default). Under the floors it is a floor the tilt may not fall below once
+    // it has been there; the swings' ends build the tilt from the rest's own up to it.
+    // Under the window rule it is the window floor (TiltRule above). minXzSum is the tilt a
+    // solution of the last pass must have at its crossing. minAxis is how far into the
+    // corner's quadrant each axis of the normal must stay (the fixer guarantees the rest's
+    // lattice steps reversibly from its minNormal on, and short of it the search roams the
+    // platform; ROADMAP 4.6).
     float startXzSum = 0;
     float minXzSum = 0;
+    // The floors' setting: how far the tilt may fall below the rest's own, the tilt at the
+    // fixer's hand-over (0.05 until 2026-12-01, a setting since; the maintainer). The floor
+    // holds from the first frame after the leg begins, so that the search does not wander
+    // the tilt down before the regime's floor is first reached. Where startXzSum is lower
+    // than the rest's tilt less this, the floor is startXzSum: the tilt never falls below
+    // the lower of the two (Scattershot_BitfsDr::TiltFloor). The window rule does not read
+    // it.
+    float maxDropBelowRest = 0.05f;
+    // Which rule holds the tilt (TiltRule above): the floors, or the window rule as the
+    // committed final oscillation stage has it.
+    TiltRule tiltRule = TiltRule::FLOORS;
     // The oscillation the regime begins at (the maintainer, 2026-10-17): before it a lineage
     // is outside the regime whatever its tilt, under the climb rule and the sub-regime bins,
     // its crossings compared among themselves; from it the tilt over startXzSum is the
     // regime, with its floor. 0 asks none (the regime from the rest on). Counted from the
-    // rest, as the metric script counts.
+    // rest, as the metric script counts. The window rule does not go by it: it holds on
+    // every oscillation.
     int minOscillations = 0;
     // The forward speed at which the leg from the hand-over ends and the first oscillation
     // begins: the least speed the first oscillation may turn around at. The game's
@@ -202,7 +242,14 @@ public:
         int currentCrossing = 0;
         bool reachedNormRegime = false;
         bool xzSumStartedIncreasing = false;
-        float maxXzSum = 0; // the highest tilt since the rest (the climb below the regime may sit one shift under it)
+        float maxXzSum = 0; // the highest tilt since the rest (under the floors, the climb below the regime may be one shift under it)
+        // Whether a frame of this oscillation broke the window rule (TiltStepAllowed). It is
+        // carried from frame to frame, because a state is checked only where a move ends and
+        // a move can play several frames. It starts again on the frame after a crossing; on
+        // the crossing's own frame it is still that of the oscillation the crossing ends.
+        // The leg's frames are not judged. A stage under the floors does not read it.
+        bool windowRuleBroken = false;
+        bool crossedThisFrame = false; // a crossing was recorded on this frame
         bool ranUphill = false; // the slope took speed this frame: Mario's floor angle against his facing, as apply_slope_accel decides it
         // While Mario is in a turnaround: it began after a frame that ran uphill, and every
         // frame he has slowed on since ran uphill too. False outside a turnaround. A turnaround
@@ -237,6 +284,15 @@ public:
     // Whether the speed rule compares a crossing with the one two before it, from where each
     // is: in the regime or below it.
     static bool SpeedRuleCompares(SpeedRule speedRule, bool inRegime, bool earlierInRegime);
+    // The window rule for one frame (TiltRule::WINDOW; the maintainer, 2026-12-01), judged
+    // against the frame before it: a tilt below the window floor may not go down, and a
+    // tilt at or above the floor may not go below it. So a stage whose roots are under its
+    // window has to raise the tilt to it, and one whose roots are over it cannot spend its
+    // states under it. The rule compares a frame with the one before it and with the floor,
+    // never with what the lineage did earlier, so a stage that continues another stage's
+    // oscillations can hold to it whatever tilt its roots came by (ROADMAP 4.35).
+    // windowFloor is NormalSpecsDto::startXzSum.
+    static bool TiltStepAllowed(float xzSumBefore, float xzSum, float windowFloor);
     static const char* PhaseName(Phase phase); // the enumerator's name, what the CSV holds
 
     // The corner a quadrant names, as the signs of the pyramid normal's x and z there (1: +x +z,
@@ -261,7 +317,14 @@ public:
         float marioX, float marioZ, int16_t faceYaw, float speed, float pyramidX, float pyramidY, float pyramidZ);
 
     BitfsDrMetrics() = default;
-    BitfsDrMetrics(int64_t initialFrame, int quadrant, NormalSpecsDto normalSpecsDto, int minOscillationFrames, float targetNx, float targetNz, int platform = 84)
+    // runningLoop: whether the search draws the running loop (BitfsDrMoveWeights). The loop
+    // breaks a turnaround off into a walk, and with this set the way back begins there
+    // (CalculatePhase).
+    // diveRecover: whether the search draws the dive recover turn. Its dive may come while
+    // the run is still in its first phase, and with this set the way back begins on the
+    // idle frame of its quickturn (CalculatePhase).
+    BitfsDrMetrics(int64_t initialFrame, int quadrant, NormalSpecsDto normalSpecsDto, int minOscillationFrames, float targetNx, float targetNz, int platform = 84,
+        bool runningLoop = false, bool diveRecover = false)
     {
         roughTargetAngleA = RoughTargetAngleA(quadrant);
         roughTargetAngleB = RoughTargetAngleB(quadrant);
@@ -272,6 +335,8 @@ public:
         this->normalSpecsDto = normalSpecsDto;
         this->initialFrame = initialFrame;
         this->platform = platform;
+        this->runningLoop = runningLoop;
+        this->diveRecover = diveRecover;
 
         targetNormal = { targetNx, INFINITY, targetNz};
     }
@@ -289,6 +354,8 @@ private:
     NormalSpecsDto normalSpecsDto;
     int64_t initialFrame = 0;
     int platform = 84; // the pyramid's gObjectPool slot (BitFsObjects.hpp)
+    bool runningLoop = false; // the search draws the running loop: a turnaround broken off into a walk begins the way back
+    bool diveRecover = false; // the search draws the dive recover turn: its dive may come in the run's first phase, and its quickturn's idle frame begins the way back
     std::array<float, 3> targetNormal = { INFINITY, INFINITY, INFINITY };
 
     void SetStateVariables(MarioState* marioState, Object* pyramid);
@@ -307,7 +374,7 @@ class Scattershot_BitfsDr : public Alias_ScattershotThread_BitfsDr
 public:
     // This search's moves; the draw walks a list in this order.
     enum class CustomMoves { NO_SCRIPT, PBD, RUN_DOWNHILL, RUN_DOWNHILL_MIN, REWIND, TURN_UPHILL, RUN_FORWARD, TURN_AROUND, QUICKTURN, FIRST_LEG, LEAD_RUN, PROBE_RUN, TARGET_CROSSING,
-        RUN_UP_AXIS, FACE_DOWN_SLOPE, KEEP_FACING };
+        RUN_UP_AXIS, FACE_DOWN_SLOPE, KEEP_FACING, RUNNING_LOOP, DIVE_RECOVER };
 
     // How far from the pyramid's home the search lets Mario be, on each axis: the platform's
     // half-width plus what the tilt and a fall past the edge add.
@@ -345,6 +412,21 @@ public:
     // oscillation, and the way back six frames or more (ROADMAP 4.28). The steps are counted
     // in the game's float arithmetic.
     static int FirstOscillationFramesLeft(float normalX, float normalZ, float restNormalX, float restNormalZ, float minAxis);
+
+    // The floors' floor below the rest: the tilt (|nX| + |nZ|) no state after the leg's
+    // first frame may fall below. It is the rest's own tilt less maxDropBelowRest, or
+    // startXzSum where that is the lower of the two (the maintainer, 2026-12-01). The tilt
+    // moves in steps of 0.02 from the rest's, so a drop between two steps, 0.05 or 0.07,
+    // says plainly how many steps down are allowed, two or three.
+    static float TiltFloor(float restXzSum, const NormalSpecsDto& specs);
+
+    // Whether a state's tilt passes the stage's rule (ValidateState; NormalSpecsDto's
+    // tiltRule). Under the floors there are three: once the tilt has been in the regime it
+    // stays at or above startXzSum; it is never under TiltFloor; and below the regime, once
+    // it has begun to rise, it is at most 0.02 under the highest tilt the lineage has had.
+    // Under the window rule the state passes unless a frame of its oscillation broke the
+    // rule, which the metric script carries (windowRuleBroken).
+    static bool TiltPasses(const BitfsDrMetrics::CustomScriptStatus& state, float restXzSum, const NormalSpecsDto& specs);
 
     // Whether a crossing count is one a pass with this target makes (the maintainer's root
     // mixture, 2026-10-20): the target's parity, at or under it. A lineage ends at its first
@@ -496,6 +578,109 @@ private:
     // other moves turn Mario toward the chord's far end from their first frame; a few
     // frames of this first gain speed without closing on the equilibrium point.
     bool KeepFacing_1f();
+
+    // The running loop (the maintainer, 2026-12-02): Mario reverses at the end of the run
+    // out by running a loop, in the turnaround's place. A turnaround stops him, and the
+    // way back begins at 8 of speed. The loop takes more frames, but he goes into it with
+    // part of his speed and gains on most of its frames, since he faces downhill from
+    // about its fifth frame on.
+    //
+    // The move, one draw for all of it:
+    // - A climb: up to LoopMaxFastClimbFrames frames straight up the slope before the
+    //   brake, and up to LoopMaxSlowClimbFrames after it at the speed the brake left,
+    //   both counts drawn. The loop runs down the platform, so the higher it starts,
+    //   the more of it fits. A climb frame is kept only while the pyramid goes on
+    //   tilting the oscillation's way, which ends at the equilibrium point.
+    // - The brake: LoopMinBrakeFrames to LoopMaxBrakeFrames frames of the turnaround,
+    //   the count drawn. A walk that turns as far as the game lets it, 2048 a frame,
+    //   runs a circle 5.1 times its speed in radius, and at the run out's 25 that is
+    //   wider than the platform. The turnaround takes 4.9 a frame while Mario faces
+    //   uphill. A brake frame that does not face uphill is refused, as the stage refuses
+    //   a turnaround that is not uphill throughout (ROADMAP 4.26).
+    // - The loop: the stick LoopStickAngle from the facing, which is not held back, so
+    //   Mario walks, turning 2048 a frame. He turns to the side of the downhill that the
+    //   way back's heading is on, through the downhill and on toward that heading, the
+    //   one the way back's moves hold (DownhillBoundary).
+    // - The cutoff: the loop ends when his facing is within a drawn angle of that
+    //   heading, LoopCutoffMin to LoopCutoffMax. From there the way back's own moves go
+    //   on. LoopCutoffMax is a quarter turn: under it the stick those moves hold is not
+    //   held back from the facing, so they do not start a turnaround.
+    //
+    // The move is refused whole, with nothing kept, when a frame of the brake or the loop
+    // does not keep the pyramid stepping, when Mario dies, leaves the pyramid or stops in
+    // the brake, or when he already faces the heading's own side of the downhill. It
+    // ends early, and keeps its frames, on a crossing.
+    //
+    // On the committed setup no hand-over came from a loop. A loop fits on the platform
+    // only when it begins by about frame 17 of the oscillation, and it then ends seven
+    // or more frames before the crossing is due. After a brake of three frames it is
+    // also no faster than a turnaround. The config's weight is 0 (ROADMAP 4.38).
+    static constexpr int LoopMaxFastClimbFrames = 4; // frames up the slope before the brake, at the run out's speed
+    static constexpr int LoopMaxSlowClimbFrames = 6; // and after it, at the speed the brake left
+    static constexpr int LoopMinBrakeFrames = 1;
+    static constexpr int LoopMaxBrakeFrames = 3;
+    static constexpr int LoopStickAngle = 0x2000; // 45 degrees: the facing follows the stick by 2048 a frame at most
+    static constexpr int LoopCutoffMin = 0x800;   // one frame's turn: the last frames are the way back's moves', which read the floor a frame ahead
+    static constexpr int LoopCutoffMax = 0x4000;
+    static constexpr int LoopMaxFrames = 28;      // a whole turn is 32 frames; the loop is a half to three quarters of one
+    bool RunningLoop();
+    // Of the facings that still run downhill by the game's test, the one nearest the angle
+    // given: a quarter turn from the floor's downhill angle, on that angle's side. The way
+    // back holds it with the chord end as the angle, so that Mario gains the slope's speed
+    // while he heads for that end.
+    static int16_t DownhillBoundary(int16_t floorAngle, int16_t toward);
+
+    // The dive recover turn (the maintainer, 2026-12-02): Mario reverses on the run out
+    // with a pause-buffered dive recover up the slope and a quickturn, in the turnaround's
+    // place. The dive adds 15 to his speed, and the rollout carries him about 300 units
+    // to the platform's far side. There he stops at once, and leaves facing any way. He
+    // is ready to run back about five frames sooner than a run and a turnaround leave him.
+    //
+    // The move, one draw for all of it:
+    // - The turn uphill: up to DiveMaxUphillFrames frames with the stick up the slope,
+    //   within DiveAimSpread of straight up, the count and the heading drawn. The dive
+    //   goes where Mario faces. Only a dive within about 40 degrees of straight uphill
+    //   lands on its own frame, which the pause buffer needs.
+    // - The dive: B and START with the stick held, from DiveSpeed or more. The dive's
+    //   frame pauses the game. The next three frames release B, unpause and return, and
+    //   the level does not run on them (the ending's Dive has the same frames).
+    // - The rollout: B on the slide's first frame, then the flight, with the stick held
+    //   forward or 45 degrees toward straight uphill, drawn. With no stick the flight
+    //   is longer.
+    // - The stop: a frame with no stick on the landing stop, which takes the landing's
+    //   speed.
+    // - The quickturn: one frame of the smallest stick the game reads, which walks at
+    //   under 1 of speed, then a frame with no stick, which is idle.
+    // - The wait: up to DiveMaxWaitFrames more frames standing, drawn. The pyramid goes
+    //   on tilting toward him.
+    // - The leave: a full stick within DiveLeaveSpread of the floor's downhill, drawn.
+    //   From idle the stick faces him where it points at once. He walks at 8, and the
+    //   way back's moves go on from there.
+    //
+    // The move is refused whole, with nothing kept, when a frame of it does not keep the
+    // pyramid stepping, when Mario dies, when the dive has not landed on its own frame,
+    // or when the rollout has not landed after DiveMaxFlightFrames.
+    //
+    // While the rollout is above the pyramid's band the tilt falls by 0.02 a frame. How
+    // long that is depends on the dive's speed: 4 to 7 frames from a dive at 29 to 30,
+    // fewer from 31, where some rollouts keep the band. The run out's own moves lose
+    // speed, so Mario dives that fast only where the probe's run (probeRun) has a weight
+    // and he gains speed before the turn. Both tilt rules refuse a dip, so a turn that
+    // dips passes only in a stage whose window floor (startXzSum) is under it. The
+    // lineage wins most of the tilt back on the last frames before its crossing.
+    // Measured on the committed setup with the floor at 0.5: such crossings are at 36
+    // to 39, where a turnaround's are at 33 to 36. But the more tilt the flight lost,
+    // the faster the crossing and the lower the normal's z at it: 0.43 to 0.51, where
+    // the usual hand-overs have 0.518. The oscillation takes 43 to 50 frames against 34
+    // to 42. The ending gets less from them than from the usual hand-overs. The
+    // config's weight is 0 (ROADMAP 4.39).
+    static constexpr float DiveSpeed = 29.0f;       // the game dives from a run at this speed or more
+    static constexpr int DiveMaxUphillFrames = 8;   // a walk turns 2048 a frame: 90 degrees
+    static constexpr int DiveAimSpread = 0x1000;    // 22.5 degrees either side of straight uphill
+    static constexpr int DiveMaxFlightFrames = 8;   // the flights that land take 5 to 8
+    static constexpr int DiveMaxWaitFrames = 10;
+    static constexpr int DiveLeaveSpread = 0x5000;  // 112.5 degrees either side of the floor's downhill
+    bool DiveRecoverTurn();
     bool Handover() const { return _normalSpecsDto.handoverXzSum > _normalSpecsDto.restXzSum + 0.005f; } // the old lineup (NormalSpecsDto::handoverXzSum)
     static void Leads(const MarioState* marioState, const Object* pyramid, int dirX, int dirZ, float& leadX, float& leadZ); // the goal past the normal in the directions given
     static void LegDirection(float restNormalX, float restNormalZ, int cornerSignX, int cornerSignZ, int& signX, int& signZ); // the leg's way along the chord: the far side of the corner on the rest's steeper axis
