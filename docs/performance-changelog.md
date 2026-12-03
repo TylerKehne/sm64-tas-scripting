@@ -4,6 +4,992 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-02: the ending's metric script goes back to the run's phase after a dive recover turn (ROADMAP 4.39)
+
+Not a framework change. The ending's metric script (`BitfsScEndingMetrics::CalculatePhase`)
+runs on every frame of the ending's search. It has one more rule in its phase for the edge:
+a walk on the platform at over 16 of speed that is still gaining is the run's phase again,
+with no approach. Before it, a hand-over that had a dive recover turn in its oscillations was
+read as standing at the squish edge, and the ending found next to nothing from it.
+
+The rule changes nothing for hand-overs without such a turn. A deterministic pair of
+`ending` runs shows it: 10,000 shots, 16 threads, the corner resource, the cost model off so
+that every count is exact, from 100 turnaround hand-overs. One run is the build before the
+rule, the other the build with it.
+
+| build | solutions | blocks | scripts | frame advances | saves | loads |
+|---|---|---|---|---|---|---|
+| before the rule | 12 | 136,832 | 1,949,839 | 49,566,433 | 10,086 | 2,690,429 |
+| with the rule | 12 | 136,832 | 1,949,839 | 49,566,433 | 10,086 | 2,690,429 |
+
+The 12 solutions are the same byte for byte. From hand-overs with a dive recover turn the
+work is not comparable, and is not meant to be: the ending searched only leaves from them
+before, and found 0 squish cancels in 150,000 shots from each of three sets, where it finds
+6,305 to 20,372 with the rule. The perf suite was not run: no code under `tasfw-core`,
+`tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads run the
+`tilt-target` stage.
+
+## 2026-12-02: the oscillation stage's dive recover turn, off in the committed config (ROADMAP 4.39)
+
+Not a framework change. The oscillation stage has a second new move, `DiveRecoverTurn`
+(`moves.diveRecover`): Mario reverses on the run out with a pause-buffered dive recover up
+the slope and a quickturn. Its weight is 0 when absent and 0 in the committed config.
+
+At 0 the stage does exactly the work it did. A deterministic pair of `dr-final` runs shows
+it: 2,000 shots, 16 threads, the corner resource, the cost model off so that every count is
+exact (`resources.costModel` false), from 46 saved `dr` roots. One run is the build before
+the move, the other the build with it.
+
+| build | solutions | blocks | scripts | frame advances | saves | loads |
+|---|---|---|---|---|---|---|
+| before the move | 25 | 161,686 | 1,210,964 | 139,401,855 | 2,017 | 3,923,702 |
+| with the move, weight 0 | 25 | 161,686 | 1,210,964 | 139,401,855 | 2,017 | 3,923,702 |
+
+The 25 solutions are the same byte for byte. With the cost model on, as the pipeline runs,
+the same pair had the same solutions, blocks, scripts and loads, and differed by 0.02% in
+frame advances and 0.05% in saves: there the resource decides its saves by measured time.
+
+With the weight at 2, in a stage where the move can pass: the window floor (`startXzSum`)
+at 0.5, the exit window at 0.62 to 0.66, every exit cell from a difference of 0.24 counted.
+Two pairs, each run at the same time: `dr-final` alone, 50,000 shots, 16 threads, the
+corner resource, the cost model on, from the saved roots (46 at the stage's tilt, 70 one
+step below it).
+
+| roots | dive recover | search | CPU time | frame advances | saves | loads | scripts | blocks | hand-overs |
+|---|---|---|---|---|---|---|---|---|---|
+| at its tilt | off | 107 s | 1,612 s | 244,424,248 | 35,754,841 | 66,403,660 | 18,279,864 | 755,641 | 1,530 |
+| at its tilt | 2 | 109 s | 1,652 s | 247,706,934 | 36,016,082 | 67,648,255 | 18,773,266 | 899,390 | 2,797 |
+| one step below | off | 123 s | 1,826 s | 274,306,476 | 39,147,052 | 77,013,790 | 21,918,159 | 1,048,024 | 1,518 |
+| one step below | 2 | 118 s | 1,761 s | 264,455,081 | 38,565,103 | 73,196,450 | 20,306,235 | 1,025,192 | 1,728 |
+
+The move costs next to nothing in time: 2% more for one pair, 4% less for the other. It
+adds hand-overs, since its lineages cross in cells the turnaround's seldom reach. What
+those hand-overs are worth to the ending is in ROADMAP 4.39, measured again after the
+entry above.
+Under the committed tilt rule nearly every dive recover turn is refused (a run from
+roots at 0.677 under a window floor of 0.64 made 4 crossings, where a floor of 0.60 made
+313), so there the weight would only cost. The perf suite was not run: no code under `tasfw-core`,
+`tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads run the
+`tilt-target` stage.
+
+## 2026-12-02: the oscillation stage's running loop, off in the committed config (ROADMAP 4.38)
+
+Not a framework change. The oscillation stage has a new move, `RunningLoop`
+(`moves.runningLoop`): Mario reverses at the end of the run out by running a loop. He may
+climb a few frames up the slope, he slows on a turnaround's first one to three frames, and
+then he walks, turning 2048 a frame. Its weight is 0 when absent and 0 in the committed
+config. At 0 the move is never drawn, and the draw takes the same one random number as
+before, so a stage without it searches as it did. That follows from how a draw works
+(`ScattershotThread::DrawOption` skips a weight of 0); no deterministic pair of runs was
+made to show it.
+
+With the weight at 2, beside the turnaround's 2, the lead run's 6 and the run up the axis's
+12. Four pairs, each run at the same time: `dr-final` alone, 50,000 shots, 16 threads, the
+corner resource, from saved `dr` roots (70 one tilt step below its window, 46 at its tilt).
+The first two pairs are the move as first built, without the climb. The last two are the
+move as it is.
+
+| roots | loop | search | CPU time | frame advances | saves | loads | scripts | blocks | hand-overs |
+|---|---|---|---|---|---|---|---|---|---|
+| one step below | off | 113 s | 1,640 s | 248,340,832 | 31,105,401 | 75,955,966 | 21,169,729 | 1,471,897 | 42 |
+| one step below | 2, no climb | 102 s | 1,491 s | 228,814,914 | 27,048,223 | 68,439,595 | 18,089,106 | 1,320,103 | 50 |
+| at its tilt | off | 93 s | 1,345 s | 208,391,617 | 25,979,788 | 57,120,210 | 17,531,659 | 626,351 | 60 |
+| at its tilt | 2, no climb | 85 s | 1,235 s | 192,213,644 | 23,192,133 | 50,582,970 | 14,987,390 | 545,465 | 56 |
+| one step below | off | 114 s | 1,655 s | 251,548,625 | 33,475,087 | 77,028,868 | 21,612,731 | 1,484,701 | 44 |
+| one step below | 2, with the climb | 101 s | 1,467 s | 226,761,267 | 27,119,313 | 67,278,180 | 17,628,681 | 1,293,478 | 47 |
+| at its tilt | off | 88 s | 1,324 s | 206,163,677 | 28,021,921 | 55,961,504 | 17,152,881 | 617,398 | 62 |
+| at its tilt | 2, with the climb | 79 s | 1,197 s | 191,736,849 | 23,740,379 | 50,273,701 | 14,826,751 | 555,704 | 63 |
+
+A run with the loop takes about 10% less time for the same shots and does less with them:
+14 to 18% fewer moves played and 10 to 13% fewer blocks. Most loops are refused, and a
+refused move ends its pellet. No hand-over came from a loop in any run, so on this setup
+the weight only costs (ROADMAP 4.38). The perf suite was not run: no code under
+`tasfw-core`, `tasfw-scattershot` or `tasfw-resources` changed, and the Tier D workloads
+run the `tilt-target` stage.
+
+## 2026-12-01: the ending's searched run off: 18% more time for the same shots (ROADMAP 4.34)
+
+Not a framework change. The ending has a new move, `RUN_OFF` (`moves.runOff`): from a run
+near the squish edge it plays 18 leaves in the game, and keeps one whose fall has a catch
+ahead, by the fall's own search in the air model. The fall's move is then the only move
+offered on that departure. The fall's search also marks the catches that end in a ceiling
+stop, and can end at its first catch.
+
+One pair, the build before the move and the built one, run at the same time: the ending
+alone, 500,000 shots, 16 threads, the corner resource, the 60 hand-overs of 2026-12-01
+02:37, the working tree's config (`boost` 2, `dive` 0.1, `fallToCatch` 0.22).
+
+| | search | CPU time | frame advances | saves | loads | scripts | blocks | squish cancels |
+|---|---|---|---|---|---|---|---|---|
+| before | 462 s | 6,606 s | 897,290,759 | 58,599,377 | 136,061,875 | 36,192,225 | 4,528,917 | 38,059 |
+| built | 544 s | 8,093 s | 938,108,245 | 58,569,323 | 148,088,746 | 37,400,976 | 5,094,456 | 61,392 |
+
+The search takes 18% longer and 22% more CPU time. Frame advances are up 4.5% and loads
+8.8%; saves are the same. The share of CPU time outside the resource went from 33% to
+44%: the extra time is the air model's, not the game's. Counted in a scratch build over
+60,000 shots, the move was called 88,695 times and kept a leave 1,098 times. It took 60 s
+of 930 s of CPU time, 48 s of it the leaves played in the game. The fall's move took 247 s
+where it had taken 112 s without the fall after every run off: a fast leave's fall is the
+largest the model searches.
+
+What the time buys: the run offs' squish cancels went from 1,398 to 19,549, their coverage
+cells from 105 to 321, and the run's from 1,374 to 2,147 (ROADMAP 4.34 has three runs of
+each build). A squish cancel costs less: 113 a second of search against 82.
+
+A first version drew the move from the brake as well and twice as often. It took 99 s of
+787 s of CPU time over 60,000 shots and failed 91 calls in 92.
+
+The perf suite was not run: none of its tiers runs the ending.
+
+## 2026-12-01: a second dive recover after a boost, never taken on the committed setup (ROADMAP 4.33)
+
+Not a framework change. After a boost the ending can now dive again: a second dive recover,
+to the landing zone at the squish edge and aimed further up the edge (`moves.secondDive`).
+With the boost off nothing of it runs, and the stage is as it was: the deterministic
+searches of `bitfs-turn --test` find the same solutions in the same blocks and scripts as
+before the change. With the boost on, the
+boost's recover also asks the air model, for each stick's landing, whether a dive recover
+from it comes down before the squish edge.
+
+Counted in one run of the ending alone, 60,000 shots, 16 threads, the corner resource, the
+31 hand-overs of 2026-11-30 23:37, `boost` 1, in a build with counters that was not kept:
+26,511 frames on which the boost's recover chose a stick, none with a landing that leaves
+a second dive recover room. The landing with the most room was 40 to 80 units inside the squish edge on
+19,016 of them and 80 to 120 on 7,493, and a dive recover covers 125 toward the edge at the
+least. The second dive was not offered once. No time or count is given for it: it did no
+work.
+
+The perf suite was not run: none of its tiers runs the ending.
+
+## 2026-11-30: the ending's boost and crouch slide, off in the committed config (ROADMAP 4.33)
+
+Not a framework change. Two moves were added to the ending: the boost, a dive recover taken
+early for its speed, whose landing a stick turns into a run, and the crouch slide after
+it. On the committed setup neither finds a squish cancel, and the boost takes pellets from
+the approaches that do. So the committed config has the boost off (`moves.boost` 0), and
+then the crouch slide is never drawn either. It is recorded here for what turning it on
+costs.
+
+The ending alone, 250,000 shots, 16 threads, the corner resource, seed 6, the 30 hand-overs
+of 2026-11-30 (normal (-0.087, -0.528)), the track movie from frame 3279, `maxSolutions`
+raised so that no run ends early. The first two columns were taken in turn (off, on, off,
+on, off, on), the third after them.
+
+| The ending stage, 250,000 shots | Boost off (the committed setting) | Boost on (`boost` 1) | Boost off, the crouch slide offered from the plain run (tried, not kept) |
+|---|---|---|---|
+| Time, the replay on the game included | 141, 123, 146 s | 115, 136, 130 s | 211, 211, 213 s |
+| Frame advances | 360, 354, 361 million | 344, 351, 350 million | 554, 549, 547 million |
+| Saves | 31.3, 34.3, 33.3 million | 33.6, 32.0, 32.8 million | 40.0, 39.7, 38.3 million |
+| Loads | 54.1, 53.2, 57.4 million | 47.7, 51.8, 50.0 million | 85.5, 85.9, 86.0 million |
+| Blocks | 1.84, 1.75, 2.01 million | 1.42, 1.76, 1.60 million | 2.24, 2.35, 2.40 million |
+| Scripts | 18.6, 17.9, 18.9 million | 17.1, 17.3, 17.8 million | 18.7, 19.1, 19.2 million |
+| Squish cancels | 403, 689, 664 | 333, 147, 118 | 76, 67, 112 |
+| Lineages | 91, 86, 151 | 31, 41, 46 | 22, 27, 65 |
+| Lineages after a boost, or by a crouch slide | none | none | none |
+| Replayed on the game | all | all | all |
+
+With the boost on, a run takes about as long and has about a third as many lineages. With
+the crouch slide offered from the plain run, a run takes half as long again and also has
+far fewer lineages. Neither made a squish cancel of its own. ROADMAP 4.33 has why.
+
+With both off, the stage finds about as many lineages as before the change: 86 to 151 in
+250,000 shots, against 229 in the maintainer's run of 500,000 shots from the same
+hand-overs that day. A build of the stage as it was before the change was not run beside
+these.
+
+The perf suite was not run: none of its tiers runs the ending.
+
+## 2026-11-30: the fall searched in the air model (ROADMAP 4.27)
+
+Not a framework change. The ending's `FALL_TO_CATCH` move played a fall in the game, a
+stick chosen a frame at a time. It now searches the falls of the state it is called on in
+the air model (`BitfsScEndingMetrics::FallSearch`), draws one that ends in a catch, and
+plays only that one in the game. The air model gained the game's rule that a falling
+Mario cannot move in under the pyramid's edge, and the game's squish test.
+
+The ending alone, 500,000 shots, 16 threads, the corner resource, seed 6, the same three
+hand-overs as the entry below, the track movie from frame 3279. Three runs of each, three
+at a time. Before is the air model's fix alone, the entry below.
+
+| | Before | After |
+|---|---|---|
+| Time, the replay on the game included | 1020, 999, 769 s | 741, 754, 636 s |
+| Frame advances | 1.373, 1.350, 1.381 billion | 630, 636, 621 million |
+| Saves | 95.2, 94.0, 96.4 million | 54.2, 53.2, 54.8 million |
+| Loads | 637, 620, 649 million | 73.9, 76.6, 71.6 million |
+| Blocks | 3.33, 3.43, 3.12 million | 3.21, 3.26, 3.06 million |
+| Scripts | 29.0, 29.7, 27.5 million | 28.5, 28.5, 27.5 million |
+| Squish cancels | 174, 125, 218 | 22,719, 22,206, 11,148 |
+| Lineages | 86, 63, 93 | 1,851, 1,788, 956 |
+| Cells of the coverage (`ending_coverage.py`) | 59, 53, 86 | 678, 523, 425 |
+| Replayed on the game | all | all |
+
+A run does less than half the frame advances and an eighth of the loads, because seven
+calls of the move in ten are refused before any frame is played and the rest play one
+fall where the old move played up to 17 sticks a frame. The search's own work is in the
+time the stage prints as outside the resource: 32%, 38% and 24% of the three runs' CPU
+time.
+
+The search by itself, on 12,327 of its calls logged from a run and replayed on one thread
+through the unit tests' executable: 3.76 million states played, 305 a call, in 5.5
+seconds. Its first form played 47,000 states a call at the median from a sampled
+departure and lost departures to its cap on states. What cut it is a test of whether a
+catch can still come of a state, asked of every state before it is kept (ROADMAP 4.27,
+"The searched fall, built", has the steps and their numbers). 55% of the states left are
+in searches that find nothing; that is where more time could still be saved.
+
+The perf suite was not run: none of its tiers runs the ending.
+
+## 2026-11-30: the air model's carry (ROADMAP 4.27)
+
+Not a framework change, and not a change to a hot path: one test in the air model's tilt.
+The model carried Mario with the pyramid on his first frame back on the platform. The game
+does not: it moves him only when he was the pyramid's platform on the frame before as
+well. The ending steers the dive recover's rollout and landing by the model, so a flight
+that left the band and came back into it was predicted a few units off. It is recorded
+here because it changes what a run does and how much work that is.
+
+The ending alone, 500,000 shots, 16 threads, the corner resource, seed 6, three hand-overs
+of 2026-11-29 (tilt 0.635), the track movie from frame 3279. Three runs of each. The runs
+before were taken three at a time. The runs after were taken beside other work, the third
+with less of it, so the times are not to be compared.
+
+| | Before | After |
+|---|---|---|
+| Time | 700, 722, 710 s | 1020, 999, 769 s |
+| Frame advances | 1.215, 1.277, 1.302 billion | 1.373, 1.350, 1.381 billion |
+| Saves | 81.7, 81.6, 80.5 million | 95.2, 94.0, 96.4 million |
+| Loads | 512, 553, 567 million | 637, 620, 649 million |
+| Blocks | 2.39, 2.50, 2.62 million | 3.33, 3.43, 3.12 million |
+| Scripts | 25.8, 25.3, 26.0 million | 29.0, 29.7, 27.5 million |
+| Squish cancels | 32, 48, 6 | 174, 125, 218 |
+| Lineages | 9, 12, 6 | 86, 63, 93 |
+| The dive recover's lineages | none | 75, 55, 86 |
+| Replayed on the game | all | all |
+
+A run now does about 8% more frame advances, 17% more saves and 30% more blocks. That is
+the dive recover's work: its landings now come where the model says, so its leaves and
+falls are played where before they ended early. The model itself costs the same.
+
+## 2026-11-29: the squish probe's pushes (ROADMAP 4.30)
+
+Not a framework change. The ending's probe tried three pushes of the bully on a catch
+frame: 57.5, 69 and 80.5 units, one direction each. The game allows any push over 52 units
+and up to 115, so the probe now tries 26 distances across that range, the shortest first,
+each in five directions, and stops at the first that cancels the squish. Where no push
+cancels it the probe plays up to 130 frames where it played 3; a run has a few hundred
+such frames. `CatchPlacements` works the 130 placements out on catch frames only, and
+returns before that loop on every other frame.
+
+The ending alone, 500,000 shots, 16 threads, the corner resource, seed 6, the 38 hand-overs
+saved on 2026-11-25, the track movie from frame 3279. Two runs of each build, taken in
+turn (before, after, before, after), each run alone.
+
+| | Before | After |
+|---|---|---|
+| Time | 504, 457 s | 516, 403 s |
+| Frame advances | 1.218, 1.256 billion | 1.264, 1.211 billion |
+| Saves | 82.6, 83.7 million | 82.1, 87.9 million |
+| Loads | 505, 535 million | 532, 513 million |
+| Blocks | 2.71, 2.79 million | 2.85, 2.58 million |
+| Scripts | 29.9, 29.6 million | 30.7, 28.7 million |
+| The game's cost of a frame advance | 3.1, 2.8 microseconds | 3.1, 2.6 microseconds |
+| Squish cancels | 40, 73 | 51, 36 |
+| Lineages | 16, 19 | 32, 26 |
+| The dive recover's squish cancels, and their lineages | none | 3 from 3, 8 from 8 |
+| Replayed on the game | all | all |
+
+The time and the work are within what two runs of one build differ by. The machine
+itself got faster over the four runs: the game's own cost of a frame advance fell from 3.1
+to 2.6 microseconds, more than any difference between the builds. What changed is what the
+runs find. The dive recover has squish cancels, which it had in none of four runs of the
+build before, and a run has a few more lineages. ROADMAP 4.30 has the counts of all eleven
+runs, and the sweep that showed which catch frames the three pushes missed.
+
+One case of `bitfs-turn --test` changed with it. The band case ("with the band asked of
+every dive, no dive recover's flight leaves it") runs 400 shots where it ran 100. At 100
+shots its search with the band on landed 7 dive recovers before this change and none
+after. With the setting off it now lands 11 dive recovers, 8 of them from a flight above
+the band; with it on, 7, none of them.
+
+## 2026-11-24: the ending's slide to the edge (ROADMAP 4.27)
+
+Not a framework change. The ending has a new approach, the maintainer's idea: a dive with
+no pause and no rollout, held on its slide until the slide carries Mario off the squish
+edge. The slide runs up the slope there and slows by itself. Two moves: `DIVE_SLIDE` turns
+toward the squish edge and dives on the first frame from which a slide, played in the
+game with one stick held, leaves the edge in a fall no faster than `maxLeaveSpeed`;
+`SLIDE` plays the slide to the departure. Each of nine sticks is played in the game on
+every frame of the turned run within 240 units of the edge; that is the move's cost.
+
+The ending alone, 500,000 shots, 16 threads, the corner resource, seed 6, two runs of each
+build from the same hand-overs, each run alone, the two builds alternating. The committed edge
+(uscx): the 100 hand-overs of 2026-11-21 in the cells (-0.18, -0.49) and (-0.17, -0.50),
+the pyramid movie from frame 3250.
+
+| | Before | With the slide |
+|---|---|---|
+| Squish cancels | 71, 136 | 853, 690 |
+| Lineages | 44, 70 | 104, 101 |
+| The slide's squish cancels, and their lineages | none | 743 from 40, 553 from 38 |
+| The brake's | 41 from 27, 85 from 41 | 65 from 36, 115 from 51 |
+| The dive recover's | 24 from 11, 51 from 29 | 32 from 24, 16 from 9 |
+| A run-off's | 6 from 6, none | 13 from 4, 6 from 3 |
+| Normals at the squish | 6, 7 | 10, 8 |
+| Cells of the coverage (`scripts/ending_coverage.py`) | 46, 76 | 125, 113 |
+| Frame advances | 1.042, 1.037 billion | 1.102, 1.118 billion |
+| Saves | 80.2, 80.2 million | 82.0, 78.0 million |
+| Loads | 397, 396 million | 433, 450 million |
+| Blocks | 1.98, 2.02 million | 2.21, 2.31 million |
+| Time | 373, 379 s | 410, 417 s |
+| Replayed on the game | all | all |
+
+The other edge (uscz, `"targetEdge": "z"`): the 84 hand-overs of the two stages taken out
+the same day, in the cell (-0.49, -0.18), the track movie from frame 3279.
+
+| | Before | With the slide |
+|---|---|---|
+| Squish cancels | 575, 594 | 730, 568 |
+| Lineages | 206, 275 | 231, 199 |
+| The slide's squish cancels | none | none |
+| The brake's | 549 from 195, 582 from 267 | 715 from 225, 511 from 181 |
+| The dive recover's | 24 from 9, 8 from 5 | 1 from 1, 47 from 14 |
+| A run-off's | 2 from 2, 4 from 3 | 14 from 5, 10 from 4 |
+| Cells of the coverage | 131, 124 | 131, 137 |
+| Frame advances | 1.427, 1.433 billion | 1.398, 1.461 billion |
+| Blocks | 3.73, 3.77 million | 3.55, 3.80 million |
+| Time | 523, 501 s | 504, 512 s |
+| Replayed on the game | all | all |
+
+On the committed edge the slide brings most of a run's squish cancels and 38 to 40
+lineages of its own, at two normals no other approach reached, for 6% to 8% more frame
+advances and 10% more time. On the other edge it leaves the platform and is never caught,
+and the run costs the same as before; ROADMAP 4.27 has why, and what is open. The other
+approaches' counts on both edges are within what two runs of one build differ by.
+
+## 2026-11-24: the config targets one edge again (ROADMAP 4.27)
+
+Not a framework change, and no script changed. The stages `dr-final-uscz` and
+`ending-uscz` are out of the committed config (the maintainer: the same scripts and the
+same stages for either edge, and one target a config). A full run is four stages again.
+The other edge is those four stages with four settings changed (README.md, "Targeting
+the other edge").
+
+The +x edge by the two removed stages and by the four stages aimed at it, 16 threads,
+the corner resource, seed 6, the track movie:
+
+| | The two stages, run after the uscx ending | The four stages aimed at the +x edge |
+|---|---|---|
+| The final oscillation toward corner 2 starts from | the 100 crossings `dr-final` hands on | the 1,000 crossings of `dr`'s sixth oscillation |
+| Its crossings in the cell (-0.49, -0.18) | 87 in 200,000 shots, 197 s | 145 in 50,000 shots, 93 s |
+| The ending's squish cancels | 469 in 500,000 shots, 684 s | 1,000, its cap, in 126,260 shots, 124 s |
+| Of them the brake's, the dive recover's, a run-off's | 447, 11, 11 | 980, 11, 9 |
+| Replayed on the game | all | all |
+
+One run a side. The whole run aimed at the +x edge took four minutes.
+
+The four settings that aimed the stages at the +x edge are one since the same day: the
+config's top-level `targetEdge` (README.md, "Targeting the other edge"). No script's
+search changed: the oscillation stage works out which end of the chord a `"far"`
+crossing runs toward, once at its start, and the ending its corner. A run with that line
+at `"z"` did what the four settings had done: `dr` to its sixth oscillation, 137
+crossings in the cell from `dr-final`'s 50,000 shots, and the ending's cap of 1,000
+squish cancels, in five minutes. With the line at `"x"`, the committed config: `dr` to
+its fifth oscillation, 159 crossings in (-0.18, -0.49), and 56 squish cancels in its 500,000 shots.
+
+## 2026-11-24: the dr stage's leg ends as soon as Mario can turn around (ROADMAP 4.28)
+
+Not a framework change, and no change to a script's logic: the committed config's
+`legExitSpeed` goes from 27.5 back to 17.5. The value is the least speed the first
+oscillation may turn around at. The first oscillation has a deadline that the fixer's
+hand-over sets, 25 to 30 frames, and at 27.5 the leg, the turnaround and the way back
+took 27 to 30 (README.md, "The first oscillation's deadline"). Beside it, the
+stage's log line for the leg now carries the frames the first oscillation has left
+(`Scattershot_BitfsDr::FirstOscillationFramesLeft`, a count of float steps, no game
+frame).
+
+The `dr` stage alone on the corner resource, 16 threads, not deterministic, seed 6, from
+the fixer's hand-over on each movie:
+
+| The track movie's hand-over (27 frames) | 27.5 | 17.5 |
+|---|---|---|
+| The leg's solutions, shots | 1,000 in 21 | 1,000 in 129 |
+| The first oscillation's solutions, shots | 0 in 20,000 | 1,000 in 3,276 |
+| The stage's solutions | 0 | 1,000 |
+| Wall time | 2.6 s | 24.1 s |
+| Frame advances, millions | 8.2 | 39.4 |
+| Saves, millions | 1.0 | 6.6 |
+| Loads, millions | 1.7 | 16.8 |
+
+| The pyramid movie's hand-over (28 frames) | 27.5 | 17.5 |
+|---|---|---|
+| The leg's solutions, shots | 1,000 in 30 | 2 in 20,000 |
+| The first oscillation's solutions, shots | 50 in 20,000 | 943 in 20,000 |
+| The stage's solutions | 1,000 | 1,000 |
+| Wall time | 24.3 s | 38.0 s, beside another 16-thread run |
+| Frame advances, millions | 46.1 | 59.4 |
+| Saves, millions | 7.0 | 8.5 |
+| Loads, millions | 17.7 | 24.3 |
+
+The stage does more work at 17.5. On the track movie that is because it no longer ends
+after the first oscillation's pass with nothing. On the pyramid movie it found its 1,000
+solutions at both settings: over five seeds at 27.5 it took 44.3 to 62.0 million frame
+advances, and over three at 17.5, 59.4 to 74.3 million. The difference is in the second
+oscillation's pass, 2,368 to 3,784 shots against 1,056 to 1,544. The first oscillation
+now also keeps the smaller oscillations, so the crossings it hands on are nearer the
+middle of the chord there: a normal of (-0.41, -0.22) on average, against (-0.52, -0.10).
+From the track movie's hand-over at 17.5 the second pass takes 717 to 1,302 shots and
+the first oscillation's crossings average (-0.46, -0.15).
+
+The pyramid movie's hand-over is taken 6 frames after the rest and already runs at
+17.5, so its leg is over on the first frame: the leg's pass finds two solutions and
+fires its 20,000 shots in a second, and the first oscillation starts from those two
+(ROADMAP 4.29).
+
+The first oscillation's solutions in 20,000 shots from eleven hand-overs, two or three
+seeds each: at 27.5, 1 to 50 from three of them and none from eight; at 17.5, 180 to
+1,000 from every one (ROADMAP 4.28 has the table). The last pass hands on the same
+crossings as before: at 17.5 from the track movie's hand-over its 1,000 solutions have
+15.9 to 36.2 of speed at a tilt of 0.63, the probed run up to 40.9; at 27.5 from the
+pyramid movie's, 19.3 to 36.2 and up to 40.9.
+
+A new case of `bitfs-turn --test` runs the leg and the first oscillation from five
+hand-overs on the config's own settings (one thread, deterministic, the corner resource,
+4,000 shots a hand-over): 1,000, 570, 356, 247 and 209 solutions, each replayed on the
+game, in seven and a half minutes.
+
+## 2026-11-24: the ending refuses falls that cannot be squished in time (ROADMAP 4.27)
+
+Not a framework change; one more rule in the ending's `ValidateState`, for states in the
+air after the departure. Free fall is the soonest Mario gets low enough for a squish
+cancel, and the tilt across the squish edge on that frame is known. A state is refused
+when the side under the edge cannot be steep by then, even with the three hover frames a
+fall can have (`FallInTime`). The rule costs a loop of a few iterations and two
+evaluations of the side's normal, with no game frame.
+
+Measured as the ending alone on the corner resource, 16 threads, not deterministic, no
+viewer, no exported movies, 500,000 shots a run, two runs before and two after from the
+same hand-overs: the 100 of one run of `dr-final`, one cell, and the 85 of one run of
+`dr-final-uscz`. The runs shared the machine three at a time, so no wall times are given.
+
+| The +z edge (`ending`) | Before | After |
+|---|---|---|
+| Squish cancels, each replayed on the game | 110, 28 | 50, 86 |
+| Of them the dive recover's (lineages) | 78 (40), 19 (15) | 31 (20), 69 (30) |
+| Frame advances, billions | 1.051, 1.113 | 0.990, 1.011 |
+| Saves, millions | 86.3, 87.8 | 84.4, 84.9 |
+| Loads, millions | 414.4, 459.0 | 369.3, 382.8 |
+| Blocks, millions | 2.00, 2.12 | 1.69, 1.83 |
+| Scripts, millions | 26.3, 26.8 | 25.5, 25.9 |
+
+| The +x edge (`ending-uscz`) | Before | After |
+|---|---|---|
+| Squish cancels, each replayed on the game | 600, 233 | 526, 564 |
+| Of them the dive recover's (lineages) | 77 (32), 52 (21) | 42 (21), 61 (34) |
+| Frame advances, billions | 1.526, 1.543 | 1.442, 1.445 |
+| Saves, millions | 92.3, 86.7 | 92.0, 90.5 |
+| Loads, millions | 696.0, 695.6 | 635.7, 632.7 |
+| Blocks, millions | 4.14, 4.12 | 3.80, 3.83 |
+| Scripts, millions | 36.5, 36.2 | 35.4, 35.6 |
+
+The same shots make 15% fewer blocks on the +z edge and 8% fewer on the +x edge, with 7%
+and 6% fewer frame advances. The squish cancels do not move by more than they differ
+between two runs of one build, which on the +z edge is four times. That the rule costs no
+squish cancel was checked apart from these counts: in a build that judged every state
+without refusing it and carried the verdict along the lineage, none of 572 squish cancels
+came through a state the rule refuses.
+
+Not run: the perf suite, none of whose tiers runs this stage.
+
+## 2026-11-24: the dive recover lands where it can be caught, and a final oscillation for the +x edge (ROADMAP 4.27)
+
+Not a framework change; the ending's script and the pipeline's config. Three changes to
+what a full run does.
+
+The recover's aim. The run and the dive aim at the stretch of the squish edge that will
+stand at the right height at the catch, and where that stretch lies depends on the tilt
+along the edge then. The aim took that tilt to grow on every frame before the fall. A
+rollout flies above the band for about five frames, and on those the tilt along the edge
+falls. The aim now counts those frames as frames in the air (`RecoverFlightFrames`), and
+a steered rollout picks its landing by the height the edge will have there at the catch.
+
+The dive's frame. The dive was taken on the first frame within 230 of the squish edge. It
+is now taken on the first frame of the turned run from which the model lands a rollout in
+reach, tried from 300 of the edge in (`DrDiveFrom`). The model plays the dive and the
+rollouts after it in the stage's own arithmetic, with no game frame.
+
+The stages. `ending-uscz` now starts from a final oscillation of its own, the new stage
+`dr-final-uscz`: one oscillation more from `dr-final`'s hand-overs, toward corner 2. It
+no longer starts from the `dr` stage's crossings, and no stage does (the maintainer,
+2026-11-24: not necessary in the context of the sweep, which varies the hand-over's tilt
+and cell). A full run of the pipeline has one stage more than on 2026-11-23: about two and
+a half minutes for `dr-final-uscz`, and `ending-uscz` takes about nine and a half where it
+took about eight.
+
+Measured as the ending alone on the corner resource, 16 threads, not deterministic, no
+viewer, no exported movies, 500,000 shots a run, from one run's kept solutions of
+2026-11-23. Most runs shared the machine with another, so no wall times are compared.
+
+| The +z edge (`ending`), from the 100 hand-overs of `dr-final` | Before, four runs | The aim alone, one run | Both, two runs |
+|---|---|---|---|
+| Squish cancels, each replayed on the game | 192, 104, 89, 104 | 212 | 175, 121 |
+| Of them the dive recover's (lineages) | 85 (34), 25 (14), 16 (8), 30 (13) | 80 (32) | 112 (33), 43 (27) |
+| Frame advances, billions | 1.361, 1.349, 1.340, 1.363 | 1.063 | 1.088, 1.097 |
+| Saves, millions | 91.4, 88.0, 91.4, 94.4 | 83.7 | 83.3, 80.8 |
+| Loads, millions | 626.8, 613.5, 611.7, 632.9 | 414.2 | 433.2, 437.5 |
+| Blocks, millions | 3.20, 3.09, 3.00, 3.01 | 1.90 | 2.26, 2.25 |
+| Scripts, millions | 30.1, 30.0, 29.7, 29.2 | 26.2 | 27.0, 27.4 |
+
+The same shots now take a fifth fewer frame advances and a third fewer loads, and make a
+quarter fewer blocks. Fewer rollouts land where nothing can come of them, and their falls
+are what filled the table. The dive recover's squish cancels come from 27 to 33 lineages a
+run, where they came from 8 to 34. The whole count stays within what it differs by between
+runs.
+
+| The +x edge, from the 1,000 crossings of `dr` (the stage of 2026-11-23) | Before | Both, the dive drawn | Both, the dive not drawn |
+|---|---|---|---|
+| Squish cancels, each replayed on the game | 4,380 | 1,363 | 4,523 |
+| Of them the dive recover's | 0 | 0 | 0 |
+| Frame advances, billions | 1.188 | 1.661 | 1.152 |
+| Saves, millions | 79.9 | 89.6 | 81.6 |
+| Loads, millions | 538.2 | 869.9 | 517.8 |
+| Blocks, millions | 2.90 | 4.84 | 2.60 |
+| Scripts, millions | 32.7 | 38.2 | 32.4 |
+
+From these hand-overs the dive recover now lands: 16,060 landing stops in the run with the
+dive drawn, where its rollouts used to fly past the edge. It is still not caught. The tilt
+along the +x edge is too small for it there, and its falls take the brake's place in the
+table. No stage starts from these hand-overs any more; the table is what the two fixes
+did from them.
+
+| The +x edge (`ending-uscz`), from the 85 crossings of one run of `dr-final-uscz` | Two runs |
+|---|---|
+| Squish cancels, each replayed on the game | 600, 233 |
+| Of them the dive recover's (lineages) | 77 (32), 52 (21) |
+| Frame advances, billions | 1.526, 1.543 |
+| Saves, millions | 92.3, 86.7 |
+| Loads, millions | 696.0, 695.6 |
+| Blocks, millions | 4.14, 4.12 |
+| Scripts, millions | 36.5, 36.2 |
+
+`dr-final-uscz` itself, two runs of 200,000 shots from the same 100 hand-overs: 85 and 78
+crossings, all in its one cell; 0.412 billion frame advances each, 57.1 and 55.7 million
+saves, 96.3 and 96.6 million loads, 155 and 152 seconds.
+
+Not run: the perf suite, none of whose tiers runs these stages (Tier D's workloads are
+`tilt-target` stages), and the full pipeline from its first stage.
+
+## 2026-11-23: the ending's run aims at the catch it can reach, and a second ending off the +x edge (ROADMAP 4.27)
+
+Not a framework change; the ending's script and the pipeline's config. Two changes to
+what a full run does.
+
+The run's aim. `RUN_TO_EDGE`, the brake's way to the squish edge, aimed every draw at the
+middle of the catch's window on the latest face the squish cancel allows. Half its draws
+now aim at the window on the face the catch is expected on if Mario goes to the edge at
+once, at a spot drawn across it. While he is on the platform the edge sinks at its corner
+end, so that window lies nearer the corner.
+
+A second ending. The committed config has a new last stage, `ending-uscz`: the same search
+from the `dr` stage's own crossings, toward corner 2, with the z-aligned +x edge as the
+squish edge. The stage `ending` is as it was (the +z edge, from the final oscillation
+stage's crossings). A full run of the pipeline is one stage longer, about eight minutes.
+
+Measured as the ending alone on the corner resource, 16 threads, not deterministic, no
+viewer, no exported movies, from one run's kept solutions of 2026-11-23: the 100 hand-overs
+of its `dr-final` for the +z edge, the 1,000 of its `dr` for the +x edge. The runs shared
+the machine in pairs, so the wall times are comparable only within a row's pair.
+
+| The +z edge (`ending`), 500,000 shots | Latest face only, before | Half the draws earlier, after |
+|---|---|---|
+| Squish cancels, each replayed on the game | 87, 192, 104 | 89, 104 |
+| Frame advances, billions | 1.387, 1.361, 1.349 | 1.340, 1.363 |
+| Saves, millions | 83.6, 91.4, 88.0 | 91.4, 94.4 |
+| Loads, millions | 628.7, 626.8, 613.5 | 611.7, 632.9 |
+| Blocks, millions | 3.15, 3.20, 3.09 | 3.00, 3.01 |
+| Scripts, millions | 30.2, 30.1, 30.0 | 29.7, 29.2 |
+
+No difference these runs can show on the +z edge: a count there differs by more than twice
+between runs of one binary.
+
+| The +x edge, to 1,000 squish cancels (the cap) | Latest face only, before | Half the draws earlier, after |
+|---|---|---|
+| Shots | 206,465 and 184,407 | 97,861 and 76,945 |
+| Frame advances, millions | 474 and 413 | 223 and 176 |
+| Saves, millions | 37.5 and 34.0 | 20.6 and 15.1 |
+| Loads, millions | 212.6 and 181.2 | 96.4 and 74.2 |
+| Blocks, millions | 1.46 and 1.25 | 0.90 and 0.75 |
+| Scripts, millions | 17.0 and 15.7 | 10.5 and 8.9 |
+| Wall time (each pair side by side) | 219 and 178 s | 93 and 90 s |
+
+On the +x edge the earlier aim reaches the same count in under half the work.
+
+The new stage whole, 500,000 shots with the aim as it now is: 4,380 and 3,654 squish
+cancels, every one replayed on the game (the second run is the committed config's stage
+as written). Frame advances 1.188 and 1.194 billion, saves 79.9 and 81.3 million, loads
+538 and 548 million, 2.90 and 2.86 million blocks, 32.7 and 32.5 million scripts, 500 and
+461 s. That is the work of a run of `ending`, for about 30 times the squish cancels.
+
+Each solution also records more (Mario on the frame before the squish, and the frames of
+tilt it had to spare), worked out once per solution, not per frame. The air model plays a
+fall now; only a test calls that so far.
+
+Not run: the perf suite, none of whose tiers runs this stage.
+
+## 2026-11-23: the ending's band filter is off in the committed config (ROADMAP 4.11)
+
+Not a framework change; the ending's config and its default. `landingBand` decides
+whether a dive is taken only where a rollout can keep the band, the 4 units above the top
+within which the pyramid stays Mario's platform. It was on since the entry of 2026-11-22
+below, as a share of 1. On this setup no dive passes then, so the ending had no dive
+recover. It is now off, in the committed config and as the stage's default: a dive is
+taken wherever its rollout lands in reach. The maintainer's reason: the dive recover's
+solutions are crucial, and the goal is to explore the full range of states that are
+possible for squish cancels, not to optimize for any one kind of solution.
+
+The setting is a boolean since the same day. It had been a share from 0 to 1, and only 0
+and 1 were measured since the entry of 2026-11-22. In the tables here and below, 1 is its
+true and 0 its false. The dive no longer draws a random number for it, so a deterministic
+run of the ending from a seed differs from one before this change, under the same rules.
+The runs below were made before that last change, with the share at 0 and 1. The band
+case of `bitfs-turn --test` runs the boolean both ways from the fourth example's last
+crossing: with it off, 12 of 13 landings come from a flight above the band; with it on,
+none of 7.
+
+Measured as the `ending` stage alone on the corner resource, 16 threads, not deterministic,
+no viewer, 500,000 shots, from the 100 hand-overs of the maintainer's run of 2026-11-21.
+These are the runs of the entry below, all with its two moves, six with the setting at 1
+and three with it at 0, and then two more of each with the committed build: the two
+settings in turn, each run with the machine to itself. The wall times are of those four.
+A lineage is counted by the inputs up to the departure, so squish cancels that differ
+only in the fall are one.
+
+| The ending stage, 500,000 shots | `landingBand` on (1), before | `landingBand` off (0), after |
+|---|---|---|
+| Squish cancels, each replayed on the game | 149, 256, 98, 144, 223, 216, 136, 128 | 96, 119, 63, 88, 108 |
+| By the dive recover | none | 24, 22, 20, 30, 23 |
+| Dive recover lineages that reach one | none | 12, 10, 9, 17, 14 |
+| Brake lineages that reach one | 61, 59, 55, 60, 87, 56, 63, 70 | 21, 43, 21, 41, 26 |
+| Normals at the squish cancel, all runs together | 4 | 10 |
+| Frame advances, billions | 1.010 to 1.035 | 1.322 to 1.362 |
+| Saves, millions | 77.4 to 86.6 | 87.8 to 94.7 |
+| Loads, millions | 381.5 to 404.2 | 607.1 to 639.3 |
+| Blocks, millions | 1.46 to 1.55 | 3.06 to 3.17 |
+| Scripts, millions | 24.2 to 24.9 | 29.3 to 30.1 |
+| Wall time, the last two runs of each | 337, 327 s | 483, 479 s |
+
+What the setting buys is the range of states. Take the pyramid's normal on the frame of
+the probe, to three decimals. With the filter on, the squish cancels of all eight runs have
+four normals between them: x from -0.337 to -0.307, with z at -0.208 or -0.218. They are
+the brake's and the run-off's. With the filter off the brake reaches the same four, and
+the dive recover reaches six more that no other approach does: x from -0.287 to -0.217,
+with z from -0.218 to -0.238. Three of the six came in every run. The dive recover's
+squish cancels are all probed 7 frames after the departure, where the brake's are probed
+after 5 or 6 (after 7 in three of 1,661).
+
+What it costs is the search's work. A run takes about 45% more time, 481 s against 332 s,
+advances about 30% more frames and holds twice the blocks. The dive recover's falls take
+half of the blocks, so the brake reaches a squish cancel from about half as many
+lineages, and a run finds fewer squish cancels in all: 63 to 119 against 98 to 256. The
+runs with the filter on took 366 to 382 s earlier the same night (the entry below) and
+327 and 337 s here, so only runs taken in turn compare.
+
+## 2026-11-23: the ending's low-speed departure and the hover in its fall (ROADMAP 4.11)
+
+Not a framework change; the ending's script only. Every squish cancel the dive recover
+made had one shape: a leave one to three frames after the landing at 8 a frame or less,
+two hover frames, and the probe 7 frames after the departure. A hover is a frame in the
+air with the pyramid Mario's platform again, on which it tilts toward him and not toward
+flat. The stage reached that shape by chance. Its leaves from a stop took three frames or
+more, so its dive recovers stood at the edge 5 to 8 frames, and its fall left out every
+stick that put the pyramid under him. Two moves now aim at it. `LEAVE_SLOW` leaves a stop
+at the squish edge as soon as the stop allows it: it plays 35 small sticks in the game
+and keeps the one that takes Mario off the platform slowest. `FALL_TO_CATCH` takes its
+first frames, none to two as drawn, as a hover where a stick gives one.
+
+Measured as the `ending` stage alone on the corner resource, 16 threads, not deterministic,
+no viewer, 500,000 shots, from the 100 hand-overs of the maintainer's run of 2026-11-21.
+"Filter on" is `landingBand` 1, the committed value when these were run. No dive passes
+under it on this setup, so the ending is the brake's and the run-off's. "Filter off" is
+`landingBand` 0, the dive recover wherever its rollout lands in reach. "Before" is the
+stage with the landing rule of the entry below.
+
+| The ending stage, 500,000 shots | Filter on, before | Filter on, after | Filter off, before | Filter off, after |
+|---|---|---|---|---|
+| Squish cancels, each replayed on the game | 118, 85, 126, 176, 227, 142, 128, 150, 125 | 149, 256, 98, 144, 223, 216 | 78, 61 | 96, 119, 63 |
+| By the dive recover | | | 6, 1 | 24, 22, 20 |
+| Dive recover lineages that reach one | | | 5, 1 | 12, 10, 9 |
+| By the brake | 116, 83, 123, 176, 220, 130, 123, 137, 122 | 138, 253, 97, 136, 221, 208 | 72, 60 | 66, 94, 42 |
+| Brake lineages that reach one | 48, 42, 57, 76, 100, 53, 54, 67, 65 | 61, 59, 55, 60, 87, 56 | 39, 37 | 21, 43, 21 |
+| Wall time with the machine to itself | 363, 370, 380 s | 370, 366, 382 s | 550 s | |
+| Frame advances, billions | 1.032, 1.028, 1.016, 1.018, 1.033, 1.022, 1.026, 1.025, 1.018 | 1.025, 1.012, 1.027, 1.010, 1.017, 1.028 | 1.385, 1.384 | 1.322, 1.354, 1.362 |
+| Saves, millions | 87.1, 87.3, 86.1, 79.9, 87.7, 86.8, 87.4, 79.2, 79.7 | 86.6, 85.4, 86.5, 77.4, 79.3, 80.6 | 93.9, 92.4 | 92.6, 94.7, 94.3 |
+| Loads, millions | 401.3, 394.7, 388.9, 380.5, 397.6, 392.9, 394.6, 390.0, 383.5 | 394.5, 390.9, 396.1, 381.5, 383.5, 392.3 | 647.2, 646.6 | 607.1, 633.3, 639.3 |
+| Blocks, millions | 1.55, 1.51, 1.50, 1.50, 1.57, 1.51, 1.52, 1.53, 1.51 | 1.52, 1.47, 1.52, 1.46, 1.48, 1.49 | 3.36, 3.24 | 3.06, 3.17, 3.17 |
+| Scripts, millions | 24.9, 24.7, 24.5, 25.3, 24.7, 24.6, 24.5, 24.9, 24.9 | 24.9, 24.2, 24.3, 24.4, 24.8, 24.8 | 30.9, 30.2 | 29.8, 30.1, 29.8 |
+
+The wall times are of runs that had the machine to themselves, three each way with the
+filter on, before and after in turn. The other runs ran three at a time. The second run
+of "Filter off, before" carried scratch counters.
+
+With the filter on the moves cost nothing. The time is the same, 366 to 382 s against 363
+to 380, and so are the frame advances, saves, loads, blocks and scripts. The squish
+cancels average 181 against 142, with ranges that overlap as they do between runs of one
+binary, and the brake's lineages are the same, 63 against 62.
+
+With the filter off the dive recover reaches a squish cancel from about ten lineages a
+run where it had five and one, and makes 20 to 24 squish cancels where it had 6 and 1.
+The stage's own total there, 63 to 119, is under the filter's 98 to 256: the search
+spends its shots on the dive recover's falls, 3.1 million blocks against 1.5 million, and
+the brake's lineages fall to about half. The maintainer chose 0 the same day (the entry
+above).
+
+Scratch builds came first, with the filter off, three runs each. The slow leave alone gave
+the dive recover 19, 24 and 24 squish cancels from 6, 4 and 4 lineages. With the hover in
+the fall as well it gave 16, 30 and 188 from 13, 19 and 34.
+
+## 2026-11-23: after the departure a landing ends the ending's lineage unless it is on a NUT spot (ROADMAP 4.11)
+
+Not a framework change; the ending's script only. After the departure Mario often lands
+back on the platform: the edge sweeps under a slow fall, and the game puts him on the top.
+A landing starts the fall again from no vertical speed, and the tilt across the squish
+edge does not last a second fall. Landed states were two thirds of the stage's states
+after the departure, and none was ever caught. The stage's validation now keeps a landing
+on its first frame only, and only where a neutral frame from it, played and reverted,
+drops Mario with no step of his own: a NUT spot. A hover, a frame in the air with the
+pyramid his platform, is not a landing and is kept. `NUT_LAND`'s touch down is held to
+the same test.
+
+Measured as the `ending` stage alone on the corner resource, 16 threads, not deterministic,
+no viewer, 500,000 shots, from the 100 hand-overs of the maintainer's run of 2026-11-21.
+"Before" is the stage with the dive's gate of the entry below, six runs. "First form" is
+a rule that kept any landing a neutral frame left in the air again, three runs; it was
+not kept.
+
+| The ending stage, 500,000 shots | Before | After | First form |
+|---|---|---|---|
+| Squish cancels, each replayed on the game | 74, 78, 139, 80, 188, 118 | 118, 85, 126, 176, 227, 142, 128 | 140, 221, 165 |
+| By the brake | 71, 75, 127, 79, 188, 118 | 116, 83, 123, 176, 220, 130, 123 | 131, 217, 163 |
+| By the run straight off | 3, 3, 12, 1, 0, 0 | 2, 2, 3, 0, 7, 12, 5 | 9, 4, 2 |
+| Brake lineages that reach one | 32, 41, 59, 43, 65, 56 | 48, 42, 57, 76, 100, 53, 54 | 68, 71, 56 |
+| Catches by the brake | 463, 551, 705, 718, 999, 998 | 716, 879, 1,038, 1,363, 1,481, 1,092, 1,077 | 961, 1,165, 907 |
+| States the validation passed with a landing behind them, one counted run | 4.2 million | 180 | 2.8 million |
+| Moves drawn after the departure, one counted run | 14.1 million | 8.7 million | 12.3 million |
+| Wall time with the machine to itself | 387, 390 s | 363 s | |
+| Frame advances, billions | 1.145, 1.136, 1.145, 1.144, 1.146, 1.150 | 1.032, 1.028, 1.016, 1.018, 1.033, 1.022, 1.026 | 1.156, 1.164, 1.147 |
+| Saves, millions | 90.9, 92.4, 85.0, 90.0, 92.8, 85.1 | 87.1, 87.3, 86.1, 79.9, 87.7, 86.8, 87.4 | 94.1, 94.2, 93.7 |
+| Loads, millions | 487.3, 483.1, 481.0, 485.8, 490.0, 480.6 | 401.3, 394.7, 388.9, 380.5, 397.6, 392.9, 394.6 | 496.2, 501.7, 487.4 |
+| Blocks, millions | 2.15, 2.14, 2.12, 2.11, 2.23, 2.16 | 1.55, 1.51, 1.50, 1.50, 1.57, 1.51, 1.52 | 1.96, 2.01, 1.94 |
+| Scripts, millions | 26.0, 26.0, 26.0, 26.0, 26.3, 26.2 | 24.9, 24.7, 24.5, 25.3, 24.7, 24.6, 24.5 | 25.7, 25.7, 25.4 |
+
+The time is given for the runs that had the machine to themselves; the others ran three at
+a time and took 660 to 780 s. The counted runs carried scratch counters inside the moves
+and the validation, taken out again.
+
+The stage does less work and finds at least as much. A run takes 6 to 7% less time, with
+10% fewer frame advances, 19% fewer loads and 29% fewer blocks. The rule's own cost is one
+frame played and reverted for each landing it judges, about 350,000 a run. The squish
+cancels average 143 a run against 113, the brake's lineages 61 against 49 and its catches
+1,092 against 739; the ranges overlap, 85 to 227 against 74 to 188, as they do between
+runs of one binary. The shots the search spent on landings go to falls that never came
+back to the platform: the validation passed 3.3 million states of those in the counted
+run where it had passed 2.2 to 2.5 million, with 4,301 catches among them where there
+were 2,013 to 3,718.
+
+The first form kept a landing whenever a neutral frame left Mario in the air again. Most
+landings near the edge pass that: his own speed steps him off the frame after. 2.8 million
+landed states still passed, none of them a catch, and the stage did the same work as
+before. The test that tells a NUT spot from such a step is in the game's own order of a
+frame (ROADMAP 4.11): on a NUT spot the fall's first step runs on the frame he drops, so
+that frame ends with a vertical speed below zero.
+
+## 2026-11-22: the ending's dive is taken only where its rollout keeps the band (ROADMAP 4.11)
+
+Not a framework change; the ending's script only. A rollout that flies more than 4 units
+above the pyramid's top loses the pyramid as Mario's platform, and the tilt then falls a
+step a frame on both axes. The dive's gate asked only that some rollout lands in reach, and
+the falls after landings from above the band were over half of a run's rows for a handful
+of catches. `landingBand` is now the share of dives that are taken only where the stage's
+air model finds a stick whose held flight keeps the band on every frame and lands in
+reach. The committed config has it at 1. The rollout's two moves take only the band's
+flights wherever one exists and no longer draw for it.
+
+Measured as the `ending` stage alone on the corner resource, 16 threads, not deterministic,
+no viewer, 500,000 shots, from the 100 hand-overs of the maintainer's run of 2026-11-21
+(the committed corner 3 configuration): the binary before the change with the share at
+0.5 and the binary after it with the share at 1, in turn, four runs each. The third column
+is one more run of the changed code, the one that carried a count inside the gate. The
+fourth is the binary before the change with the dive recover switched off by its weight
+(`"dive": 0`).
+
+| The ending stage, 500,000 shots | Before | After | After, the run with the count | Before, dive weight 0 |
+|---|---|---|---|---|
+| Squish cancels, each replayed on the game | 120, 93, 53, 98 | 74, 78, 139, 80 | 188 | 130, 70 |
+| By the brake | 112, 91, 46, 95 | 71, 75, 127, 79 | 188 | 117, 69 |
+| By the run straight off | 8, 2, 3, 3 | 3, 3, 12, 1 | 0 | 13, 1 |
+| By the dive recover | 0, 0, 4, 0 | 0, 0, 0, 0 | 0 | 0, 0 |
+| Brake lineages that reach one | 39, 40, 23, 31 | 32, 41, 59, 43 | 65 | 59, 32 |
+| Catches by the brake | 580, 299, 374, 309 | 463, 551, 705, 718 | 999 | 957, 723 |
+| Catches by the dive recover | 1, 37, 8, 103 | 0, 0, 0, 0 | 0 | 0, 0 |
+| Dive slides | 5,852, 5,810, 5,786, 5,954 | 0, 0, 0, 0 | 0 | 0, 0 |
+| Dive recover landing stops | 2,501, 2,556, 2,502, 2,286 | 0, 0, 0, 0 | 0 | 0, 0 |
+| CSV rows of the brake, thousands | 263, 242, 248, 266 | 378, 370, 367, 368 | 388 | 382, 385 |
+| CSV rows of the run straight off, thousands | 52, 50, 52, 53 | 62, 62, 63, 63 | 64 | 65, 66 |
+| CSV rows of the dive recover, thousands | 421, 469, 463, 414 | 0, 0, 0, 0 | 0 | 0, 0 |
+| Wall time with the machine to itself | 444 s | 387, 390 s | | |
+| Frame advances, billions | 1.305, 1.306, 1.292, 1.307 | 1.145, 1.136, 1.145, 1.144 | 1.146 | 1.142, 1.143 |
+| Saves, millions | 85.9, 86.9, 85.2, 85.9 | 90.9, 92.4, 85.0, 90.0 | 92.8 | 94.5, 89.2 |
+| Loads, millions | 564.9, 569.4, 562.9, 569.5 | 487.3, 483.1, 481.0, 485.8 | 490.0 | 487.0, 477.5 |
+| Blocks, millions | 3.90, 4.05, 4.08, 3.89 | 2.15, 2.14, 2.12, 2.11 | 2.23 | 2.19, 2.20 |
+| Scripts, millions | 33.0, 33.4, 33.7, 32.9 | 26.0, 26.0, 26.0, 26.0 | 26.3 | 26.6, 27.0 |
+
+A lineage is counted by the inputs up to the departure, so two squish cancels that differ
+only in the fall are one. The wall time is given for the first run before and the first
+and third after; the other runs shared the machine with a build or with another run, and
+took 478 to 731 s. The unchanged ending's run in the steering entry below ("Before, 0.5
+again") took 436 s.
+
+From these hand-overs no dive passes the gate, so with the share at 1 the ending here has
+no dive recover. The count: in 500,000 shots the dive's move began 93,128 times and
+finished its turn with the dive's 29 and the edge in reach 56,401 times. For 16,661 of
+those some rollout lands in reach, which is what the gate asked before. For none does one
+keep the band as well: of the 41,184 dives that land on their own frame, the rollout's
+first frame ends 4 to 10 units above the top with the stick that keeps it lowest, 5 to 7
+for nine in ten, where the band is under 4.
+
+The stage does less work for the same result. The time is 12 to 13% less, with 12% fewer
+frame advances and 46% fewer blocks. The rows the dive recover wrote, over 400,000 a run, are
+gone, and the brake's are up by nearly half. The squish cancels are the same within what
+runs differ by: 53 to 120 before, 74 to 188 after. The dive recover's own were 4 in one
+run of the four before, one lineage, and none in the others. Switching the dive recover
+off by its weight gives the same work and the same counts as the gate does, so the dives
+that are tried and refused cost nothing that shows. ROADMAP 4.11 has the rest: the same
+rule on the fourth example's hand-over, where the dive recover stays and flies in the
+band, and what the catches of these runs show about which catch is cancelled.
+
+## 2026-11-22: the dr stage keeps only turnarounds that are uphill on every frame (ROADMAP 4.26)
+
+Not a framework change; the oscillation stage's script and its metric script only. A
+turnaround takes 4 of speed a frame, and the slope takes about 0.9 more while Mario faces
+uphill and gives 0.9 back while he faces downhill. His facing is fixed while he slows and
+the pyramid keeps tilting under him, so a turnaround that began uphill can come to face
+downhill, and then it lasts up to three frames longer. The stage's rule against that read
+one frame only, and the turnaround's move plays the whole turnaround, so the rule saw
+almost none of them. The metric script now carries the answer from frame to frame
+(`turnaroundUphill`), the stage refuses a turnaround that is not uphill throughout, and
+the draw offers a later oscillation's turnaround only after a frame that ran uphill,
+whatever the weights. The first oscillation is free of the rule, as before.
+
+Measured on the committed configuration (corner 3): the `dr` and `dr-final` stages on the
+corner resource from the same fixer solution, 16 threads, not deterministic, no viewer,
+four runs before and four after (seeds 6, 7, 8 and 6 again, before and after in turn).
+Every solution was then replayed on the game and its last turnaround read frame by frame.
+
+| | Before | After |
+|---|---|---|
+| `dr`: wall time | 24.0, 25.7, 28.6, 27.6 s | 27.2, 23.5, 27.4, 24.1 s |
+| `dr`: frame advances | 50.3, 51.4, 60.4, 55.7 million | 55.1, 48.5, 57.7, 49.5 million |
+| `dr`: solutions of oscillations 2 to 5 from a turnaround with a downhill frame, of 4,000 a run | 116, 150, 262, 101 | 0, 0, 0, 0 |
+| `dr-final`: wall time | 323.7, 346.4, 341.8, 335.9 s | 350.1, 346.5, 342.3, 346.4 s |
+| `dr-final`: frame advances | 878.8, 892.7, 889.3, 883.5 million | 859.9, 892.5, 887.2, 884.2 million |
+| `dr-final`: saves | 87.4, 80.9, 81.1, 83.9 million | 83.0, 81.5, 82.6, 84.5 million |
+| `dr-final`: loads | 298.6, 300.1, 298.6, 300.4 million | 291.6, 300.3, 298.8, 303.7 million |
+| `dr-final`: blocks | 4.92, 4.97, 4.91, 5.04 million | 4.66, 4.97, 4.89, 5.06 million |
+| `dr-final`: scripts | 89.1, 89.9, 89.2, 88.7 million | 86.7, 89.0, 88.9, 90.2 million |
+| `dr-final`: crossings found in 200,000 shots | 385, 410, 385, 412 | 353, 373, 374, 454 |
+| Of them, from a turnaround with a downhill frame | 48, 67, 55, 46 | 0, 0, 0, 0 |
+| The 100 hand-overs: from such a turnaround | 1, 2, 0, 0 | 0, 0, 0, 0 |
+| The 100 hand-overs: median crossing speed | 32.96, 33.11, 33.20, 33.16 | 33.07, 33.49, 33.40, 33.09 |
+| The 100 hand-overs: fastest crossing | 35.80, 36.28, 35.79, 35.86 | 35.71, 35.83, 36.52, 35.74 |
+| The 100 hand-overs: probed run, median | 36.55, 36.72, 36.60, 36.57 | 36.47, 36.68, 36.89, 36.47 |
+| The 100 hand-overs: probed run, fastest | 38.46, 39.02, 39.14, 39.07 | 38.74, 39.06, 39.21, 39.08 |
+
+Before, 4% of the `dr` stage's solutions and 14% of the final oscillation's came from a
+turnaround with a downhill frame; they are the slow ones, so only 3 of the 400 hand-overs
+did. After, none does, and the hand-overs' speed is the same. The final oscillation does
+the same work: 886 million frame advances on average before and 881 million after. Its
+wall time is 337 s on average before and 346 s after. The runs before took 324 to 346 s
+and the runs after 342 to 350 s, and two of the four pairs are within half a second, so
+the 3% between the averages is inside what runs of one binary differ by. The run below,
+which does identical work in both binaries, took 125.1 s and 124.4 s.
+
+The first oscillation is unchanged. The `dr` stage's leg and its first oscillation's pass
+(20,000 shots), run deterministically with the cost model off by the binary before the
+change and after it, gave the same counts and solution files that are byte for byte the
+same: 1,000 solutions in 34 shots, 9,895 blocks and 43,187 scripts for the leg; 21
+solutions, 29,989 blocks and 1,097,393 scripts for the first oscillation; 71,132,572 frame
+advances, 20,067 saves and 3,535,370 loads in all.
+
+One oscillation from a crossing of the southwest example, the searches of 2026-11-21 run
+again (2,000 shots, one thread, deterministic, on the game, the conservation check off;
+counts summed over the seeds). "Downhill" is a turnaround with a downhill frame, or one
+begun after a frame that gained speed.
+
+| | Before | After |
+|---|---|---|
+| Committed weights, fifth crossing, seeds 6 to 8: turnarounds, downhill | 113, 8 | 101, 0 |
+| Crossings, from downhill turnarounds | 2,297, 210 | 1,581, 0 |
+| Solutions; the fastest crossing the rules keep | 166; 29.91 | 173; 29.95 |
+| Scripts, frame advances | 1.91, 41.9 million | 1.76, 38.4 million |
+| Committed weights, seventh crossing, seeds 6 to 8: turnarounds, downhill | 253, 19 | 247, 0 |
+| Crossings, from downhill turnarounds | 4,051, 246 | 4,092, 0 |
+| Solutions; the fastest crossing the rules keep | 276; 31.06 | 281; 29.94 |
+| Scripts, frame advances | 2.29, 51.4 million | 2.34, 51.9 million |
+| Turnaround moves the rule refuses, both crossings | | 3,126 of 114,475 |
+| Weights before the example moves, seventh crossing, seeds 6 to 8: turnarounds, downhill | 63, 21 | 44, 0 |
+| Crossings, from downhill turnarounds | 14,052, 4,880 | 10,172, 0 |
+| Weights before the example moves, fifth crossing, seeds 6 to 16: solutions | 370 | 429 |
+| Crossings the rules keep, a seed's least and most | 3,099; 22 and 737 | 3,562; 0 and 621 |
+
+The committed weights are lead run 6, turnaround 2, run up the axis 12, face down slope
+0.67 and keep facing 0.4; the weights before the example moves are lead run 18, probe run
+4, uphill turn 1, turnaround 1 and targeted oscillation 4. The binary before the change
+gave the numbers of 2026-11-21 again exactly (from the seventh crossing with the earlier
+weights and seed 6: 7 of 20 turnarounds downhill, 1,003 of 4,179 crossings). The crossings
+from a downhill turnaround reach 28.4 at best; the uphill ones reach 29.8 to 31.1, and the
+two over 31 before came from turnarounds that were uphill throughout, so the rule keeps
+such a crossing and the runs after did not find one. For the earlier weights the draw
+changed as well as the rule, and three seeds from the fifth crossing first said 143
+solutions before and 63 after; eight more seeds reversed it. A count from a few seeds of
+this search says nothing (docs/tasing.md, "Pitfalls").
+
+## 2026-11-22: the ending's dive recover steered for the fewest frames above the band, tried and taken out (ROADMAP 4.11)
+
+Not a framework change, and not kept: the ending's script only, measured and put back as it
+was. A rollout that flies more than 4 units above the pyramid's top loses the pyramid as
+Mario's platform, and on each such frame the tilt falls 0.02 where it would have held. The
+`landingBand` share of the recover's moves takes only sticks whose flight has no such frame
+and fails where there is none, which is nearly every dive. The change counted those frames
+for each stick (`HeldLanding`) and had that share take the sticks with the fewest.
+
+Measured as the `ending` stage alone on the corner resource, 16 threads, not deterministic,
+no viewer, 500,000 shots, from the 100 hand-overs of the maintainer's run of 2026-11-21
+(the committed corner 3 configuration), one run each. The first column is that run's own
+ending, whose times were not kept.
+
+| The ending stage, 500,000 shots | Before, `landingBand` 0.5 (the maintainer's run) | Before, 0.5 again | Before, 0 | After, 0.5 | After, 1 |
+|---|---|---|---|---|---|
+| Dive recover landing stops | 2,547 | 2,498 | 7,281 | 5,668 | 3,897 |
+| Of them, three frames or fewer above the band | 4.9% | 5.1% | 4.7% | 15.1% | 39.5% |
+| Of them, two frames or fewer | 0.2% | 0.2% | 0.0% | 0.2% | 0.7% |
+| Catches: brake, run straight off, dive recover | 716, 43, 26 | 231, 14, 29 | 211, 3, 21 | 357, 7, 125 | 359, 4, 7 |
+| Squish cancels: brake, run straight off, dive recover | 82, 36, 3 | 32, 11, 3 | 39, 2, 11 | 70, 0, 0 | 25, 0, 1 |
+| Squish cancels in all, each replayed on the game | 121 | 46 | 52 | 70 | 26 |
+| Wall time | | 436 s | 520 s | 477 s | 474 s |
+| Frame advances | | 1.294 billion | 1.449 billion | 1.404 billion | 1.368 billion |
+| Saves, loads | | 84.4, 558.6 million | 86.9, 659.4 million | 84.8, 627.0 million | 86.9, 603.8 million |
+| Blocks, scripts | | 3.75, 32.3 million | 5.26, 37.7 million | 4.94, 36.6 million | 4.46, 34.9 million |
+
+The landings keep more tilt, which is what the change was for, and nothing follows from it.
+The dive recover's squish cancels are 3 and 3 before and 0 and 1 after, and each count is
+one lineage, one dive and one leave with the fall's last frames a few units apart; the 11
+with `landingBand` at 0 are one lineage as well. The stage's squish cancels in all are
+within what two runs of the same binary differ by (121 and 46). The time is 9% more,
+because the share of moves that used to fail now lands: twice the landing stops with the
+share at 0.5, and the lineages after them. A change that costs time and gives nothing is a
+regression, so it was taken out. ROADMAP 4.11 has what the runs show about where a dive
+recover's catch cancels and why the rollout's first two air frames stay above the band.
+
 ## 2026-11-21: the dr stage's run up the axis, turnaround facing down the slope and kept facing (ROADMAP 4.12)
 
 Not a framework change; the dr stage's script only. Three one-frame moves (the config's

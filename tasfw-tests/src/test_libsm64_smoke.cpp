@@ -143,7 +143,10 @@ TEST_CASE("libsm64: loads, passes the layout check, and plays the movie determin
 	CHECK(has(layout.lines, "ok: gMarioObject is gObjectPool["));
 	CHECK(has(layout.lines, "ok: gObjectPool[84] is bhvBitfsTiltingInvertedPyramid at home (-1945, -3225, -715)"));
 	CHECK(has(layout.lines, "ok: gObjectPool[83] is bhvBitfsTiltingInvertedPyramid at home (-2866, -3225, -715)"));
-	CHECK(has(layout.lines, "ok: gObjectPool[85] is bhvPlatformOnTrack at home (-5744, -3072, 0)"));
+	// The track platform's home is not asked: it moves with the platform once Mario has
+	// started it (BitFsObjects.hpp), so the line names the behavior alone.
+	CHECK(has(layout.lines, "ok: gObjectPool[85] is bhvPlatformOnTrack"));
+	CHECK_FALSE(has(layout.lines, "ok: gObjectPool[85] is bhvPlatformOnTrack at home"));
 
 	auto wrong = TopLevelScriptBuilder<VerifyLayout>::Build(m64).ImportResource(&resource).Run(frame, std::vector<ExpectedObject> {
 		{84, "bhvBitfsTiltingInvertedPyramid", -2866.0f, -3225.0f, -715.0f},

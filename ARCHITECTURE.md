@@ -329,7 +329,10 @@ search subclasses `ScattershotThread` and implements:
 - `ApplyMovement()`: turn those options into frames (random inputs or a scripted move).
 - `GetStateBin()`: quantise the game state into a `TState` (a `BinaryStateBin<16>` in practice).
 - `ValidateState()`, `GetStateFitness()`, `IsSolution()`, `GetSolutionState()`.
-- Optional CSV hooks `GetCsvLabels()`, `GetCsvRow()`, `ForceAddToCsv()`.
+- Optional CSV hooks `GetCsvLabels()`, `GetCsvRow()`, `ForceAddToCsv()`. A script's
+  options are cleared only when the next script's are selected, so the hooks can still
+  ask `CheckMovementOptions` which move made the row. The ending's `Move` column is
+  written that way (`Scattershot_BitfsScEnding::AppliedMove`).
 
 Vocabulary:
 
@@ -397,7 +400,8 @@ boundary as diffs only; the new stage's solution data starts out default.
 Stage types, in the order the committed config uses them:
 
 1. **are-fixer** (`BitFsAreFixer`, ROADMAP 4.8), one stage on the first resource and no
-   search: from the run before the movie's dive onto the platform (frame 3250), the
+   search: from the run before the movie's dive onto the platform (frame 3279 of the
+   track movie, which the committed config names; 3250 of the pyramid movie), the
    target's ARE set on each axis of the pyramid's normal, one at a time, and Mario handed
    over running with both axes stepping, the hand-over frame the oscillation stage starts
    from (`handoverFrame`). An axis's error is the goal's float on the last frame the normal
@@ -437,8 +441,7 @@ Stage types, in the order the committed config uses them:
    plays every way (the run's length, the dive's yaw and air stick, the slide frames) with
    a straight rollout to its rest, nearest the rest asked for first;
    it exports. Every
-   later stage starts at 3250, since its solutions do.   it exports. Every
-   later stage starts at 3250, since its solutions do. It replaced the three `tilt-target` stages
+   later stage starts at 3279, since its solutions do. It replaced the three `tilt-target` stages
    (`TiltTargetShot`: the target normal in X, then in Z with the X ARE fixed to what the
    first found, then a normal box), which remain a stage type for the Tier D workloads
    (`perf/tierd-*.json`, from frame 3330).
@@ -467,16 +470,36 @@ Stage types, in the order the committed config uses them:
    `FaceDownSlope_1f`, the frame a turnaround stops on, with the stick just past the angle
    the game counts as held back, on the downhill side, so that the way back, from the
    turnaround to the next crossing, begins down the slope; and `KeepFacing_1f`, a frame of
-   the way back that does not turn), the tilt kept
+   the way back that does not turn; and, off unless the config gives it a weight,
+   `RunningLoop`, ROADMAP 4.38: the reversal as a loop Mario runs, a few frames up the
+   slope for room, a turnaround's first one to three frames, and then a walk that
+   turns 2048 a frame, round through the downhill until he faces the way he has to
+   run back; and `DiveRecoverTurn`, ROADMAP 4.39, off in the same way: the reversal as
+   a pause-buffered dive recover up the slope, a stop on its landing and a quickturn,
+   after which he leaves facing any way), the tilt kept
    in the corner's
-   quadrant (`minAxis`), never a swing's amplitude below the rest's own, below the regime's
+   quadrant (`minAxis`), never more than `maxDropBelowRest` below the rest's own (0.05, a
+   swing's amplitude; where `startXzSum` is lower than that floor, the tilt may fall as
+   far as `startXzSum`, the lower of the two), below the regime's
    tilt climbing with at most one shift of 0.02 outstanding against its highest yet, and,
-   once it has reached the regime's (`startXzSum`), never below that again; a turnaround
-   begins only from a frame Mario ran uphill, the metric's `ranUphill`, the slope having
-   taken speed, which the chord's ends are for every swing that starts at a crossing (the
-   rule is checked on the last frame of a move, so it does not see a turnaround that the
-   turnaround's move plays whole, and the uphill-turn phase offers that move without the
-   check unless the run up the axis is on; found 2026-11-21, open in ROADMAP 4.12); the
+   once it has reached the regime's (`startXzSum`), never below that again (these three
+   floors are the stage's rule for the tilt, `Scattershot_BitfsDr::TiltPasses`, judged on
+   every frame after the leg. A stage with `tiltRule` at `window` has the window rule in
+   their place, as the final oscillation stage does, ROADMAP 4.35: a tilt below the
+   window floor, `startXzSum`, may not go down, and a tilt at or above it may not go
+   below it, `BitfsDrMetrics::TiltStepAllowed`. The floors compare a state with what its
+   lineage did earlier, which refuses the roots of a stage that continues another's
+   oscillations; the window rule compares a frame with the one before it and with the
+   floor only. The metric script judges each frame and carries the answer from frame to
+   frame as `windowRuleBroken`, which starts again after a crossing); a turnaround
+   is uphill throughout: it begins only from a frame Mario ran uphill, the metric's
+   `ranUphill`, the slope having taken speed, and he runs uphill on every frame he slows
+   on, which the chord's ends allow for every oscillation that starts at a crossing (uphill a
+   turnaround takes 4.9 of speed a frame, downhill 3.1; his facing is fixed while he
+   slows and the pyramid keeps tilting, so one that began uphill can come to face downhill.
+   The search checks a state only where a move ends and the turnaround's move plays all
+   of its frames, so the metric script carries the answer from frame to frame,
+   `turnaroundUphill`, and the rule reads that; ROADMAP 4.26); the
    first swing, from the rest's equilibrium, where the normal has no lag and the chord
    ahead is downhill, may turn from any frame (a `handoverXzSum` above
    the rest's tilt makes the first pass the old lineup instead, running the tilt up to it
@@ -489,28 +512,76 @@ Stage types, in the order the committed config uses them:
    holds the error exactly to the equilibrium frame's, which the full steps do only from a
    rest whose normal steps reversibly across the tilts the oscillations use (half of the
    float values do; the fixer accepts only such a rest, `BitFsAreFixer::StepsReversibly`);
-   the last pass's solutions must reach `minXzSum` and not exceed `maxExitXzSum`.
+   the last pass's solutions must reach `minXzSum` and not exceed `maxExitXzSum`, and
+   with `oneCell` they must cross at one normal, the first cell of the lattice whose two
+   axes differ by `minCrossingAxisDiff` or more at that tilt.
 3. **sc-ending** (`Scattershot_BitfsScEnding`), piped from the oscillation solutions, its
-   metrics from the fixer's hand-over frame: the final run along the edge into the target
+   metrics from the fixer's hand-over frame (so its metric script reads the oscillations'
+   frames too; a turnaround there looks like the ending's brake and a dive recover turn
+   like its dive recover, and the script is back in the run's phase, with no approach,
+   once Mario runs again after either, ROADMAP 4.39): the final run along the edge into the target
    corner, the approach (a dive recover whose rollout is steered in the air by a model of
-   the game's own arithmetic to a landing within a zone inside the squish edge, half its
-   moves taking only flights that keep within 4 units of the top, or a brake to a stop), the leave over the squish edge, the far edge of that corner
-   (`targetEdge`; a slow walk off, a run off parallel to the edge, a quickturn to idle, a
+   the game's own arithmetic to a landing within a zone inside the squish edge, within 4
+   units of the top all the way wherever a flight can be (`landingBand`, when on, refuses
+   a dive where none can; it is off in the committed config, so that the dive recover is
+   tried wherever it lands), a dive held on its slide until the slide, which runs up the
+   slope and slows by itself, carries Mario off the squish edge, or a brake to a stop;
+   a config can also turn on the boost, a dive recover taken early for its speed, whose
+   landing a stick turns into a run at that speed, followed by a brake, by a crouch
+   slide, Z on that run, or by a second dive recover to the landing zone at the edge;
+   it is off in the committed config, where it finds no squish cancel, ROADMAP 4.33),
+   the leave over the squish edge, the far edge of that corner
+   (`targetEdge`; a slow walk off, the slowest walk off a stop as soon as the stop allows
+   it, a run off along the edge, which leaves at over 16 of speed facing far up the
+   edge, so that its fall is caught after five air frames where a slow leave's needs
+   six, or ends in a ceiling stop, with no speed at the squish; a move searches that
+   leave, playing its braking frames and its stick up the edge in the game and keeping
+   a leave whose fall has a catch ahead, and a stick along the edge held until Mario
+   leaves makes it by chance (ROADMAP 4.34), a
+   quickturn to idle, a
    punch cancel out of a landing stop, a C-up deceleration onto a NUT spot, a wait for
    the displacement, a stop searched onto a NUT spot with the strain on its fall's first
    frame) and the air
    after it (the strain in and out, a dive pressed in the air, a frame with the pyramid his platform again, a
-   hover within the band over the top or a touch down that steps off again at once, for
-   the tilt those frames give, and the whole fall as one move, strained up the rising
+   hover within the band over the top or a touch down on a NUT spot, for
+   the tilt those frames give, and the whole fall as one move, its first frames a hover
+   in the band where a stick gives one, then strained up the rising
    edge so that the top is far enough above him for the squish a frame sooner). Every option is a weighted move and a solution
-   records which it took. The error is conserved exactly throughout, through the
+   records which it took. After the departure a landing back on the platform ends the
+   lineage unless it is on a NUT spot, since a landing starts the fall again and the tilt
+   does not last a second fall. The error is conserved exactly throughout, through the
    departure, the first frame at whose end the pyramid is not Mario's platform; the
    solution is a frame within the window after it from which the metric script's squish
    probe (a bully hacked next to Mario in its knockback action, one frame played, in a
-   sandbox that is reverted: the one write hard rule 1 allows) leaves Mario idle, fast and
+   sandbox that is reverted: the one write hard rule 1 allows; tried at each push the game
+   allows in turn, the shortest first, ROADMAP 4.30) leaves Mario idle, fast and
    above the lava, with the pyramid's normal the target's two floats on that frame; or,
    with no target in the config, at any normal on the hand-over's own lattice, which
    the error is then conserved against, the solution recording the normal (ROADMAP 4.11).
+   A solution also records Mario on the frame before the squish (his position, facing and
+   speeds, and his facing and place in the squish edge's own terms) and the frames of tilt
+   it had to spare; `scripts/ending_coverage.py` reads these to say what a run's squish
+   cancels cover (ROADMAP 4.27). The committed config has one stage of this type,
+   `ending`: it starts from the final oscillation stage's crossings toward corner 4, with
+   the x-aligned +z edge the squish edge (uscx). Both kinds of squish edge are served by
+   the same scripts and the same stages (the maintainer, 2026-11-23 and 24): the corner
+   and the edge are settings, and a config targets one edge, stated once at its top level
+   (`targetEdge`). The oscillation stages name their crossings' directions by it and the
+   ending takes its edge from it and its corner from its input (README.md, "Targeting the
+   other edge"). The setup's target normal is stated once there too (`targetNx`,
+   `targetNz`), for the fixer and the oscillation stages. A stage's own values come
+   first. The ending does not read the top level's: its own target is optional, and
+   without one a squish cancel at any normal on the hand-over's lattice counts. A stage
+   finds its input by name, so it
+   can take the solutions of a stage that ran several stages before it.
+
+The stages before the ending keep clear of the track platform (ROADMAP 4.28): the fixer's
+rest and hand-over, and every state an oscillation stage keeps, have Mario at least
+`trackPlatformClearance` in z from the platform's wall on the pyramids' side
+(`BitFsNearTrackPlatform`, `BitFsObjects.hpp`; README.md, "Configuration"). It is a check
+of his z against a constant, since the platform's track runs at one z and its wall is
+therefore at z = -306 wherever the platform is; `test_bitfs_corner.cpp` checks the track's
+z and the box's reach against the game's own data.
 
 `pyramid-osc-approach` is the original single-threaded experiment (`BitFsPyramidOscillation`
 then `BitFsScApproach` from the start frame) as a stage; it is not in the committed config.
@@ -543,7 +614,8 @@ Everything below assumes the pinned DLL in `res/` (see `docs/libsm64.md`):
 - The pyramid is `gObjectPool[84]` in the BitFS area of the source m64 (the far pyramid is
   slot 83, the track platform slot 85). The slots are the identifier by decision (ROADMAP
   2.4); `BitFsObjects.hpp` declares what each must hold and the `VerifyLayout` script
-  verifies it before the pipeline's first stage.
+  verifies it before the pipeline's first stage (the track platform's home excepted: the
+  game moves it along the track once the platform has started).
 - The `fixed` save mode's slices (`LibSm64FixedSlices` in `LibSm64.hpp`); `dirty` and
   `full` depend on nothing in the build.
 - The `VerifyLayout` script (`tasfw-scripts/inc/VerifyLayout.hpp`) verifies all of the above

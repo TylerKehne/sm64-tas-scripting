@@ -677,6 +677,7 @@ namespace
 
 	constexpr int SegmentFrames = 150;
 	constexpr std::initializer_list<int> CornerObjects = {84, 83, 85, 27}; // what the cut keeps and the corner can run
+	constexpr std::initializer_list<int> CornerObjectsNoPlatform = {84, 83, 27}; // the same less the track platform, for a movie in which it moves: the corner refuses that
 	constexpr std::initializer_list<int> PyramidAlone = {84};			   // a corner asked for the pyramid only
 
 	// The game at the anchor frame.
@@ -836,37 +837,92 @@ namespace
 		}
 		return run;
 	}
-	// The movies chosen, loaded, with the earliest frame any of them leaves the source.
+	// The movies chosen that were made from one source movie, loaded, with the earliest
+	// frame any of them leaves that source, and the corner's objects they are played with.
 	struct MovieSet
 	{
+		std::string name; // the source movie's file name
 		M64 source;
 		std::vector<std::pair<std::filesystem::path, M64>> movies;
 		int64_t base = -1;
-		int skipped = 0; // the source itself, or not a movie
+		bool trackPlatform = true; // whether the track platform is among the objects
+
+		std::initializer_list<int> Slots() const { return trackPlatform ? CornerObjects : CornerObjectsNoPlatform; }
+		BitfsCornerObjects Objects() const
+		{
+			BitfsCornerObjects objects = BitfsCornerObjects::All();
+			objects.trackPlatform = trackPlatform;
+			return objects;
+		}
 	};
 
-	MovieSet LoadMovieSet()
+	// The movies chosen, by the source movie each was made from. A pipeline run exports
+	// movies made from the movie its config names: the tests' own movie (TASFW_M64), or the
+	// track movie beside it, movies/bitfs-pyramid-track-jp.m64, which is the same movie with
+	// the track platform started (ROADMAP 4.28). A movie belongs to the source it follows
+	// longest; the two part at the platform, long before any stage's start. In the track
+	// movie the platform moves, which the corner refuses, so that source's movies are played
+	// without the platform among the objects, on the corner and on the cut game alike.
+	std::vector<MovieSet> LoadMovieSets()
 	{
-		MovieSet set;
-		set.source = M64(Env("TASFW_M64"));
-		REQUIRE(set.source.load() == 1);
+		std::vector<MovieSet> sets(1);
+		const std::filesystem::path own = Env("TASFW_M64");
+		sets[0].name = own.filename().string();
+		sets[0].source = M64(own);
+		REQUIRE(sets[0].source.load() == 1);
+		const std::filesystem::path track = own.parent_path() / "bitfs-pyramid-track-jp.m64";
+		if (own.filename() == "bitfs-pyramid-jp.m64" && std::filesystem::exists(track))
+		{
+			sets.emplace_back();
+			sets[1].name = track.filename().string();
+			sets[1].source = M64(track);
+			sets[1].trackPlatform = false;
+			REQUIRE(sets[1].source.load() == 1);
+		}
+
+		int skipped = 0; // a source itself, or not a movie
 		for (const auto& path : SolutionMovies(Env("TASFW_PARITY_MOVIES"), MovieLimit()))
 		{
 			M64 movie(path);
-			int64_t first = movie.load() == 1 && !movie.frames.empty() ? FirstDifference(movie, set.source) : -1;
-			if (first < 0)
+			MovieSet* from = nullptr;
+			int64_t latest = -1;
+			if (movie.load() == 1 && !movie.frames.empty())
 			{
-				set.skipped++;
+				for (MovieSet& set : sets)
+				{
+					const int64_t first = FirstDifference(movie, set.source);
+					if (first < 0)
+					{
+						from = nullptr; // the source itself
+						break;
+					}
+					if (first > latest)
+					{
+						latest = first;
+						from = &set;
+					}
+				}
+			}
+			if (from == nullptr)
+			{
+				skipped++;
 				continue;
 			}
-			set.base = set.base < 0 ? first : std::min(set.base, first);
-			set.movies.emplace_back(path, std::move(movie));
+			from->base = from->base < 0 ? latest : std::min(from->base, latest);
+			from->movies.emplace_back(path, std::move(movie));
 		}
-		MESSAGE("movies: " << set.movies.size() << " under " << Env("TASFW_PARITY_MOVIES") << " (" << set.skipped
-			<< " skipped: no difference from the source), every one the source's to frame " << set.base);
-		REQUIRE(!set.movies.empty());
-		REQUIRE(set.base >= 1);
-		return set;
+		std::erase_if(sets, [](const MovieSet& set) { return set.movies.empty(); });
+		for (const MovieSet& set : sets)
+		{
+			MESSAGE("movies: " << set.movies.size() << " made from " << set.name << " under " << Env("TASFW_PARITY_MOVIES")
+				<< ", every one the source's to frame " << set.base
+				<< std::string(set.trackPlatform ? "" : "; played without the track platform, which moves in that source"));
+			REQUIRE(set.base >= 1);
+		}
+		if (skipped > 0)
+			MESSAGE(skipped << " skipped: no difference from a source");
+		REQUIRE(!sets.empty());
+		return sets;
 	}
 
 	// Every active object with the behavior named deactivated the way obj_mark_for_deletion
@@ -904,35 +960,38 @@ namespace
 TEST_CASE("BitfsCorner parity: the corner agrees with the game on the exported solution movies"
 	* doctest::skip(!HaveDll() || Env("TASFW_PARITY_MOVIES").empty()))
 {
-	MovieSet set = LoadMovieSet();
-
-	// The game to the frame before the base, cut to the corner's objects over that frame
-	// (the game removes a deactivated object at the end of the next update; every movie
-	// still follows the source through it), the corner imported at the base, a save of
-	// each. Cut, because the way onto the pyramid passes a yellow coin (slot 23, on the
-	// pyramid's top; the fixer's movies collect it at frame 3277), which the corner has not
-	// got: on the whole game Mario's coin count and the heal a coin gives would differ from
-	// the corner's from there on. The next case shows that coin is all the whole game adds
-	// along the movies; the fuzz pairs start on the pyramid, after the source movie has
-	// collected it, and compare the whole game.
-	LibSm64 game(DllConfig(LibSm64SaveMode::Dirty));
-	PlayFrames(game, set.source, set.base - 1);
-	int unloaded = UnloadAllBut(game, CornerObjects);
-	PlayFrames(game, set.source, 1);
-	MESSAGE("the game cut to the corner's objects at frame " << set.base << ": " << ActiveObjects(game) << " objects (" << unloaded << " unloaded)");
-	auto level = std::make_shared<const BitfsCornerLevel>(game);
-	BitfsCorner corner(level);
-	corner.load(BitfsCornerMem(game, *level, BitfsCornerObjects::All()));
-	int64_t slotA = game.SaveState();
-	int64_t slotB = corner.SaveState();
-	Options options;
-	options.cameraYawOnly = true;
-	options.particles = false;
-	options.unmodelledAbsent = true;
-	MovieRun run = PlayMovies(game, slotA, corner, slotB, set.movies, set.base, CornerObjects, options);
-	game.DisposeState(slotA);
-	corner.DisposeState(slotB);
-	ReportMovies(run, set.movies.size());
+	// Once for the movies made from each source movie (LoadMovieSets).
+	for (const MovieSet& set : LoadMovieSets())
+	{
+		CAPTURE(set.name);
+		// The game to the frame before the base, cut to the corner's objects over that frame
+		// (the game removes a deactivated object at the end of the next update; every movie
+		// still follows the source through it), the corner imported at the base, a save of
+		// each. Cut, because the way onto the pyramid passes a yellow coin (slot 23, on the
+		// pyramid's top; the fixer's movies collect it at frame 3277 of the tests' movie),
+		// which the corner has not got: on the whole game Mario's coin count and the heal a
+		// coin gives would differ from the corner's from there on. The next case shows that
+		// coin is all the whole game adds along the movies; the fuzz pairs start on the
+		// pyramid, after the source movie has collected it, and compare the whole game.
+		LibSm64 game(DllConfig(LibSm64SaveMode::Dirty));
+		PlayFrames(game, set.source, set.base - 1);
+		int unloaded = UnloadAllBut(game, set.Slots());
+		PlayFrames(game, set.source, 1);
+		MESSAGE("the game cut to the corner's objects at frame " << set.base << ": " << ActiveObjects(game) << " objects (" << unloaded << " unloaded)");
+		auto level = std::make_shared<const BitfsCornerLevel>(game);
+		BitfsCorner corner(level);
+		corner.load(BitfsCornerMem(game, *level, set.Objects()));
+		int64_t slotA = game.SaveState();
+		int64_t slotB = corner.SaveState();
+		Options options;
+		options.cameraYawOnly = true;
+		options.particles = false;
+		options.unmodelledAbsent = true;
+		MovieRun run = PlayMovies(game, slotA, corner, slotB, set.movies, set.base, set.Slots(), options);
+		game.DisposeState(slotA);
+		corner.DisposeState(slotB);
+		ReportMovies(run, set.movies.size());
+	}
 }
 
 TEST_CASE("libsm64 parity: the whole game less its yellow coins agrees with the game cut to the corner's objects on the exported solution movies"
@@ -942,28 +1001,33 @@ TEST_CASE("libsm64 parity: the whole game less its yellow coins agrees with the 
 	// its yellow coins gone (slot 23 among them, the one the corner case found Mario
 	// collecting), it and the cut game must agree frame for frame, or another object
 	// touches Mario on the way and the difference names it. Everything is compared here,
-	// the camera and the particles included: both are the game.
-	MovieSet set = LoadMovieSet();
-	LibSm64 whole(DllConfig(LibSm64SaveMode::Dirty));
-	LibSm64 cut(GamePair::CopyConfig());
-	PlayFrames(whole, set.source, set.base - 1);
-	PlayFrames(cut, set.source, set.base - 1);
-	std::vector<int> coins = UnloadBehavior(whole, "bhvYellowCoin");
-	int unloaded = UnloadAllBut(cut, CornerObjects);
-	PlayFrames(whole, set.source, 1);
-	PlayFrames(cut, set.source, 1);
-	std::string slots;
-	for (int slot : coins)
-		slots += (slots.empty() ? "" : ", ") + std::to_string(slot);
-	MESSAGE("at frame " << set.base << ": the whole game " << ActiveObjects(whole) << " objects, its " << coins.size()
-		<< " yellow coin(s) unloaded (slot " << slots << "); the cut game " << ActiveObjects(cut) << " (" << unloaded << " unloaded)");
-	CHECK(!coins.empty());
-	int64_t slotA = whole.SaveState();
-	int64_t slotB = cut.SaveState();
-	MovieRun run = PlayMovies(whole, slotA, cut, slotB, set.movies, set.base, CornerObjects, Options{});
-	whole.DisposeState(slotA);
-	cut.DisposeState(slotB);
-	ReportMovies(run, set.movies.size());
+	// the camera and the particles included: both are the game. For the movies made from
+	// the track movie the cut game is also without the track platform, which the whole game
+	// has moving: a movie whose Mario met it would differ here.
+	for (const MovieSet& set : LoadMovieSets())
+	{
+		CAPTURE(set.name);
+		LibSm64 whole(DllConfig(LibSm64SaveMode::Dirty));
+		LibSm64 cut(GamePair::CopyConfig());
+		PlayFrames(whole, set.source, set.base - 1);
+		PlayFrames(cut, set.source, set.base - 1);
+		std::vector<int> coins = UnloadBehavior(whole, "bhvYellowCoin");
+		int unloaded = UnloadAllBut(cut, set.Slots());
+		PlayFrames(whole, set.source, 1);
+		PlayFrames(cut, set.source, 1);
+		std::string slots;
+		for (int slot : coins)
+			slots += (slots.empty() ? "" : ", ") + std::to_string(slot);
+		MESSAGE("at frame " << set.base << ": the whole game " << ActiveObjects(whole) << " objects, its " << coins.size()
+			<< " yellow coin(s) unloaded (slot " << slots << "); the cut game " << ActiveObjects(cut) << " (" << unloaded << " unloaded)");
+		CHECK(!coins.empty());
+		int64_t slotA = whole.SaveState();
+		int64_t slotB = cut.SaveState();
+		MovieRun run = PlayMovies(whole, slotA, cut, slotB, set.movies, set.base, set.Slots(), Options{});
+		whole.DisposeState(slotA);
+		cut.DisposeState(slotB);
+		ReportMovies(run, set.movies.size());
+	}
 }
 
 TEST_CASE("libsm64 parity: two copies of the game agree under the fuzz"
@@ -1072,4 +1136,45 @@ TEST_CASE("BitfsCorner parity: the corner agrees with the game with the bully on
 	options.refusalEndsSegment = "spawning";
 	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, FuzzInputs{}, PlaceBullyAtRandom);
 	Report(run);
+}
+
+TEST_CASE("BitfsCorner parity: the bully knocks Mario back from within 63 units and no further, on the game and the corner"
+	* doctest::skip(!HaveDll()))
+{
+	// What the ending's probe takes its shortest push from (BitfsScEndingMetrics::PushRange,
+	// ROADMAP 4.30). interact_bully knocks Mario back only when the bully's centre is within
+	// the two hurtbox radii of his: the small bully's 63, and none of his own. It then sets
+	// him the two hitbox radii and 5 from the bully, 115. So a bully placed just inside the
+	// 63 knocks him back, which sets his invincibility timer, and one just outside does
+	// nothing, though the two hitboxes overlap out to 110. The corner agrees on every one.
+	GameAndCorner pair(BitfsCornerObjects::All());
+	GameView game = GameView::Read(pair.at.game);
+	GameView corner = GameView::Read(pair.corner);
+	CHECK(game.pool[27].hitboxRadius == 73.0f);
+	CHECK(game.pool[27].hurtboxRadius == 63.0f);
+	CHECK(game.mario->marioObj->hitboxRadius == 37.0f);
+	CHECK(game.mario->marioObj->hurtboxRadius == 0.0f);
+	CHECK(game.mario->invincTimer == 0);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	int64_t slotA = pair.at.game.SaveState();
+	int64_t slotB = pair.corner.SaveState();
+	for (float behind : { 40.0f, 62.0f, 62.9f, 63.1f, 64.0f, 100.0f })
+	{
+		CAPTURE(behind);
+		PlaceBully(game, behind, 0, 100.0f, BullyActKnockback);
+		PlaceBully(corner, behind, 0, 100.0f, BullyActKnockback);
+		pair.at.game.setInputs(Inputs());
+		pair.at.game.FrameAdvance();
+		pair.corner.setInputs(Inputs());
+		pair.corner.FrameAdvance();
+		CHECK((game.mario->invincTimer > 0) == (behind < 63.0f));
+		CHECK(Parity::Diff(game, corner, CornerObjects, options) == "");
+		pair.at.game.LoadState(slotA);
+		pair.corner.LoadState(slotB);
+	}
+	pair.at.game.DisposeState(slotA);
+	pair.corner.DisposeState(slotB);
 }

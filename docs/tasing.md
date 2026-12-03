@@ -62,8 +62,11 @@ The maintainer's rules for TASing with the framework (2026-09-15):
 | State about the game at another frame: a raw variable in the past without a rewind, or a derived quantity (phase, oscillation count, distance to a target) | A metric script, read with `GetMetrics(frame)` |
 | What the game would compute one frame on, without committing to it | A child script that advances the frame and is reverted with it (`Test<GetMinimumDownhillWalkingAngle>`), on the resource the script runs on; the corner resource makes the frame cheap (see "Simulating the part of the game that matters") |
 | Explore a large input space, or find a near-optimal route | A scattershot search, a proven route finder for SM64 in general: a metric script, a `ScattershotThread` subclass and a solution type, run as a stage of `bitfs-turn` |
-| What a stick does on a frame of Mario's air over the tilting pyramid, for many sticks at once, with no frame played | `BitfsScEndingMetrics::AirStep`: the game's own arithmetic for the dive from a walk, the slide's press into the rollout and their air frames, with the pyramid's tilt, its carry and its top as the game loads it, exact to the float (`bitfs-turn --test` plays 321 sticks at ten frames of the example movies against it). The ending's `RecoverFrame` holds each of 33 sticks to the end of the flight in it and writes one; a move that needs a walk, a wall or a ceiling still plays the frame |
+| What a stick does on a frame of Mario's air over the tilting pyramid, for many sticks at once, with no frame played | `BitfsScEndingMetrics::AirStep`: the game's own arithmetic for the dive from a walk, the slide's press into the rollout, their air frames, and a fall's frames with B as the dive in the air, with the pyramid's tilt, its carry, its top as the game loads it and its sides, which are ceilings over a Mario under the top, exact to the float (`bitfs-turn --test` plays 321 sticks at ten frames of the example movies' dive recovers against it, and at the six frames of the southwest example's fall, and plays it beside the game on the frames of falls that hover). The game carries Mario with the tilt only when he was the pyramid's platform on the frame before as well, so `AirStep::Pyramid::Of(object)` reads that flag from the game; a pyramid made from a normal alone takes him to have been on it. The game does not let a falling Mario move in under the pyramid's edge: a quarter step to a place under a side face is not taken, and the fall loses its speed; the model has that rule since 2026-11-30, and the game's squish test with it (`AirStep::Pyramid::Squishes`). The ending's `RecoverFrame` holds each of 33 sticks to the end of the flight in it and writes one; a move that needs a walk or a wall still plays the frame |
+| Every fall a state in the air has that ends in a catch, with no frame played | `BitfsScEndingMetrics::FallSearch`: every stick of a grid on every frame in the air model, one state kept for each cell of place, speed and height, and a state dropped as soon as no catch can come of it (most are refused before any stick). The ending's `FALL_TO_CATCH` move draws one of the catches, evenly over where along the squish edge they are and how fast, and plays its sticks (ROADMAP 4.27) |
+| Choose frames on the ground whose worth only shows frames later in the air | Play each candidate in the game and revert it, then ask the fall's search whether a catch can come of where it ends. The ending's `RUN_OFF` move does this for the run off along the edge: 18 leaves played, those that end in the same state counted once, and the first in a drawn order whose fall has a catch is kept. The search ends at its first catch for such a question (`FallSearch::Search` with `untilFirst`). Expect most calls to find nothing, and draw the move accordingly: a failed move ends the pellet (ROADMAP 4.34) |
 | Put Mario at rest at a float-precise position | `BitFsAreFixer`'s way (ROADMAP 4.8): a dive recover, the rollout's air frames steered and resting where it lands; the last air frames' sticks measured one frame at a time from the game, combined with the forward speed each leaves behind and the fraction of the landing frame's velocity that reaches the floor, and the combination predicted nearest the target played out; a set value is accepted only when its steps round back exactly over the range the oscillations tilt through (`StepsReversibly`), and a target the arithmetic cannot hold is refused by validation before any frame (`LeastError`); the rest sets one axis, and the turn out of a run from it the other, at in turn, since the settle reaches only about one float position in ten |
+| Change one place of a movie's route and keep the rest | `BitFsStartTrackPlatform`'s way (ROADMAP 4.28): the new part searched up to a state the old route passes through with a facing the game cannot change after it (a slide kick's start), then the old movie's buttons a fixed number of frames later and, on each frame, the stick that keeps Mario on the old movie's Mario: the old stick as it is on a slide, steered in a walk and in the air |
 | Run a script on the game | A stage type in `Stages.cpp` (run by `bitfs-turn --stage`), a doctest case under `libsm64:`, a tool, or a new folder with its own `main.cpp` (see "Running a script") |
 | Look at the game rather than play it | `VerifyLayout`, `LevelTransitions`, `MarioTrace` through `dllcheck`; `--objects`, `--trace`, `--levels` (docs/libsm64.md) |
 
@@ -348,9 +351,10 @@ carries between levels; `--objects` lists every active object with behavior, pos
 home; `--levels` lists the frames a movie changes level, which is how a start frame is
 found (docs/libsm64.md, "Checking a DLL"). The committed movies and their known states are
 in AGENTS.md ("Repo map", `movies/`): the JP movie's frame 3330 (idle on the pyramid) is
-where the libsm64 tests, the DLL benchmarks and the Tier D tilt-target workloads start,
-and its frame 3250 (the run before the movie's own dive onto the platform, whose B press
-is at 3258) is where the pipeline does.
+where the libsm64 tests, the DLL benchmarks and the Tier D tilt-target workloads start.
+The pipeline starts from the run before the movie's own dive onto the platform: frame
+3279 of the track movie, which `config.json` names (its B press is at 3287), and frame
+3250 of the JP movie it was made from.
 
 ## From a goal to a script and a run
 
@@ -397,7 +401,10 @@ There is no general-purpose script runner. The ways to run a new script on the g
 - **As a stage of `bitfs-turn`**, for anything that is or feeds the pipeline. A stage type
   is one function `SolutionSet Run(StageContext&)` in `Stages.cpp` plus a row in
   `g_stageTypes` (name, description for `--list`, function); it reads its arguments from
-  the stage's `args` with `ArgNumber`, `ArgBool`, `ArgString` after `RejectUnknownKeys`,
+  the stage's `args` with `ArgNumber`, `ArgBool`, `ArgString` after `RejectUnknownKeys`
+  (and `ArgNumberOrTopLevel` for a number the config states once at its top level, such
+  as the target normal: the stage's own value when its `args` have one, else the top
+  level's),
   builds its run on `context.resources` (one `LibSm64` per thread, already constructed),
   and returns solutions as diffs plus named metrics (`ToSet`, with a `Metrics(...)`
   overload per solution type so a search's numbers reach the JSON and the next stage's
@@ -424,7 +431,8 @@ There is no general-purpose script runner. The ways to run a new script on the g
 - **As a benchmark**, when the script is a hot path or a fixed workload worth gating
   (docs/performance.md, "Tier C": `bench_framework.cpp` is the model, with the cost model
   off so counts are exact).
-- **As a tool**, when it looks at the game rather than plays it (`dllcheck`, `m64splice`).
+- **As a tool**, when it looks at the game rather than plays it (`dllcheck`, `m64splice`),
+  or makes one movie out of another (`trackstart`).
 - **As its own executable**, to test an idea: a new folder beside
   `tasfw-bruteforcers/bitfs-turnaround` with its own `main.cpp` and CMake target, added to
   `tasfw-bruteforcers/CMakeLists.txt` with one `add_subdirectory` line and linking the script
@@ -568,8 +576,9 @@ simulation on a smaller resource to playing the game.
 The full list is in AGENTS.md; these are the ones a script author meets.
 
 - **Rule 1, purity.** Only inputs change the game. No store through a `ReadState` pointer,
-  no file edited by hand (a splice is a script, `SpliceMovie`), and any desync is a root
-  cause to find, never a rate.
+  no file edited by hand (a splice is a script, `SpliceMovie`, and so is a change to a
+  movie's route, `BitFsStartTrackPlatform`), and any desync is a root cause to find, never
+  a rate.
 - **Rule 3, determinism.** In a search, randomness is `GetTempRng()` and nothing else: no
   `rand`, time, thread id, or state that survives across pellets in a member. A state bin
   is a function of the game state and the metrics, nothing else.
@@ -638,6 +647,18 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   out of a run from that rest, where Mario's own position sets it, and hands over within 20
   units of the diagonal, since the swings after the first cross at their usual rate from
   there and mostly not from 40.
+- The first oscillation has a deadline. From the hand-over on, the axis of the normal
+  that the leg runs against steps toward flat by 0.01 a frame, through the leg, the
+  turnaround and the way back, until Mario is back past the equilibrium point on it, and
+  the oscillation stage refuses a normal under `minAxis`. The fixer's hand-overs leave 25
+  to 30 frames. A turnaround takes a frame for every 3.3 of speed while Mario faces
+  downhill, and the way back 6 to 10 more. So the faster Mario is when the leg ends, the
+  more frames the rest takes: `legExitSpeed` at 27.5 made every first oscillation need 19
+  frames after the leg, and most hand-overs left fewer. Before raising a setting that
+  makes a phase last until a speed is reached, count the frames it costs against the
+  frames there are
+  (`Scattershot_BitfsDr::FirstOscillationFramesLeft`; README.md, "The first oscillation's
+  deadline"; ROADMAP 4.28, 2026-11-24).
 - A `Surface*` (Mario's `floor`, `wall` or `ceil`, or any surface of an object) is good
   for one frame. The game rebuilds its surface pool every frame, and an object's surfaces
   take other slots whenever another surface object's collision loads or unloads, which
@@ -665,9 +686,32 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   the edge that is the seventh air frame (60 down after six, 84 after seven), and the tilt
   flattens a step on every one of them. Moving up the rising edge as he falls raises the
   top over him and gets him there a frame sooner, with the side a step steeper: the
-  ending's `FALL_TO_CATCH` move, and the fourth example movie's fall (ROADMAP 4.11,
-  2026-11-20). A rule that predicts where a fall ends has to count the stick's reach, 10
-  a frame across the facing, not only the velocity it has at the step off.
+  fourth example movie's fall (ROADMAP 4.11, 2026-11-20), and what the ending's
+  `FALL_TO_CATCH` move searches for. A rule that predicts where a fall ends has to count
+  the stick's reach, 10 a frame across the facing, not only the velocity it has at the
+  step off.
+- A falling Mario cannot move in under the pyramid's edge. Under the top, where a side
+  face is a ceiling within 160 over the place a quarter step would take him to, the game
+  does not take the step: his height alone changes and the fall loses its speed. Less
+  than 78 under the top he lands on it instead. So he is squished where the sweeping
+  edge comes over him, or where he came up to the edge and it came over him a frame or
+  two later (ROADMAP 4.27).
+- That stop depends on his speed. At 16 or under the fall's speed is set to 0: a ceiling
+  stop (the glossary), and he is squished a frame later with no speed. Over 16 the same
+  frame is a bonk. A bonking Mario is invulnerable, so no bully knocks him back and the
+  squish is not cancelled. A fall that leaves the platform faster than 16 has to slow
+  down in the air first: a full stick against his facing takes 1.85 off his speed a
+  frame, the stick's 1.5 and the drag's 0.35 (ROADMAP 4.34).
+- After the departure, a landing back on the platform ends that fall: the next one starts
+  from no vertical speed, and the tilt across the squish edge does not last a second
+  fall. Two things look like a landing and are not. A hover (the glossary) is a frame in
+  the air with the pyramid Mario's platform again; his fall goes on. A touch down on a
+  NUT spot drops him again on the next frame with no step of his own. To tell a NUT spot
+  from a spot his own speed steps him off, play a neutral frame in a sandbox. On a NUT
+  spot the fall's first step runs on that same frame, so the frame ends in the air with
+  a vertical speed below zero. A step off the edge also ends in the air, with the
+  vertical speed still zero (`Scattershot_BitfsScEnding::OnNutSpot`; ROADMAP 4.11,
+  2026-11-23).
 - The face model's edge (`BitfsScEndingMetrics::Face`) is good to a unit, so a catch it
   reports within a unit of the edge may not be one. Where it matters, ask the game: play
   the next frame in a sandbox (`ExecuteAdhoc`) and see whether Mario is squished. The
@@ -699,6 +743,15 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   a metric's for that reason and for another: it writes game memory, which only a metric
   script's sandbox may, under the discipline of AGENTS.md, hard rule 1 (a save first, then
   written advances and reads only).
+- The search checks a state only where a move ends. A move that plays several frames is
+  checked on its last frame, so a rule about the frames inside it (a turnaround's, a
+  flight's) is never asked of them unless something carries the answer to the end. Put
+  it in the metric script, as a field each frame computes from the frame before, and
+  let `ValidateState` read that field. The oscillation stage's rule that a turnaround
+  runs uphill on every frame reads `BitfsDrMetrics`'s `turnaroundUphill` for that
+  reason: a check of the one frame before the state never saw a turnaround that its
+  move played whole (ROADMAP 4.26). A move that plays on past such frames, as the
+  targeted oscillation does past its turnaround, reads the field itself and refuses.
 - A trial that kills Mario ends at the first dying frame, never later (the maintainer,
   2026-10-12). `MarioDeath::IsDying` (`tasfw-scripts/inc/MarioDeath.hpp`) is a lava boost,
   health below one segment, a death action, or no floor under him; every search's
@@ -712,8 +765,6 @@ Known defects in the committed scripts, not to copy (ROADMAP 4.9): `CustomMoves:
 checked by `Scattershot_BitfsDr::ApplyMovement` and offered by nothing; the fine angle sweep in
 `BitFsPyramidOscillation_TurnThenRunDownhill` reseeds its uphill half from the coarse midpoint
 (two more went with the dive-recover chain's searches on 2026-10-05, ROADMAP 4.11).
-The `TurnAround` lambda's missing return in `Scattershot_BitfsDr.cpp` (C4715) is in
-AGENTS.md, "Known problems".
 - A scattershot count from one seed is not a measurement: the `dr` stage's first crossing
   ranged from 0 to 31 in 3,000 shots over ten seeds of the same search, and a change to its
   moves shifted every draw after it, so three seeds told opposite stories. Compare a change
@@ -735,3 +786,58 @@ AGENTS.md, "Known problems".
   leaving of the ground and falls at once, which is why the punch cancel, the punch's first
   frame and then a stick, leaves (`Scattershot_BitfsScEnding::PunchCancel`; ROADMAP 4.11,
   2026-10-21; `bitfs-turn --test` pins both on the northeast movie's landing).
+- A dive slide up a slope is a brake that needs no input. A dive adds 15 to the forward
+  speed, and the slide after it cannot be stopped or turned much: it loses about 7 of speed
+  a frame at 46 and about 4 near 10 up the pyramid's top, a stick along it changes that by
+  under 1 a frame, and a stick across it turns it by up to 3 degrees a frame. It curves down
+  the slope as it slows. Where it runs off an edge it leaves in a fall, and with a facing
+  that lags the slide's direction, so Mario may fall moving backward. Where the edge stands
+  under 100 above the floor below, it does not fall: Mario steps down onto that floor in
+  the same frame, on the pyramid onto the lava. A dive headed about an eighth of a turn
+  off the steepest way up stays in the air for a frame or two within 4 units of the top;
+  headed further up the slope it lands on its own frame. The ending's slide to the edge
+  is built on this (`Scattershot_BitfsScEnding::DiveSlide` and `Slide`; ROADMAP 4.27,
+  2026-11-24; `bitfs-turn --test` has a case on the southwest example's final run).
+- Z on a run is a crouch slide only with the stick held and not back. The game reads the
+  brake and the turnaround first (act_walking): with no stick the frame is the brake,
+  and with the stick against the facing at 16 of speed or more the turnaround. The crouch
+  slide is the dive's slide without the dive. Each frame it loses about a twelfth of its
+  speed and what the slope takes along its path, so it slows by itself, by less the
+  slower it is, and it leaves an edge in a fall with no stop before it. It is not a
+  harder brake than a turnaround at a run's speed: from 33.9 across the pyramid's slope
+  it loses 4.0, 3.9, 3.1 and 2.2 a frame where a turnaround takes 4.9 on every frame.
+  Fast and straight up the slope it is: at 45.7 its first frame takes 6.0. On a landing
+  stop's first frame a stick and Z are the run at the landing's speed and its crouch
+  slide on the same frame, a stick held back the turnaround at that speed, and a stick
+  and B the run's dive, at that speed plus 15, 48 at the most
+  (`Scattershot_BitfsScEnding::CrouchSlide`; ROADMAP 4.33, 2026-11-30; `bitfs-turn
+  --test` pins all of it on the southwest example).
+- A rollout does not land sooner for a stick held back. It climbs 30 on its first frame
+  whatever the stick, and is down again once the floor has risen to meet it. Up a slope
+  the floor rises under Mario by his speed times the slope each frame, so a slower
+  rollout flies longer. On the southwest example the same dives landed within three
+  frames of the rollout with the stick held ahead, and flew past the edge with it
+  neutral or held back (ROADMAP 4.33).
+- A frame that follows another movie's Mario cannot be judged by the distance after that
+  frame alone. The stick that closes a gap now by slowing Mario leaves him behind for good:
+  a walk gains speed slowly and a slide not at all. `BitFsStartTrackPlatform` judges a
+  frame by where the two Marios are and by where they will be six frames on at their
+  velocities, plays the old movie's stick wherever another is not clearly better, and never
+  changes a stick on a slide. Measured on the track movie (ROADMAP 4.28): judged by
+  distance alone, Mario was 9 units off at the stages' start frame and a unit slower; with
+  the look-ahead, 0.6 units off at the same speed. The velocity to look ahead with is
+  `MarioState::vel`, not the facing and the speed: on a slide he faces one way and moves
+  another.
+- A landing on an edge from below and a slide's stop are thresholds, and a Mario a little
+  behind falls on the other side of them. The pyramid movie's slide kick reaches the first
+  pyramid's edge with 0.6 units to spare on the quarter step it lands on; a Mario 1.6 units
+  behind lands on the next quarter step, 8 units further on. Its slide then stops on the
+  frame its speed falls under 1, from 1.05; a Mario 0.2 slower stops a frame earlier and 6
+  units short. Ground lost in the air stays lost, so a Mario following a movie into such a
+  landing is held a little ahead of it (`SlideKickLead`, 1.5 units; up to 7 ahead lands on
+  the same quarter step).
+- The BitFS track platform counts the frames Mario is on it in a row, and starts when it
+  has seen 21: he has to be within 4 units of its top at the end of each of them, so a
+  dive or a rollout across it starts the count again. Once started it never stops (its
+  parameters say so), so a movie either starts it or keeps off it (docs/libsm64.md, "A
+  movie with the track platform started").

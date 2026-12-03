@@ -80,6 +80,15 @@ double ArgNumber(const json& args, const char* key, const SolutionSet* input, do
 	return args.contains(key) ? ArgNumber(args, key, input, where) : fallback;
 }
 
+double ArgNumberOrTopLevel(const json& args, const char* key, const SolutionSet* input, const std::optional<double>& topLevel, const std::string& where)
+{
+	if (args.contains(key))
+		return ArgNumber(args, key, input, where);
+	if (!topLevel)
+		ConfigError(std::string("missing \"") + key + "\": it is neither in " + where + " nor at the config's top level");
+	return *topLevel;
+}
+
 bool ArgBool(const json& args, const char* key, bool fallback, const std::string& where)
 {
 	if (!args.contains(key))

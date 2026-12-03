@@ -154,9 +154,33 @@ static void CheckVisualizeKeys(const json& block, const std::string& where)
 	}
 }
 
+// An "objects" list, the top level's or a stage's own: the corner's objects by name.
+static BitfsCornerObjects ParseObjects(const json& parent, const std::string& where)
+{
+	const json& list = parent.at("objects");
+	if (!list.is_array())
+		ConfigError("\"objects\" in " + where + " must be an array of \"pyramid\", \"otherPyramid\", \"trackPlatform\" and \"bully\" ([] for Mario alone)");
+	BitfsCornerObjects objects;
+	for (const json& object : list)
+	{
+		std::string name = object.is_string() ? object.get<std::string>() : "";
+		if (name == "pyramid")
+			objects.pyramid = true;
+		else if (name == "otherPyramid")
+			objects.otherPyramid = true;
+		else if (name == "trackPlatform")
+			objects.trackPlatform = true;
+		else if (name == "bully")
+			objects.bully = true;
+		else
+			ConfigError("\"objects\" in " + where + ": \"" + name + "\" is not one of \"pyramid\", \"otherPyramid\", \"trackPlatform\", \"bully\"");
+	}
+	return objects;
+}
+
 PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDirectory)
 {
-	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "visualize", "scattershot", "stages", "start" }, "the top level");
+	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "stages", "start" }, "the top level");
 
 	PipelineConfig pipeline;
 	pipeline.baseDirectory = root.contains("baseDirectory")
@@ -192,6 +216,34 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	{
 		Configuration probe = DefaultScattershotConfiguration();
 		ApplyScattershotOverrides(probe, pipeline.scattershotDefaults, "scattershot");
+	}
+
+	// The corner's objects for every stage that runs on the corner, stated once (the
+	// maintainer, 2026-11-24: they are the same for every stage, so one place to change).
+	if (root.contains("objects"))
+		pipeline.objects = ParseObjects(root, "the top level");
+
+	// The squish edge the setup targets, stated once (the maintainer, 2026-11-24: the same
+	// stages serve either edge, and one setting chooses it): the axis the edge runs along,
+	// "x" (uscx) or "z" (uscz). The oscillation stages name the chord's far end by it and
+	// the ending takes its edge and its corner from it (Stages.cpp).
+	if (root.contains("targetEdge"))
+	{
+		std::string edge = Require<std::string>(root, "targetEdge", "the top level");
+		if (edge != "x" && edge != "z")
+			ConfigError("\"targetEdge\" at the top level must be \"x\" or \"z\", the axis the squish edge runs along (uscx, uscz), not \"" + edge + "\"");
+		pipeline.targetEdge = edge;
+	}
+
+	// The setup's target normal, stated once (the maintainer, 2026-12-01: the fixer and the
+	// oscillation stages all work toward the same normal, so one place to change). A stage
+	// whose args name their own has those instead (Stages.cpp).
+	if (root.contains("targetNx") || root.contains("targetNz"))
+	{
+		if (!root.contains("targetNx") || !root.contains("targetNz"))
+			ConfigError("\"targetNx\" and \"targetNz\" at the top level are the two axes of one normal: the config has only one of them");
+		pipeline.targetNx = Require<double>(root, "targetNx", "the top level");
+		pipeline.targetNz = Require<double>(root, "targetNz", "the top level");
 	}
 
 	if (!root.contains("stages") || !root.at("stages").is_array() || root.at("stages").empty())
@@ -232,28 +284,19 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		stage.select = item.value("select", json());
 		stage.exportM64 = Optional<bool>(item, "export", false, where);
 
-		// The resource the stage runs on, and for the corner the objects it has.
+		// The resource the stage runs on, and for the corner the objects it has: the stage's
+		// own list when it names one, the top level's otherwise.
 		stage.resource = Optional<std::string>(item, "resource", "game", where);
 		if (stage.resource != "game" && stage.resource != "corner")
 			ConfigError("\"resource\" in " + where + " must be \"game\" or \"corner\"");
 		if (stage.resource == "corner")
 		{
-			if (!item.contains("objects") || !item.at("objects").is_array())
-				ConfigError("stage \"" + stage.name + "\" runs on the corner and must list its \"objects\": an array of \"pyramid\", \"otherPyramid\", \"trackPlatform\" and \"bully\" ([] for Mario alone)");
-			for (const json& object : item.at("objects"))
-			{
-				std::string name = object.is_string() ? object.get<std::string>() : "";
-				if (name == "pyramid")
-					stage.objects.pyramid = true;
-				else if (name == "otherPyramid")
-					stage.objects.otherPyramid = true;
-				else if (name == "trackPlatform")
-					stage.objects.trackPlatform = true;
-				else if (name == "bully")
-					stage.objects.bully = true;
-				else
-					ConfigError("\"objects\" in " + where + ": \"" + name + "\" is not one of \"pyramid\", \"otherPyramid\", \"trackPlatform\", \"bully\"");
-			}
+			if (item.contains("objects"))
+				stage.objects = ParseObjects(item, where);
+			else if (pipeline.objects)
+				stage.objects = *pipeline.objects;
+			else
+				ConfigError("stage \"" + stage.name + "\" runs on the corner and no \"objects\" are named, at the top level or in the stage: an array of \"pyramid\", \"otherPyramid\", \"trackPlatform\" and \"bully\" ([] for Mario alone)");
 			stage.lead = Optional<int>(item, "lead", 16, where);
 			if (stage.lead < 0 || stage.lead > stage.startFrame)
 				ConfigError("\"lead\" in " + where + " must be between 0 and the stage's startFrame");

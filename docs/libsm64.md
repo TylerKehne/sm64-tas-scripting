@@ -128,7 +128,7 @@ here calls it.
 | `sm64_jp_0.dll` .. `sm64_jp_23.dll` | 24 byte-identical copies of the pinned build. |
 | `sm64_us_0.dll` | The US build (bitfs-sbb's), one copy: the US run of the libsm64 tests (`scripts\test.ps1`) and `m64splice`. |
 | `sm64_jp_0.so`, `sm64_us_0.so` | bitfs-sbb's Linux builds, for the container runs in "Linux". |
-| `comissonPyra2-Fanart_XZ.m64` | An unreferenced JP movie (3,382 frames). The movie `config.json` names is committed under `movies/` as `bitfs-pyramid-jp.m64` (formerly `comissonPyra2-Fanart_x-Z.m64`; 3,804 frames, 16 KB; the tests, the perf suite and CI use it too), beside `bitfs-osc-final-jp.m64` (formerly `test3.m64`; 3,726 frames; the oscillations done by hand to frame 3604, the source of a final-oscillation experiment the config no longer carries). |
+| `comissonPyra2-Fanart_XZ.m64` | An unreferenced JP movie (3,382 frames). The movie the tests, the perf suite and CI use is committed under `movies/` as `bitfs-pyramid-jp.m64` (formerly `comissonPyra2-Fanart_x-Z.m64`; 3,804 frames, 16 KB), with `bitfs-pyramid-track-jp.m64`, the movie `config.json` names, made from it ("A movie with the track platform started"), beside `bitfs-osc-final-jp.m64` (formerly `test3.m64`; 3,726 frames; the oscillations done by hand to frame 3604, the source of a final-oscillation experiment the config no longer carries). |
 | `bitfs_nut_*.m64` (thousands) | Exported solutions from past runs (new runs export under `analysis/m64/<stage>/`). Safe to delete. |
 
 ## Savestates
@@ -379,6 +379,87 @@ notes that and plays it anyway, because playing is what settles which game a mov
 `scripts\test.ps1` runs the libsm64 group on `res\sm64_us_0.dll` and this movie at frame
 3397 whenever that DLL exists; the group passes there (2026-09-13): layout, slots,
 determinism, every save mode, the drift test with max diff 0.
+
+## A movie with the track platform started
+
+The BitFS track platform (`gObjectPool[85]`, `bhvPlatformOnTrack`) waits near the level's
+start, on the way to the pyramids. `movies/bitfs-pyramid-jp.m64`, the pyramid movie,
+crosses it without starting it: Mario touches its edge for one frame at 3095 and for one
+more at 3100. `movies/bitfs-pyramid-track-jp.m64`, the track movie, is the same movie with
+the platform started (the maintainer, 2026-11-24; ROADMAP 4.28). `trackstart` made it:
+
+```
+build\Release\out\trackstart.exe res\sm64_jp_0.dll movies\bitfs-pyramid-jp.m64 movies\bitfs-pyramid-track-jp.m64 --at 3250
+```
+
+**What the platform does** (read from the game with the movie at frame 3095, and from the
+decomp's `platform_on_track.inc.c`):
+
+- It waits until Mario has been on it for 21 frames in a row. "On it" is the game's own
+  test at the end of a frame: the platform is the floor under him and he is within 4 units
+  of it. A frame off it, or in the air above it, starts the count again.
+- Then it moves along its track at 10 units a frame, for good. Its parameters (0x0733) say
+  to go back to the start at the track's end, not to disappear when Mario leaves it and not
+  to turn. They also leave out the bit that spawns track balls, so it spawns none.
+- The track runs along x at z = 0: from (-5744, -3072) to (-608, -3072) and back, 40
+  waypoints. Beside the pyramids it dips to y = -3500. The platform's top is under the
+  lava while its position is between x = -2832 and x = -1968, which is from the middle of
+  the far pyramid to the middle of the setup's, and above the lava again beside the +x
+  half of the setup's pyramid.
+- Its collision box reaches from -306 to 307 on x and z and from 0 to 205 on y, from its
+  position. Its wall on the pyramids' side is therefore at z = -306 wherever it is, which
+  is what the stages' `trackPlatformClearance` rule rests on (README.md,
+  "Configuration"; `test_bitfs_corner.cpp` checks both numbers against the game).
+- Once it has started, the game moves its home along the track with it, every 300 units.
+  The layout check therefore asks only its behavior, not its home (`BitFsObjects.hpp`).
+
+**What the script does** (`BitFsStartTrackPlatform`, `tasfw-scripts/inc`). The pyramid
+movie lands on the platform's edge at frame 3095 with 44.6 of speed and walks off it on
+the next frame, into a dive along the edge, a landing back on it and a rollout to the
+slope ahead. Staying 21 frames on a platform 613 units wide allows under 29 units a frame,
+and the route after it needs about 44 of speed, so Mario cannot simply cross it more
+slowly. The script has him walk one circle on it instead:
+
+| Part | Frames | What happens |
+|---|---|---|
+| The circle | 3095 to 3128 | 31 frames of the hardest turn a walk makes and 2 frames straight among them, all on the platform. It has its 21 frames at 3115, switches at 3116 and moves from 3117. |
+| Off the edge | 3129 | The same edge and the same facing as the pyramid movie at 3096, at 31.1 of speed where the pyramid movie has 43.6. |
+| The edge dive | 3129 to 3132 | B in the air, two frames beside the edge, back onto it as a dive slide. The dive's 15 of speed bring him to 46. |
+| The rollout | 3133 on | To the slope ahead, strained 20 degrees across. The platform has carried him 130 units on by now, so he lands 53 units higher on the slope than the pyramid movie. |
+| The walk | to 3164 | Up the slope and across the plateau to where the pyramid movie presses Z, with its facing. |
+| The slide kick | 3165 | The pyramid movie's is at 3136: 29 frames behind. It starts 0.2 units along the old facing from the old one and 2.0 across, with the old facing exactly. |
+| The rest | 3165 to 3832 | The pyramid movie's buttons 29 frames later. Its sticks as they are on slides; in walks and in the air the stick that keeps Mario on the pyramid movie's Mario. |
+
+The dive, the rollout and the walk are searched together for the earliest slide kick that
+starts where the pyramid movie's does. The circle costs 33 frames; the platform's carry
+and the higher landing give 4 back.
+
+**How close the result is.** The tool plays its output from power-on and compares it with
+the movie it was given, from the slide kick on (the `MarioTrace` script on both). The
+track movie's Mario is never more than 2.5 units from the pyramid movie's (at the first
+frames of the walk on the first pyramid). At the frame the pipeline's stages start from:
+
+```
+the movie's frame 3250 is the output's frame 3279:
+  movie  frame 3250: pos (-2866.879, -2905.413, -779.076) speed 30.930 action 0x04000440 facing 16384, the pyramid's normal (0.0000, 1.0000, 0.0000)
+  output frame 3279: pos (-2866.903, -2905.669, -779.638) speed 30.930 action 0x04000440 facing 16384, the pyramid's normal (0.0000, 1.0000, 0.0000)
+```
+
+That is 0.6 units, with the same speed, facing and action. It is not the same state to
+the float, and a stage whose search is exact to the float finds other results from it:
+the ARE fixer hands over at another rest (README.md, "On the track movie").
+
+`test_libsm64_track_movie.cpp` checks the two movies against each other on every test
+run: the platform waits in the one and moves in the other, and at 3250 and 3279 Mario is
+within a unit with the same speed, facing and action. With `TASFW_TRACK_MOVIE_REBUILD`
+set it also runs the script on the pyramid movie and compares the output with the
+committed track movie, input for input (about fifteen seconds). The script gives the same
+movie built with MSVC and clang-cl on Windows and with GCC 15 and Clang 21 on Linux
+(2026-11-24).
+
+**What a stage has to know.** The corner resource refuses a moving track platform, so on
+the track movie the config's `objects` leave `trackPlatform` out (README.md,
+"On the track movie"; ROADMAP 4.28 has the work to make the corner move it).
 
 ## Why one copy per thread
 

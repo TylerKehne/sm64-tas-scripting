@@ -1,4 +1,5 @@
 #include <Scattershot_BitfsDr.hpp>
+#include <BitFsObjects.hpp>
 #include <MarioDeath.hpp>
 #include <Sm64ActionNames.hpp>
 #include <ScriptMath.hpp>
@@ -66,7 +67,7 @@ void Scattershot_BitfsDr::SelectMovementOptions()
             // swing from any frame (the validation's exemption, below).
             {
                 bool canTurnAround = marioState->action == ACT_WALKING && marioState->forwardVel > 16.0f
-                    && (GetMetrics(GetCurrentFrame() - 1).ranUphill || state.currentCrossing == 1);
+                    && (state.ranUphill || state.currentCrossing == 1);
                 // The first swing's reversal is its needle (the census of 2026-10-04, ROADMAP 4.6):
                 // it must come within a frame or two of the leg's end, an uphill frame then the
                 // turnaround while the speed is still over the turnaround's 16, before the lead
@@ -87,6 +88,8 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                 // The run out up the axis (RunUpAxis_1f; the maintainer, 2026-11-21): from
                 // the crossing's own frame on, as the example movies turn uphill at once.
                 // Its first frame takes speed, which moves the phase on to the uphill one.
+                // The dive recover turn (DiveRecoverTurn; the maintainer, 2026-12-02) from any
+                // walking frame at the dive's speed or more, the later oscillations only.
                 if (state.currentCrossing > 1 || !Handover())
                     AddRandomMovementOption(
                         {
@@ -95,7 +98,8 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                             {CustomMoves::TURN_UPHILL, marioState->forwardVel <= 16.0f ? 0 : (firstSwing ? 4 : _moves.turnUphill)},
                             {CustomMoves::TURN_AROUND, canTurnAround ? (firstSwing ? 4 : _moves.turnAround) : 0},
                             {CustomMoves::TARGET_CROSSING, canTarget ? _moves.targetCrossing : 0},
-                            {CustomMoves::RUN_UP_AXIS, firstSwing ? 0 : _moves.runUpAxis}
+                            {CustomMoves::RUN_UP_AXIS, firstSwing ? 0 : _moves.runUpAxis},
+                            {CustomMoves::DIVE_RECOVER, canTarget && marioState->forwardVel >= DiveSpeed ? _moves.diveRecover : 0.0}
                         });
                 else
                     AddRandomMovementOption(
@@ -140,6 +144,9 @@ void Scattershot_BitfsDr::SelectMovementOptions()
             // them. The turnaround only after a frame that ran uphill, so that it takes speed
             // at the game's full 4.9 a frame from its first frame (the maintainer,
             // 2026-11-21); after a frame that gained speed it takes 3.1.
+            // The running loop (RunningLoop; the maintainer, 2026-12-02) is drawn where the
+            // turnaround is, on the later oscillations: its first frames are a turnaround's.
+            // The dive recover turn is drawn here too, as in the run's first phase.
             if (!firstSwing && _moves.runUpAxis > 0)
             {
                 bool canTurnAround = state.marioAction == ACT_WALKING && !avoidDoubleTurnaround && marioState->forwardVel > 16.0f && state.ranUphill;
@@ -149,18 +156,28 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                         {CustomMoves::LEAD_RUN, _moves.leadRun},
                         {CustomMoves::TURN_AROUND, canTurnAround ? _moves.turnAround : 0},
                         {CustomMoves::TARGET_CROSSING, canTarget ? _moves.targetCrossing : 0},
-                        {CustomMoves::RUN_UP_AXIS, _moves.runUpAxis}
+                        {CustomMoves::RUN_UP_AXIS, _moves.runUpAxis},
+                        {CustomMoves::RUNNING_LOOP, canTurnAround ? _moves.runningLoop : 0.0},
+                        {CustomMoves::DIVE_RECOVER, canTarget && marioState->forwardVel >= DiveSpeed ? _moves.diveRecover : 0.0}
                     });
                 break;
             }
 
+            // A later oscillation's turnaround is drawn only after a frame that ran uphill
+            // here too, the frame the validation lets it begin from (ROADMAP 4.26); the
+            // first oscillation's from any frame.
             if (state.currentCrossing > 1 || !Handover())
+            {
+                bool canTurnAround = state.marioAction == ACT_WALKING && !avoidDoubleTurnaround && (firstSwing || state.ranUphill);
                 AddRandomMovementOption(
                     {
                         {CustomMoves::LEAD_RUN, firstSwing ? 5 : 10},
-                        {CustomMoves::TURN_AROUND, state.marioAction != ACT_WALKING || avoidDoubleTurnaround ? 0 : (firstSwing ? 5 : 1)},
-                        {CustomMoves::TARGET_CROSSING, !firstSwing && state.marioAction == ACT_WALKING && marioState->forwardVel > 16.0f && !avoidDoubleTurnaround ? _moves.targetCrossing : 0}
+                        {CustomMoves::TURN_AROUND, canTurnAround ? (firstSwing ? 5 : 1) : 0},
+                        {CustomMoves::TARGET_CROSSING, !firstSwing && state.marioAction == ACT_WALKING && marioState->forwardVel > 16.0f && !avoidDoubleTurnaround ? _moves.targetCrossing : 0},
+                        {CustomMoves::RUNNING_LOOP, !firstSwing && canTurnAround && marioState->forwardVel > 16.0f ? _moves.runningLoop : 0.0},
+                        {CustomMoves::DIVE_RECOVER, !firstSwing && state.marioAction == ACT_WALKING && !avoidDoubleTurnaround && marioState->forwardVel >= DiveSpeed ? _moves.diveRecover : 0.0}
                     });
+            }
             else
                 AddRandomMovementOption(
                     {
@@ -227,6 +244,10 @@ bool Scattershot_BitfsDr::ApplyMovement()
             return true;
         else if (CheckMovementOptions(CustomMoves::TARGET_CROSSING))
             return TargetCrossing();
+        else if (CheckMovementOptions(CustomMoves::RUNNING_LOOP))
+            return RunningLoop();
+        else if (CheckMovementOptions(CustomMoves::DIVE_RECOVER))
+            return DiveRecoverTurn();
         else if (CheckMovementOptions(CustomMoves::TURN_AROUND))
         {
             TurnAround();
@@ -332,34 +353,12 @@ BinaryStateBin<16> Scattershot_BitfsDr::GetStateBin()
 
         if (metrics.currentCrossing > 0)
         {
-            if (!_normalSpecsDto.onlyMinMajor && metrics.currentOscillation >= _targetOscillation)
-            {
-                state.AddValueBits(bitCursor, 1, 1);
-                unsigned int minimumBitsMajor = static_cast<unsigned int>(std::log2(_normalSpecsDto.regionsMajor)) + 1;
-                unsigned int minimumBitsMinor = static_cast<unsigned int>(std::log2(_normalSpecsDto.regionsMinor)) + 1;
-
-                float nMajor = 0;
-                float nMinor = 0;
-                if (std::fabs(metrics.crossingData.rbegin()->nZ) >= std::fabs(metrics.crossingData.rbegin()->nX))
-                {
-                    nMajor = std::clamp(std::fabs(metrics.crossingData.rbegin()->nZ), _normalSpecsDto.minMajor, _normalSpecsDto.maxMajor);
-                    nMinor = std::clamp(std::fabs(metrics.crossingData.rbegin()->nX), _normalSpecsDto.minMinor, _normalSpecsDto.maxMinor);
-                }
-                else
-                {
-                    nMajor = std::clamp(std::fabs(metrics.crossingData.rbegin()->nX), _normalSpecsDto.minMajor, _normalSpecsDto.maxMajor);
-                    nMinor = std::clamp(std::fabs(metrics.crossingData.rbegin()->nZ), _normalSpecsDto.minMinor, _normalSpecsDto.maxMinor);
-                }
-
-                state.AddRegionBitsByNRegions(bitCursor, minimumBitsMajor, nMajor, _normalSpecsDto.minMajor, _normalSpecsDto.maxMajor, uint64_t(_normalSpecsDto.regionsMajor));
-                state.AddRegionBitsByNRegions(bitCursor, minimumBitsMinor, nMinor, _normalSpecsDto.minMinor, _normalSpecsDto.maxMinor, uint64_t(_normalSpecsDto.regionsMinor));
-            }
-            else
-            {
-                state.AddValueBits(bitCursor, 1, 0);
-                state.AddRegionBitsByRegionSize(bitCursor, 8, metrics.crossingData.rbegin()->nZ, -0.7f, 0.7f, 0.005f);
-                state.AddRegionBitsByRegionSize(bitCursor, 8, metrics.crossingData.rbegin()->nX, -0.7f, 0.7f, 0.005f);
-            }
+            // The last crossing's normal, to half a step an axis. The zero bit before it is
+            // where a second layout was once switched in (the window check that the one-cell
+            // rule replaced, 2026-11-23); it stays so that a seed's run bins as it did.
+            state.AddValueBits(bitCursor, 1, 0);
+            state.AddRegionBitsByRegionSize(bitCursor, 8, metrics.crossingData.rbegin()->nZ, -0.7f, 0.7f, 0.005f);
+            state.AddRegionBitsByRegionSize(bitCursor, 8, metrics.crossingData.rbegin()->nX, -0.7f, 0.7f, 0.005f);
 
             int framesSinceCrossing = std::clamp(int(GetCurrentFrame() - metrics.crossingData.rbegin()->frame), 0, 63);
             if (metrics.phase == BitfsDrMetrics::Phase::RUN_DOWNHILL_PRE_CROSSING)
@@ -411,6 +410,10 @@ bool Scattershot_BitfsDr::ValidateState()
         return false;
 
     if (marioState->pos[1] > pyramid->oPosY + 465.0f)
+        return false;
+
+    // Clear of the track platform (BitFsObjects.hpp): not within reach of its wall.
+    if (BitFsNearTrackPlatform(marioState->pos[2], _normalSpecsDto.trackPlatformClearance))
         return false;
 
     // Quadrant check
@@ -469,19 +472,13 @@ bool Scattershot_BitfsDr::ValidateState()
     //if (!state.reachedNormRegime && marioState->pos[0] >= -2000.0f)
     //    return false;
 
-    // Reject departures from the tilt the oscillation started at
-    if (state.phase != BitfsDrMetrics::Phase::INITIAL
-        && state.reachedNormRegime
-        && fabs(xNorm) + fabs(zNorm) < _normalSpecsDto.startXzSum)
-        return false;
-
-    // And from the rest's own tilt, a swing's amplitude below it, from the first frame: from
-    // a rest near the regime (ROADMAP 4.6) the search would otherwise wander the tilt down
-    // until the regime's floor is first reached, and the fastest of those paths are what
-    // the next pass would start from.
+    // The stage's rule for the tilt (TiltPasses; the config's tiltRule): the three floors,
+    // which are the regime's, the one below the rest's own tilt and, below the regime, the
+    // climb; or the window rule, as the final oscillation stage has it (the maintainer,
+    // 2026-12-01 and 02).
     auto rest = GetMetrics(state.initialFrame);
     if (state.phase != BitfsDrMetrics::Phase::INITIAL
-        && fabs(xNorm) + fabs(zNorm) < fabs(rest.pyraNormX) + fabs(rest.pyraNormZ) - 0.05f)
+        && !TiltPasses(state, fabs(rest.pyraNormX) + fabs(rest.pyraNormZ), _normalSpecsDto))
         return false;
 
     // One direction per oscillation (the maintainer, 2026-10-17): the first crossing's is
@@ -521,54 +518,27 @@ bool Scattershot_BitfsDr::ValidateState()
         && (xNorm * float(_cornerSignX) < _normalSpecsDto.minAxis || zNorm * float(_cornerSignZ) < _normalSpecsDto.minAxis))
         return false;
 
-    // Validate major and minor horizontal norms are in correct windows
-    if (_targetOscillation > 0 && state.currentOscillation >= _targetOscillation && !_normalSpecsDto.onlyMinMajor)
-    {
-        float xNormCrossing = std::fabs(state.crossingData.rbegin()->nX);
-        float zNormCrossing = std::fabs(state.crossingData.rbegin()->nZ);
-
-        if (std::fabs(zNormCrossing) >= std::fabs(xNormCrossing))
-        {
-            if (std::clamp(zNormCrossing, _normalSpecsDto.minMajor, _normalSpecsDto.maxMajor) != zNormCrossing)
-                return false;
-
-            if (std::clamp(xNormCrossing, _normalSpecsDto.minMinor, _normalSpecsDto.maxMinor) != xNormCrossing)
-                return false;
-        }
-        else
-        {
-            if (std::clamp(xNormCrossing, _normalSpecsDto.minMajor, _normalSpecsDto.maxMajor) != xNormCrossing)
-                return false;
-
-            if (std::clamp(zNormCrossing, _normalSpecsDto.minMinor, _normalSpecsDto.maxMinor) != zNormCrossing)
-                return false;
-        }
-    }
-
-    // A turnaround begins only from a frame the slope took speed on: Mario ran uphill the
-    // frame before (the metric's ranUphill; the maintainer, 2026-09-26), in place of the
-    // phase machine's uphill turn, which stood in for it and needed a speed drop first. The
-    // chord's ends are uphill for a swing that starts at a crossing, the lagging normal
-    // keeping the platform tilted toward the end just left, so the oscillation's own
-    // turnarounds pass; a lineup's, from a downhill run, does not (ROADMAP 4.6). Not the
-    // first swing's: it starts at the rest's equilibrium, where the normal has no lag and
-    // the chord ahead is level and then downhill, so no frame on it ran uphill, and under
-    // the rule the lineages left the chord to find one and ran into the lava or the
-    // quadrant floor (the census of 2026-10-04). Free to turn from any frame, the first
-    // swing crosses like the later ones: 16 plain runs of 16 full against 6 (the
-    // maintainer, 2026-10-04).
-    if (marioState->action == ACT_TURNING_AROUND && lastFrameState.marioAction != ACT_TURNING_AROUND
-        && state.phase != BitfsDrMetrics::Phase::INITIAL && !lastFrameState.ranUphill && state.currentCrossing > 1)
-        return false;
-
-    // Below the regime the tilt climbs, with one shift outstanding at most (the maintainer,
-    // 2026-09-26): once it has begun to rise it may sit up to one step an axis, the 0.02 of a
-    // reversal pair in the inward order, under the highest tilt yet, and a second such shift
-    // waits until a later one has repaid the first. Before, it had to rise on every frame.
-    if (state.phase != BitfsDrMetrics::Phase::INITIAL
-        && !state.reachedNormRegime
-        && state.xzSumStartedIncreasing
-        && state.xzSum < state.maxXzSum - 0.0201f)
+    // A turnaround is uphill throughout (the maintainer, 2026-09-26 and 2026-11-21; ROADMAP
+    // 4.26): the frame before it ran uphill, and so does every frame Mario slows on. While
+    // he faces uphill a turnaround takes 4.9 of speed a frame, the most the game takes;
+    // while he faces downhill it takes 3.1 and lasts up to three frames longer. His
+    // facing is fixed while he slows and the pyramid keeps tilting under him, so a
+    // turnaround that began uphill can come to face downhill. The turnaround's move plays
+    // all of its frames, and a state is checked only where a move ends, so the rule reads
+    // a metric that carries the answer from frame to frame (turnaroundUphill). Until
+    // 2026-11-22 it read the one frame before the state, which is the frame the
+    // turnaround began from only when the move ended on its first frame. The chord's ends
+    // are uphill for a swing that starts at a crossing, the lagging normal keeping the
+    // platform tilted toward the end just left, so the oscillation's own turnarounds can
+    // pass; a lineup's, from a downhill run, does not (ROADMAP 4.6). Not the first
+    // swing's: it starts at the rest's equilibrium, where the normal has no lag and the
+    // chord ahead is level and then downhill, so no frame on it ran uphill, and under the
+    // rule the lineages left the chord to find one and ran into the lava or the quadrant
+    // floor (the census of 2026-10-04). Free to turn from any frame, the first swing
+    // crosses like the later ones: 16 plain runs of 16 full against 6 (the maintainer,
+    // 2026-10-04).
+    if (marioState->action == ACT_TURNING_AROUND && state.phase != BitfsDrMetrics::Phase::INITIAL
+        && !state.turnaroundUphill && state.currentCrossing > 1)
         return false;
 
     // (Not on the first swing, which may reverse by walking at any speed; the maintainer,
@@ -749,8 +719,16 @@ bool Scattershot_BitfsDr::IsSolution()
 
     // The last pass hands its solutions on: the crossing must have the regime's tilt, which
     // the swings build up from the tilt the oscillation started at, and no more than the
-    // hand-over's ceiling (maxExitXzSum; 2 asks none).
-    return !_finalPass || (state.xzSum >= _normalSpecsDto.minXzSum && state.xzSum <= _normalSpecsDto.maxExitXzSum);
+    // hand-over's ceiling (maxExitXzSum; 2 asks none). With oneCell it must also be in the
+    // first cell of the normal at or above minCrossingAxisDiff, so that every hand-over
+    // crosses at the same normal and nothing picks which by hand (the maintainer,
+    // 2026-11-23): the tilt window holds the sum of the two axes, the difference the rest.
+    if (!_finalPass)
+        return true;
+    if (state.xzSum < _normalSpecsDto.minXzSum || state.xzSum > _normalSpecsDto.maxExitXzSum)
+        return false;
+    return !_normalSpecsDto.oneCell
+        || BitfsDrMetrics::InFirstCell(state.crossingData.rbegin()->nX, state.crossingData.rbegin()->nZ, _normalSpecsDto.minCrossingAxisDiff);
 }
 
 Scattershot_BitfsDr_Solution Scattershot_BitfsDr::GetSolutionState()
@@ -1053,6 +1031,12 @@ bool Scattershot_BitfsDr::TargetCrossing()
             }
             if (marioState->action != ACT_FINISH_TURNING_AROUND || MarioDeath::IsDying(*marioState))
                 return true;
+            // A turnaround that was not uphill throughout is refused, as the validation
+            // refuses one where a move ends in it (ROADMAP 4.26): this move goes on past its
+            // turnaround, so the validation would not see it. The frame before the stop is
+            // the last Mario slowed on.
+            if (!GetMetrics(GetCurrentFrame() - 1).turnaroundUphill)
+                return false;
 
             // The tilt-raising run toward the corner, at the start of the run back, where Mario
             // already heads the corner's way: while the sum is under the target and the top under
@@ -1461,6 +1445,104 @@ bool Scattershot_BitfsDr::KeepFacing_1f()
     return StepFrame(marioState->faceAngle[1], 32) && (marioState->action == ACT_FINISH_TURNING_AROUND || marioState->action == ACT_WALKING);
 }
 
+bool Scattershot_BitfsDr::RunningLoop()
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Camera* camera = *(Camera**)(ReadState("gCamera"));
+    Object* pyramid = Pyramid();
+    if (marioState->action != ACT_WALKING || marioState->forwardVel <= 16.0f)
+        return false;
+    const auto state = GetMetrics(GetCurrentFrame());
+
+    const int fastClimb = int(GetTempRng() % uint64_t(LoopMaxFastClimbFrames + 1));
+    const int brakeFrames = LoopMinBrakeFrames + int(GetTempRng() % uint64_t(LoopMaxBrakeFrames - LoopMinBrakeFrames + 1));
+    const int slowClimb = int(GetTempRng() % uint64_t(LoopMaxSlowClimbFrames + 1));
+    const int cutoff = LoopCutoffMin + int(GetTempRng() % uint64_t(LoopCutoffMax - LoopCutoffMin + 1));
+
+    auto play = [&](int16_t yaw)
+    {
+        auto stick = Inputs::GetClosestInputByYawHau(yaw, 32, camera->yaw);
+        return StepInputs(Inputs(0, stick.first, stick.second)) && !MarioDeath::IsDying(*marioState) && marioState->marioObj->platform == pyramid;
+    };
+
+    // One frame straight up the slope, for room (the maintainer, 2026-12-02): the loop
+    // runs down the platform, so the higher it starts, the more of it fits. The frame is
+    // kept only while the pyramid goes on tilting the oscillation's way. Past the
+    // equilibrium point the tilt falls, which the stage's rule for the tilt refuses, and
+    // a crossing ends the oscillation. The floor angle is the one the game keeps for
+    // Mario, a frame old, here and below.
+    auto climb = [&]()
+    {
+        const float tilt = GetMetrics(GetCurrentFrame()).xzSum;
+        return ModifyAdhoc([&]()
+            {
+                if (!play(int16_t(marioState->floorAngle + 0x8000)) || marioState->action != ACT_WALKING)
+                    return false;
+                const auto now = GetMetrics(GetCurrentFrame());
+                return now.currentCrossing == state.currentCrossing && now.xzSum > tilt - 0.001f;
+            }).executed;
+    };
+
+    // The heading the way back holds, and how far Mario has still to turn to it, going
+    // round to the side given.
+    auto heading = [&]() { return DownhillBoundary(marioState->floorAngle, state.roughTargetAngle); };
+    auto toHeading = [&](int side) { return int(uint16_t(side * int(int16_t(heading() - marioState->faceAngle[1])))); };
+
+    return ModifyAdhoc([&]()
+        {
+            for (int i = 0; i < fastClimb && climb(); i++) {}
+
+            // The brake: the stick straight back, which the game takes as held back, so the
+            // walk becomes a turnaround and each frame takes speed. Every frame of it has to
+            // face uphill (turnaroundUphill), and Mario may not stop.
+            for (int i = 0; i < brakeFrames; i++)
+            {
+                if (!play(int16_t(marioState->faceAngle[1] + 0x8000)))
+                    return false;
+                if (marioState->action != ACT_TURNING_AROUND || !GetMetrics(GetCurrentFrame()).turnaroundUphill)
+                    return false;
+            }
+
+            // The first frame after the brake breaks the turnaround off: its stick is not
+            // held back, so Mario walks again, at the speed the brake left him.
+            for (int i = 0; i < slowClimb && climb(); i++) {}
+
+            // The loop. Mario turns to the side of the downhill that the way back's heading
+            // is on, so he comes to it through the downhill, which is where the loop gains
+            // its speed. From the run out, and from a climb, that is under three quarters
+            // of a turn; more, and he already faces the heading's own side, where no loop
+            // leads to it. He has turned far enough when his facing is within the cutoff of
+            // the heading. The floor turns a little every frame as well, so a frame can
+            // take him just past the heading, and the angle left then comes out as nearly a
+            // whole turn: that is far enough too.
+            const int side = ScriptMath::Sign(int16_t(heading() - marioState->floorAngle));
+            if (side == 0 || toHeading(side) > 0xD000)
+                return false;
+            auto turned = [&]()
+            {
+                const int left = toHeading(side);
+                return left <= cutoff || left >= 0xF000;
+            };
+            for (int i = 0; i < LoopMaxFrames && !turned(); i++)
+            {
+                if (!play(int16_t(marioState->faceAngle[1] + side * LoopStickAngle)) || marioState->action != ACT_WALKING)
+                    return false;
+                if (GetMetrics(GetCurrentFrame()).currentCrossing > state.currentCrossing)
+                    return true; // a crossing ends the pass's lineage here, as after any move
+            }
+            return turned();
+        }).executed;
+}
+
+int16_t Scattershot_BitfsDr::DownhillBoundary(int16_t floorAngle, int16_t toward)
+{
+    // The game runs downhill where the floor's angle less the facing is inside a quarter
+    // turn either way (apply_slope_accel), so the two boundaries are 0x3FFF from it.
+    const int16_t above = int16_t(floorAngle + 0x3FFF);
+    const int16_t below = int16_t(floorAngle - 0x3FFF);
+    return std::abs(int(int16_t(above - toward))) <= std::abs(int(int16_t(below - toward))) ? above : below;
+}
+
 void Scattershot_BitfsDr::Leads(const MarioState* marioState, const Object* pyramid, int dirX, int dirZ, float& leadX, float& leadZ)
 {
     // The goal past the normal on each axis, in the direction given (0: the direction the
@@ -1483,9 +1565,169 @@ void Scattershot_BitfsDr::LegDirection(float restNormalX, float restNormalZ, int
     signZ = reverseZ ? -cornerSignZ : cornerSignZ;
 }
 
+bool Scattershot_BitfsDr::DiveRecoverTurn()
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Camera* camera = *(Camera**)(ReadState("gCamera"));
+    Object* pyramid = Pyramid();
+
+    if (marioState->action != ACT_WALKING || marioState->forwardVel < DiveSpeed)
+        return false;
+
+    // One draw for the whole move: the frames of the turn uphill and its heading, the
+    // stick in the rollout's air, the frames Mario stands, and the facing he leaves with.
+    const int uphillFrames = int(GetTempRng() % uint64_t(DiveMaxUphillFrames + 1));
+    const int aim = int(GetTempRng() % uint64_t(2 * DiveAimSpread + 1)) - DiveAimSpread;
+    const bool strainUphill = GetTempRng() % 2 == 0;
+    const int waitFrames = int(GetTempRng() % uint64_t(DiveMaxWaitFrames + 1));
+    const int leave = int(GetTempRng() % uint64_t(2 * DiveLeaveSpread + 1)) - DiveLeaveSpread;
+
+    using Stick = std::pair<int8_t, int8_t>;
+    const Stick none = { int8_t(0), int8_t(0) };
+    auto stickAt = [&](int16_t yaw, float magnitude) { return Inputs::GetClosestInputByYawHau(yaw, magnitude, camera->yaw); };
+    // A frame of the move keeps the pyramid stepping, as every frame of the stage does. On
+    // a paused frame the level does not run, so the answer is the frame before's.
+    auto play = [&](uint16_t buttons, Stick stick)
+    {
+        return StepInputs(Inputs(buttons, stick.first, stick.second)) && !MarioDeath::IsDying(*marioState);
+    };
+
+    return ModifyAdhoc([&]()
+        {
+            // The turn uphill: the dive goes where Mario faces.
+            for (int i = 0; i < uphillFrames; i++)
+            {
+                if (!play(0, stickAt(int16_t(marioState->floorAngle + 0x8000 + aim), 32)) || marioState->action != ACT_WALKING)
+                    return false;
+            }
+            if (marioState->forwardVel < DiveSpeed)
+                return false;
+
+            // The dive, with the pause buffer. The dive's own frame pauses the game. The
+            // next frame releases B, the next unpauses, and the one after is the unpause's
+            // own. The level runs on none of the three, so B is pressed again on the
+            // slide's first frame. A dive that has not landed on its own frame has no
+            // slide there.
+            const int16_t diveYaw = marioState->faceAngle[1];
+            if (!play(Buttons::B | Buttons::START, stickAt(diveYaw, 32)) || marioState->action != ACT_DIVE_SLIDE)
+                return false;
+            if (!play(0, none) || !play(Buttons::START, none) || !play(0, none))
+                return false;
+
+            // The rollout and its flight, to the landing stop.
+            const int toUphill = ScriptMath::Sign(int16_t(marioState->floorAngle + 0x8000 - diveYaw));
+            const Stick air = stickAt(int16_t(diveYaw + (strainUphill ? toUphill * 0x2000 : 0)), 32);
+            if (!play(Buttons::B, air))
+                return false;
+            for (int i = 0; i < DiveMaxFlightFrames && marioState->action == ACT_FORWARD_ROLLOUT; i++)
+            {
+                if (!play(0, air))
+                    return false;
+            }
+            if (marioState->action != ACT_FREEFALL_LAND_STOP)
+                return false;
+
+            // The stop. Its first frame still has the landing's speed, and a stick on it
+            // would be a run at that speed. A frame with no stick takes the speed.
+            if (!play(0, none) || marioState->action != ACT_FREEFALL_LAND_STOP || marioState->forwardVel != 0.0f)
+                return false;
+
+            // The quickturn. The smallest stick the game reads is on a cardinal of the
+            // camera; the one nearest uphill keeps Mario facing uphill, so that the frame
+            // leaves him under 1 of speed and the next frame, with no stick, is idle.
+            const int16_t cardinal = int16_t((((uint16_t)(marioState->floorAngle + 0x8000 - camera->yaw + 0x2000) >> 14) << 14) + camera->yaw);
+            if (!play(0, stickAt(cardinal, std::nextafter(0.0f, 1.0f))) || marioState->action != ACT_WALKING)
+                return false;
+
+            // The idle frame, and the wait after it.
+            for (int i = 0; i <= waitFrames; i++)
+            {
+                if (!play(0, none) || marioState->action != ACT_IDLE)
+                    return false;
+            }
+
+            // The leave. From idle a stick faces Mario where it points at once.
+            return play(0, stickAt(int16_t(marioState->floorAngle + leave), 32)) && marioState->action == ACT_WALKING
+                && marioState->marioObj->platform == pyramid;
+        }).executed;
+}
+
 bool Scattershot_BitfsDr::PassCrossing(int oscillation, int targetOscillation)
 {
     return targetOscillation >= 0 && oscillation <= targetOscillation && (targetOscillation - oscillation) % 2 == 0;
+}
+
+int16_t Scattershot_BitfsDr::SquishCornerCrossingAngle(int quadrant, bool squishEdgeAlongX)
+{
+    // The squish edge's corner: the oscillation corner with the other sign on z for an
+    // x-aligned squish edge, on x for a z-aligned one.
+    const int cornerX = BitfsDrMetrics::CornerSignX(quadrant);
+    const int cornerZ = BitfsDrMetrics::CornerSignZ(quadrant);
+    const int targetX = squishEdgeAlongX ? cornerX : -cornerX;
+    const int targetZ = squishEdgeAlongX ? -cornerZ : cornerZ;
+    // Mario runs toward that corner, so the chord end he came from has the opposite signs.
+    const int16_t a = BitfsDrMetrics::RoughTargetAngleA(quadrant);
+    const bool isA = ScriptMath::Sign(gSineTable[uint16_t(a) >> 4]) == -targetX && ScriptMath::Sign(gCosineTable[uint16_t(a) >> 4]) == -targetZ;
+    return isA ? a : BitfsDrMetrics::RoughTargetAngleB(quadrant);
+}
+
+int Scattershot_BitfsDr::FirstOscillationFramesLeft(float normalX, float normalZ, float restNormalX, float restNormalZ, float minAxis)
+{
+    // The axis the leg runs against is the rest's steeper one (LegDirection).
+    const bool againstZ = std::fabs(restNormalZ) >= std::fabs(restNormalX);
+    float axis = std::fabs(againstZ ? normalZ : normalX);
+    int frames = 0;
+    while (frames < 200 && axis - 0.01f >= minAxis) // a normal's axis is under 1, so 100 steps at most; the cap is for a minAxis below any normal
+    {
+        axis -= 0.01f;
+        frames++;
+    }
+    return frames;
+}
+
+float Scattershot_BitfsDr::TiltFloor(float restXzSum, const NormalSpecsDto& specs)
+{
+    return std::min(restXzSum - specs.maxDropBelowRest, specs.startXzSum);
+}
+
+bool Scattershot_BitfsDr::TiltPasses(const BitfsDrMetrics::CustomScriptStatus& state, float restXzSum, const NormalSpecsDto& specs)
+{
+    // The window rule: no frame of this oscillation went down below the window floor, or
+    // from the floor or above it to below it (BitfsDrMetrics::TiltStepAllowed).
+    if (specs.tiltRule == TiltRule::WINDOW)
+        return !state.windowRuleBroken;
+
+    const float xzSum = state.xzSum;
+    const bool reachedRegime = state.reachedNormRegime;
+    const bool startedIncreasing = state.xzSumStartedIncreasing;
+    const float highestXzSum = state.maxXzSum;
+
+    // Once the tilt has been in the regime it may not fall back below the regime's floor.
+    if (reachedRegime && xzSum < specs.startXzSum)
+        return false;
+
+    // Nor may it fall far below the rest's own tilt, a swing's amplitude (maxDropBelowRest),
+    // from the first frame: from a rest near the regime (ROADMAP 4.6) the search would
+    // otherwise wander the tilt down until the regime's floor is first reached, and the
+    // fastest of those paths are what the next pass would start from. Where the regime's
+    // floor is the lower of the two, it is the floor (TiltFloor; the maintainer, 2026-12-01).
+    // A state at the floor's own tilt is not under it. The tilt is a sum of two floats, and
+    // at one tilt that sum differs in its last digits from step to step along the chord, by
+    // up to 0.0000002 from the rests measured. With maxDropBelowRest at 0 the floor is the
+    // rest's own tilt, and without the 0.001 here the states a few steps on were refused
+    // (2026-12-02; the tilt moves in steps of 0.02).
+    if (xzSum < TiltFloor(restXzSum, specs) - 0.001f)
+        return false;
+
+    // Below the regime the tilt climbs, with one shift outstanding at most (the maintainer,
+    // 2026-09-26): once it has begun to rise it may be up to one step an axis, the 0.02 of a
+    // reversal pair in the inward order, under the highest tilt the lineage has had, and a
+    // second such shift waits until a later one has repaid the first. Before, it had to rise
+    // on every frame.
+    if (!reachedRegime && startedIncreasing && xzSum < highestXzSum - 0.0201f)
+        return false;
+
+    return true;
 }
 
 int16_t Scattershot_BitfsDr::FirstCrossingAngle(float restNormalX, float restNormalZ, int quadrant)

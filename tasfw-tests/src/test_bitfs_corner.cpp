@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <BitFsObjects.hpp>
 #include <BitfsCorner.hpp>
 #include <sm64/ObjectFields.hpp>
 #include <sm64/SurfaceLoad.hpp>
@@ -8,6 +9,7 @@
 
 #include "libsm64_env.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -118,6 +120,15 @@ TEST_CASE("BitfsCorner: the level read from the game is the game's"
 	CHECK(level.trackPlatformPath.back().flags == -1);
 	CHECK(level.trackPlatformPath.front().flags != -1);
 	MESSAGE("track platform path: " << level.trackPlatformPath.size() - 1 << " waypoints");
+	// The two numbers the stages' rule about the track platform rests on (BitFsObjects.hpp):
+	// its track runs at one z, and its collision box reaches 306 units to the -z side.
+	for (size_t i = 0; i + 1 < level.trackPlatformPath.size(); i++)
+		CHECK(float(level.trackPlatformPath[i].pos[2]) == BitFsTrackZ);
+	const std::vector<int16_t>& platform = level.CollisionOf(BitFsTrackPlatformSlot)->data;
+	int nearEdge = 0;
+	for (int vertex = 0; vertex < platform[1]; vertex++)
+		nearEdge = std::min(nearEdge, int(platform[size_t(2 + 3 * vertex + 2)]));
+	CHECK(float(-nearEdge) == BitFsTrackPlatformNearEdge);
 	MESSAGE("static surfaces: " << level.staticSurfaces.size() << ", nodes " << level.staticNodes.size() << ", lists " << lists
 		<< "; level " << level.levelNum << " course " << level.courseNum << " area " << level.areaIndex);
 }

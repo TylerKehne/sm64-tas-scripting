@@ -63,8 +63,11 @@ The executable needs files that are not in git (see [docs/libsm64.md](docs/libsm
   (on Linux `.so` copies and `"dllPattern": "sm64_{version}_{}.so"`). One command makes them from
   a ROM: `python scripts\unlock_libsm64.py --rom <sm64 jp>.z64 --out res --copies 24`
   (docs/libsm64.md); never commit a ROM or an unlocked binary.
-- The source movie `config.json` names is committed under `movies/` (`bitfs-pyramid-jp.m64`,
-  which CI, the tests and the perf suite use too), beside `bitfs-osc-final-jp.m64`, the
+- The source movies are committed under `movies/`. `config.json` names
+  `bitfs-pyramid-track-jp.m64`, the track movie: the pyramid movie with the BitFS track
+  platform started, 29 frames longer ("On the track movie" below). The pyramid movie,
+  `bitfs-pyramid-jp.m64`, is what CI, the tests and the perf suite use. Beside them are
+  `bitfs-osc-final-jp.m64`, the
   oscillations done by hand to frame 3604, which nothing runs today (it was the source of a
   final-oscillation experiment), and two US movies: `1keyU.m64`, a whole 1-key run,
   and `bitfs-pyramid-us.m64`, the JP movie's BitFS part on the US way there, which the tests
@@ -99,10 +102,31 @@ tolerances, the tilt floors and the start frames, each case a line of the output
 twenty minutes, `-tce="*regime*"` skips it; what the fixer refuses before any frame; the
 least errors a target admits, no game needed; the `dr` stage's leg from its hand-over; the
 first oscillation coming full from the fixer's hand-over in every corner, one thread,
-deterministic; the three oscillation moves of 2026-11-21 from the southwest example's
-fifth crossing; and the ending's cases: the squish probe, the mechanics at the edge and on
-a landing stop, the air model against the game, and the southwest example through the
-stage's rules. The regime, the refusals and the first oscillation in every corner run on
+deterministic; the first oscillation from each of five hand-overs on the config's own
+settings, the fixer's tilt floor varied from 0.48 to 0.56, about eight minutes ("The first
+oscillation's deadline"); the three oscillation moves of 2026-11-21 from the southwest example's
+fifth crossing; the rule that a turnaround is uphill on every frame, from its seventh
+crossing; the window rule on every frame of an oscillation, from the same crossing,
+with the window floor under its tilt and over it; the running loop's frames, from the
+same crossing: a turnaround broken off into a walk, and every loop the stage's move
+finishes from the run out; the dive recover turn's frames, from the example's sixth
+crossing: the dive, the pause, the rollout, the stop, the quickturn and the leave of
+every turn the stage's move finishes; those turns again under the ending's metric
+script, which has to read the run's phase once Mario runs again after one; and the ending's cases: the squish probe, the mechanics at the edge and on
+a landing stop, the air model against the game on the dive recover's frames and on the
+frames of a fall, sticks that take Mario in under the pyramid's face among them, the
+southwest example through the
+stage's rules, the band asked of every dive (`landingBand` on, where the committed
+config has it off), from that example's last crossing, the rule that a landing after the departure ends
+the lineage unless it is on a NUT spot, from that example's leave, the slow leave and
+the hover after it, from that example's landing stop, with the air model played beside
+the game on those falls' frames, the slide to the edge, a dive
+held on its slide until it carries Mario off the squish edge, from that example's final
+run, the searched run off along the edge from the same run, whose squish cancels leave
+at over 16 of speed and are caught after five air frames,
+the crouch slide beside a turnaround, a frame each, from that run, and what a stick,
+a stick with Z, a stick held back and a stick with B make of a landing stop's first frame.
+The regime, the refusals and the first oscillation in every corner run on
 the uscz setup they were measured on, its target normal mirrored into each corner,
 whatever setup the config carries) and hands everything after it
 to doctest; neither CI nor the framework's suite runs them. A full
@@ -117,6 +141,14 @@ one: its solutions become the new run's root blocks. The blocks themselves are n
 (ROADMAP 4.2), and solutions are written when a stage finishes, so an interrupted stage
 writes nothing (a cancellation that exports what was found is a Phase 5 item). Stages with
 `"export": true` also write one movie per solution under `<outputDirectory>/m64/<stage>/`.
+A movie's name starts with its solution's place in the solutions file, from `0000`. Then come
+the pyramid's normal (x, y, z), Mario's speed and his vertical speed at the end of its inputs.
+The folder is not emptied between runs, and each run numbers its movies from `0000` again,
+so of the files with one number the newest is the last run's. To find the movie of a squish
+cancel picked in the viewer, look in the ending's solutions file for the solution whose
+`squishFrame`, `marioX`, `marioY` and `marioZ` are the row's `Frame` and position. Each of
+the 778 squish-cancel rows of a run on 2026-11-25 matched one this way. Two solutions can
+share a frame and a position, and then both movies reach that squish cancel.
 Scattershot CSVs and the `error.m64` dump go to `<outputDirectory>` as well, and a stage
 with a `visualize` block opens the viewer on its CSV as it is written ("The viewer"). A stage
 on the corner (`"resource": "corner"`) first prints which objects its corners were imported
@@ -134,6 +166,29 @@ where the threads' CPU time went: the resource's own advance, save and load as s
 the process CPU time over the stage, with the cost of each, and the share outside the
 resource, which is the framework, the scripts and the search (docs/performance.md, "Tier D").
 
+What an ending's squish cancels cover is read from its solutions file (ROADMAP 4.27):
+
+```
+python scripts/ending_coverage.py analysis/solutions/ending.json
+```
+
+It prints, for Mario on the frame before the squish, the range of his facing (from straight
+off the squish edge), his speed, his place along and outside the edge and his height above
+the lava, the normals at the squish, and how many frames of tilt each squish cancel had to
+spare: the frames after the squish on which the side under the edge would still have been
+steep. Nearly every squish cancel has none: it came on the last frame the tilt allowed, so
+nothing in its leave or its fall could have taken a frame longer. It
+also counts cells, one for each combination of those in coarse steps, and given several
+files of one setup it says what share of all their cells each run has. It counts the
+squish cancels and their lineages by approach, and beside each count those that had a
+frame of tilt to spare and those that ended in a ceiling stop, with no speed at the
+squish (`ceilingStop` in the solution; ROADMAP 4.34). An approach that came after a boost
+has "boosted" before its name (`boosted` in the solution; ROADMAP 4.33). The stage writes
+what the script reads with every solution (`edgeFacing`, `edgeAlong`, `edgeOutside`,
+`heightAboveLava`, `framesToSpare`, `ceilingStop`, and Mario's position, facing and
+vertical speed as the game has them); `--help` says how files from before 2026-11-23 are
+read.
+
 A debugging loop need not start from scratch (the maintainer, 2026-10-06): `"start"` at
 the config's top level, or `--start` on the command line, names the stage a full run
 begins at; the stages before it are skipped and the first one run reads its input from
@@ -144,7 +199,10 @@ stage's pass `n - 1` carried, which every pass writes to
 oscillation 0, and a pass file holds the yields of the passes before it). Beside it every
 pass writes `<stage>.oscillation<n>.pool.json`, its whole pool before the hand-over
 trims it, from which the rewind below takes the solutions that meet the last pass's exit
-rules (the tilt `minXzSum`, the step parity) when a later pass finds nothing. `--stage` still
+rules (the tilt `minXzSum`, the step parity) when a later pass finds nothing. The rewind
+reads only the passes of its own stage. A stage that continues another's oscillations
+(`dr-final`) begins after the input's latest, so it has no earlier pass to take solutions
+from, and a pool file under its name that an earlier run left is not read. `--stage` still
 runs one stage alone; a pass in `start` applies to that stage when it is the one run.
 
 # Configuration
@@ -161,17 +219,18 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 	"visualizer": "../../analysis/visualizer.py",
 	"visualize": { "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
 	"scattershot": { "maxShots": 3000, "maxSolutions": 100, "seed": 6, "deterministic": false, "...": "any Configuration field" },
+	"targetNx": -0.1792, "targetNz": 0.3929998875,
 	"stages": [
 		{
 			"name": "are-fix", "type": "are-fixer", "startFrame": 3250,
-			"args": { "targetNx": -0.1792, "targetNz": 0.3929998875, "tolerance": 0, "quadrant": 4, "minXzSum": 0.5 },
+			"args": { "tolerance": 0, "quadrant": 4, "minXzSum": 0.5 },
 			"export": true
 		},
 		{
 			"name": "dr", "type": "dr-oscillations", "startFrame": 3250, "input": "are-fix",
 			"scattershot": { "maxSolutions": 100, "csvSamplePeriod": 10 },
 			"args": { "equilibriumFrame": "input:handoverFrame", "quadrant": 4, "platform": 84,
-			          "targetNx": -0.1792, "targetNz": 0.3929998875, "maxOscillations": 5,
+			          "maxOscillations": 5,
 			          "normalSpecs": { "startXzSum": 0.6, "minXzSum": 0.69, "minAxis": 0.05, "...": "see config.json" } },
 			"select": { "sortBy": ["fSpd"], "take": 10 },
 			"visualize": { "filters": [{ "column": "MarioFSpd", "max": 8 }] },
@@ -199,6 +258,28 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   `shotsPerUpdate`, `startFromRootEveryNShots`, `maxConsecutiveFailedPellets`,
   `maxSolutions`, `seed`, `fitnessTieGoesToNewBlock`, `deterministic`, `csvSamplePeriod`).
   A stage's own `scattershot` object overrides them.
+- `objects`: the corner resource's objects, for every stage that runs on the corner
+  (`"resource": "corner"`, below): any of `pyramid`, `otherPyramid`, `trackPlatform` and
+  `bully`, `[]` for Mario alone. They are stated once here because the stages of one
+  pipeline want the same ones (the maintainer, 2026-11-24), so a change of them is one
+  line. A stage that names its own `objects` has that list instead of this one, whole. A
+  corner stage with no list, here or its own, is an error.
+- `targetEdge`: the squish edge the setup targets, `"x"` or `"z"`: the axis the edge runs
+  along (uscx, uscz). It is stated once here (the maintainer, 2026-11-24) and is the only
+  setting that differs between the two ("Targeting the other edge"). The oscillation
+  stages name a crossing's direction by it: `"far"` is the crossing that runs toward the
+  corner the squish edge is at. The ending takes its edge from it, and its corner from the
+  corner its input's oscillations ran in. A config with no `targetEdge` has `"far"` toward
+  the next corner in the order 1, 2, 3, 4, 1, and its ending names its own `targetEdge`
+  and `targetQuadrant`.
+- `targetNx`, `targetNz`: the setup's target normal, the pyramid's normal the squish
+  cancel needs. It is stated once here (the maintainer, 2026-12-01) for the fixer and the
+  oscillation stages: the fixer sets the adjusted remainder error against it, and the
+  oscillations conserve that error. The two keys come together. A stage that names its
+  own `targetNx` and `targetNz` in its `args` has those instead; a stage with a target in
+  neither place is an error. The ending does not read these. Its own `targetNx` and
+  `targetNz` are optional and pin the normal on the squish frame; without them a squish
+  cancel at any normal on the hand-over's lattice counts.
 - `start`: optional, the stage a full run begins at, or `<stage>:<n>` for an oscillation
   pass of the `dr` stage, from the cached solutions, which must exist ("Running the
   pipeline"); `--start` on the command line overrides it.
@@ -213,8 +294,8 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   thread; or `corner`: the BitFS corner of ROADMAP 4.13, one per thread, each imported from
   the game `lead` frames before the stage's start frame (default 16: the stage's scripts
   look a few frames back, the tilt target 12, and a corner cannot go before the frame it
-  was imported at), with the `objects` the stage names among `pyramid`, `otherPyramid`,
-  `trackPlatform` and `bully`, `[]` for Mario alone; a corner stage's solutions are
+  was imported at), with the top level's `objects`, or with its own list where it names
+  one; a corner stage's solutions are
   replayed on the game afterwards, and only those that match are kept, the stage's
   summary saying how many), and a `visualize` block that opens the viewer on the
   stage's CSV: `title` (the stage's name unless given), `interpreter` (`pythonw` on Windows,
@@ -239,11 +320,26 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   the tilting pyramid's object slot (84, the one the movie's dive lands on, or 83;
   `BitFsObjects.hpp`, verified at start-up), `quadrant`, the corner as the signs of the
   normal's x and z there (1: +x +z, 2: +x -z, 3: -x -z, 4: -x +z), and in `normalSpecs`
-  the tilt (`|nX| + |nZ|`) from which the oscillation's regime holds, `startXzSum` (once
-  the tilt has been there it may not fall below it, and it may never fall more than 0.05
-  below the rest's own, and below it, once it has begun to climb, it may sit at most one
-  shift, 0.02, under its highest yet; `minXzSum` by default; the first pass runs the swing's first leg
-  from the rest, which keeps the rest's own tilt, and the swings' ends build it up), the
+  the tilt (`|nX| + |nZ|`) from which the oscillation's regime holds, `startXzSum`
+  (`minXzSum`, the low end of the exit window, by default; it may be lower, never
+  higher). The stage's rule for the tilt is three floors, judged on every frame after the
+  leg. Once the tilt has been at `startXzSum` it may not fall below it. It may never fall
+  more than `maxDropBelowRest` below the rest's own, 0.05 when absent; where `startXzSum`
+  is lower than the rest's tilt less that, the tilt may fall as far as `startXzSum`, so
+  the floor is the lower of the two, and since the tilt moves in steps of 0.02 from the
+  rest's, 0.05 allows two steps down and 0.07 three. And below `startXzSum`, once it has
+  begun to climb, it may be at most one shift, 0.02, under its highest yet. With
+  `tiltRule` at `"window"` (`"floors"` when absent) the stage has the window rule in the
+  floors' place, as the committed `dr-final` does (the maintainer, 2026-12-01; ROADMAP
+  4.35). `startXzSum` is then the window floor: on every frame a tilt below it may not go
+  down, and a tilt at or above it may not go below it. The floors compare a state with
+  the tilt its lineage had earlier, and from roots that `dr` had brought down from the
+  fixer's hand-over they refused every state of `dr-final` on its first frame. The
+  window rule compares a frame only with the frame before it and with the floor, so it
+  holds whether the stage's roots are below its window, in it or above it. It does not
+  read `maxDropBelowRest`. (The first pass runs the swing's first leg from the rest,
+  which keeps the rest's own tilt, and the swings' ends build it up.) Also in
+  `normalSpecs`: the
   old lineup's handover, `handoverXzSum` (0, none; above the rest's own tilt the first pass
   is the old lineup instead, random sticks with the leg and the corner run mixed in,
   running the tilt up to it and handing over there with speed and leads, which is rare, 3
@@ -290,17 +386,24 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   of 16 without, 8 and 1 at 90; 60 cuts the turnaround's own overshoot of up to 90
   units, 3 of 16), so the table it starves the search of is not what the lineage that
   leaves was missing; the forward speed at which the leg from the rest ends and the first
-  swing begins, `legExitSpeed` (27.5 in the committed config, corner 3's; 17.5 in the
-  uscz setup the census below was taken on; 16, the game's turnaround threshold, by
-  default): the census of 2026-10-04 inside the first-oscillation pass found
+  swing begins, `legExitSpeed` (17.5 in the committed config; 16, the game's turnaround threshold, by
+  default; it is the least speed the first oscillation may turn around at, and a higher
+  value leaves the first oscillation too few frames from most hand-overs, "The first
+  oscillation's deadline" below): the census of 2026-10-04 inside the first-oscillation pass found
   that the swing crosses only when it reverses within a frame or two of the leg's end, an
   uphill frame that costs about a unit of speed and then the turnaround the game refuses
   under 16, before the lead-steered run carries Mario out to the +x side where no crossing
   comes before the sinking end is under him, so a leg handed over at 16 cannot, and the
   first swing draws the uphill turn and the turnaround as often as the run, where the
   later swings keep the run's weight (three times in four was measured no better); the
-  first swing may begin its turnaround from any frame, where every later swing turns
-  only from a frame the slope took speed on, since from the rest's equilibrium the chord
+  first oscillation may begin its turnaround from any frame, where every later oscillation's
+  turnaround is uphill throughout: it begins after a frame the slope took speed on, and
+  the slope takes speed on every frame Mario slows on, so that he loses the game's full
+  4.9 a frame (on a frame he faces downhill he loses 3.1, and his facing is fixed while
+  the pyramid keeps tilting under him, so a turnaround that begins uphill can come to face
+  downhill; the stage's metric script carries that from frame to frame and the stage
+  refuses such a turnaround; ROADMAP 4.26). The first oscillation is free of the rule
+  since from the rest's equilibrium the chord
   ahead is downhill and no such frame comes on it (with the rule, the lineages left the
   chord to find one and drowned; free of it, 16 plain runs of 16 found the first
   oscillation full against 6, 2026-10-04); and
@@ -369,13 +472,13 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   `runUpAxis` (12 in the config) is a frame of the run out with the stick along the axis
   whose tilt has to flatten, toward the pyramid's center line; over 0, the uphill-turn phase
   draws by the config's weights too (the lead run, this frame, the turnaround and the
-  targeted oscillation), and its turnaround begins only after a frame that ran uphill, so
-  that it takes speed at the game's full 4.9 a frame. `faceDownSlope` (0.67) is the frame
+  targeted oscillation). Whatever the weights, a later oscillation's turnaround is drawn
+  only after a frame that ran uphill, the rule above. `faceDownSlope` (0.67) is the frame
   the turnaround stops on, with the stick just past the angle the game counts as held
   back, 100 degrees from the facing, on the downhill side; its weight is beside the way
   back's two moves, which weigh 1 each, so 0.67 is one turnaround in four. `keepFacing`
   (0.4, one frame in six) is a frame of the way back that does not turn. With all three at
-  0, their default, the stage draws exactly as it did before them. What they change on
+  0, their default, none of them is in the draw. What they change on
   the corner 3 setup is in docs/performance-changelog.md (2026-11-21). They go with the
   tilt the last oscillation is asked for: their fastest crossings come at a tilt of 0.63
   to 0.69, so a `dr-final` window there suits them (the committed one is 0.65 to 0.67).
@@ -383,6 +486,35 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   crossings the weights before them (9, 4, 1 and 1) make, since nothing asks an
   oscillation to hold its tilt and the search ranks by speed (the same changelog entry;
   ROADMAP 4.12).
+  `runningLoop` (0 in the config) is the running loop (the maintainer, 2026-12-02): Mario
+  reverses at the end of the run out by running a loop, in the turnaround's place. He
+  slows on one to three frames of a turnaround, breaks it off into a walk, and turns
+  2048 a frame, round through the downhill until he faces the way he has to run back.
+  He may climb a few frames up the slope first, for room. The way back's moves go on
+  from there. The weight is beside the turnaround's in the uphill-turn phase. On this
+  setup the move gives no hand-over. A loop fits on the platform only early in the
+  oscillation, and then ends seven or more frames before the crossing is due. And
+  after a brake of three frames it is no faster than a turnaround. The config leaves
+  it at 0 (ROADMAP 4.38).
+  `diveRecover` (0 in the config) is the dive recover turn (the maintainer, 2026-12-02):
+  Mario reverses with a pause-buffered dive recover up the slope and a quickturn, in
+  the turnaround's place. He turns uphill, dives from 29 of speed or more, rolls out to
+  the platform's far side, stops on the landing, may stand there for some frames, and
+  leaves facing any way. The weight is beside the run out's moves. A stage needs three
+  more things for it. While the rollout is above the pyramid's band the tilt falls 0.02
+  a frame, which both tilt rules refuse, so `startXzSum` has to be under that dip (0.5
+  and 0.6 were measured, with the exit window left alone). Its crossings have less tilt
+  across the squish edge than a turnaround's, so `oneCell` has to name a cell it
+  reaches, or be off. And a dive needs 29 of speed after the turn uphill, which the
+  run out's other moves take away: a weight on `probeRun` lets Mario gain speed first.
+  Then its crossings are at 36 to 39, where a turnaround's are at 33 to 36. But they
+  come 5 to 9 frames later. An exit cell fewer than three tilt steps under the
+  stage's roots is reached late and from one root: with roots at 0.697 and the cell
+  at 0.657, a run of 500,000 shots found its first crossing after 56,700 shots or
+  more, and 29 to 39 in all. The ending finds squish cancels from the turn's
+  hand-overs in the thousands (its metric script took the turn for the ending's own
+  dive recover approach until 2026-12-02, and found next to nothing).
+  The config leaves it at 0 (ROADMAP 4.39).
   The stage conserves the
   fixer's adjusted remainder error exactly from the hand-over frame on, which needs set
   values whose 0.01 steps round back exactly across the tilts the oscillations use: the
@@ -451,8 +583,8 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   because that is what the oscillation wants: at tilt 0.6 a rest on the diagonal crosses
   (100 first oscillations in 3,000 shots) and one 20 units to either side does not
   (ROADMAP 4.6). From the movie's own dive slide (frame 3269) the rollout reaches tilts up
-  to about 0.6 only; from the run before the dive (3250, the committed start) 0.67 and
-  beyond. The regime the fixer works in, measured 2026-10-06 and locked by `bitfs-turn
+  to about 0.6 only; from the run before the dive (3250, the stages' start on the pyramid
+  movie; 3279 on the track movie) 0.67 and beyond. The regime the fixer works in, measured 2026-10-06 and locked by `bitfs-turn
   --test` (one line per case; the case runs on the target it was measured with, the uscz
   setup's (-0.1792, 0.393), whatever target the config carries, and so do the first
   oscillation's case and the refusals'): every corner at the tilt floor 0.5, exact and within 100
@@ -475,7 +607,14 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   corner 3 and runs toward corner 4 along the -x edge, the squish over the +z edge, with
   no target normal in the ending. The two kinds are not alike (the maintainer,
   2026-10-06): `uscz` is much more lenient, where `uscx` generally needs the movement to the
-  squish spot optimized, Mario having to reach it before the normal's y gets too low. The
+  squish spot optimized, Mario having to reach it before the normal's y gets too low.
+  Measured on 2026-11-23 and 24 (ROADMAP 4.27): the `uscx` ending found 19 to 199 squish
+  cancels a run, and the same stages aimed at the other edge, the run along the -z edge
+  with the squish over the +x edge (`uscz`), reached the ending's cap of 1,000 in a
+  quarter of its shots. Both are served by the same scripts and the same four stages
+  (the maintainer, 2026-11-23 and 24): the corner and the edge are settings, and a config
+  targets one edge, the committed one uscx from corner 3 ("Targeting the other edge"
+  below). The
   `uscz` setup the config had before (corner 4 toward corner 1 along the +z edge, the
   target (-0.1792, 0.393)) is `config.json` at git 065470c, and what the new move weights
   need of it is in ROADMAP 4.12. A pass's solution is the crossing that reached its
@@ -498,7 +637,8 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   are outside the regime whatever the tilt, under the climb rule and the sub-regime bins
   and free of the speed rule under its `"regime"` setting, and from it the tilt over
   `startXzSum` is the regime, with its floor and the speed rule (the maintainer,
-  2026-10-17).
+  2026-10-17). The window rule does not go by this setting: it holds on every
+  oscillation.
   The direction is fixed at the stage's start (the maintainer, 2026-10-17): the first
   crossing's is the leg's reversed, which the rest's normal decides (the leg runs along
   the rest's steeper axis, away from the lower edge; `Scattershot_BitfsDr::FirstCrossingAngle`),
@@ -527,7 +667,28 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   and the knob is a diagnostic; the cause is ROADMAP 4.6's open item. From the second
   crossing on, a crossing's normal must sit at least `minCrossingAxisDiff` (0.2 in the
   committed `dr` stage, 0.3 in its `dr-final`) further along one axis than the other, the lag the example movies'
-  crossings carry (ROADMAP 4.12). A pass that yields nothing does not end the run: the
+  crossings carry (ROADMAP 4.12). The ending needs that lag at the hand-over, for the
+  frames its final run takes: each of the 659 squish cancels looked at came from a
+  crossing with 0.488 or more of tilt across the squish edge, which at a tilt T is a
+  difference of 0.976 - T, and all but two from one whose probed downhill run reached 37
+  (with 0.498 at the crossing a slower run has been enough now and then, with 0.488
+  never; ROADMAP 4.11, 2026-11-23). From the second crossing on, too, one axis of a
+  crossing's normal must be at least `minMajor` (0.3). With `oneCell` set, the stage's
+  hand-overs all cross at one normal, and nothing picks it by hand (the maintainer,
+  2026-11-23). Every crossing lies on the fixer's lattice, whole 0.01 steps from the
+  target normal on each axis, so the normals a crossing can have are cells 0.01 apart.
+  The tilt window (`minXzSum` to `maxExitXzSum`) holds the sum of the two axes, 0.665 in
+  the committed `dr-final`. Along one tilt the cells' differences lie 0.02 apart, and
+  the hand-over's cell is the first whose difference is `minCrossingAxisDiff` or more:
+  (-0.177, -0.488) at the committed 0.3, (-0.167, -0.498) at 0.32. A solution of the
+  last pass must be in that cell, as it must have the window's tilt. Without `oneCell`
+  the stage hands on its fastest crossings of every cell from that difference up: 64,
+  34 and 2 of 100 over three cells in one run. The committed `dr-final` has it on; a
+  run of it found 200 crossings in the cell and handed on the 100 fastest. Aimed at
+  the other edge, its cell is the same one with the two axes swapped. The
+  committed `dr` has it off: its crossings are what `dr-final` starts from, whatever
+  their cell (ROADMAP 4.6). A pass that
+  yields nothing does not end the run: the
   stage hands on every earlier solution that meets the last pass's rules (the tilt
   `minXzSum`, the step parity) from the passes whose crossing heads toward the
   squish-cancel quadrant (the final pass's parity, since the passes alternate), each
@@ -538,9 +699,15 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   while the tilt climbs, hands on its regime part, and a pass that fails right after its
   lineage reached the regime has the earlier passes' eligible solutions behind it; a run
   ends with nothing only when no earlier pass of the right direction found a solution at
-  the exit tilt. The last pass's solutions leave their crossing running toward the far
-  end of the chord, the squish edge's corner, unless `lastCrossingDirection` is `"near"`,
-  the other way (the stage adds an oscillation where the count would end the wrong way).
+  the exit tilt. The earlier passes are the stage's own. A stage that continues another's
+  oscillations, `dr-final`, has none before its first pass, so when that pass finds
+  nothing the stage ends with nothing (ROADMAP 4.35). The last pass's solutions leave their crossing running toward the far
+  end of the chord, the end toward the corner the squish edge is at, unless
+  `lastCrossingDirection` is `"near"`, the other way (the stage adds an oscillation where
+  the count would end the wrong way). Which end the squish edge's corner is at follows
+  from the top level's `targetEdge` ("Targeting the other edge" below). The stage prints
+  the first and the last crossing's direction, and the corner each runs toward, at its
+  start.
   A second oscillation stage whose `input` is an oscillation stage continues its lineages
   (the maintainer's two-stage lineup, 2026-10-13, ROADMAP 4.12: the committed `dr` stage
   oscillates at a lower tilt, where the swings keep their speed, and ends near; `dr-final`
@@ -556,15 +723,162 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   adds. After each pass the stage prints what it found and the
   roots it carries, their speed, tilt and oscillation, and each retry, which is what to
   read when a run stalls.
+- The stages before the ending keep clear of the BitFS track platform (the maintainer,
+  2026-11-24): `trackPlatformClearance` in the `args` of the `are-fixer` and
+  `dr-oscillations` stages, 50 when absent, 0 for no rule. The platform rides a track along
+  x at z = 0, past both pyramids, and its box reaches 306 units to the pyramids' side, so
+  its wall on that side is at z = -306 wherever it is. The rule refuses a state in which
+  Mario is within the clearance of that wall in z: at 50, any z above -356. A wall reaches
+  Mario from 50 units, so he can then neither touch the wall nor be over the platform's
+  top. Only his z is asked, not where the platform is on that frame, so the rule is the
+  same whether the platform waits (the pyramid movie) or moves (the track movie), and
+  whatever frame it passes at. The fixer asks it of its rest and its hand-over, an
+  oscillation stage of every state it keeps. In corner 3, the committed setup's, the rule
+  never applies: the pyramid's top ends 52 units short of the limit when flat, and further
+  when tilted that way. A pyramid tilted toward +z by 0.2 or more has its top's +z edge
+  inside the clearance, so in corners 1 and 4 the rule also refuses the part of the top
+  beside that edge. The ending has no such rule. Neither has the `tilt-target` stage type,
+  which the perf suite's Tier D workloads run with counts that are the baseline's.
 
 The committed config is the pipeline as it stands: the ARE fixer (ROADMAP 4.8), which
 sets the adjusted remainder errors the setup needs on the pyramid's normal, one axis at a
 time, in two seconds and without a search, from the run before the movie's dive onto the
-platform (frame 3250), and hands Mario over running; then
+platform (frame 3279 of the track movie), and hands Mario over running; then
 the oscillations, and the ending (ROADMAP 4.11: the final run, the approach, the leave and
 the squish probe, one search whose solutions say which way through they took), every stage
-from 3250, with
-a CSV and the viewer on every search stage (every tenth novel block).
+from 3279, with
+a CSV and the viewer on every search stage (every tenth novel block). The config targets
+one squish edge, uscx from corner 3: `ending` starts from `dr-final`'s crossings, runs
+along the -x edge into corner 4 and squishes off the x-aligned +z edge. It found 19 to
+199 squish cancels a run on 2026-11-23 and 24. The stage stops at 1,000 squish cancels
+and exports a movie for each of them.
+
+**Targeting the other edge.** The same four stages serve either squish edge, and one
+setting chooses it: the top level's `targetEdge`. No script and no stage is specific to
+an edge (the maintainer, 2026-11-23 and 24: the same scripts for uscx and uscz, and an
+oscillation pipeline that works whichever edge is targeted). From one oscillation corner
+the two edges lie toward the chord's two ends. From corner 3:
+
+| `targetEdge` | The final run | The squish edge |
+|---|---|---|
+| `"x"`, as committed (uscx) | along the -x edge into corner 4 | +z |
+| `"z"` (uscz) | along the -z edge into corner 2 | +x |
+
+Nothing else changes between the two, because the stages take what they need from it:
+
+- The oscillation stages call a crossing that runs toward the squish edge's corner
+  `"far"`. `dr` ends its last pass near, and `dr-final` adds one oscillation that ends
+  far, for either edge. The crossings alternate direction, so for uscz `dr` ends at its
+  sixth oscillation where it ends at its fifth for uscx, and `dr-final` adds the seventh.
+  Each oscillation stage prints its first and its last crossing's direction and the
+  corner each runs toward.
+- The ending takes its edge from the setting and its corner from the corner its input's
+  oscillations ran in, and prints both: "the final run goes from corner 3 toward corner
+  4, the squish edge +z (the x-aligned edge)".
+
+Run both ways on 2026-11-24, two configs alike but for that line (seed 6, the track
+movie, `dr-final` at 50,000 shots), every solution replayed on the game:
+
+| | `"x"` (uscx) | `"z"` (uscz) |
+|---|---|---|
+| `dr`'s last pass | the fifth oscillation, toward corner 2: 1,000 | the sixth, toward corner 4: 1,000 |
+| `dr-final`'s crossings in its cell | 159 in (-0.18, -0.49) | 137 in (-0.49, -0.18) |
+| The ending's squish cancels | 56 in its 500,000 shots | 1,000, its cap, in 169,000 shots |
+| The whole run | seven minutes | five minutes |
+
+**The first oscillation's deadline.** The first oscillation has a fixed number of frames
+to reach its crossing, and the fixer's hand-over sets that number. When a first
+oscillation finds nothing ("no solutions at target oscillation 1"), check this first.
+
+The leg runs against the steeper axis of the hand-over's normal, z on the committed
+setup. While Mario is on the leg's side of the equilibrium point on that axis, the axis
+steps toward flat by 0.01 a frame. That goes on through the leg, the turnaround and the
+way back, until he is past the point again. The stage refuses a normal under `minAxis`
+(0.05) on an axis. So a hand-over with 0.3278 on z leaves the first oscillation 27
+frames, and three things have to fit into them:
+
+- the leg, up to the speed at which it ends (`legExitSpeed`): about a frame for every
+  1.25 of speed Mario still has to gain;
+- the turnaround: a frame for every 3.3 of speed, because on the first oscillation he
+  faces downhill while he slows;
+- the way back from the stop: six frames at the least, for the 17 of speed the first
+  crossing must have (`minFirstCrossingSpeed`), and about ten after a turnaround at 24 or
+  more, which stops him 120 to 180 units past the point.
+
+`legExitSpeed` is the least speed the first oscillation may turn around at. From that
+speed on the search picks the turnaround's frame itself, so a value just over the game's
+own 16 leaves it every choice, and a higher value takes the earlier turnarounds away.
+Measured 2026-11-24 from the committed hand-over, on three to five seeds a row, the
+committed settings otherwise (ROADMAP 4.28):
+
+| `legExitSpeed` | Frames left when the leg ends | The turnaround | Left for the way back | First oscillation's solutions |
+|---|---|---|---|---|
+| 16 | 24 | 6 | 18 | 1,000 in 6,760 to 10,764 shots |
+| 17.5 | 24 | 6 | 18 | 1,000 in 2,534 to 5,019 shots |
+| 20 | 22 | 7 | 15 | 1,000 in 3,821 to 7,667 shots |
+| 22 | 21 | 7 | 14 | 1,000 in 5,476 to 9,864 shots |
+| 24 | 19 | 8 | 11 | 321 to 364 in the pass's 20,000 shots |
+| 25 | 18 | 8 | 10 | 123 to 237 |
+| 27.5 | 16 | 9 | 7 | none |
+
+At 16 the leg is over on its first frame, because the hand-over already runs at about
+16. The first oscillation then starts from two states, where a leg of a frame or two
+gives it 1,000 to start from.
+
+The config had 27.5 from 2026-11-20 to 2026-11-24. The fixer's hand-overs differ by a
+frame or two: its search is exact to the float, so a start 0.6 units off gives another
+rest. At 27.5 that frame decided everything. A leg that ends at 27.5 needs about 19
+frames after it, 9 for the turnaround and 10 for the way back, and eleven hand-overs
+left 14 to 20. The six that left 18 or fewer gave no first oscillation. Three that left
+19 or 20 gave 1 to 50 solutions in 20,000 shots. At 17.5 all eleven give one, 180 to
+1,000 solutions.
+
+The stage prints the number with the leg's result: "the first oscillation has 24 frames
+left where the leg ends soonest (the normal's z above minAxis 0.05)".
+
+The hand-over's tilt sets a second limit. The leg's other axis, x here, grows on every
+frame until the crossing, and the platform's low end is under the lava once the normal's
+x and z have a combined length of about 0.53 (ROADMAP 4.6). So a hand-over at a higher
+tilt gives fewer first oscillations whatever the leg does. In 20,000 shots at 17.5: the
+pass's full 1,000 at a tilt of 0.525 or 0.545, 912 to 981 at 0.565, 378 to 765 at 0.585,
+180 to 358 at 0.605 and 0.625. At 27.5 the two hand-overs over 0.6 gave nothing with 19
+frames left.
+
+**On the track movie.** The pyramid movie crosses the BitFS track platform on its way to
+the pyramids without starting it. `movies/bitfs-pyramid-track-jp.m64` is the same movie
+with the platform started (docs/libsm64.md, "A movie with the track platform started"):
+Mario walks one circle on the platform, which then moves along its track for good, and
+takes the pyramid movie's route again 29 frames behind it. At the stages' start frame,
+3279 where the pyramid movie has 3250, he is 0.6 units from the pyramid movie's Mario,
+with the same speed, facing and action. `config.json` names the track movie since
+2026-11-24 (the maintainer). Three things have to hold in a config that runs on it, and
+the committed one has them:
+
+- `"m64"` is `../../movies/bitfs-pyramid-track-jp.m64`;
+- every stage's `"startFrame"` is 3279, where the pyramid movie has 3250;
+- the top level's `"objects"` are `["pyramid", "otherPyramid", "bully"]`. The corner
+  refuses a moving track platform, and a stage that has it ends at once with "the track
+  platform moving (its track balls)".
+
+To go back to the pyramid movie, name it, set every `"startFrame"` to 3250 and put
+`trackPlatform` back among the `"objects"`. Solutions saved from one movie do not fit the
+other: their inputs are 29 frames apart. Start from the first stage, with another
+`outputDirectory` if the old results are to be kept.
+
+Two things to expect on the track movie (ROADMAP 4.28, measured 2026-11-24):
+
+- The fixer finds another hand-over than on the pyramid movie, since its search is
+  exact to the float and Mario starts 0.6 units off: it is taken a frame sooner after
+  the rest, at frame 3365, and its normal is a step flatter on z. Until 2026-11-24 the
+  first oscillation found nothing from it, and the run stopped there; the cause was the
+  `legExitSpeed` setting ("The first oscillation's deadline" above). The committed
+  config now runs whole on the track movie (seed 6): 1,000 oscillation solutions; 100
+  final hand-overs in the usual cell, (-0.18, -0.49); and 19 squish cancels off the +z
+  edge, with 84 and 148 in two more runs of that stage from the same hand-overs.
+- Without the platform among its objects the corner cannot tell when Mario meets it.
+  Before the ending the rule above keeps him out of its reach. In the ending a squish
+  cancel that meets the platform on the game is dropped by the replay on the game. In
+  the runs of 2026-11-24 every squish cancel replayed on the game, so none had met it.
 
 # The viewer
 
@@ -659,7 +973,7 @@ type's own:
 | every type | `MarioX`, `MarioY`, `MarioZ`, `MarioFYaw`, `MarioFSpd`, `MarioAction` (in hex with the action's name after it, `0x04000440 (ACT_WALKING)` for walking; a filter on it reads the hex), `PlatNormX`, `PlatNormY`, `PlatNormZ` |
 | `tilt-target` | plus `MarioYVel` |
 | `dr-oscillations` | plus `Oscillation`, `Crossing`, `Phase` (the metric script's phase by name: `INITIAL`, `RUN_DOWNHILL`, `TURN_UPHILL`, `TURN_AROUND`, `RUN_DOWNHILL_PRE_CROSSING`, and two the search no longer reaches), `XzSum` (the tilt: the magnitudes of `PlatNormX` and `PlatNormZ` added) |
-| `sc-ending` | plus `Phase` (`SWING` the run, `DIVE`, `BRAKE`, `EDGE` stopped on the platform, `AIR` after the departure; the dive recover is three moves, the dive, the rollout and the landing, and a row is written where a move ends in a new block, so a dive recover the search had not seen before has a `DIVE` row on the dive's slide, one in the rollout and an `EDGE` row at its landing stop, `ACT_DIVE_SLIDE`, `ACT_FORWARD_ROLLOUT` and `ACT_FREEFALL_LAND_STOP`, all forced and with `Approach` `DIVE_RECOVER`), `Approach` (`NONE`, `DIVE_RECOVER`, `BRAKE`), `StepsX`, `StepsZ` (the 0.01 steps from the normal to the target on each axis, signed; without a target, to the hand-over's normal), `Departed` and `SquishCancel` (`true` or `false`; the stage's solution is the squish cancel, so `SquishCancel` true marks exactly the solutions, and the search forces every such row), `MarioYVel`, and on a probed frame what the probe's recorded placement made of Mario a frame on, `ProbeAction` (hex and name, `0x00000000 (-)` where the probe did not run), `ProbeSpeed`, `ProbeHeight`, `SquishEdgeDist` (Mario's distance inside the squish edge by the face as the game places it, negative outside it), `Catch` (whether the next frame's face squishes him where he is: -2 not looked at, -1 no, 0 a squish no push of the probe cancels, else how many of its pushes do), `LeaveAction` (on a departed row, the action Mario left the platform from, hex and name; `0x00000000 (-)` before the departure) |
+| `sc-ending` | plus `Phase` (`SWING` the run, `DIVE`, `BRAKE`, `EDGE` stopped on the platform, and `SWING` again with no approach once he walks at over 16 of speed and is still gaining, as he does after an oscillation's dive recover turn, `AIR` after the departure; the dive recover is three moves, the dive, the rollout and the landing, and a row is written where a move ends in a new block, so a dive recover the search had not seen before has a `DIVE` row on the dive's slide, one in the rollout and an `EDGE` row at its landing stop, `ACT_DIVE_SLIDE`, `ACT_FORWARD_ROLLOUT` and `ACT_FREEFALL_LAND_STOP`, all forced and with `Approach` `DIVE_RECOVER`; the slide to the edge is two moves, the dive and the slide to the departure, with a `DIVE` row on the slide and `Approach` `DIVE_SLIDE`), `Approach` (`NONE`, `DIVE_RECOVER`, `BRAKE`, `DIVE_SLIDE`, `CROUCH_SLIDE`, `RUN_OFF`: a dive with the pause buffer's START on its frame, or with a rollout after it, is the dive recover's; a dive with neither is the slide to the edge's; a crouch slide, Z on a run, is a `BRAKE` phase with its own approach, and its first frame's row is forced; a run off is a leave from a run at over 16 of speed, named on the departure's row and from there on, whatever the approach was until then; after a boost the value has `BOOST_` before it, `BOOST_BRAKE`, `BOOST_CROUCH_SLIDE`, `BOOST_DIVE_RECOVER`, which is the second dive recover, `BOOST_DIVE_SLIDE` and `BOOST_RUN_OFF`, and it is `BOOST` alone while the boosted run has no approach yet; the approach is carried to every later row of the lineage, the squish cancel's included, so rows filtered on `SquishCancel` still say which way Mario came, where `Move` says only which move ended on that row), `StepsX`, `StepsZ` (the 0.01 steps from the normal to the target on each axis, signed; without a target, to the hand-over's normal), `Departed` and `SquishCancel` (`true` or `false`; the stage's solution is the squish cancel, so `SquishCancel` true marks exactly the solutions, and the search forces every such row), `MarioYVel`, and on a probed frame what the probe's recorded placement made of Mario a frame on, `ProbeAction` (hex and name, `0x00000000 (-)` where the probe did not run), `ProbeSpeed`, `ProbeHeight`, `SquishEdgeDist` (Mario's distance inside the squish edge by the face as the game places it, negative outside it), `Catch` (whether the next frame's face squishes him where he is: -2 not looked at, -1 no, 0 a squish no push of the probe cancels, else how many of its pushes the geometry admits, of 130: 26 distances from the shortest push the game allows, just over 52 units, to the longest, 115, each in five directions; the probe plays them in the game, the shortest first, until one cancels the squish), `LeaveAction` (on a departed row, the action Mario left the platform from, hex and name; `0x00000000 (-)` before the departure), `Boosted` (`true` or `false`: the run carries a dive recover's speed, a stick on the recover's landing stop's first frame having turned the stop into a run, a crouch slide, a turnaround or a dive at the landing's speed; every such row is forced; with the boost off every row has `false`), `CeilingStop` (`true` or `false`: in the air after the departure, a side face of the pyramid has stopped Mario's fall at the squish edge and he has no speed, on this frame or since an earlier one; on a squish cancel's row it tells the squish cancels with no speed from those that kept theirs; the glossary in AGENTS.md, "Ceiling stop"), `Move` (the move that made the row, by its name in the stage, `BOOST_DIVE`, `SECOND_DIVE`, `CROUCH_SLIDE`, `RUN_OFF` and the rest of `Scattershot_BitfsScEnding::CustomMoves`; `NO_SCRIPT` is the random frame and `-` the first row, which no move made; a move of several frames has one row, on its last frame; `Boosted`, `CeilingStop` and `Move` hold text, so the stage's `visualize.categorical` has to list them, as the committed config does, or the viewer reads no row) |
 
 A categorical column is written as text where text makes sense (the maintainer,
 2026-10-06): an enumeration by its names, a flag as `true` or `false`, the action in hex

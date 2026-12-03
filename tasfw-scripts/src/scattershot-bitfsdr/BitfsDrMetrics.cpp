@@ -91,6 +91,23 @@ bool BitfsDrMetrics::ValidateCrossingData(const BitfsDrMetrics::CustomScriptStat
     return true;
 }
 
+bool BitfsDrMetrics::InFirstCell(float nX, float nZ, float minCrossingAxisDiff)
+{
+    const float diff = std::fabs(std::fabs(nX) - std::fabs(nZ));
+    return diff >= minCrossingAxisDiff && diff < minCrossingAxisDiff + CellDiffStep;
+}
+
+bool BitfsDrMetrics::TiltStepAllowed(float xzSumBefore, float xzSum, float windowFloor)
+{
+    // Below the window floor the tilt may not go down. It moves in steps of 0.02; the 0.001
+    // keeps the rounding of a float sum from counting as a step.
+    if (xzSumBefore < windowFloor)
+        return xzSum > xzSumBefore - 0.001f;
+
+    // At the floor or above it, the tilt may not go below the floor.
+    return xzSum >= windowFloor;
+}
+
 const char* BitfsDrMetrics::PhaseName(Phase phase)
 {
     switch (phase)
@@ -130,6 +147,23 @@ bool BitfsDrMetrics::execution()
 
     CustomStatus.reachedNormRegime = lastFrameState.reachedNormRegime;
 
+    // The window rule (TiltStepAllowed), judged on this frame against the one before it and
+    // carried on. The record starts again on the frame after a crossing. A pass makes one
+    // oscillation from roots that are crossings, so it judges the frames it makes and not
+    // the frames its roots came by, which another stage may have made under another window
+    // floor (ROADMAP 4.35). The leg's frames are not judged: the last frame was in the
+    // initial phase.
+    CustomStatus.windowRuleBroken = lastFrameState.windowRuleBroken && !lastFrameState.crossedThisFrame;
+    if (lastFrameState.phase != Phase::INITIAL && !TiltStepAllowed(lastFrameState.xzSum, CustomStatus.xzSum, normalSpecsDto.startXzSum))
+        CustomStatus.windowRuleBroken = true;
+
+    // A turnaround is uphill so far when this frame of it ran uphill and so did the frames
+    // before: its earlier frames, or on its first frame the frame it began from.
+    CustomStatus.turnaroundUphill = CustomStatus.marioAction == ACT_TURNING_AROUND && CustomStatus.ranUphill
+        && (lastFrameState.marioAction == ACT_TURNING_AROUND ? lastFrameState.turnaroundUphill : lastFrameState.ranUphill);
+
+    // What the floors read of the lineage: whether the tilt has begun to rise, and the
+    // highest it has been since the rest.
     CustomStatus.xzSumStartedIncreasing = lastFrameState.xzSumStartedIncreasing;
     if (CustomStatus.xzSum > lastFrameState.xzSum + 0.001f)
         CustomStatus.xzSumStartedIncreasing |= true;
@@ -266,6 +300,7 @@ void BitfsDrMetrics::CalculateOscillations(CustomScriptStatus lastFrameState, Ma
         CustomStatus.crossingData.emplace_back(
             GetCurrentFrame(), CustomStatus.fSpd, CustomStatus.xzSum, CustomStatus.pyraNormX, CustomStatus.pyraNormZ, marioState->forwardVel, maxDownhillSpeed, inRegime);
         CustomStatus.currentCrossing++;
+        CustomStatus.crossedThisFrame = true;
     }
     else if (!CustomStatus.crossingData.empty() && marioState->forwardVel > CustomStatus.crossingData.rbegin()->maxSpeed)
         CustomStatus.crossingData.rbegin()->maxSpeed = marioState->forwardVel;
@@ -305,7 +340,12 @@ void BitfsDrMetrics::CalculatePhase(CustomScriptStatus lastFrameState, MarioStat
         break;
 
     case Phase::RUN_DOWNHILL:
-        if (lastFrameState.fSpd > CustomStatus.fSpd)
+        // The dive recover turn's dive may come before the run has lost any speed (the
+        // maintainer, 2026-12-02). Only where the search draws that move, so that a
+        // stage without it is as it was.
+        if (diveRecover && (marioState->action == ACT_DIVE || marioState->action == ACT_DIVE_SLIDE))
+            CustomStatus.phase = Phase::ATTEMPT_DR;
+        else if (lastFrameState.fSpd > CustomStatus.fSpd)
             CustomStatus.phase = Phase::TURN_UPHILL;
         break;
 
@@ -321,6 +361,12 @@ void BitfsDrMetrics::CalculatePhase(CustomScriptStatus lastFrameState, MarioStat
             CustomStatus.phase = Phase::RUN_DOWNHILL_PRE_CROSSING;
         else if (marioState->action == ACT_FINISH_TURNING_AROUND)
             CustomStatus.phase = Phase::RUN_DOWNHILL;
+        // A turnaround broken off into a walk after its first frame, as the running loop
+        // does with a brake of one frame: the way back begins here, as it does on a
+        // turnaround's second frame (the maintainer, 2026-12-02). Only where the search
+        // draws the loop, so that a stage without it is as it was.
+        else if (runningLoop && marioState->action == ACT_WALKING)
+            CustomStatus.phase = Phase::RUN_DOWNHILL_PRE_CROSSING;
         break;
 
     case Phase::RUN_DOWNHILL_PRE_CROSSING:
@@ -334,8 +380,10 @@ void BitfsDrMetrics::CalculatePhase(CustomScriptStatus lastFrameState, MarioStat
         break;
 
     case Phase::QUICKTURN:
+        // The dive recover turn has reversed Mario by its quickturn's idle frame, so the
+        // way back begins there. Without that move the phase is the old lineup's.
         if (marioState->action == ACT_IDLE)
-            CustomStatus.phase = Phase::RUN_DOWNHILL;
+            CustomStatus.phase = diveRecover ? Phase::RUN_DOWNHILL_PRE_CROSSING : Phase::RUN_DOWNHILL;
         break;
     }
 

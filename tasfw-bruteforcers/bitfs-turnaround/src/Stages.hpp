@@ -35,6 +35,13 @@ const StageType* FindStageType(const std::string& name);
 // Runs the stage named by context.stage.type; throws on an unknown type.
 SolutionSet RunStage(StageContext& context);
 
+// The roughTargetAngle after a crossing an oscillation stage in this corner calls "far"
+// (firstCrossingDirection, lastCrossingDirection): the crossing that runs toward the corner
+// the squish edge is at, which follows from the config's top-level "targetEdge". A config
+// that states no target edge has the far crossing at the angle A of the corner, as before
+// the setting existed.
+int16_t FarCrossingAngle(const PipelineConfig& pipeline, int quadrant);
+
 // Replays every solution on the stage's first resource (a game copy, or a corner) and writes
 // <outputDirectory>/m64/<stage>/<index>_<normal>_<speed>.m64.
 void ExportSolutionSet(const StageContext& context, const SolutionSet& set);
