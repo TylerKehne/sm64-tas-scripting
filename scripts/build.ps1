@@ -12,7 +12,10 @@
     in build\downloads (TASFW_DOWNLOAD_DIR), so once they are there the build is offline.
 
 .PARAMETER Config
-    Debug (default), Release or RelWithDebInfo.
+    Debug (default), Release or RelWithDebInfo. Official is Release with the official build's
+    fixed instruction set (/arch:AVX2), in build\Official, MSVC only: the preset CI's official
+    build of bitfs-turn uses (.github/workflows/official-build.yml). Built here it names no
+    commit, so it is still a local build (README.md, "The official build").
 
 .PARAMETER Clean
     Delete the build directory before configuring.
@@ -30,6 +33,9 @@
 
 .PARAMETER CMakeArgs
     Extra arguments appended to the configure command, e.g. -CMakeArgs '-DTASFW_WARNINGS_AS_ERRORS=ON'.
+    Give several through -Command, not -File, which passes a list as one string with commas
+    in it: powershell -ExecutionPolicy Bypass -Command "& scripts\build.ps1 -CMakeArgs '-DA=1','-DB=2'"
+    (docs/compilers.md, "PowerShell pitfall").
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\build.ps1
@@ -38,7 +44,7 @@
     powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Config Release -CMakeArgs '-DTASFW_WARNINGS_AS_ERRORS=ON'
 #>
 param(
-    [ValidateSet('Debug', 'Release', 'RelWithDebInfo')]
+    [ValidateSet('Debug', 'Release', 'RelWithDebInfo', 'Official')]
     [string]$Config = 'Debug',
     [switch]$Clean,
     [string]$Target = '',
@@ -54,6 +60,9 @@ $root = Split-Path -Parent $PSScriptRoot
 
 # The preset name is <compiler>-<config> in CMakePresets.json; $binDir repeats the preset's
 # binaryDir so -Clean and the "Built ..." line know it without parsing the presets file.
+if ($Config -eq 'Official' -and $Compiler -eq 'clang') {
+    throw 'The official build is MSVC''s: -Config Official takes no -Compiler clang.'
+}
 $presetCompiler = if ($Compiler -eq 'clang') { 'clang-cl' } else { 'msvc' }
 $preset = "$presetCompiler-$($Config.ToLower())"
 $binDir = Join-Path $root "build\$Config"

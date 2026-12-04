@@ -1,0 +1,228 @@
+# The official build of bitfs-turn (README.md, "The official build"; docs/solutions-
+# database.md, "Which builds may publish"). Its runs are the ones scripts/sc_db.py
+# publishes, and a reader downloads it to make a published run again.
+#
+# On every push to master, and by hand for a branch (Actions, "official build", "Run
+# workflow"), the build job makes bitfs-turn with the msvc-official preset: MSVC, Release,
+# the instruction set fixed at /arch:AVX2, and the commit and the branch built in. It
+# publishes the binary as a GitHub release named for the commit, bitfs-turn-<commit>, with
+# its SHA-256 beside it in bitfs-turn.exe.sha256. A commit's release is made once and never
+# replaced: published runs name its hash, and the same commit built again would be another
+# file. A run for a commit whose release exists builds nothing and checks that release.
+#
+# Then the determinism check, with every official build. The release's binary makes the same
+# deterministic run (tasfw-bruteforcers/bitfs-turnaround/determinism-check.json) on two
+# runners of different Windows images, and scripts/determinism_check.py compares the two
+# runs: the same squish cancels, the same movie of the first one, the same work. A reader's
+# rerun of a published run rests on that. The check needs the game, so it runs only with the
+# LIBSM64_KEY secret, as PR CI's game steps do; the unlocked game never leaves the runner.
+#
+# This is not PR CI (build.yml): the framework does not depend on the official build (the
+# maintainer, 2026-12-04).
+
+name: official build
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# Two runs for one commit, a push's and one started by hand, take turns, so only one of them
+# makes the release.
+concurrency:
+  group: official-build-${{ github.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TAG: bitfs-turn-${{ github.sha }}
+  LIBSM64_KEY: ${{ secrets.LIBSM64_KEY }}
+
+jobs:
+  build:
+    name: build and release
+    runs-on: windows-2025
+    timeout-minutes: 45
+    permissions:
+      contents: write # the release and its tag
+    outputs:
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - name: A branch's commit
+        if: github.ref_type != 'branch'
+        shell: bash
+        run: |
+          echo "::error::the official build is made from a branch's commit, and $GITHUB_REF is not a branch"
+          exit 1
+
+      - name: Is the commit's release made already?
+        id: existing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "made=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG is made already: it is kept, nothing is built, and the check runs on it"
+          else
+            echo "made=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.existing.outputs.made == 'false'
+
+      # As in build.yml: the dependency tarballs, cached, and fetched with retries before CMake
+      # asks for them (scripts/fetch_deps.py).
+      - name: Cache the fetched dependencies
+        if: steps.existing.outputs.made == 'false'
+        uses: actions/cache@v4
+        with:
+          path: build/downloads
+          key: downloads-${{ hashFiles('CMakeLists.txt', 'tasfw-tests/CMakeLists.txt', 'tasfw-perf/CMakeLists.txt') }}
+      - name: Fetch the dependencies with retries
+        if: steps.existing.outputs.made == 'false'
+        shell: bash
+        run: python scripts/fetch_deps.py
+
+      - name: Set up MSVC environment
+        if: steps.existing.outputs.made == 'false'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja
+        if: steps.existing.outputs.made == 'false'
+        run: choco install ninja --no-progress -y
+
+      - name: Configure and build bitfs-turn (the msvc-official preset, the commit and branch built in)
+        if: steps.existing.outputs.made == 'false'
+        shell: pwsh
+        run: |
+          cmake --version
+          cmake --preset msvc-official "-DTASFW_COMMIT=$env:GITHUB_SHA" "-DTASFW_BRANCH=$env:GITHUB_REF_NAME" -DTASFW_WARNINGS_AS_ERRORS=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset msvc-official --target tasfw-bitfs-turnaround
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: The binary names its commit and branch
+        if: steps.existing.outputs.made == 'false'
+        shell: bash
+        run: |
+          build/Official/out/bitfs-turn.exe --config tasfw-bruteforcers/bitfs-turnaround/determinism-check.json --list | tee list.log
+          tr -d '\r' < list.log | grep -qxF "build: the official build of commit $GITHUB_SHA on $GITHUB_REF_NAME"
+
+      - name: Release it, or read the release made before
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ steps.existing.outputs.made }}" = "true" ]; then
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern bitfs-turn.exe.sha256 --dir released
+            echo "sha256=$(cut -d' ' -f1 released/bitfs-turn.exe.sha256)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          compiler=$(sed -n 's/^set(CMAKE_CXX_COMPILER_VERSION "\(.*\)")$/\1/p' build/Official/CMakeFiles/*/CMakeCXXCompiler.cmake | head -1)
+          cd build/Official/out
+          sha=$(sha256sum bitfs-turn.exe | cut -d' ' -f1)
+          echo "$sha  bitfs-turn.exe" > bitfs-turn.exe.sha256
+          cat > notes.md <<EOF
+          The official build of bitfs-turn at commit $GITHUB_SHA, on $GITHUB_REF_NAME (README.md, "The official build"). Made by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.
+
+          - MSVC $compiler, Release, /arch:AVX2: the msvc-official preset of CMakePresets.json.
+          - SHA-256 of bitfs-turn.exe: \`$sha\`, also in bitfs-turn.exe.sha256.
+          - It runs on a processor with AVX2, with the latest Visual C++ v14 Redistributable (x64): https://aka.ms/vc14/vc_redist.x64.exe.
+          - Its runs are the ones scripts/sc_db.py publishes, and the binary a rerun of them needs (docs/solutions-database.md). This release is never replaced.
+          EOF
+          gh release create "$TAG" bitfs-turn.exe bitfs-turn.exe.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "bitfs-turn ${GITHUB_SHA:0:7} ($GITHUB_REF_NAME)" --notes-file notes.md
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: determinism check, ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Without the game (no LIBSM64_KEY secret), no check
+        if: env.LIBSM64_KEY == ''
+        shell: bash
+        run: echo "::warning::no LIBSM64_KEY secret here, so no game and no determinism check"
+
+      - name: The release's binary, its SHA-256 checked
+        if: env.LIBSM64_KEY != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'bitfs-turn.exe*' --dir official
+          cd official
+          sha256sum -c bitfs-turn.exe.sha256
+          test "$(cut -d' ' -f1 bitfs-turn.exe.sha256)" = "${{ needs.build.outputs.sha256 }}"
+
+      # What a reader is asked to have (the release's notes): the latest Visual C++ runtime.
+      # The binary is built with Visual Studio 2026's, newer than the one on windows-2022.
+      - name: The latest Visual C++ v14 Redistributable, and what this machine is
+        if: env.LIBSM64_KEY != ''
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'vc_redist.x64.exe'
+          Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile $installer
+          $process = Start-Process -Wait -PassThru $installer -ArgumentList '/install', '/quiet', '/norestart'
+          if ($process.ExitCode -notin 0, 1638, 3010) { exit $process.ExitCode } # 1638: as new or newer installed; 3010: restart asked for
+          New-Item -ItemType Directory -Force determinism | Out-Null
+          $machine = @(
+            "${{ matrix.os }}: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+            "$((Get-CimInstance Win32_Processor | Select-Object -First 1).Name.Trim()), $([Environment]::ProcessorCount) logical processors"
+            "Visual C++ runtime $((Get-Item (Join-Path $env:WINDIR 'System32\msvcp140.dll')).VersionInfo.FileVersion)"
+          )
+          $machine | Set-Content -Encoding utf8 determinism/machine.txt
+          $machine
+
+      - name: Unlock libsm64
+        if: env.LIBSM64_KEY != ''
+        shell: pwsh
+        run: |
+          python -m pip install --quiet cryptography
+          # 4 copies: determinism-check.json's threads.
+          python scripts/unlock_libsm64.py --key-env LIBSM64_KEY --platform windows --out res --copies 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: The run, and the movie of its first squish cancel
+        if: env.LIBSM64_KEY != ''
+        shell: bash
+        run: |
+          official/bitfs-turn.exe --config tasfw-bruteforcers/bitfs-turnaround/determinism-check.json --stage ending --export-solution 0 --out check.m64 | tee check.log
+          cp build/determinism-check/solutions/ending.run.json determinism/run.json
+          cp check.m64 check.log determinism/
+
+      - uses: actions/upload-artifact@v4
+        if: env.LIBSM64_KEY != ''
+        with:
+          name: determinism-${{ matrix.os }}
+          path: determinism/
+          if-no-files-found: error
+
+  compare:
+    name: the two runs are the same
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        if: env.LIBSM64_KEY != ''
+      - uses: actions/download-artifact@v4
+        if: env.LIBSM64_KEY != ''
+        with:
+          pattern: determinism-*
+          path: runs
+      - name: Compare the runs (scripts/determinism_check.py)
+        if: env.LIBSM64_KEY != ''
+        run: python3 scripts/determinism_check.py runs/determinism-windows-2022 runs/determinism-windows-2025

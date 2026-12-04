@@ -71,3 +71,10 @@ size_t VerifyOnGame(const StageContext& context, SolutionSet& set);
 // without one). The movie is written to `out` only when they are the same. Returns what
 // kept it from being written, a line each; empty when it was written.
 std::vector<std::string> ExportRowMovie(LibSm64& game, const std::filesystem::path& movie, const SolutionSet& row, const std::filesystem::path& out);
+
+// One of a stage's squish cancels made into its movie (`bitfs-turn --export-solution`, a
+// rerun's way to a row's movie; docs/solutions-database.md, "Getting a row's movie"): the
+// solution at `ordinal` in `set`, from 0 in the order the stage saved them, written and
+// checked as ExportRowMovie writes and checks a row, against the state the solution records.
+// Returns what kept the movie from being written, a line each; empty when it was written.
+std::vector<std::string> ExportSolutionMovie(LibSm64& game, const std::filesystem::path& movie, const SolutionSet& set, size_t ordinal, const std::filesystem::path& out);

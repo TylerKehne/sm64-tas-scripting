@@ -11,11 +11,16 @@ for now it is a folder on a disk.
     python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
 
 publish reads the run manifest bitfs-turn writes beside a stage's solutions
-(solutions/<stage>.run.json), checks the run, builds its input tree, writes the run's rows,
-tree and run row as Parquet, shows what it is about to add and asks, then adds the files to
-the store's manifest. sql prints the statements that open the store in DuckDB, or runs a
-query after them. m64 joins a row's inputs from its run's tree and has bitfs-turn play
-them on the game, compare the state with the row's and write the movie (--export-row).
+(solutions/<stage>.run.json), checks the run, the binary that made it among the checks: it
+has to be the official build of its commit, CI's, from the commit's release. It builds the
+run's input tree, writes the run's rows, tree and run row as Parquet, shows what it is
+about to add and asks, then adds the files to the store's manifest. sql prints the
+statements that open the store in DuckDB, or runs a query after them. m64 makes a row's
+movie: from a run that stores its inputs it joins the row's inputs from the run's tree and
+has bitfs-turn play them on the game, compare the state with the row's and write the movie
+(--export-row). From a run that does not, it makes the run again with the run's official
+build (--export-solution), checks the row's squish cancel against the row, and keeps the
+rerun's solutions in analysis/reruns/<run>/ for the run's other movies.
 
 The store is --store, else the environment variable SC_DB_STORE. The tool runs in its own
 environment, scripts/.sc_db-venv, which it makes on first start from
@@ -38,6 +43,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VENV = ROOT / "scripts" / ".sc_db-venv"
 REQUIREMENTS = ROOT / "scripts" / "sc_db_requirements.txt"
+
+# The official build of bitfs-turn (README.md, "The official build"): CI's build of a pushed
+# commit, released as bitfs-turn-<commit> in this repository and never replaced. A download
+# is kept in build/releases/<commit>/ and checked by its SHA-256 at every use. Not in
+# build/Official, the official preset's build folder: Windows takes the two for one name.
+OFFICIAL_RELEASES = "https://github.com/TylerKehne/sm64-tas-scripting/releases/download"
+OFFICIAL_EXE = "bitfs-turn.exe"
+BUILDS = ROOT / "build" / "releases"
+RERUNS = ROOT / "analysis" / "reruns"  # a rerun's output directory for each run, kept for the run's other movies
 
 FRAME = struct.Struct(">Hbb")  # a frame of input as an .m64 file holds it: the buttons, big-endian, then the stick's x and y
 ROW_GROUP_ROWS = 122880
@@ -229,6 +243,54 @@ def utc_now():
 
 def refuse(message):
     raise SystemExit("refused: " + message)
+
+
+def official_build(commit):
+    """The official build of a commit: bitfs-turn.exe from the commit's release, downloaded
+    once into build/releases/<commit>/. None when the commit has no release."""
+    exe = BUILDS / commit / OFFICIAL_EXE
+    if not exe.exists():
+        import urllib.error
+        import urllib.request
+        url = f"{OFFICIAL_RELEASES}/bitfs-turn-{commit}/{OFFICIAL_EXE}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "sc_db"}), timeout=120) as response:
+                data = response.read()
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            raise SystemExit(f"cannot download the official build, {url}: {error}")
+        except urllib.error.URLError as error:
+            raise SystemExit(f"cannot download the official build, {url}: {error.reason}")
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        temporary = exe.with_name(exe.name + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, exe)
+    return exe
+
+
+def strip_comments(text):
+    """A bitfs-turn config's text without its // and /* */ comments, which bitfs-turn allows
+    and Python's json does not."""
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
 
 
 def run_id(started_at, manifest_bytes):
@@ -587,19 +649,33 @@ def check_run(manifest, inputs_mode, solutions, handovers):
         refuse(f"the run's game DLL ({manifest['dll']['path']}, SHA-256 {manifest['dll']['sha256'][:12]}...) is neither an unlocked "
                "build that scripts/unlock_libsm64.py pins nor wafel v0.8.1's")
 
-    # The movie: the file committed under that path, at the run's commit, or at HEAD for a
-    # build that names none.
+    # The build: the official build of the commit it names, the file of the commit's release
+    # (docs/solutions-database.md, "Which builds may publish").
+    commit = manifest.get("commit")
+    if not commit:
+        refuse("the run was made by a local build of bitfs-turn, which names no commit. publish takes the runs of the official build, "
+               "CI's build of a pushed commit (README.md, \"The official build\")")
+    official = official_build(commit)
+    if official is None:
+        refuse(f"commit {commit} has no official build: there is no release bitfs-turn-{commit}. The official build is made on every push to "
+               "master, and by hand for a branch (README.md, \"The official build\")")
+    if sha256_file(official) != manifest["exe"]["sha256"]:
+        refuse(f"the bitfs-turn that made the run is not the official build of commit {commit[:12]}: its SHA-256 is "
+               f"{manifest['exe']['sha256'][:12]}..., the release's {sha256_file(official)[:12]}...")
+
+    # The movie: the file committed under that path at the run's commit.
     movie = Path(manifest["movie"]["path"]).resolve()
     try:
         relative = movie.relative_to(ROOT).as_posix()
     except ValueError:
         refuse(f"the movie {movie} is not in the repository, so a reader cannot get it")
-    revision = manifest.get("commit") or "HEAD"
-    committed = git("show", f"{revision}:{relative}", binary=True)
+    if git("cat-file", "-e", f"{commit}^{{commit}}") is None:
+        refuse(f"commit {commit} is not in this repository, so the run's movie cannot be checked against it: fetch it first (git fetch)")
+    committed = git("show", f"{commit}:{relative}", binary=True)
     if committed is None:
-        refuse(f"the movie {relative} is not committed at {revision}")
+        refuse(f"the movie {relative} is not committed at {commit[:12]}")
     if hashlib.sha256(committed).hexdigest() != manifest["movie"]["sha256"]:
-        refuse(f"the movie the run played is not the file committed as {relative} at {revision}")
+        refuse(f"the movie the run played is not the file committed as {relative} at {commit[:12]}")
 
     if manifest.get("resource") != "game" and not manifest.get("replayedOnGame"):
         refuse("the stage ran on the corner and its solutions were not replayed on the game")
@@ -751,9 +827,9 @@ def publish(args):
         refuse(f"run {run} is already in the store")
     solutions_file, handovers_file = run_files(manifest_path, manifest)
     movie = check_run(manifest, args.inputs, solutions_file, handovers_file)
-    print(f"run {run}: stage {manifest['stage']} of {manifest['startedAt']}, {manifest['solutions']['count']:,} squish cancels. "
-          "Its files and settings pass the checks (the build's own hash is not checked yet: the official build comes later); "
-          "reading its solutions")
+    print(f"run {run}: stage {manifest['stage']} of {manifest['startedAt']}, {manifest['solutions']['count']:,} squish cancels, "
+          f"by the official build of commit {manifest['commit'][:12]} on {manifest['branch']}. Its files, its build and its settings "
+          "pass the checks; reading its solutions")
 
     columns, inputs = collect_rows(manifest, solutions_file)
     count = len(inputs)
@@ -929,41 +1005,174 @@ def m64(args):
     row = dict(zip(names, row))
     found = connection.execute("SELECT * FROM runs WHERE run = ?", [args.run])
     run = dict(zip([d[0] for d in found.description], found.fetchone()))
+    movie = ROOT / run["movie"]
+    if not movie.exists() or sha256_file(movie) != run["movieSha256"]:
+        raise SystemExit(f"{movie} is not the run's movie: it is missing or another file than the one the run played")
+    out = Path(args.out).resolve()
     if not run["inputsStored"]:
-        raise SystemExit(f"run {args.run} does not store its inputs; its movies come from a rerun of the run, which is not built yet")
+        m64_by_rerun(store, run, row, movie, args, out)
+        return
 
     nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
              connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [args.run]).fetchall()}
     data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
     if run["startFrame"] + len(data) // 4 != row["squishFrame"]:
         raise SystemExit(f"the row's inputs are {len(data) // 4} frames from frame {run['startFrame']}; they should end on the frame before its squish, {row['squishFrame']}")
-
-    movie = ROOT / run["movie"]
-    if not movie.exists() or sha256_file(movie) != run["movieSha256"]:
-        raise SystemExit(f"{movie} is not the run's movie: it is missing or another file than the one the run played")
-    solution_set = {
-        "stage": run["stage"], "type": run["stageType"], "startFrame": run["startFrame"],
-        "setup": {"pyramid": row["pyramid"], "corner": row["corner"], "edge": row["edge"]},
-        "solutions": [{
-            "frames": [[run["startFrame"] + k, buttons, x, y] for k, (buttons, x, y) in enumerate(FRAME.iter_unpack(data))],
-            "metrics": {name: row[name] for name in EXPORT_STATE},
-        }],
-    }
     exe = Path(args.exe).resolve() if args.exe else default_exe()  # Windows starts a program by a relative path with / in it only sometimes
     if not exe.exists():
         raise SystemExit(f"{exe} does not exist; build it (scripts/build.ps1 -Config Release) or name one with --exe")
+    frames = [[run["startFrame"] + k, buttons, x, y] for k, (buttons, x, y) in enumerate(FRAME.iter_unpack(data))]
+    export_row(exe, Path(args.config).resolve() if args.config else None, movie, run, row, frames, out)
+
+
+def export_row(exe, config, movie, run, row, frames, out):
+    """bitfs-turn --export-row: the row's inputs played on the game from the run's start frame,
+    the state at their end compared with the row's bit for bit, and the movie written."""
+    solution_set = {
+        "stage": run["stage"], "type": run["stageType"], "startFrame": run["startFrame"],
+        "setup": {"pyramid": row["pyramid"], "corner": row["corner"], "edge": row["edge"]},
+        "solutions": [{"frames": frames, "metrics": {name: row[name] for name in EXPORT_STATE}}],
+    }
     folder = Path(tempfile.mkdtemp(prefix="sc_db_m64_"))
     try:
         row_file = folder / "row.json"
         row_file.write_text(json.dumps(solution_set), encoding="utf-8")
-        command = [str(exe), "--export-row", str(row_file), "--movie", str(movie), "--out", str(Path(args.out).resolve())]
-        if args.config:
-            command[1:1] = ["--config", str(Path(args.config).resolve())]
+        command = [str(exe), "--export-row", str(row_file), "--movie", str(movie), "--out", str(out)]
+        if config:
+            command[1:1] = ["--config", str(config)]
         result = subprocess.run(command)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     if result.returncode != 0:
         raise SystemExit(f"bitfs-turn --export-row failed (exit {result.returncode}); no movie")
+
+
+def m64_by_rerun(store, run, row, movie, args, out):
+    """A row's movie by a rerun of its run (docs/solutions-database.md, "Getting a row's
+    movie"), for a deterministic run that does not store its inputs. The run is made again
+    with its official build, its config and its hand-overs, and the row's squish cancel, found
+    again at its number, is made into a movie and checked against the row bit for bit. The
+    rerun's files stay in analysis/reruns/<run>/: the run's other movies are made from them
+    in seconds, by --export-row."""
+    if not run["deterministic"]:
+        raise SystemExit(f"run {run['run']} stores no inputs and is not deterministic, so none of its movies can be made")
+    exe = Path(args.exe).resolve() if args.exe else official_build(run["commit"])
+    if exe is None:
+        raise SystemExit(f"commit {run['commit']} has no official build (no release bitfs-turn-{run['commit']}) to make the run again with")
+    if not exe.exists() or sha256_file(exe) != run["exeSha256"]:
+        raise SystemExit(f"{exe} is not the official build that made the run (SHA-256 {run['exeSha256'][:12]}...)")
+    folder = RERUNS / run["run"]
+    config = folder / "config.json"
+    solutions = folder / "solutions" / f"{run['stage']}.json"
+    manifest = rerun_manifest(run)
+
+    if rerun_kept(manifest, run):
+        solution = read_solution(solutions, row["ordinal"])
+        compare_with_row(run, row, solution)
+        export_row(exe, config, movie, run, row, solution["frames"], out)
+        return
+
+    stored = json.loads(strip_comments((store.root / "configs" / f"{run['configSha256']}.json").read_text(encoding="utf-8")))
+    stage = next(stage for stage in stored["stages"] if stage["name"] == run["stage"])
+    if folder.exists():
+        shutil.rmtree(folder)
+    (folder / "solutions").mkdir(parents=True)
+    if run["inputSha256"]:
+        shutil.copyfile(store.root / "handovers" / f"{run['inputSha256']}.json", folder / "solutions" / f"{stage['input']}.json")
+    config.write_text(json.dumps(rerun_config(stored, run, movie, folder, reader_dlls(args.config)), indent=1) + "\n", encoding="utf-8")
+    print(f"run {run['run']} stores no inputs, so it is made again: stage {run['stage']}, {run['shots']:,} shots on {run['threads']} threads "
+          f"by the official build of commit {run['commit'][:12]}, which took {run['seconds']:.0f} s when the run was made. "
+          f"Its files stay in {folder}, for the run's other movies")
+    made = folder / "export-solution.m64"
+    result = subprocess.run([str(exe), "--config", str(config), "--stage", run["stage"], "--export-solution", str(row["ordinal"]), "--out", str(made)])
+    if not rerun_kept(manifest, run):
+        count = json.loads(manifest.read_text(encoding="utf-8"))["solutions"]["count"] if manifest.exists() else "no"
+        raise SystemExit(f"the rerun did not make the run again: it kept {count} squish cancels, the run {run['solutions']:,}")
+    if result.returncode != 0:
+        raise SystemExit(f"bitfs-turn --export-solution failed (exit {result.returncode}); no movie")
+    compare_with_row(run, row, read_solution(solutions, row["ordinal"]))
+    shutil.move(made, out)
+    print(f"wrote {out}")
+
+
+def rerun_kept(manifest, run):
+    """Whether a run's rerun is in its folder whole: its manifest written, with the run's
+    binary and as many squish cancels as the run kept."""
+    if not manifest.exists():
+        return False
+    made = json.loads(manifest.read_text(encoding="utf-8"))
+    return made["exe"]["sha256"] == run["exeSha256"] and made["solutions"]["count"] == run["solutions"]
+
+
+def rerun_manifest(run):
+    """Where the manifest of a run's rerun is written: analysis/reruns/<run>/solutions/."""
+    return RERUNS / run["run"] / "solutions" / f"{run['stage']}.run.json"
+
+
+def rerun_pending(run):
+    """Whether a movie of the run needs the run made again first: it stores no inputs, and
+    its rerun is not kept whole. The database viewer says so before such a movie."""
+    return not run["inputsStored"] and not rerun_kept(rerun_manifest(run), run)
+
+
+def rerun_config(config, run, movie, folder, dlls):
+    """The run's config for its rerun on this machine: the run's movie in this repository, the
+    reader's game DLLs, the rerun's folder for its files, and neither the viewer nor the
+    export of every solution's movie. Nothing the search reads changes."""
+    config["baseDirectory"] = str(ROOT / "tasfw-bruteforcers" / "bitfs-turnaround")  # the committed config's relative paths, as the build stamps them
+    config["m64"] = str(movie)
+    config["outputDirectory"] = str(folder)
+    config["resources"]["dllDirectory"], config["resources"]["dllPattern"] = str(dlls[0]), dlls[1]
+    for key in ("visualizer", "visualize", "start"):
+        config.pop(key, None)
+    for stage in config["stages"]:
+        stage.pop("visualize", None)
+        stage["export"] = False
+        if stage["name"] != run["stage"]:
+            stage.pop("m64", None)  # a stage that does not run needs no movie
+        elif "m64" in stage:
+            stage["m64"] = str(movie)
+    return config
+
+
+def reader_dlls(config):
+    """Where this machine's copies of the game are: the directory and the pattern of a
+    bitfs-turn config, --config's, else the one beside the local build, else the committed
+    one."""
+    path = Path(config).resolve() if config else default_exe().parent / "config.json"
+    if not path.exists():
+        path = ROOT / "tasfw-bruteforcers" / "bitfs-turnaround" / "config.json"
+    settings = json.loads(strip_comments(path.read_text(encoding="utf-8")))
+    base = Path(settings.get("baseDirectory") or path.parent)
+    return (base / settings["resources"]["dllDirectory"]).resolve(), settings["resources"].get("dllPattern", "sm64_{version}_{}.dll")
+
+
+def read_solution(path, ordinal):
+    """Solution `ordinal` of a solutions file, read no further than it."""
+    class Found(Exception):
+        pass
+
+    seen = []
+
+    def take(solution):
+        if len(seen) == ordinal:
+            raise Found(solution)
+        seen.append(None)
+
+    try:
+        read_solution_set(path, take)
+    except Found as found:
+        return found.args[0]
+    raise SystemExit(f"{path} has {len(seen)} solutions, so no solution {ordinal}")
+
+
+def compare_with_row(run, row, solution):
+    """The rerun's squish cancel against the row: the state --export-row checks, bit for bit.
+    A difference means the rerun did not make the run again."""
+    metrics = solution.get("metrics", {})
+    differ = [f"{name}: the row has {row[name]!r}, the rerun {metrics.get(name)!r}" for name in EXPORT_STATE if metrics.get(name) != row[name]]
+    if differ:
+        raise SystemExit(f"the rerun did not make run {run['run']} again: its squish cancel {row['ordinal']} is not the row's. " + "; ".join(differ))
 
 
 def main():
@@ -988,8 +1197,10 @@ def main():
     p.add_argument("run")
     p.add_argument("ordinal", type=int)
     p.add_argument("-o", "--out", required=True, help="the movie to write")
-    p.add_argument("--exe", help="bitfs-turn (default: build/Release/out's)")
-    p.add_argument("--config", help="bitfs-turn's config, for its game DLL (default: the one beside the executable)")
+    p.add_argument("--exe", help="bitfs-turn: for a run that stores its inputs any build (default: build/Release/out's); for a rerun "
+                                 "the run's official build, checked by its SHA-256 (default: downloaded from its commit's release)")
+    p.add_argument("--config", help="a bitfs-turn config, for where this machine's game DLLs are (default: the one beside "
+                                    "build/Release/out's bitfs-turn, else the committed one)")
     p.set_defaults(handler=m64)
 
     args = parser.parse_args()

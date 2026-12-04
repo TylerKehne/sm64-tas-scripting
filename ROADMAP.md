@@ -2085,9 +2085,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). The first two of its five
-      pull requests are built: the round trip on a local folder, and the database viewer
-      (below).
+      [docs/solutions-database.md](docs/solutions-database.md). The first three of its five
+      pull requests are built: the round trip on a local folder, the database viewer, and
+      the official build with the rerun (below).
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2188,6 +2188,29 @@ goals are (status as stated by the maintainer, 2026-09-08):
         is to be measured then.
       - The viewer takes `--store`, as `sc_db.py` does. The design's `--mirror`, and R2 as
         the default store, come with that pull request.
+
+      The third is built (2026-12-04; the design, "Built"): the official build and the
+      rerun. A workflow of its own, `.github/workflows/official-build.yml`, builds
+      `bitfs-turn` with the instruction set fixed at AVX2 and the commit and the branch
+      built in, on every push to `master` and by hand for a branch. It releases the binary
+      as `bitfs-turn-<commit>`, never replaced, then makes one deterministic run on two
+      runners of different Windows images and compares the two. The maintainer's decision
+      (2026-12-04): that check runs with every official build, and not in PR CI, since the
+      framework does not depend on the official build. `sc_db.py publish` takes only the
+      official build's runs, checked against the commit's release by SHA-256.
+      `bitfs-turn --export-solution` runs an ending stage again and makes the movie of
+      one of its squish cancels. `sc_db.py m64` uses it for a run that stores no inputs,
+      and keeps the rerun for the run's other movies. All of it was checked on the
+      maintainer's machine. A release was served from that machine in GitHub's place, and
+      the checks ran from a script outside the repository, as the first two pull
+      requests' did. The workflow first ran the same day, from the pull request's branch:
+      for that run it was set to run on pushes to the branch too, and it was set back
+      before the merge. It released the official build of the branch's commit and made
+      the determinism check's run on two GitHub runners, and the maintainer's desktop
+      made it a third time with the same release. The three runs were the same in every
+      value compared, on two kinds of processor and three versions of Windows. So a
+      deterministic run is shown to repeat on another machine, for this run of 5,000
+      shots, and every official build checks it again.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
@@ -9753,6 +9776,17 @@ goals are (status as stated by the maintainer, 2026-09-08):
       dive without the pause does not land.
 
       Done when: the maintainer has decided whether the move stays.
+
+- [ ] **4.40 The workflows use actions made for Node.js 20.** Found 2026-12-04 in the
+      warnings GitHub attached to the official build's first run and to PR CI's jobs.
+      GitHub has deprecated Node.js 20 for actions. It runs such an action on Node.js 24
+      instead, and adds a warning to every job that uses one. In `build.yml` these are
+      `actions/cache@v4` and `ilammy/msvc-dev-cmd@v1`. `official-build.yml` has those
+      two, and `actions/upload-artifact@v4` and `actions/download-artifact@v4` besides.
+      Every job passes with them. Not done: move each to a version made for Node.js 24,
+      where one exists.
+
+      Done when: a run of each workflow has no Node.js 20 warning.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

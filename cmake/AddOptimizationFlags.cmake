@@ -35,7 +35,15 @@ function(generic_arch_check)
 	endif()
 endfunction()
 
-if(NOT _arch_flags)
+# The instruction set is the machine's unless TASFW_ARCH_FLAGS names one. A binary built for
+# the machine's own may not run on another, so the official build of bitfs-turn, which
+# anyone may run, fixes it: its preset, msvc-official, sets /arch:AVX2 (docs/solutions-
+# database.md, "Which builds may publish").
+set(TASFW_ARCH_FLAGS "" CACHE STRING "The instruction-set flags every first-party target is built with, in the compiler's own form (/arch:AVX2, -march=x86-64-v3), in place of the ones detected for this machine")
+if(TASFW_ARCH_FLAGS)
+	set(_arch_flags "${TASFW_ARCH_FLAGS}") # this directory's variable, over the detected value in the cache
+	message(STATUS "Architecture flags: ${_arch_flags} (TASFW_ARCH_FLAGS)")
+elseif(NOT _arch_flags)
 	# Note the quoting: an unquoted ${CMAKE_CXX_COMPILER_ID} expands to the token MSVC, which
 	# if() then dereferences as the variable MSVC (= 1), so the comparison was always false and
 	# MSVC builds silently got no /arch flag at all. Compare the variable by name instead.

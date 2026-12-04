@@ -381,8 +381,13 @@ Each movie is made by `sc_db.py m64`, in a process of its own: it is played in t
 and written only if the game reaches the row's state bit for bit. So it needs
 `bitfs-turn` (`--exe`, else `build/Release/out`'s) and the game's DLL that its config
 names (`--config`, else the `config.json` beside the executable), and the app says so
-when either is missing. The first movie that fails stops the rest, with the reason. Stop
-ends the movies once the one being made is done.
+when either is missing. The movie of a row whose run stores no inputs is made by making
+the run again, with the run's official build (README.md, "The solutions database"). The app
+passes `--exe` on to `m64` only when the reader named one, so that `m64` can download
+that build; a named one has to be it. The first such movie of a run takes as long as the
+run took, and the status line says so while it is made. The run's other movies then take
+seconds. The first movie that fails stops the rest, with the reason. Stop ends the movies
+once the one being made is done.
 
 ### What it costs
 
