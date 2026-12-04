@@ -4,6 +4,136 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-04: both viewers redraw once a resize has ended, and draw square to their units (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, through the code they share
+(`analysis/viewer_shared.py`; docs/viewers.md is their spec). Three changes:
+
+- A resize of a window or of a pane redraws a plot once, when its size has not changed
+  for 200 ms. matplotlib redrew it at every step of the drag.
+- A plot without a fixed view is square to its units: a unit is as long across it as up
+  it, unless the Equal scale box is unticked. Its arrows are then shorter on screen, which
+  makes a redraw cheaper (docs/viewers.md, "What a redraw costs").
+- The database viewer counts its base query's rows, those that lack a plotted column
+  included, in the pass that estimates its bins, to show them above the plot.
+
+The resize was measured on a drag of 0.6 s, from 1,500 by 1,000 pixels to 1,100 by 750.
+A script set the window's size every 16 ms to where the drag had got to by then, so that a
+window busy drawing falls behind as under a real drag; no mouse was moved. Each setting
+ran three times, the four settings in turns. "Stopped" is the longest time between two of
+the script's steps: how long the window did not follow the drag.
+
+| Viewer and setting | Redraws in the drag | Their time, s | Last picture after the drag, s | Stopped at most, s |
+|---|---|---|---|---|
+| Database viewer, 100,000 arrows: before, a redraw at each step, stretched | 5 | 2.19 to 2.35 | 1.91 to 2.08 | 0.50 to 0.54 |
+| a redraw at each step, equal scale | 6 | 1.50 to 1.66 | 1.27 to 1.44 | 0.32 to 0.35 |
+| one redraw, stretched | 1 | 0.39 to 0.41 | 0.72 to 0.77 | 0.06 |
+| after, one redraw, equal scale | 1 | 0.24 to 0.25 | 0.57 to 0.61 | 0.06 to 0.07 |
+| Viewer, 142,216 arrows: before | 7 | 2.87 to 3.02 | 2.54 to 2.68 | 0.45 to 0.48 |
+| a redraw at each step, equal scale | 7 | 2.66 to 2.79 | 2.33 to 2.47 | 0.42 to 0.44 |
+| one redraw, stretched | 1 | 0.39 to 0.41 | 0.68 to 0.72 | 0.04 |
+| after | 1 | 0.37 to 0.39 | 0.65 to 0.69 | 0.04 |
+
+The database viewer drew the panel's query on the first pull request's store. The viewer
+drew the first 500,000 rows of the ending run of 2026-12-02, its fixed view taken out so
+that the scale applies. Its arrows spread over about 560 units across and 810 up, so the
+equal scale changes their length on screen only a little, and saves only a little time.
+The last picture comes 0.2 s after the drag at the soonest: the wait for the size to
+settle, plus one redraw.
+
+A headless redraw of the viewer, Plot.draw and the Agg render, 20 in one process after 3
+to warm up, three rounds with the viewer of `master` and this one taking turns:
+
+| CSV | `master` | This one |
+|---|---|---|
+| Tier D's deterministic workload, 16,596 rows | 87.0, 87.3, 87.3 ms | 86.7, 87.4, 86.5 ms |
+| The 142,216 arrows above, no fixed view | 742.7, 745.6, 730.6 ms | 722.3, 714.1, 718.5 ms |
+
+The database viewer's Run, medians of five in one process, the estimate pass as it is and
+in its form before this change taking turns. Before, the pass left out the rows that lack
+a plotted column before it estimated anything. To count those rows too, it now leaves them
+out of each estimate instead. That made a Run 6 to 13% longer, with the same estimates:
+
+| Result | Before | After |
+|---|---|---|
+| The panel's query, 100,000 rows | 63.1 ms | 71.0 ms |
+| 300,000 rows, binned | 201.8 ms | 214.5 ms |
+| A million rows, binned | 371.4 ms | 405.6 ms |
+
+Tier D on the final code (`perf.ps1 -TierDOnly`, nothing else running) passes every gate,
+with no regression of any kind. Its viewer rows now draw square, since their tabs have no
+fixed view. They use 1.91% and 5.16% of one core (gate 10), their longest redraws are
+123.5 and 285.3 ms (gate 1,000), and their walls are 0.2% and 1.2% under the plain rows'
+(gate 10%). The viewers' CPU, 1.83 and 3.06 s, is within the ranges of the earlier runs
+of those rows in the entry below.
+
+Not run: Tiers A to C. No code under `tasfw-core`, `tasfw-scattershot` or
+`tasfw-resources` changed.
+
+## 2026-12-04: the viewer's filter panel and arrows move into a module the database viewer shares (ROADMAP 4.7)
+
+Not a framework change; the viewer only (`analysis/visualizer.py`, README.md "The viewer").
+Its filter panel, its arrows and the filter's text moved into
+`analysis/viewer_shared.py`, which the database viewer (`analysis/db_viewer.py`, README.md
+"The database viewer") imports too; its bins stay in the viewer. The viewer does the same
+work for each row and makes the same drawing calls as before.
+
+Its seven test images are the same files byte for byte before the move and after: CI's
+four, the headless follow's, and two of an ending run's CSV of 2026-12-02, 274,487 rows
+(28 columns, 10 of them counted), whole and under a filter. A full read of that CSV through
+`RunData.poll`, CPU seconds, best of three, two rounds with the viewer before the move and
+after it taking turns:
+
+| Filter | Before | After |
+|---|---|---|
+| None (256,809 rows drawn) | 2.344, 2.328 | 2.297, 2.250 |
+| `Phase in AIR SWING, MarioFSpd >= 20` (32,746 drawn) | 1.922, 1.922 | 1.812, 1.922 |
+
+The headless follow of CI's 600-row sample, twice each, the viewer before the move and
+after it taking turns: 0.312 and 0.328 s of CPU before and 0.328 and 0.344 after, and its
+one redraw 23.8 and 25.2 ms before and 23.4 and 23.8 after.
+
+Tier D on the final code (`perf.ps1 -TierDOnly`) was run twice. The second run passes
+every gate, with no regression of any kind. The viewer rows use 1.68% and 4.76% of one core
+(gate 10), their longest redraws are 121.3 and 283.3 ms (gate 1,000), and their walls are
+0.1% and 1.0% over the plain rows' (gate 10%). The baseline of 2026-10-12 has 1.78% and
+4.45%, and 121.6 and 230.0 ms.
+
+The first run failed one gate: the throughput viewer row's wall was 13.0% over its plain
+row's. The agent was running other commands on the machine during that run. That run's
+viewer row took 66.2 s, less than the second run's 69.2. Its plain row was the fast one:
+58.6 s, against 68.5 in the second run. That workload runs 16 threads unpinned, and the
+gate compares one run of each row. Over the day's four runs, two of them on earlier forms
+of this change, the viewer row took 58.2 to 69.2 s and the plain row 58.6 to 68.5. The
+first run's other numbers were 1.89% and 5.00% of one core, 131.4 and 288.2 ms, and a
+deterministic viewer wall 0.9% under its plain row's.
+
+Neither run shows the viewer doing more work than before the move. The throughput viewer's
+CPU, 3.31 and 3.30 s, and its longest redraw, 288.2 and 283.3 ms, are within the range of
+the 13 earlier runs of that row kept in `perf/results`: 2.42 to 3.69 s and 218.8 to 333.9
+ms. That workload's rows differ from run to run. The deterministic viewer's CPU, 1.81 and
+1.63 s, is within the range of its 13 earlier runs, 1.56 to 1.86 s.
+
+So that the viewers are compared on the same rows, the viewer before the move and the final
+one were run in turns on a finished CSV of the deterministic workload, 16,596 rows, six
+rounds. Their CPU was 0.500 to 0.531 s before and
+0.500 to 0.547 after, in the process clock's steps of 15.6 ms. Their one redraw, the first
+of each process, took 100.6 to 106.0 ms before and 102.0 to 105.0 after, and their twelve
+images are the same file. Repeated in one process, 20 redraws after 3 to warm up, three
+rounds in turns, the redraw is not slower: a median of 87.7 to 89.2 ms before and 87.9 to
+89.2 after.
+
+The database viewer is no part of a run and has no benchmark. Its times are in the design
+(solutions-database.md, "Built"). One finding there is worth knowing for any DuckDB query:
+a query with a `FILTER (WHERE ...)` clause on each of its 94 aggregates, the least and the
+greatest of 47 columns, took 1.1 s on 100,000 rows, even with every clause
+`FILTER (WHERE true)`. The same query without the clauses took 0.04 s. So the panel puts
+the aggregates with the same `WHERE` together in a query of their own instead.
+
+Not run: Tiers A to C. No code under `tasfw-core`, `tasfw-scattershot` or
+`tasfw-resources` changed, and `bitfs-turn`'s one change is in `--export-row`, which no
+tier runs.
+
 ## 2026-12-02: the ending's metric script goes back to the run's phase after a dive recover turn (ROADMAP 4.39)
 
 Not a framework change. The ending's metric script (`BitfsScEndingMetrics::CalculatePhase`)

@@ -902,7 +902,13 @@ Goal: finish the thing the framework was built for.
       (the maintainer's ask) a range column's least and greatest, the "seen" under its
       boxes, follow the same rule, so a column's own bounds leave its range alone; the
       ranges covered every row before. CI pins the counts on the text sample; what the
-      change costs is in docs/performance-changelog.md.
+      change costs is in docs/performance-changelog.md. Since 2026-12-04 (the
+      maintainer's ask) a tab without a fixed view is square to its units while the Equal
+      scale box is ticked, as it is at every start: a unit is as long across the plot as
+      up it. A plot is also redrawn once a resize has ended, not at every step of it: a
+      drag of 0.6 s on a tab of 142,216 arrows redrew it seven times and now redraws it
+      once. The spec of the viewer, of the database viewer and of the code they share is
+      docs/viewers.md.
 
 - [x] **4.5 Base-block validation failures.** Done 2026-09-08. `ValidateBaseBlock` found
       state-bin mismatches on about 2% of shots (5 to 9 per 400-shot deterministic
@@ -2079,8 +2085,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). The first of its five pull
-      requests is built: the round trip on a local folder (below).
+      [docs/solutions-database.md](docs/solutions-database.md). The first two of its five
+      pull requests are built: the round trip on a local folder, and the database viewer
+      (below).
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2154,11 +2161,41 @@ goals are (status as stated by the maintainer, 2026-09-08):
       maintainer's machine uses (the maintainer, 2026-12-04; the design, "Which game
       builds a run may be made on").
 
+      The second is built (2026-12-04; the design, "Built"): the database viewer,
+      `analysis/db_viewer.py`, on a store in a folder. Its plot draws an arrow for each row
+      of a result, 200,000 at the most, as the viewer does. A result with more rows is
+      binned by a query that the app writes into the query box, where its bin sizes can be
+      read and changed, and the table lists the bins with their counts; zooming only
+      magnifies (the maintainer, 2026-12-04). Three lines above the plot give the base
+      query's rows, the binned result's bins and the bin size (the maintainer, the same
+      day). Both viewers' plots are square to their units unless an Equal scale box is
+      unticked, and redraw once a resize has ended (the maintainer, the same day). The
+      viewer's filter panel and its arrows moved into `analysis/viewer_shared.py`, which
+      both import; docs/viewers.md is the spec of the two viewers and of that module. The
+      move left the viewer's images the same byte for byte, and a CSV is read as fast. The
+      equal scale, added later, changes the images of a tab without a fixed view: a unit
+      is now as long across the plot as up it. The database viewer was checked against
+      plain SQL by a script, and driven through every step of its window, on the 100,000
+      squish cancels the first pull request published and on results of 300,000 and a
+      million rows made from them. Neither it nor `sc_db.py` has a test in CI yet: those
+      checks ran from scripts outside the repository, and making them tests that CI runs
+      is still to do.
+      Two things are left for the store on R2, the fourth pull request:
+      - A Run of the panel's own query also counts the panel's values and ranges. That
+        reads every column the panel lists, 47 of them. On those 100,000 rows on a local
+        disk it takes 0.1 s. Over R2, at the planning size, it can mean downloading those
+        columns whole. How the panel counts on R2, or whether it counts only on a mirror,
+        is to be measured then.
+      - The viewer takes `--store`, as `sc_db.py` does. The design's `--mirror`, and R2 as
+        the default store, come with that pull request.
+
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
       exported from it. His decisions: an app of its own, sharing the viewer's code where
       that makes sense, and the viewer's plot of positions with arrows, with no colours for
-      now. It is in the design ("The database viewer"; step 7 of the build order). The
+      now; the next day, a result with more rows than the plot draws binned by its query,
+      so that every result can be drawn. It is in the design ("The database viewer"; step 7
+      of the build order). The
       input tree's own table was agreed the same evening. The design had had the idea, the
       row's two columns (`inputsParent`, `inputsTail`) and the numbers measured on one run,
       but not the columns of `inputs/`, how its nodes are numbered, or how a row's inputs

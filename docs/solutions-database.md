@@ -1,8 +1,9 @@
 # The solutions database (ROADMAP 4.7): design
 
-**Status: a design, being built.** The first of its five pull requests is built: the run
-manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local folder
-(2026-12-03; "Built"). Written 2026-12-03, and revised with the maintainer's answers that
+**Status: a design, being built.** The first two of its five pull requests are built: the
+run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local folder
+(2026-12-03), and the database viewer on that folder (2026-12-04; "Built"). Written
+2026-12-03, and revised with the maintainer's answers that
 day and the next. All of them are under "What is decided", among them the host,
 Cloudflare R2, what reads the store, DuckDB on plain Parquet files, and the game builds a
 run may be made on. No decision is left open.
@@ -32,8 +33,9 @@ What the maintainer asked for (2026-12-03):
    first, and no kind of filter is ruled out.
 9. The bully pushes that cancel each squish are stored too.
 10. A light app like the viewer, over the store: filters that make the query, SQL written
-    by hand as well, the result drawn as the viewer draws a run, and movies exported from
-    it (asked the same evening; "The database viewer").
+    by hand as well, the result drawn with arrows as the viewer draws a run, all of it
+    however many rows it has, in bins when they are more than the plot draws, and movies
+    exported from it (asked the same evening and the next day; "The database viewer").
 
 ## Words used here
 
@@ -1231,7 +1233,14 @@ store is larger than the readers' disks, and not before.
 
 The maintainer's decisions (2026-12-03): an app of its own, sharing code with the viewer
 where that makes sense, and a plot of positions with arrows, as the viewer draws, with no
-colours for now.
+colours for now. And on 2026-12-04: the plot draws 200,000 arrows at the most, the
+viewer's cap, one for each row of the result. A result with more rows is binned by the
+query itself: the app writes the `GROUP BY` into the query box, where the reader can read
+and change the bin sizes, and the table lists the bins with their counts. Zooming only
+magnifies. Later that day: the base query's size, the binned result's size and the bin
+size are shown explicitly; the plot is square to its units by default, with a box to
+stretch it; and a resize redraws the plot once, when it has ended. docs/viewers.md is the
+spec of this app and of the viewer, and of the code they share.
 
 - It is `analysis/db_viewer.py`, started by a reader: `python analysis/db_viewer.py
   [--mirror <folder>]`. It opens the store as `sc_db.py sql` does, on R2 or on a mirror,
@@ -1251,21 +1260,32 @@ colours for now.
   a query the panel did not write, the panel says so, until it is reset.
 - Nothing is queried before Run is pressed. Over R2 a query takes a second or more
   ("Before the first real upload").
-- The plot is the viewer's: an arrow for Mario's position along his facing, as long as
-  his speed, from the row's `marioX`, `marioZ`, `faceYaw` and `fSpd`, with z across and x
-  up as the viewer has them. Every arrow has one colour. DuckDB bins the rows as the viewer does, 0.1 units of
-  position, 16 of facing and 0.1 of speed, and returns one row and a count for each bin.
-  So only the bins come back to the app, however many rows the query has. Past the
-  viewer's cap on arrows it doubles the bins, as the viewer does.
+- The plot has Mario's position from the row's `marioZ` across and `marioX` up, as the
+  viewer has them. Each row is an arrow, as the viewer draws a run's states: along his
+  facing, `faceYaw`, from half his speed, `fSpd`, behind the position to one unit ahead of
+  it. Every arrow has one colour.
+- The plot draws 200,000 arrows at the most, the viewer's cap. A result with more rows is
+  binned in the query, not in the app. The app writes a query into the box that groups
+  the result's rows by `floor(value / size)` along the four columns, as the viewer bins a
+  run's states, and runs it. Each row it gives is a bin, with the bin's centre and `n`,
+  how many rows are in it, the fullest first. The sizes start from the viewer's smallest,
+  0.1 units of place, 16 of facing and 0.1 of speed, and are doubled until there are
+  200,000 bins or fewer. They stand on one line of the query, where the reader can change
+  them. Sizes that make more than 200,000 bins are doubled too, and the app says so.
+- Three lines above the plot say what it shows: the base query's rows (of a binning, the
+  rows of the query it bins), the binned result's bins, and the bins' size with where it
+  came from: the smallest, as asked, and how many times doubled.
+- A zoom or a pan only magnifies or moves the plot: it queries nothing.
 - A query written by hand is drawn when its result has those four columns, and gives
   movies when it has `run` and `ordinal`. Otherwise the app says which are missing.
-- The table shows the first 1,000 rows of the result. Clicking an arrow shows its bin's
-  rows instead.
+- The table shows the first 1,000 rows of the result: of a binned result, the 1,000
+  fullest bins. Clicking an arrow shows its row instead, or its bin's rows.
 - Movies: for the rows selected in the table, or for the whole result up to a number the
   reader sets, the app runs `sc_db.py m64` and writes the movies to a folder, each named
-  from its row's run and ordinal. Each movie is played in the game and checked ("Getting a
-  row's movie"). So exporting needs the game's DLL and `bitfs-turn` on the reader's
-  machine, and the app says so when they are missing.
+  from its row's run and ordinal. For a binned result they are the rows of the query it
+  bins. Each movie is played in the game and checked ("Getting a row's movie"). So
+  exporting needs the game's DLL and `bitfs-turn` on the reader's machine, and the app
+  says so when they are missing.
 
 ### Growth: how much data, and what it costs
 
@@ -1301,8 +1321,8 @@ size.
 - `.github/workflows/`: the job that builds and releases the official build.
 - `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
   `merge`, `retract`.
-- `analysis/db_viewer.py`, the database viewer, and a module with the filter panel and the
-  arrows, moved out of `analysis/visualizer.py` for the two to share.
+- `analysis/db_viewer.py`, the database viewer, and `analysis/viewer_shared.py`, the filter
+  panel and the arrows, moved out of `analysis/visualizer.py` for the two to share.
 - Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
   no more work per frame. Once a run it hashes its own file and writes the manifest.
 - The pushes, later (ROADMAP 4.31): the export plays every placement for each solution,
@@ -1406,3 +1426,105 @@ their own that the run's config named as its `dllDirectory`.
 - A deterministic run of 3,000 shots was published with `--inputs none`, and `m64` said
   that its rows have no stored inputs. The same option was refused for a run that is not
   deterministic.
+
+**The database viewer**, the second pull request (2026-12-04):
+
+- `analysis/db_viewer.py` is built as "The database viewer" says, on a store in a folder:
+  `python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]`
+  (README.md, "The database viewer"). It takes the store as `sc_db.py` does, from
+  `--store` or `SC_DB_STORE`. `--mirror`, and R2 as the store, come with the fourth pull
+  request. It runs in `sc_db.py`'s environment, whose requirements now include
+  matplotlib.
+- The viewer's filter panel and its arrows are in `analysis/viewer_shared.py`, with the
+  filter's text. The move changed nothing in the viewer: its seven test images were the
+  same files byte for byte before the move and after (CI's four, the headless follow's,
+  and two of a 274,487-row ending CSV, whole and under a filter), and a full read of that
+  CSV took as long as before (docs/performance-changelog.md). The equal scale, added
+  later, changes the images of a plot without a fixed view: a unit is now as long across
+  the plot as up it.
+- The panel lists 47 of the 51 columns of `squish_cancels`. It leaves out the list of
+  pushes and the inputs' bytes, which neither a range nor a checkbox can filter. It also
+  leaves out `approachName` and `leaveActionName`. Their names stand beside the numbers in
+  `approach` and `leaveAction` instead: `1 (DIVE_RECOVER)`, and `0x04000440
+  (ACT_WALKING)`, Mario's action in hex as the stages' CSVs write it. The setup's columns,
+  `pyramid`, `corner` and `edge`, have checkboxes, as the columns `schema.json` marks
+  categorical do. A text column, such as `run`, takes text in its boxes.
+- A Run of the panel's own query counts the panel's values and ranges after the rows. It
+  makes a query for each categorical column, one for the ranges of the columns no filter
+  names, and one for each filtered column's range. A single query with a `FILTER` clause
+  for each column's range took 1.1 s on 100,000 rows, 25 times as long as the same query
+  without the clauses, even with every clause `FILTER (WHERE true)`.
+- The binning is in the query, and only when a result has more rows than the plot draws
+  (the maintainer, 2026-12-04). A grouping on the screen, by cells that follow the zoom,
+  is not what is wanted. Under the cap every row is an arrow: the full run's 100,000
+  squish cancels lie over about 30 by 140 units, on one another until the plot is zoomed,
+  and a zoom shows them apart.
+- A Run over the cap reads the result twice. The first pass counts its rows and estimates
+  how many bins 21 doublings of the sizes would make, with DuckDB's
+  `approx_count_distinct`. The second fetches every bin of the least doubling whose
+  estimate is at most a quarter over the cap. When those bins are still more than 200,000,
+  it doubles again and fetches again, so the doubling it ends on is the least that fits.
+  The estimates were 5% low to 8% high. The arrows and the table both come from the last
+  fetch. A click on a bin's arrow queries its rows with the binning's own expression for
+  the centre, so they are the rows counted for it.
+- A bin's centre is worked out in 64-bit arithmetic (`marioZ::DOUBLE`), as the viewer's
+  bins are in Python. In the columns' own 32-bit arithmetic a centre of 1.2 came out as
+  1.20000005.
+- The comment the app writes above a binning says only what stays true when the query is
+  edited: what the query does and where its sizes are. How many rows it binned, and how
+  far the sizes were doubled, are in the window instead: the three lines above the plot
+  give the base query's rows, the bins and their size, and the status line says why the
+  rows were binned (docs/viewers.md, "The sizes above the plot"). The pass that estimates
+  the bins also counts the base query's rows, those that lack one of the plotted columns
+  included, which made a Run 6 to 13% longer.
+- The plot is square to its units: a unit is as long across it as up it. Unticking the
+  Equal scale box stretches each axis to fill the plot. A resize redraws the plot once,
+  when it has ended. Both come from `analysis/viewer_shared.py`, so the viewer has them
+  too (docs/viewers.md).
+- `bitfs-turn --export-row` names the game's DLL when it is missing; the loader's own
+  error, "the specified module could not be found", names no file. The viewer shows the
+  message when a movie fails, and makes no more.
+
+Measured and checked on the store of the first pull request's full run, 100,000 squish
+cancels on a local disk. The checks ran from scripts that are not in the repository.
+
+- A Run of the panel's query, its 100,000 rows drawn one arrow each, took 0.15 s with the
+  panel's counts and 0.07 s without them. Over the cap, a query of 300,000 rows took
+  0.21 s and one of a million 0.41 s (medians of five Runs in one process); in the window,
+  whose drawing runs in the same process, the status line said 0.24 to 0.28 s for the
+  300,000. A binning run at sizes of the reader's took 0.14 to 0.23 s.
+- The panel's counts and ranges matched plain SQL under a filter on a range and on two
+  approaches. Under the cap, the arrows were the result's rows, every one, value for value,
+  and a click on each of six arrows listed the rows with its values.
+- Over the cap, on 300,000 rows (the store three times, two of the copies moved by 0.37
+  and 0.53 units): 98,037 bins of 0.8 units, 128 of facing and 0.8 of speed, three
+  doublings. A plain `GROUP BY` of those sizes makes as many, and one doubling fewer makes
+  227,983, over the cap. The bins hold all 300,000 rows, and a click on each of eight bins
+  listed as many rows as its count. A million rows made 197,624 bins of the same sizes.
+  Sizes of half the viewer's smallest were doubled four times, to the same bins. Coarser
+  sizes were run as written, `25.60` and `1e1` among them. A binning of the panel's query
+  counted as the panel's. The query is read as a binning only in the form the app writes,
+  with any sizes and any comment above it: an edit anywhere else, a size of 0, a negative
+  one or an expression make it a query of the reader's own.
+- A query written by hand with two of the four plotted columns named the two it lacks. One
+  with all four, in other cases of letters and with a comment at its end, was drawn: an
+  arrow a row under the cap, and in bins over it.
+- The window was driven through each step, with a screenshot of each: Run, a filter set in
+  the panel, an arrow clicked, a query written by hand, the movies of two selected rows and
+  of a result's first three rows, and movies with the DLL missing. Each movie was played in
+  the game and checked by `--export-row`, and one is the same file that `sc_db.py m64`
+  makes from its row. With the binning it was driven again: a Run under the cap, a zoom, a
+  row's arrow clicked, a Run over the cap, a bin's arrow clicked, movies asked of the bins'
+  table (refused, with the reason), sizes edited and run, a binning of the panel's query, a
+  filter, and the toolbar's Home. Of a binned result, Make made the movies of the first two
+  rows of the query it bins, and a row selected among a bin's rows made its movie. Each was
+  played in the game and checked.
+- The three lines above the plot were checked by a script in every case: under the cap,
+  over it, sizes of the reader's run as written and doubled, a binning of a small result,
+  a query without the plotted columns, an empty result, and a result with a third of its
+  rows lacking `marioZ`, whose base query line says so. The window was driven through
+  them again, at 1,500 by 1,000 pixels and at 1,100 by 750, and through the Equal scale
+  box: ticked, a unit was the same length across as up after a Run, a zoom box and Home;
+  unticked, each axis filled the plot. A scripted resize is measured in
+  docs/performance-changelog.md ("2026-12-04: both viewers redraw once a resize has
+  ended").
