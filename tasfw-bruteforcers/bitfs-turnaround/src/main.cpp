@@ -416,6 +416,11 @@ namespace
 		const SolutionSet row = SolutionSet::Load(options.exportRow);
 		if (row.solutions.size() != 1 || row.startFrame < 0)
 			ConfigError(options.exportRow.string() + " must hold one solution and the frame its inputs start at (\"startFrame\")");
+		// The export plays on one copy of the game, so only the first must exist; the loader's
+		// own error would not name it.
+		const fs::path dll = pipeline.DllPaths().at(0);
+		if (!fs::exists(dll))
+			ConfigError("DLL not found: " + dll.string() + " (docs/libsm64.md)");
 
 		std::vector<LibSm64> one = BuildResources(pipeline, 1, 0);
 		StageConfig stage;

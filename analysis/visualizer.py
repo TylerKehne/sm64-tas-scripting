@@ -19,7 +19,11 @@ period chose, 0 for one the search forced) as checkboxes in every tab, and any o
 min and a max box under the range seen. A value's count is how many of its rows pass the
 filter on every other column, and a range is over those rows too. The panel starts as the run's
 own `filters` and keeps a row that fails the filter out of the table; since the raw rows
-are gone, a changed filter re-reads the CSV from its start, as an opening tab does.
+are gone, a changed filter re-reads the CSV from its start, as an opening tab does. The
+filter panel, the arrows and the filter's text are in viewer_shared.py, which the database
+viewer (db_viewer.py) uses too. So are the plot's equal scale, ticked at start, under which a
+unit is as long across the plot as up it (a run's fixed view always is), and its redraw after
+a resize, which waits until the resize has ended. docs/viewers.md is the two viewers' spec.
 
     python analysis/visualizer.py <params.json>                                  # what the search runs
     python analysis/visualizer.py --once --csv <file> [--out <png>] [--rows N] [--filter TERMS]   # headless, one PNG
@@ -44,7 +48,6 @@ import logging
 import math
 import os
 import queue
-import re
 import socket
 import subprocess
 import sys
@@ -52,20 +55,18 @@ import threading
 import time
 from pathlib import Path
 
+from viewer_shared import (FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, Arrows, FilterPanel, format_filter, format_number,
+                           hex_number, number, parse_filter, redraw_when_resized, set_equal_scale)
+
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
 REQUIREMENTS = HERE / "requirements.txt"
 SETTINGS_FILE = HERE / "visualizer_settings.json"
 LOG_FILE = HERE / "visualizer.log"
 DEFAULT_SETTINGS = {"refreshSeconds": 5.0, "port": 47323, "maxSegments": 200000, "showFilters": True}
-ANGLE_TO_RADIANS = math.pi / 32768  # an SM64 angle unit
 IDLE_LIMIT_SECONDS = 600  # headless: give up on a run that stopped growing without its finished flag
 REDRAW_SHARE = 0.05  # a redraw may take this share of the interval before it: the interval stretches to keep it
 COST_WINDOW_SECONDS = 30  # the window's CPU readout averages over this long
-FACET_VALUES_CAP = 256  # a categorical column with more distinct values than this becomes a range (its counts would grow without bound)
-FILTER_GRAMMAR = ("a term is 'column >= low', 'column <= high', 'low <= column <= high', 'column == value' or "
-                  "'column in value value ...' (ranges are inclusive; a value is a number, hex included, or a "
-                  "text a categorical column holds, after the column), commas or 'and' between terms")
 
 
 def next_interval(refresh, redraw_seconds):
@@ -256,99 +257,34 @@ class RunData:
         self.hex = set()  # the columns written in hex, shown in hex
         self.stats_changed = True  # the facets differ from what the panel shows
 
-    HEX_CELL = re.compile(r"([-+]?0[xX][0-9a-fA-F]+)(?:\s*\([^()]*\))?")  # a hex cell, a name after it allowed: 0x04000440 (ACT_WALKING)
-
-    @staticmethod
-    def _hex(cell):
-        """A cell written in hex as a float, the name a stage may write after it in parentheses
-        (Mario's action, `0x04000440 (ACT_WALKING)`) left out; ValueError otherwise."""
-        match = RunData.HEX_CELL.fullmatch(cell)
-        if match is None:
-            raise ValueError(cell)
-        return float(int(match.group(1), 16))
-
-    @staticmethod
-    def _number(token):
-        """The token as a float, hex included, or None when it is not a number."""
-        try:
-            return float(int(token, 16)) if re.fullmatch(r"[-+]?0[xX][0-9a-fA-F]+", token) else float(token)
-        except ValueError:
-            return None
-
-    @staticmethod
-    def _format_number(value):
-        return str(int(value)) if value == int(value) and abs(value) < 2 ** 53 else repr(value)
-
     def format(self, column, value):
         """A number of the column as the CSV writes it: hex for a hex column."""
         if self.header is not None and column in self.header and self.header.index(column) in self.hex and value == int(value):
             return f"0x{int(value):08X}"
-        return self._format_number(value)
+        return format_number(value)
 
     def facet_order(self, column):
         """The order a categorical column's values are listed in: numbers by value, then
         texts in order of first appearance (an enum's, as the search writes them)."""
         codes = self.codes[self.header.index(column)] if self.header is not None and column in self.header and self.codes else None
         def key(text):
-            number = self._number(text)
-            return (0, number, "") if number is not None else (1, (codes or {}).get(text, 0), text)
+            value = number(text)
+            return (0, value, "") if value is not None else (1, (codes or {}).get(text, 0), text)
         return key
 
     @staticmethod
-    def parse_filter(text):
-        """A filter from its text (FILTER_GRAMMAR); ValueError names the term it cannot read."""
-        spec = {}
-        for term in re.split(r",|\band\b", text or ""):
-            if not term.strip():
-                continue
-            tokens = re.findall(r"<=|>=|==|!=|<|>|[^\s<>=!,]+", term)
-            number = [RunData._number(t) for t in tokens]
-            column = part = None
-            if len(tokens) == 3 and tokens[1] in ("<=", ">=") and number[0] is None and number[2] is not None:
-                column, part = tokens[0], {{"<=": "max", ">=": "min"}[tokens[1]]: number[2]}
-            elif len(tokens) == 3 and tokens[1] in ("<=", ">=") and number[0] is not None and number[2] is None:
-                column, part = tokens[2], {{"<=": "min", ">=": "max"}[tokens[1]]: number[0]}
-            elif len(tokens) == 3 and tokens[1] == "==" and number[0] is None:
-                column, part = tokens[0], {"values": {number[2] if number[2] is not None else tokens[2]}}  # a text value comes after the column
-            elif len(tokens) == 3 and tokens[1] == "==" and number[0] is not None and number[2] is None:
-                column, part = tokens[2], {"values": {number[0]}}
-            elif (len(tokens) == 5 and tokens[1] == "<=" and tokens[3] == "<="
-                  and number[0] is not None and number[2] is None and number[4] is not None):
-                column, part = tokens[2], {"min": number[0], "max": number[4]}
-            elif len(tokens) >= 3 and tokens[1] == "in" and number[0] is None:
-                column, part = tokens[0], {"values": {n if n is not None else t for n, t in zip(number[2:], tokens[2:])}}
-            if column is None:
-                raise ValueError(f"cannot read the filter term '{term.strip()}': {FILTER_GRAMMAR}")
-            if "values" in part and not isinstance(part["values"], set):
-                part["values"] = {part["values"]}
-            spec.setdefault(column, {}).update(part)
-        return spec
+    def parse_bound(column, text):
+        """A bound typed into a range box: a number, hex included; None when it is not one."""
+        return number(text)
 
-    @staticmethod
-    def format_filter(spec, fmt=None):
-        """The filter as text the grammar reads back; fmt(column, number) writes a number the
-        column's way (RunData.format: hex in a hex column), a text goes as written."""
-        def n(column, value):
-            return value if isinstance(value, str) else fmt(column, value) if fmt else RunData._format_number(value)
-        parts = []
-        for column, part in spec.items():
-            if "min" in part and "max" in part:
-                parts.append(f"{n(column, part['min'])} <= {column} <= {n(column, part['max'])}")
-            elif "min" in part:
-                parts.append(f"{column} >= {n(column, part['min'])}")
-            elif "max" in part:
-                parts.append(f"{column} <= {n(column, part['max'])}")
-            values = sorted(part.get("values", ()), key=lambda v: (isinstance(v, str), v if isinstance(v, str) else float(v)))
-            if len(values) == 1:
-                parts.append(f"{column} == {n(column, values[0])}")
-            elif values:
-                parts.append(f"{column} in {' '.join(n(column, v) for v in values)}")
-        return ", ".join(parts)
+    def describe(self, column, part):
+        """One column's filter as the panel's list shows it: as the grammar reads it."""
+        return format_filter({column: part}, self.format)
 
     def set_filter_text(self, text):
         """set_filter from text; the message when the text does not parse."""
         try:
-            spec = self.parse_filter(text)
+            spec = parse_filter(text)
         except ValueError as e:
             return str(e)
         return self.set_filter(spec)
@@ -465,10 +401,10 @@ class RunData:
         parsers = []
         for j, cell in enumerate(row):
             codes = self.codes[j] if j < len(self.codes) else None
-            if self.HEX_CELL.fullmatch(cell):
+            if HEX_CELL.fullmatch(cell):
                 self.hex.add(j)
-                parsers.append(self._hex)
-            elif codes is None or self._number(cell) is not None:
+                parsers.append(hex_number)
+            elif codes is None or number(cell) is not None:
                 parsers.append(float)
             else:
                 parsers.append(lambda v, codes=codes: codes.setdefault(v, float(len(codes))))
@@ -598,7 +534,7 @@ class RunData:
         if self.coarsened:
             parts.append(f"bins x{2 ** self.coarsened}")
         if self.filter:
-            parts.append(f"filter {self.format_filter(self.filter, self.format)}")
+            parts.append(f"filter {format_filter(self.filter, self.format)}")
         parts.append("finished" if self.finished else "running")
         if self.error:
             parts.append(self.error)
@@ -608,21 +544,20 @@ class RunData:
 # ----------------------------------------------------------------------------- the plot
 
 class Plot:
-    """The R script's vector field: an arrow per bin from behind the block along its facing yaw,
-    its length the speed, its color the shot that found it (orange for the oldest, green for the
-    newest; one shot alone is all newest, so green) and its alpha the frame (late frames fade)."""
+    """The R script's vector field: an arrow per bin (viewer_shared.Arrows) from behind the
+    block along its facing yaw, its length set by the speed, its color the shot that found it (orange
+    for the oldest, green for the newest; one shot alone is all newest, so green) and its alpha
+    the frame (late frames fade). The plot is square to its units under the equal scale, and
+    always under a run's fixed view."""
 
     def __init__(self, figure):
         self.figure = figure
         self.axes = figure.add_subplot()
-        self.lines = None
-        self.tips = None
+        self.arrows = Arrows(self.axes)
         from matplotlib.colors import LinearSegmentedColormap
         self.cmap = LinearSegmentedColormap.from_list("progress", ["darkorange", "darkgreen"])
 
-    def draw(self, data, autoscale=True):
-        import numpy as np
-        from matplotlib.collections import LineCollection
+    def draw(self, data, autoscale=True, equal=True):
         arrays = data.arrays()
         self.axes.set_title(f"{data.title}\n{data.status()}", fontsize=9)
         self.axes.set_xlabel(data.columns[0])
@@ -633,38 +568,17 @@ class Plot:
             self.axes.set_ylim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
             self.axes.set_aspect("equal", adjustable="box")
             autoscale = False
+        else:
+            set_equal_scale(self.axes, equal)
         if arrays is None:
-            if self.lines is not None:  # the table emptied (a filter, a rewritten CSV): clear what was drawn
-                self.lines.set_segments([])
-                self.tips.set_offsets(np.empty((0, 2)))
+            self.arrows.clear()  # the table emptied (a filter, a rewritten CSV): what was drawn goes
             return
         shot, frame, x, y, angle, speed = arrays
-        radians = angle * ANGLE_TO_RADIANS
-        c, s = np.cos(radians), np.sin(radians)
-        x0, y0 = x - speed * c / 2, y - speed * s / 2
-        x1, y1 = x + c, y + s
-        segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x1, y1], axis=1)], axis=1)
         shot_span = max(float(shot.max() - shot.min()), 1.0)
         frame_span = max(float(frame.max() - frame.min()), 1.0)
         colors = self.cmap(1.0 - (shot.max() - shot) / shot_span)  # measured from the newest shot: one shot alone is green
         colors[:, 3] = 1.0 - 0.8 * (frame - frame.min()) / frame_span
-        tips = np.stack([x1, y1], axis=1)
-        if self.lines is None:
-            self.lines = LineCollection(segments, colors=colors, linewidths=0.4)
-            self.axes.add_collection(self.lines)
-            self.tips = self.axes.scatter(x1, y1, s=3, c=colors, linewidths=0)
-        else:
-            self.lines.set_segments(segments)
-            self.lines.set_color(colors)
-            self.tips.set_offsets(tips)
-            self.tips.set_facecolor(colors)
-        if autoscale:
-            xs = np.concatenate([x0, x1])
-            ys = np.concatenate([y0, y1])
-            pad_x = max((xs.max() - xs.min()) * 0.03, 1.0)
-            pad_y = max((ys.max() - ys.min()) * 0.03, 1.0)
-            self.axes.set_xlim(xs.min() - pad_x, xs.max() + pad_x)
-            self.axes.set_ylim(ys.min() - pad_y, ys.max() + pad_y)
+        self.arrows.draw(x, y, angle, speed, colors, autoscale)
 
 
 def render_once(params_path, csv_path, out, rows, filter_text, settings, categorical=None):
@@ -782,195 +696,6 @@ def forward(port, params_path):
         return False
 
 
-class FilterPanel:
-    """A tab's filters beside its plot, in the manner of a shop's facets: a section per CSV
-    column in the CSV's order. A column the run names categorical has a checkbox per value
-    with the number of rows holding it that the filter on every other column passes (checked
-    values pass; none checked passes every row); every other has a min and a max box, applied with Enter, under the least and
-    greatest value among the rows the filter on every other column passes. The filters in force are listed at the top, each
-    with a button that drops it. Every change hands the whole filter to on_change, which
-    returns the message when it is refused; the panel shows that and bad entries itself."""
-
-    WIDTH = 300
-
-    def __init__(self, parent, data, on_change):
-        import tkinter as tk
-        from tkinter import ttk
-        self.tk = tk
-        self.data = data
-        self.on_change = on_change
-        self.frame = tk.Frame(parent, width=self.WIDTH)
-        self.head = tk.Frame(self.frame)
-        self.head.pack(fill=tk.X, padx=6, pady=(6, 0))
-        tk.Label(self.head, text="Filters", font=("TkDefaultFont", 10, "bold")).pack(side=tk.LEFT)
-        self.clear_all = tk.Button(self.head, text="Clear all", state=tk.DISABLED, command=lambda: self.change({}))
-        self.clear_all.pack(side=tk.RIGHT)
-        self.active = tk.Frame(self.frame)  # the filters in force, a line each; packed under the head only while there are any
-        self.message = tk.Label(self.frame, text="", fg="firebrick", anchor="w", justify=tk.LEFT, wraplength=self.WIDTH - 12)
-        self.separator = ttk.Separator(self.frame, orient=tk.HORIZONTAL)  # the message, when there is one, packs above this
-        self.separator.pack(fill=tk.X, padx=6, pady=(4, 0))
-        body = tk.Frame(self.frame)  # the sections scroll
-        body.pack(fill=tk.BOTH, expand=True)
-        self.canvas = tk.Canvas(body, highlightthickness=0, width=self.WIDTH)
-        scrollbar = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=scrollbar.set)
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.inner = tk.Frame(self.canvas)
-        self.window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(self.window, width=event.width))
-        self.placeholder = tk.Label(self.inner, text="the columns appear with the first rows", fg="gray")
-        self.placeholder.pack(anchor="w", padx=6, pady=6)
-        self.sections = {}  # column -> its widgets and what they show
-        self.shown_filter = None  # the filter the list at the top shows
-
-    def contains(self, x_root, y_root):
-        """Whether the screen point is over the panel (the wheel scrolls it then)."""
-        widget = self.frame.winfo_containing(x_root, y_root)
-        while widget is not None:
-            if widget is self.frame:
-                return True
-            widget = widget.master
-        return False
-
-    def scroll(self, event):
-        self.canvas.yview_scroll(-1 if event.num == 4 or event.delta > 0 else 1, "units")
-
-    def say(self, text):
-        """The message under the filters in force, taking space only while there is one."""
-        self.message.config(text=text)
-        if text:
-            self.message.pack(fill=self.tk.X, padx=6, before=self.separator)
-        else:
-            self.message.pack_forget()
-
-    def refresh(self):
-        """Match the panel to the data: the columns, their values and counts, the ranges seen,
-        and the controls to the filter in force (a box being typed in is left alone)."""
-        data = self.data
-        facets = data.facets()
-        if not facets:
-            return
-        if self.placeholder is not None:
-            self.placeholder.destroy()
-            self.placeholder = None
-        for name, counts, lo, hi in facets:
-            kind = "values" if counts is not None else "range"
-            section = self.sections.get(name)
-            if section is None:
-                section = self.sections[name] = self._section(name)
-            if section["kind"] != kind or (kind == "values" and section["rows"].keys() != counts.keys()):
-                self._build(section, name, kind, counts, data.facet_order(name))
-            part = data.filter.get(name, {})
-            if kind == "values":
-                chosen = part.get("values") or ()
-                numbers = {v for v in chosen if not isinstance(v, str)}
-                texts = {v for v in chosen if isinstance(v, str)}
-                for text, (var, check) in section["rows"].items():
-                    number = RunData._number(text)
-                    if number is None and RunData.HEX_CELL.fullmatch(text):
-                        number = RunData._hex(text)  # a hex cell with a name: ticked by a filter on its value too
-                    var.set(text in texts or (number is not None and number in numbers))
-                    check.config(text=f"{text}   {counts[text]:,}")  # as the CSV writes it: a text, hex, a number
-            else:
-                hint = f"seen {data.format(name, lo)} to {data.format(name, hi)}" if lo is not None else ""
-                if name in data.overflowed:
-                    hint = f"over {FACET_VALUES_CAP} distinct values, so a range; {hint}"
-                section["hint"].config(text=hint)
-                bounds = (part.get("min"), part.get("max"))
-                if bounds != section["shown"]:
-                    for key, bound in zip(("min", "max"), bounds):
-                        section[key].set("" if bound is None else RunData._format_number(bound))
-                    section["shown"] = bounds
-        if data.filter != self.shown_filter:
-            self._list_active()
-
-    def _section(self, name):
-        tk = self.tk
-        frame = tk.Frame(self.inner)
-        frame.pack(fill=tk.X, padx=6, pady=(6, 0))
-        tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill=tk.X)
-        body = tk.Frame(frame)
-        body.pack(fill=tk.X)
-        return {"kind": None, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
-
-    def _build(self, section, name, kind, counts, order=None):
-        """The section's controls for its kind: a checkbox per value, or the min and max boxes."""
-        tk = self.tk
-        for child in section["body"].winfo_children():
-            child.destroy()
-        section.update(kind=kind, rows={}, min=None, max=None, shown=None, hint=None)
-        if kind == "values":
-            for text in sorted(counts, key=order):
-                var = tk.BooleanVar(value=False)
-                check = tk.Checkbutton(section["body"], variable=var, anchor="w", command=lambda n=name: self._values_changed(n))
-                check.pack(fill=tk.X)
-                section["rows"][text] = (var, check)
-            return
-        row = tk.Frame(section["body"])
-        row.pack(fill=tk.X)
-        for key in ("min", "max"):
-            section[key] = tk.StringVar()
-            tk.Label(row, text=key).pack(side=tk.LEFT, padx=(0, 2))
-            entry = tk.Entry(row, textvariable=section[key], width=11)
-            entry.pack(side=tk.LEFT, padx=(0, 8))
-            entry.bind("<Return>", lambda event, n=name: self._range_changed(n))
-        section["hint"] = tk.Label(section["body"], text="", fg="gray", anchor="w")
-        section["hint"].pack(fill=tk.X)
-
-    def _values_changed(self, name):
-        chosen = {text for text, (var, _) in self.sections[name]["rows"].items() if var.get()}  # the cells as written
-        self._update(name, values=chosen or None)
-
-    def _range_changed(self, name):
-        bounds = {"min": None, "max": None}
-        for key in bounds:
-            text = self.sections[name][key].get().strip()
-            if text:
-                bounds[key] = RunData._number(text)
-                if bounds[key] is None:
-                    self.say(f"{name}: '{text}' is not a number")
-                    return
-        self._update(name, **bounds)
-
-    def _update(self, name, **changes):
-        """The column's part of the filter with these keys set (None drops one), applied."""
-        part = dict(self.data.filter.get(name, {}))
-        for key, value in changes.items():
-            if value is None:
-                part.pop(key, None)
-            else:
-                part[key] = value
-        spec = dict(self.data.filter)
-        if part:
-            spec[name] = part
-        else:
-            spec.pop(name, None)
-        self.change(spec)
-
-    def change(self, spec):
-        self.say(self.on_change(spec) or "")
-        self.refresh()  # a refused change puts the controls back
-
-    def _list_active(self):
-        tk = self.tk
-        for child in self.active.winfo_children():
-            child.destroy()
-        spec = self.data.filter
-        for name, part in spec.items():
-            row = tk.Frame(self.active)
-            row.pack(fill=tk.X, pady=1)
-            tk.Button(row, text="✕", padx=4, pady=0, command=lambda n=name: self._update(n, min=None, max=None, values=None)).pack(side=tk.LEFT)
-            tk.Label(row, text=RunData.format_filter({name: part}, self.data.format), anchor="w").pack(side=tk.LEFT, padx=(4, 0))
-        if spec:
-            self.active.pack(fill=tk.X, padx=6, after=self.head)
-        else:
-            self.active.pack_forget()  # an emptied frame would keep its last height
-        self.clear_all.config(state=tk.NORMAL if spec else tk.DISABLED)
-        self.shown_filter = {name: dict(part) for name, part in spec.items()}
-
-
 class RunTab:
     def __init__(self, notebook, data, on_filter, show_filters):
         import tkinter as tk
@@ -987,15 +712,16 @@ class RunTab:
         self.show_filters(show_filters)
         figure = Figure(figsize=(9, 7), dpi=100)
         self.canvas = FigureCanvasTkAgg(figure, master=plot)
+        redraw_when_resized(self.canvas)
         NavigationToolbar2Tk(self.canvas, plot)
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
         self.plot = Plot(figure)
         self.drawn = False
         self.last_redraw = 0.0
 
-    def draw(self, autoscale):
+    def draw(self, autoscale, equal):
         began = time.perf_counter()
-        self.plot.draw(self.data, autoscale)
+        self.plot.draw(self.data, autoscale, equal)
         self.canvas.draw()
         self.last_redraw = time.perf_counter() - began
         self.data.dirty = False
@@ -1029,6 +755,8 @@ class Viewer:
         self.cost.pack(side=tk.LEFT, padx=(6, 8))
         self.autoscale = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="Autoscale", variable=self.autoscale).pack(side=tk.LEFT, padx=8)
+        self.equal = tk.BooleanVar(value=True)  # ticked at every start, as Autoscale is
+        tk.Checkbutton(bar, text="Equal scale", variable=self.equal, command=self.equal_changed).pack(side=tk.LEFT, padx=(0, 8))
         self.show_filters = tk.BooleanVar(value=bool(settings["showFilters"]))
         tk.Checkbutton(bar, text="Filters", variable=self.show_filters, command=self.toggle_filters).pack(side=tk.LEFT, padx=(0, 8))
         tk.Button(bar, text="Close tab", command=self.close_tab).pack(side=tk.LEFT, padx=(0, 8))
@@ -1100,7 +828,7 @@ class Viewer:
     def redraw_current(self):
         tab = self.current()
         if tab and (tab.data.dirty or not tab.drawn):
-            tab.draw(self.autoscale.get())
+            tab.draw(self.autoscale.get(), self.equal.get())
         if tab:
             self.status.config(text=tab.data.status())
             if tab.data.stats_changed:
@@ -1119,8 +847,15 @@ class Viewer:
         if tab.data.poll():
             tab.data.coarsen(int(self.settings["maxSegments"]))
         self.redraw_current()
-        log.info("%s: filter '%s'", tab.data.title, RunData.format_filter(tab.data.filter, tab.data.format))
+        log.info("%s: filter '%s'", tab.data.title, format_filter(tab.data.filter, tab.data.format))
         return None
+
+    def equal_changed(self):
+        """The Equal scale box changed: every tab is drawn again, the selected one now and each
+        other one when it is selected."""
+        for tab in self.tabs:
+            tab.drawn = False
+        self.redraw_current()
 
     def toggle_filters(self):
         for tab in self.tabs:

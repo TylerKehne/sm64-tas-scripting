@@ -151,6 +151,12 @@ INPUTS = [
 
 TABLES = {"squish_cancels": SQUISH_CANCELS, "runs": RUNS, "inputs": INPUTS}
 
+# The columns the squish_cancels view adds to the table's own. The setup's come from the
+# names of the folders its files are in, and the database viewer lists them as categories.
+# Each numbered kind gets a column with its names beside it, <column>Name, from schema.json.
+SETUP_COLUMNS = {"pyramid": "SMALLINT", "corner": "TINYINT", "edge": "VARCHAR"}
+NAMED_COLUMNS = ["approach", "leaveAction"]
+
 # The columns' types as DuckDB names them.
 DUCKDB_TYPES = {"string": "VARCHAR", "binary": "BLOB", "bool": "BOOLEAN", "int8": "TINYINT", "int16": "SMALLINT", "int32": "INTEGER",
                 "int64": "BIGINT", "uint16": "USMALLINT", "uint32": "UINTEGER", "float32": "FLOAT", "float64": "DOUBLE",
@@ -162,34 +168,42 @@ EXPORT_STATE = ["squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "
 
 # --- the tool's own environment ---------------------------------------------------------
 
-def bootstrap():
-    """Return if the packages import, DuckDB 2 among them; else make scripts/.sc_db-venv and
-    run this script again from it."""
+def bootstrap(script=None, modules=()):
+    """Return if the packages import, DuckDB 2 among them, and the modules the calling script
+    needs besides; else make scripts/.sc_db-venv, or install what its requirements gained,
+    and run the script (this one unless another is named) again from it. The database viewer
+    (analysis/db_viewer.py) runs in this environment too."""
+    script = Path(script or __file__).resolve()
     try:
+        import importlib
         import duckdb
         import numpy  # noqa: F401
         import pyarrow  # noqa: F401
+        for module in modules:
+            importlib.import_module(module)
         if int(duckdb.__version__.split(".")[0]) >= 2:
             return
     except ImportError:
         pass
     if os.environ.get("SC_DB_NO_BOOTSTRAP"):
-        raise SystemExit("sc_db.py needs duckdb 2, pyarrow and numpy (SC_DB_NO_BOOTSTRAP is set, so nothing is installed)")
-    if Path(sys.prefix).resolve() == VENV.resolve():
-        raise SystemExit(f"{VENV} lacks its packages; delete it and start sc_db.py again")
+        raise SystemExit(f"{script.name} needs duckdb 2, pyarrow and numpy{''.join(', ' + m for m in modules)} "
+                         "(SC_DB_NO_BOOTSTRAP is set, so nothing is installed)")
     python = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
     installed = VENV / "requirements.installed"  # what pip last installed; a start with the same file skips pip
-    if not python.exists() or not installed.exists() or installed.read_text(encoding="utf-8") != requirements:
+    current = python.exists() and installed.exists() and installed.read_text(encoding="utf-8") == requirements
+    if current and Path(sys.prefix).resolve() == VENV.resolve():
+        raise SystemExit(f"{VENV} lacks its packages; delete it and start {script.name} again")
+    if not current:
         if not python.exists():
             if sys.version_info < (3, 11):
-                raise SystemExit("sc_db.py makes its environment with the Python it is started with, and DuckDB 2 needs 3.11 or later; "
-                                 "start it once with a newer one (on Windows: py -3.12 scripts/sc_db.py ...)")
-            print(f"sc_db.py: making its environment, {VENV} (first start only)", file=sys.stderr)
+                raise SystemExit(f"{script.name} makes its environment with the Python it is started with, and DuckDB 2 needs 3.11 or later; "
+                                 f"start it once with a newer one (on Windows: py -3.12 {script.relative_to(ROOT).as_posix()} ...)")
+            print(f"{script.name}: making its environment, {VENV} (first start only)", file=sys.stderr)
             subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(REQUIREMENTS)], check=True)
         installed.write_text(requirements, encoding="utf-8")
-    raise SystemExit(subprocess.call([str(python), str(Path(__file__).resolve())] + sys.argv[1:]))
+    raise SystemExit(subprocess.call([str(python), str(script)] + sys.argv[1:]))
 
 
 # --- small helpers ------------------------------------------------------------------------
@@ -469,13 +483,14 @@ class Store:
 
         if not manifest["tables"].get("runs"):
             return None
+        hive_types = ", ".join(f"'{column}': {kind}" for column, kind in SETUP_COLUMNS.items())
         statements = [
             f"-- The solutions database at {self.root.as_posix()} (docs/solutions-database.md, \"Filtering\").",
             "SET parquet_metadata_cache = true;",
             f"CREATE OR REPLACE VIEW runs AS SELECT * FROM {source('runs')};",
             "CREATE OR REPLACE VIEW squish_cancels AS SELECT *, "
-            + case("approach", names.get("approach")) + ", " + case("leaveAction", names.get("leaveAction"))
-            + " FROM " + source("squish_cancels", ", hive_partitioning = true, hive_types = {'pyramid': SMALLINT, 'corner': TINYINT, 'edge': VARCHAR}")
+            + ", ".join(case(column, names.get(column)) for column in NAMED_COLUMNS)
+            + " FROM " + source("squish_cancels", f", hive_partitioning = true, hive_types = {{{hive_types}}}")
             + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')};",
         ]

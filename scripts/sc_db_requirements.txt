@@ -1,6 +1,8 @@
 # The packages scripts/sc_db.py runs on, installed into its own environment,
-# scripts/.sc_db-venv, on its first start (docs/solutions-database.md, "The tool").
+# scripts/.sc_db-venv, on its first start (README.md, "The solutions database").
+# The database viewer, analysis/db_viewer.py, runs in it too, and draws with matplotlib.
 # DuckDB 2 needs Python 3.11 or later.
 duckdb>=2.0.1,<3
 pyarrow>=18
 numpy>=1.26
+matplotlib>=3.8

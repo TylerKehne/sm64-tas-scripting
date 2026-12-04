@@ -913,7 +913,7 @@ Two things to expect on the track movie (ROADMAP 4.28, measured 2026-11-24):
 # The viewer
 
 `analysis/visualizer.py` plots a run's CSV live: an arrow per state bin at Mario's position,
-pointing along his facing yaw with his speed as its length, colored from orange for the
+pointing along his facing yaw, its length set by his speed, colored from orange for the
 oldest shot to green for the newest (the CSV's `Shot` is each thread's own count, so the
 first minute of a run is one shot and all green) and fading with the frame. A stage with a
 `visualize` block
@@ -924,8 +924,12 @@ later launch hands its run to it and exits, and a viewer left open collects the 
 pipeline's runs too. A tab closes with the "Close tab" button, Ctrl+W or a middle click on
 its header, and the window stays for the next run. A tab whose run configured a `view`
 keeps that window on every redraw, square to its units; the Autoscale box applies to the
-other tabs. Beside each tab's plot is its filter panel, in the manner of a shop's facets:
-a section per CSV column in the CSV's order (`Shot` and `Frame` included). Every column
+other tabs. They are square to their units too while the Equal scale box beside it is
+ticked, as it is at every start: a unit is as long across the plot as up it. Unticked,
+each axis stretches to fill the plot. A plot is redrawn once a resize of the window or of
+a pane has ended, not at every step of it. Beside each tab's plot is its filter panel, in
+the manner of a shop's facets: a section per CSV column in the CSV's order (`Shot` and
+`Frame` included). Every column
 is a range, a min and a max box, either one empty for an open bound, applied with Enter,
 under the least and greatest value seen, except the columns the run names as categorical
 (the `visualize` block's `categorical`, written into the parameters file with the rest; a
@@ -970,7 +974,10 @@ rows came in, runs at below-normal priority so the brute forcer's threads win an
 contested core, stops polling a run that finished (the search rewrites the parameters
 file with `finished` and the row count), doubles a tab's bins past the cap, and stretches
 its interval so that a redraw is never more than 5% of the wait before it: a big tab
-redraws less often, not more expensively.
+redraws less often, not more expensively. The database viewer has the same filter panel,
+the same arrows and the same scale, with its own way past the cap: a query that bins the
+rows ("The database viewer" below; the code they share is `analysis/viewer_shared.py`,
+and [docs/viewers.md](docs/viewers.md) is the spec of both).
 
 Setup is none beyond `python` on PATH (3.9 or newer; the unlock script and the doc hook
 need it already): on first start the viewer creates `analysis/.venv`, installs
@@ -1078,3 +1085,99 @@ python scripts/sc_db.py sql "SELECT run, ordinal, fSpd, edgeAlong, approachName 
 `bitfs-turn --export-row` with the run's source movie. The game is the config's
 (`--config`, else the `config.json` beside the executable). The movie is written only if
 the game reaches the row's state bit for bit.
+
+# The database viewer
+
+`analysis/db_viewer.py` shows the squish cancels in the solutions database as arrows of
+Mario's position, facing and speed, as the viewer shows a run's CSV, beside the same filter
+panel. A result of more than 200,000 rows is binned, by a query you can read and change.
+It also makes movies of the squish cancels you pick (ROADMAP 4.7; the design is
+docs/solutions-database.md, "The database viewer", and the spec
+[docs/viewers.md](docs/viewers.md)).
+
+```
+python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
+```
+
+The store is `--store`, else the folder in `SC_DB_STORE`, as for `sc_db.py`. The
+database viewer runs in `sc_db.py`'s environment, `scripts/.sc_db-venv`, and makes it on
+its first start as `sc_db.py` does, so that start needs Python 3.11 or later (on Windows,
+`py -3.12 analysis/db_viewer.py ...`). The environment's requirements include matplotlib
+for the database viewer. An environment made before that gets it on its first start.
+
+The window has the filter panel on the left, the plot, the query box under the plot and a
+table of rows at the bottom. Nothing is queried until Run.
+
+The panel works as the viewer's ("The viewer" above). It has a section for each column of
+`squish_cancels` but four. Two are `pushes`, the list of bully pushes that cancel the
+squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
+checkbox can filter those. The other two are `approachName` and
+`leaveActionName`: the panel shows their names beside the numbers of `approach` and
+`leaveAction` instead, as in `1 (DIVE_RECOVER)` and, for the action in hex,
+`0x04000440 (ACT_WALKING)`. The columns `schema.json` marks categorical, and the setup's
+`pyramid`, `corner` and `edge`, have a checkbox for each value. Every other column has a
+box for its least value and one for its greatest; in a text column, such as `run`, they
+take text. Each change rewrites the query in the box: `SELECT * FROM squish_cancels` with a
+`WHERE` for the filters. A Run of that query also counts the panel's values and ranges,
+each column's over the rows that pass every filter but its own, the way the viewer counts
+them.
+
+The query box can be edited, or a query written in it from scratch: any DuckDB query over
+the views that `sc_db.py sql` opens (`squish_cancels`, `runs` and `inputs`). Run, or
+Ctrl+Enter, sends it. While the box holds a query the panel did not write, the panel says
+so, and Run does not count the panel's values. A binning of the panel's query
+(below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
+
+The plot draws an arrow for each row of the result, as the viewer draws a run's states:
+along Mario's facing, `faceYaw`, from half his speed, `fSpd`, behind his position to one
+unit ahead of it, with `marioZ` across and `marioX` up. Every arrow has the same colour.
+With Autoscale ticked, a Run fits the plot to its result; without it, a Run keeps the view.
+With Equal scale ticked, as it is at every start, a unit is as long across the plot as up
+it; unticked, each axis stretches to fill the plot. A zoom or a pan only magnifies or
+moves the plot: it queries nothing. A resize of the window or of a pane redraws the plot
+once, when it has ended. A query of your own is drawn when its result has those four
+columns; otherwise the plot names the ones it lacks.
+
+The plot draws 200,000 arrows at the most, as the viewer does. A result with more rows
+than that is binned by a query (the maintainer, 2026-12-04). The database viewer writes
+that query into the box and runs it. The query you ran is inside it, as `result`. It
+groups the rows by place, facing and speed, as the viewer bins a run's states, and each
+row it gives is a bin: the bin's centre, and `n`, how many rows are in it, the fullest
+bins first. The bins start from the viewer's smallest, 0.1 units of place, 16 of facing
+and 0.1 of speed, and are doubled until there are 200,000 or fewer. Their sizes are on
+one line of the query, the one that begins with `size`. Change them and Run to bin the
+rows another way. If the sizes you give make more than 200,000 bins, the database viewer
+doubles them until they fit and says so.
+
+Three lines above the plot say what it shows:
+
+- **Base query**: the rows of the query you ran; for a binning in the box, of the query
+  inside it. When some rows lack one of the four columns, it says how many, and that they
+  are not drawn.
+- **Binned result**: how many bins the plot draws, or that it draws an arrow for each row.
+- **Bin size**: the bins' size along each of the four columns, and where it came from:
+  `(the smallest)`, `(the smallest, doubled 3 times)`, `(as asked)` for sizes you gave,
+  or `(as asked, doubled 2 times)`. It is `-` when nothing is binned.
+
+The status line at the bottom of the window says why a Run binned and how far the sizes
+were doubled.
+
+A click on an arrow shows its rows in the table: the row it is drawn for, or the rows of
+its bin. "Back to the result" shows the result again. While the toolbar's zoom or pan is
+on, a click picks nothing.
+
+The table shows the result's first 1,000 rows: of a binned result, its 1,000 fullest bins.
+A bin's rows are shown 1,000 at the most too.
+
+The bar under the table makes movies. "Of the selected rows" makes one for each row
+selected in the table. A bin has no movie, so for the rows of a bin, click its arrow and
+select among the rows it lists. The Make button makes one for each of the result's first
+rows, as many as the box beside it says (100 to start with); for a binned result, the
+first rows of the query it bins. The database viewer asks for a folder and names each
+movie `<run>_<ordinal>.m64`, so the rows need the columns `run` and `ordinal`. Each movie
+is made by `sc_db.py m64`: it is played in the game and written only if the game reaches
+the row's state bit for bit. So it needs `bitfs-turn` (`--exe`, else
+`build/Release/out`'s) and the game's DLL that its config names (`--config`, else the
+`config.json` beside the executable). The database viewer says so when either is missing.
+The first movie that fails stops the rest, and the database viewer shows why it failed.
+Stop ends the movies once the one being made is done.
