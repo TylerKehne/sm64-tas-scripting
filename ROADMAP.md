@@ -2075,6 +2075,108 @@ goals are (status as stated by the maintainer, 2026-09-08):
       numerical data about each, queryable and filterable. Nothing exists yet; the per-stage
       solution files from 1.4 (`solutions/<stage>.json`: diffs plus named metrics) are the
       nearest thing and a natural import format.
+      Taken up 2026-12-03 on the maintainer's word: a cloud store shared with a few named
+      people, free or cheap with no way for the bill to grow, every sweep and targeted run
+      published, each row with its run's seed and commit, publishing only from a binary
+      whose checksum is its commit's, and the movie of any row fetchable. The design is in
+      [docs/solutions-database.md](docs/solutions-database.md). Nothing is built.
+      The maintainer's decisions, the same day:
+      - A row leads back to its movie in two ways, and both are supported: its inputs
+        stored in the run's tree, or a rerun of a deterministic run from its seed.
+        `deterministic` is a column. He does not take it as given that inputs stay as
+        cheap as measured below, since the runs to come start from other source movies
+        and scenarios; so a run's input cost is measured when it is published.
+      - No host that puts a hard limit on the size. That rules out the free tiers; what
+        is left is storage billed by the gigabyte.
+      - Only CI's build of a pushed commit may publish, its checksum on a GitHub release:
+        agreed as proposed.
+      - No kind of filter is assumed. A reader has the whole of SQL, and the answer for a
+        filter the rows' order does not help is a local copy of the files.
+      - The bully pushes that cancel each squish are stored too: a small table of the
+        pushes the probe can make, and in each squish cancel's row the list of the rows
+        whose push cancels its squish. They are worked out when a run's solutions are
+        exported, not in the search. The ending's probe stays as it is, and the stage's
+        CSV gets none of it for now (4.31).
+      - The host is Cloudflare R2. Sixteen hosts were compared for him that day, with
+        what users say about them, and the comparison recommended Backblaze B2 for its
+        price. He chose R2: he can afford it ($7.80 a month at the planning size as
+        planned then, downloads free) and judged it the more reliable. A week's test from two Windows
+        home machines comes before the first real upload.
+      - The export places the bully through a metric script derived from the ending's,
+        used by the export only, that plays every placement through the probe's own
+        step for one placement and leaves the probe's loop as it is. He extended hard
+        rule 1's exception to it.
+      - The list stays and no bit masks go beside it: queries have to join the pushes to
+        the table, to filter on the push's distance and the bully's angle.
+      - The angle is the angle of collision, the game's `pushAngle`, by its actual
+        number. The knockback reads only its HAU, so 4096 angles are all it tells apart,
+        and the table has a row for each of the 26 distances at each of them: 106,496
+        rows. A squish cancel's list holds the row numbers of its pushes, and the probe
+        stays as it is. On made-up angles the list is 19 bytes a squish cancel where the
+        list of placements was 6.6: a row is 65 bytes where it was 53, $9.60 a month at
+        the planning size where it was $7.80.
+      - What reads the store: DuckDB, on the plain Parquet files that the store's
+        manifest names, told that the files never change. A DuckLake catalog built from
+        the manifest at every publish is planned as an index a reader downloads. He had
+        asked what there is besides DuckDB, and took this recommendation.
+
+      Next: he sets up the account on R2 once the design is merged, and the week's test
+      runs on it (docs/solutions-database.md, "Setting up the store on R2"). The test
+      needs none of the building, which waits for his go.
+
+      What was measured for the design that day, on the ending run of 2026-12-02 (68,264
+      squish cancels):
+      - The squish cancels of a run are nearly the same movie. Each has 329 to 350 frames
+        of input from frame 3279, and at the median only 5 of them are shared with no
+        other. Stored as a tree of shared inputs, every squish cancel's exact inputs cost
+        11.2 bytes a row, and all 68,264 were rebuilt from it the same. The request was to
+        store no movies because of their size. That holds for whole movies (about 15,000
+        bytes each), not for this.
+      - A whole row, its 35 numbers and its inputs, is 45 bytes as sorted Parquet. One
+        machine running the pipeline for a year makes about 2.5 billion rows, 115 GB.
+      - A run can be made again from its seed only in the deterministic mode. That mode
+        took 7 times as long: 28.7 s against 4.1 s for 3,000 shots of the ending on 16
+        threads. Two normal runs of the same binary, config and seed found 207 and 87.
+      - On 102 million rows, sorted so that the normal, the place along the edge, the
+        speed and the facing each have a share of the order, a filter over the network
+        fetches 10 to 180 MB where the rows as found need 350 to 780. On a local disk
+        every filter took under a second in any order.
+      - Bully pushes as a row each, on 317 million made-up ones for 20.5 million squish
+        cancels: a push is 12 bytes, so 15 a squish cancel are four times the row
+        itself. As a table of their own, in the squish cancels' order and joined on
+        their place in it, a narrow filter's pushes cost a reader over the network 3 MB
+        more than the squish cancels alone. Kept inside the row they cost 4 to 19 MB
+        more, and as a table sorted by run 116 MB more. This was measured through a
+        local HTTP server that counted the bytes.
+      - Bully pushes as a list in the squish cancel's row, the shape the maintainer
+        chose, measured first with the 130 placements as its table: 6.6 bytes a squish
+        cancel at 20 pushes each, where a row each would be about 235. A question about
+        one placement took 164 to 315 ms over 20.5 million squish cancels, and 13 to 15
+        ms through the summary columns beside the list. The same list as text is no
+        smaller and ten times slower to filter. As five bit masks it is 3.1 bytes and 13
+        ms.
+      - The angle of each push, made up from `CatchPlacements`' geometry for the same
+        20.5 million squish cancels. In that data one placement's angle spreads over 5 to
+        9 degrees from one squish cancel to the next, so the five kinds of push are not
+        angles. As rows of the table of every distance and angle the list is 19.0 bytes
+        a squish cancel; a second list of angles beside the list of placements would add
+        21.2, or 12.4 in HAU. A filter on a push's distance took 368 ms on a local disk
+        where the placements took 232, and one on its distance and angle 240 ms.
+      - A filter that can skip nothing reads its columns for every row. On a local disk
+        that took 1 to 6 billionths of a second a row: 16 to 129 ms for 20.5 million
+        squish cancels, with expressions, a join to the runs and a grouping among the
+        filters.
+      - What keeps the list of files, on 68 million rows in 33 files read in DuckDB 1.5.6
+        through a local server that answered each request after 80 ms and shared 50 MB/s.
+        A filter run first in a session took 1.0 to 1.4 s on plain Parquet named by the
+        manifest, 1.2 to 1.5 s on an Iceberg table over the same files, and 2.4 to 2.7 s
+        on a DuckLake whose catalog DuckDB read over the network. With that catalog
+        downloaded first it took 0.8 to 1.1 s. A later query in the session took 2 to 166
+        ms on plain Parquet once DuckDB is told the files never change. Over 528 files,
+        about four fifths of what all 16 setups have at the planning size, a count
+        fetched 69 MB of footers and took 3.5 s. DuckDB 2.0 was not measured. He took the
+        plain files and the manifest, with a DuckLake catalog built from the manifest
+        planned as an index.
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point
       precise target values when given a sufficiently close starting m64 (the ARE machinery
       in `TiltTargetShot` is the seed of this). Progress exists. Assessed 2026-09-21, the
@@ -7687,7 +7789,19 @@ goals are (status as stated by the maintainer, 2026-09-08):
       does, and 16 have one depth of ten a unit apart, at the shortest push only. Done
       when: a solution carries the pushes that cancel its squish, as played in the game
       (the shortest and the longest distance, and the directions at them), and
-      `scripts/ending_coverage.py` counts a run's squish cancels by it.
+      `scripts/ending_coverage.py` counts a run's squish cancels by it. The maintainer,
+      2026-12-03: the pushes are worked out when a run's solutions are exported, not in
+      the search, so the ending's probe stays as it is, and they do not go into the
+      stage's CSV for now. The solutions database stores them as a list in the squish
+      cancel's row: for each push that cancels the squish, its row in a table of every
+      push distance at every angle of collision the knockback tells apart (4.7;
+      docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes").
+      The export places the bully through a metric script derived from the ending's that
+      plays every placement through the probe's own step for one placement
+      (`ProbeOnce`), so that the probe itself does not change; the maintainer extended
+      hard rule 1's exception to it the same day. The export works each push's angle
+      out as the game does (`pushAngle`; docs/solutions-database.md, "The bully pushes
+      are stored").
 - [ ] **4.32 Most falls are caught too near the low end of the squish edge for any
       push.** Found 2026-11-28 (4.30). A push moves Mario at least 52 units toward the
       low end of the squish edge and has to land him on the top. In 4.30's run, 14,769
@@ -9637,7 +9751,9 @@ Not scheduled. Listed so decisions in earlier phases do not paint us into a corn
   remainder from 3.2: reads typed by symbol, const, and guarded against invalid access (the
   maintainer, 2026-09-15). The ending's squish probe (4.11, 2026-10-05) is the first
   consumer and the measure of the design: a write inside a metric script's sandbox, which
-  hard rule 1 now allows under its discipline, that this input type would replace.
+  hard rule 1 now allows under its discipline, that this input type would replace. The
+  export's probe of every placement of the bully (4.7, 4.31; allowed by the rule since
+  2026-12-03, not built) would be the second.
 - **A savestate policy the run chooses** (3.11, tabled here 2026-09-13). What the design
   discussion settled before tabling it:
   - The policy is a property of the scenario, not of the resource type. It is configured

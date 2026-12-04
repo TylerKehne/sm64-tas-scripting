@@ -1,0 +1,1162 @@
+# The solutions database (ROADMAP 4.7): design
+
+**Status: a design. Nothing here is built.** Written 2026-12-03, and revised the same day
+with the maintainer's answers. All of them are under "What is decided", among them the
+host, Cloudflare R2, and what reads the store: DuckDB, on plain Parquet files. No decision
+is left open.
+
+## What it is for
+
+The brute forcer finds squish cancels by the tens of thousands a run. The plan is to run it
+over every setup, in sweeps and in targeted runs, and to publish all of it. Today a run's
+squish cancels are one JSON file and a folder of movies on one machine. The database is one
+shared place for all of them. A person filters it by where Mario is, how fast he is, which
+way he faces, the pyramid's normal, the kind of squish cancel and the bully pushes that
+cancel it, and gets the movie of any row they pick.
+
+What the maintainer asked for (2026-12-03):
+
+1. Hosted in the cloud and shared with a few named people.
+2. Free or cheap. The bill must not be able to jump because a lot of data was pushed. No
+   host that puts a hard limit on the size.
+3. A row is a squish cancel with its state. With it go its run's parameters, seed, commit
+   and branch.
+4. The schema grows over time, so any column added later can be empty in older rows.
+5. No whole movies are stored. A row carries what is needed to make its movie again.
+6. A run is published only from a binary whose checksum is the one recorded for its
+   commit, so that nothing uncommitted went into the data.
+7. The movie of any one row can be fetched.
+8. Very many rows: every sweep and every targeted run is published. Filtering speed comes
+   first, and no kind of filter is ruled out.
+9. The bully pushes that cancel each squish are stored too.
+
+## Words used here
+
+- **Run**: one stage of the pipeline run once. Here that is the ending, whose solutions
+  are the squish cancels. A published run says where its rows came from: the commit, the
+  seed, the config.
+- **Row**: one squish cancel.
+- **Store**: the folder the database's files are in. It can be a folder on a disk or a
+  bucket on Cloudflare R2, the host. The files are the same either way.
+- **Parquet**: a file format that holds a table column by column, compressed. A reader
+  can fetch one column, or one part of the file, without the rest.
+- **DuckDB**: a database engine that runs inside the reader's own program and reads
+  Parquet files where they are. There is no server.
+- **Inputs**: a squish cancel's controller inputs from the stages' start frame (3279 on
+  the track movie) to the frame before the squish, 4 bytes a frame as in an .m64 file.
+- **Input tree**: a run's inputs, stored so that what several squish cancels share is
+  stored once. A node holds the frames it adds to its parent node.
+- **Tail**: the last frames of a row's inputs, which no other row has. The row holds them
+  itself.
+- **Deterministic mode**: the search's mode in which the threads take turns
+  (`"deterministic": true`). The same seed and thread count then give the same run. In
+  the normal mode they do not.
+- **Rerun**: making a run again from its seed, with its own build, config and hand-overs,
+  to get its squish cancels back. It works only for a run made in the deterministic mode.
+- **Official build**: `bitfs-turn` as CI built it from a pushed commit, with its checksum
+  recorded.
+- **Placement**: one place the squish probe puts the bully, behind Mario. There are up to
+  130 for a squish: 26 push distances from 52.1 to 114.9 units, each in 5 directions,
+  aimed from that squish's own geometry.
+- **Push**: a placement played in the game (AGENTS.md's glossary has the push itself). It
+  either cancels the squish or does not.
+- **Angle of collision**: the direction from the bully to Mario when it pushes him, the
+  game's `pushAngle`. The knockback's speed transfer, which sets how fast and which way
+  each of them moves after it, works along that line. Only the angle's HAU, the angle
+  divided by 16, counts there, so the knockback tells 4096 angles apart.
+- **Table of pushes**: `bully_pushes`, a row for every push the probe can make: each of
+  the 26 distances at each of the 4096 angles, 106,496 rows. A squish cancel's row lists
+  the ones whose push cancels its squish.
+- **Row group**: a block of about 120,000 rows inside a Parquet file. The file notes each
+  column's smallest and largest value in the block, so a reader skips a block that cannot
+  hold what a filter asks for.
+- **Scan**: reading a column for every row, because nothing lets the reader skip any.
+- **Mirror**: a reader's own copy of the store's files on a local disk.
+
+## What was measured
+
+All on 2026-12-03 on tyler-desktop, with the Release build of 2026-12-02. The measuring
+scripts were throwaway and are not in the repository. The tree builder among them is
+what step 2 under "Build order" builds properly.
+
+### One run's squish cancels
+
+The file is `analysis/solutions/ending.json` as the run of 2026-12-02 23:39 wrote it.
+
+| | |
+|---|---|
+| squish cancels | 68,264 |
+| the file | 1.37 GB (JSON, indented) |
+| frames of input in each, from frame 3279 | 329 to 350, 338 at the median: 1,352 bytes |
+| frames no other squish cancel of the run shares | 5 at the median, at most 7 for nine in ten |
+| lineages (the same inputs to the departure) | 4,852 |
+
+So the squish cancels of a run are nearly the same movie. They share the hand-over's
+inputs, then their lineage's, and differ in the fall.
+
+Stored as an input tree:
+
+| | |
+|---|---|
+| inner nodes of the tree | 11,849, holding 104 KB: 1.5 bytes a row |
+| the rows' own tails | 17.2 bytes a row before compression |
+| inputs rebuilt from the tree and compared with the file's | 68,264 of 68,264 the same |
+| nodes walked to rebuild one | 14 on average, 24 at most |
+
+The same run as a Parquet file, with every number in its own type (the game's floats as
+32-bit floats, which is what they are). zstd is the compressor. Byte-stream-split is a
+Parquet setting that lets floats compress better:
+
+| row order and encoding | bytes a row |
+|---|---|
+| as found, zstd, the writer's defaults | 67.5 |
+| as found, zstd, floats byte-stream-split | 53.5 |
+| sorted by the normal, the approach and the place along the edge, the same encoding | 48.8 |
+| the same at zstd level 9 | **45.1** |
+
+Of those 45.1 bytes the inputs are 9.9 (the tail 8.1, the parent node 1.7). The tree's own
+file adds 1.35 a row. So keeping every squish cancel's exact inputs costs 11.2 bytes a row
+on this run, a quarter of the whole. The 35 numbers that describe the squish cancel cost
+about 34.
+
+Two things about that 11.2 belong to this run and may not hold for another. The tree's
+file is 92 KB whatever the run finds: 1.35 bytes a row over 68,264 rows, and 92 bytes a
+row for a run that finds 1,000. And a tail is as long as what its row shares with no
+other, which is 5 frames here because these squish cancels differ only in the fall.
+
+### The search's deterministic mode
+
+A run can be made again from its seed only in the deterministic mode. The ending alone,
+3,000 shots, 16 threads, the corner resource, the 64 hand-overs of 2026-12-02:
+
+| mode | search | CPU time | squish cancels |
+|---|---|---|---|
+| normal | 4.1 s | 43.5 s | 207 |
+| deterministic | 28.7 s | 181.7 s | 210 |
+| normal again | 4.2 s | 48.0 s | 87 |
+
+The deterministic mode takes 7 times as long for the same shots. The two normal runs show
+why a seed alone does not make a normal run again: the same binary, config and seed gave
+207 squish cancels and then 87.
+
+### Filtering 102 million rows
+
+There is not yet real data at this size, so the run above was copied 1,500 times. Each
+copy has its normals moved by whole steps of 0.01, up to ten either way on each axis, and
+its state jittered (position by up to 2 units, speed by 1, facing by 400). That stands
+for one setup's folder after about two weeks of one machine: 102 million rows, 4 GB, 834
+row groups. Real runs of different cells differ more than these copies do, which makes
+skipping easier, not harder.
+
+The same rows were written in several orders, and five filters run on each with DuckDB
+1.4. Three orders are shown. A fourth, by the normal and then a Morton order over four
+other columns, did no better than the second. The first number is what a reader over the
+network has to fetch for the filter's columns, worked out from the files' own notes on
+each row group. The second is how many of the 834 row groups cannot be skipped.
+
+| filter | as found | by the normal, then the place along the edge | balanced over five columns |
+|---|---|---|---|
+| one cell of the normal, 10 units of the edge, a speed range, a facing range | 780 MB, 703 | 4.2 MB, 5 | 9.8 MB, 11 |
+| a range of the normal and a speed range | 357 MB, 730 | 7.8 MB, 18 | 30 MB, 78 |
+| a 4-unit box of position, any normal | 712 MB, 834 | 540 MB, 809 | 179 MB, 221 |
+| tilt to spare, and fast | 348 MB, 834 | 278 MB, 674 | 55 MB, 173 |
+| a speed range and a facing range, nothing else | 578 MB, 834 | 400 MB, 601 | 9.8 MB, 18 |
+
+"Balanced" is a Morton order over the normal's x and z, the place along the edge, the
+speed and the facing: the rows are sorted so that each of the five columns gets an equal
+share of the order. Then a filter on any of them skips row groups. The position box is
+helped although the order does not name the world position: the place along the edge is
+the world x here, and the height follows from the edge.
+
+On a local disk, with the files in memory, every one of these filters took under a
+second in every order: 0.3 to 0.9 s as found, 0.04 to 0.2 s in the balanced order.
+
+### Bully pushes: a row for each push
+
+This is the first shape looked at for the pushes: every push a row of its own, with where
+the bully stands and what becomes of Mario. The maintainer has since chosen a smaller
+shape, measured in the next section. This one is kept for the day a push's own numbers
+are wanted.
+
+The probe does not record a squish cancel's pushes yet (ROADMAP 4.31), so the pushes here
+are made up. The data is 300 of the copies above in the balanced order, 20.5 million
+squish cancels. Each was given 1 to 30 pushes, next to each other among the 130
+placements, 15.5 on average: 317 million pushes. A push has its placement's number, its
+distance, the bully's two offsets from Mario, and Mario's speed and height after it. The
+last two are random numbers, so real ones should compress no worse.
+
+Three ways to store them were written:
+
+- **In the row**: the squish cancel's row holds the list of its pushes. Tried with row
+  groups of 122,880 rows and of 16,384.
+- **A table, paired**: one row for each push, in the same order as the squish cancels.
+  Each push carries its squish cancel's place in that order, and the join is on it.
+- **A table, by run**: one row for each push, sorted by run and number, joined on those.
+
+The table takes about a fifth more room. With the pushes in the row a squish cancel is
+177 bytes all told. With the paired table it is 209: 26 for the row and 183 for its
+pushes. A push in the table is 11.8 bytes: the bully's offsets 5.9, Mario's speed and
+height 4.6, what names its squish cancel 0.7, its number and distance 0.4.
+
+What a reader over the network fetches was measured, not worked out: the files were
+served over HTTP on the same machine, DuckDB 1.4 read them through its network reader,
+and the server counted the bytes and the requests of each query.
+
+| question | in the row | in the row, small row groups | a table, paired | a table, by run |
+|---|---|---|---|---|
+| the pushes of the 237 squish cancels a narrow filter finds | 26 MB, 32 requests | 12 MB, 81 | **10 MB, 36** | 123 MB, 2,050 |
+| the pushes of the 21,113 a broad filter finds | 422 MB, 224 | 112 MB, 421 | **91 MB, 1,765** | 166 MB, 2,696 |
+| a filter on the pushes alone, with the speed of the squish cancels it finds | 3.2 GB, 337 | 3.5 GB, 2,534 | **2.0 GB, 5,512** | not run |
+
+The two filters are the first two of the table further up. The squish cancels alone cost
+7.3 MB and 12.9 MB of those figures. So the paired table adds 3 MB for the narrow
+filter's pushes, out of a push table of 3.7 GB.
+
+Why the paired table does best: its pushes are in the squish cancels' order, so the ones
+a filter needs are next to each other, and DuckDB skips the rest by the place they carry.
+In the row, a row group with the pushes in it is seven times the size, and DuckDB fetches
+whole row groups. By run, the pushes a filter needs are spread over the whole table.
+
+On a local disk, with the files in memory, for a question about the pushes themselves:
+
+| question | in the row | a table |
+|---|---|---|
+| squish cancels that some push with the bully under 55 away leaves Mario at over 429 of speed | 1.6 s | 1.2 s |
+| squish cancels with 10 units of push distance to choose from | 2.0 s | 1.4 s |
+
+Between merges a setup's rows are in several files, each sorted by itself. A third of the
+data was written again as one sorted set and as three, each with its own file of pushes:
+
+| the pushes of the squish cancels found by | one sorted set | three sets, one join over all files | three sets, a join for each pair of files | three sets, joined on run and number |
+|---|---|---|---|---|
+| the narrow filter | 6.4 MB | 24 MB | 12.5 MB | 54 MB |
+| the broad filter | 34 MB | 46 MB | 36 MB | 60 MB |
+
+So the skipping holds across several sorted files when each file of squish cancels is
+joined with its own file of pushes. One join over all the files skips less. DuckDB then
+gives every push file the same one range of places to read, from the lowest place found
+in any file to the highest.
+
+### Bully pushes: a list of placements in the squish cancel's row
+
+The maintainer's shape (2026-12-03): one small table, and in each squish cancel's row a
+column that lists the rows of the table whose push cancels its squish. It was measured
+first with the 130 placements as the table. The table became one of every distance and
+angle the same day (the next section). What is given up against a row for each push: the
+bully's exact offsets and Mario's state after each push are not stored. They can be had
+for any one push by replaying the row.
+
+The pushes are made up again, on the same 20.5 million squish cancels, and less regular
+than before: nine in ten begin at the shortest push, each covers 2 to 9 distances, and
+each direction starts and stops up to two distances apart from the others. That gives
+19.8 pushes a squish cancel, 405 million in all. Three ways to write the column:
+
+- **A text list**, `"0,2,5,6,7"`.
+- **A typed list** of small numbers. It is the same list, as a list and not as text.
+- **Five masks**, one number for each direction, with a bit for each of the 26 distances.
+
+Beside them are three summary columns: how many pushes cancel the squish, and the
+shortest and the longest of them.
+
+| | text list | typed list | five masks | summary columns |
+|---|---|---|---|---|
+| bytes a squish cancel | 7.8 | 6.6 | 3.1 | 1.4 |
+| is placement 37 among them | 1.8 s | 164 ms | 13 ms | |
+| does a push of 100 units or more cancel it, in one direction | 2.0 s | 315 ms | 13 ms | |
+| do at least 20 pushes cancel it | 1.7 s | 139 ms | 55 ms | 13 ms |
+| are the shortest and the longest 10 units apart | | 223 ms | | 15 ms |
+
+Those are scans of all 20.5 million squish cancels on a local disk, the best of three. A
+row for each push would be about 235 bytes a squish cancel at this many pushes, and took
+1.2 to 1.4 s for questions of this kind.
+
+The typed list also joins to the table of placements: every push of the squish cancels
+at 2 to 4 of speed, as a row with its distance, was 82 million rows in 115 ms.
+
+Over the network, measured as before:
+
+| question | the squish cancels alone | with the typed list | with the masks |
+|---|---|---|---|
+| a narrow filter's 237 squish cancels and their pushes | 8.0 MB | 8.2 MB | 7.8 MB |
+| a broad filter's 21,113 and their pushes | 12.7 MB | 30 MB | 21 MB |
+| a filter on the pushes alone: placement 37 cancels it | | 196 MB | 75 MB |
+
+A row for each push fetched 10 MB, 91 MB and 2.0 GB for the like questions in the
+section before.
+
+So the list in the row is about 35 times smaller than a row for each push, and faster on
+every question tried. The text form is no smaller than the typed list and ten times
+slower to filter. The masks are the smallest and the fastest, and the hardest to read.
+
+### The bully's angle: a table of every distance and angle
+
+The maintainer's need (2026-12-03): a query joins the pushes to a small table, to filter
+on the push's distance and on the angle of collision, by its number. The table of
+placements gives the distance as it is, since the 26 distances are the same for every
+squish cancel. It gives the angle only as one of the five kinds of push. The angle itself
+is each squish cancel's own: `CatchPlacements` works the push's direction out from where
+Mario is inside the edge and from the strip the squished walk can use.
+
+His shape for it, the same day: a table with a row for every push the probe might make,
+and in the squish cancel's row the list of the row numbers of those that cancel its
+squish. The knockback tells 4096 angles apart, so the table has a row for each of the 26
+distances at each of them: 106,496 rows, under 100 kB as a Parquet file. A push's row
+number is its distance's step times 4096, plus its angle in HAU. The probe stays as it
+is, and each push it plays falls on one of the rows.
+
+Measured on the same 20.5 million squish cancels and their made-up pushes, 19.8 each.
+Each push's angle was made up from the geometry `CatchPlacements` uses. The push runs
+downhill along the squish edge, and inward as far as puts the spot at its kind's depth in
+the strip. Mario is from 1 unit outside the edge to 6 inside it. The angle is the game's
+`atan2s` of that direction, which is the angle of collision when the knockback comes on
+the probe's frame. In that data one placement's angle spreads over 5 to 9 degrees from
+one squish cancel to the next, and the five kinds overlap. No two pushes of a squish
+cancel fell on one row: their spots are a unit or more apart in depth, so their angles
+are about 6 HAU or more apart even at the longest push.
+
+| what the row holds | bytes a squish cancel | what a query gets |
+|---|---|---|
+| the list of placements | 6.6 | the distance, and the angle as one of five kinds |
+| the list of placements, and a list of their angles beside it | 6.6 and 21.2; 6.6 and 12.4 in HAU | the distance and the angle |
+| the list of rows of the table of every distance and angle | 19.0 | the distance and the angle's HAU |
+| the list of rows of a table of fixed angles, every 16, 8 or 4 HAU | 5.5, 11.3 or 15.8 | the distance, and the angle to within 16, 8 or 4 HAU |
+
+The list of rows holds as many numbers as the list of placements. But each number says
+which of 4096 angles as well as which distance, so it compresses less well. It costs as
+much as the second shape with its angles in HAU, 6.6 and 12.4 bytes, but in one list.
+Numbered the other way round, the angle's HAU times 26 plus the distance's step, the list
+took 16.3 bytes on 4 million of the squish cancels, where the numbering above took 18.9.
+That numbering ties the table to 26 distances, so it was not taken. The fixed angles
+would need the probe to play every angle of the grid across the strip, not the five it
+aims at: 25, 51 or 102 of the grid's pushes would cancel each squish, where 19.8 of the
+probe's do now.
+
+| question, on all 20.5 million on a local disk, the best of five rounds in one session | the list of placements | the list of rows |
+|---|---|---|
+| a push of 100 units or more (the join) | 232 ms | 368 ms |
+| a push of 100 units or more, its angle in a band 6 HAU wide (the join) | | 240 ms |
+| the same, read from the row number itself | | 252 ms |
+| the 82 million pushes of the squish cancels at 2 to 4 of speed, each as a row with its distance (and its angle, from the list of rows) | 105 ms | 149 ms |
+
+Over the network, a narrow filter's 237 squish cancels fetched 6.5 MB with their list of
+placements and 8.2 MB with their list of rows. A broad filter's 21,113 fetched 30 MB and
+66 MB. A filter on the angle alone reads the whole list: 451 MB. A query that names no
+push fetches none of it, since Parquet keeps each column apart.
+
+The list of rows makes a row 65 bytes where it was 53, about a quarter larger.
+
+### Filters that nothing lets skip
+
+A filter that is not a range on a sorted column reads its columns for every row: a scan.
+On the same 20.5 million squish cancels and 317 million pushes, on a local disk with the
+files in memory, the best of three, 32 threads:
+
+| question | time | a row |
+|---|---|---|
+| one column read whole | 16 ms | 0.8 ns |
+| an expression on three columns: the distance from a point, and the facing through its sine | 52 ms | 2.6 ns |
+| the same distance, joined to the runs table for one sweep cell's deterministic runs | 51 ms | 2.5 ns |
+| a grouping by approach and speed, with the average height | 41 ms | 2.0 ns |
+| the same with the median height | 129 ms | 6.3 ns |
+| one column of the pushes read whole | 572 ms | 1.8 ns a push |
+| a filter on the pushes, joined back to their squish cancels | 1.2 s | 3.9 ns a push |
+
+Over the network the same expression filter fetched 129 MB in 503 requests: the whole of
+its three columns, of a file of 540 MB.
+
+## What is decided
+
+The maintainer's answers of 2026-12-03 to the first version's four questions and to two
+later ones, and one addition of his.
+
+### A row leads back to its movie in two ways
+
+Both ways are supported, and a run is published with either or with both:
+
+- **Stored inputs.** The row holds its tail and names its parent node, and the run's
+  input tree is stored. The movie takes seconds, and any build that plays a movie makes
+  it.
+- **A rerun from the seed.** The row holds only its run and its number in it. The movie
+  comes from making the run again with its own official build, config and hand-overs.
+  This works only for a run made in the deterministic mode.
+
+`deterministic` is a column of the run and of every row, and so is `inputsStored`.
+Publishing refuses a run with neither way back, which is a normal run without its inputs.
+
+The first version recommended stored inputs alone, on one run's 11.2 bytes a row. The
+maintainer's objection: the runs to come start from other source movies and other
+scenarios, and inputs may not be that cheap there. The measurement does not settle that:
+the 11.2 comes from one run, which finds many squish cancels that differ only in the
+fall (see "One run's squish cancels"). So the cost is measured for each run. The
+publishing tool prints a run's input bytes a row before it uploads, and the publisher
+chooses.
+
+| | stored inputs | a rerun |
+|---|---|---|
+| bytes a row | 11.2 on the run measured; more for a run that finds few squish cancels | none |
+| the search's speed | normal | a seventh of normal |
+| one movie | seconds | the run's whole search again: about an hour for the ending's 500,000 shots. After that every movie of that run is at hand |
+| what it needs to keep working | a build that plays a movie | the run's own official build, thread count, game and movie, and a search that repeats on the reader's machine |
+
+Not shown yet: that a deterministic run gives the same squish cancels on another machine.
+It has only been used on one. The official build has one fixed instruction set and the
+game is the same file everywhere, so it should. Before the first run without stored
+inputs is published, one deterministic run is made on two machines and compared (build
+order, step 3).
+
+A third way, each row holding the seeds of its segments, was looked at and set aside. A
+seed is 8 bytes that do not compress, so it is no smaller than the inputs. It needs the
+exact binary like the rerun. And it needs a change to scattershot (a solution would have
+to carry its segment chain), which the other two do not.
+
+### No host with a hard limit
+
+The first version recommended Hugging Face's free tier, which stops at 100 GB. That is
+out, with every other host that sets a ceiling: the free tiers of MotherDuck (10 GB) and
+of the Postgres hosts (0.5 to 1 GB), and Hugging Face's paid tier (1 TB). What is left is
+storage billed by the gigabyte with no ceiling. Of that the maintainer chose Cloudflare
+R2 (the next section).
+
+With no ceiling, the bill follows what is stored. The design keeps it to that as far as
+the host allows. There is no charge for a query and no machine left running, and R2
+charges nothing for downloads.
+
+### The host: Cloudflare R2
+
+The maintainer's choice, the same day, after a comparison of sixteen hosts: "I can afford
+that and it seems more reliable."
+
+The comparison read each host's own pages, status trackers and published measurements,
+and what users say on Hacker News, vendor forums and review sites. Reddit could not be
+read. It was a report for the maintainer and is not in the repository. Prices here are
+list prices of 2026-12-03, in US dollars before tax.
+
+**What it costs.** $15 a TB a month for what is stored, with the first 10 GB free. That is
+R2's Standard class. Its Infrequent Access class is not used: it charges for every read.
+
+| stored | a month |
+|---|---|
+| 160 GB, about one machine's year | $2.25 |
+| 650 GB, the planning size | $9.60 |
+| 2 TB | $29.85 |
+| 10 TB | $149.85 |
+
+Downloads are free, however much the readers copy. The one charge readers can add is for
+reads: past 10 million requests in a month, each million costs $0.36. A query makes one
+request for each piece of a file it fetches, so 10 million requests is many thousands of
+queries, and 50 million in a month would cost $14.40. Writes and listings cost $4.50 a
+million past the first million a month; a publish makes a handful. That R2 bills a
+request for part of a file as one read is an inference: its pages do not say.
+
+**No cap on the bill.** R2 sends email alerts at amounts the owner sets, and they stop
+nothing. So the publishing tool watches the bill: it shows the store's size and its price
+a month before and after every upload, and asks before an upload that takes the price past
+a figure the maintainer sets. That figure is his own and he can change it. It is not a
+ceiling. A reader can add to the bill only through reads. A program that queried in a loop
+all month could add tens to hundreds of dollars; the alert would show it, and deleting
+that reader's key stops it.
+
+**Readers' keys.** Each reader gets an API token of their own, "Object Read only",
+limited to this bucket. Deleting a token shuts that reader out within about a minute.
+
+**DuckDB.** It knows R2 by name: a secret of type `r2` holds the key, the secret and the
+account's id, and a file's path starts with `r2://`. On Windows it has an open fault
+(duckdb-httpfs issue #470): a certificate check that fails now and then. Pointing the
+`ca_cert_file` setting at a certificate bundle cures it, and `sc_db.py sql` sets that on
+Windows until the fault is fixed.
+
+**What else to know.**
+
+- It answers a small request in 63 to 122 ms, as measured from cloud machines in 2026; B2
+  answered in 17 to 23. A query over the network waits that long for each round trip. A
+  mirror waits for none.
+- It had two global outages in 2025, of 59 and 67 minutes, both from operators' mistakes,
+  and lost no data in them. In 2026 its status page shows a run of short regional
+  incidents and one of about three and a half hours (2026-07-16). A bucket is in one
+  region, so an incident there takes the whole store offline while it lasts.
+- A reader sees a file as soon as it is written, a new `manifest.json` included.
+- It keeps no old versions of a file. Overwriting `manifest.json` leaves nothing behind
+  to pay for. But a file deleted by mistake is gone, so the publisher keeps a mirror of
+  the store as its backup, and only publishers hold a key that can write.
+- Nothing limits a bucket's size, and one file can be up to 5 TiB.
+
+**The others, and why not.** Each of these breaks one of the maintainer's rules:
+
+| hosts | why |
+|---|---|
+| AWS S3, Google Cloud Storage, Azure | They bill the owner for every download, $0.09 to $0.12 a GB, and no spending cap covers it. One copy of a 2 TB store costs $165 to $228. |
+| MotherDuck, ClickHouse Cloud, BigQuery | They bill for queries, and they keep the data inside their own engine, not as files a reader can copy. |
+| Storj, Scaleway | They bill downloads, so one copy of the store costs as much as a month of storage, or more. |
+| Tigris | $20 a TB a month. |
+| Wasabi | Its terms let it limit or suspend an account whose downloads in a month pass what it stores. A month in which several readers each copy the store is that case. |
+| Hetzner | Its sites are in Europe only, and a capacity incident at one of its sites was open from January to at least April 2026. |
+| Hugging Face | $9 a month for 1 TB, then $18 a TB, downloads included. But its rate limits apply to the owner's whole account, separate reader accounts need a paid organization, and its pages say a dataset nobody else will reuse suits other platforms better. |
+
+Two others were left beside R2. Backblaze B2 costs about half as much a TB ($6.95; $4.45
+a month for the 650 GB planned) and answered small
+requests faster in two tests. But it bills downloads past three copies of the store a
+month, slows a busy client down by answering `503 SlowDown`, and had incidents of several
+days on downloads in October and November 2026. IDrive e2 bills at least 1 TB, and has
+the least independent evidence of the three. The comparison recommended B2. The
+maintainer chose R2: he can afford its price, and judged it the more reliable.
+
+The store is plain files, so the host can still change later by copying them.
+
+**Before the first real upload**, a test of about a week, which costs a few dollars. It
+comes first in the build order. A few real Parquet files and a manifest go on R2, and two
+Windows home machines read them. It checks:
+
+- a read-only key for each reader, and that deleting one shuts that reader out;
+- DuckDB's settings for R2, and the certificate fault;
+- the time of a count, a narrow filter and a wide scan, cold and warm, and again on a
+  weekday evening;
+- three or four heavy queries at once, and whether DuckDB retries a failed request or
+  gives up;
+- the reads billed for a known number of queries;
+- a whole copy with rclone, checked against the manifest;
+- DuckDB 2.0 on the same queries, and the DuckLake catalog of "What reads the store, and
+  what keeps its list of files": that it opens only the files a filter can touch, and
+  that a mirror can use it.
+
+The test does not choose the host again. It finds the settings and the numbers before
+runs are published. It needs the bucket and the keys of "Setting up the store on R2", a
+second Windows machine with a reader's key, Python 3.11 or later for DuckDB 2.0 on the
+machine that runs it, and rclone. Its files can be made from a run's solutions file as
+the pipeline writes it today, so the test waits for none of the building.
+
+### Which builds may publish: the official build
+
+As proposed and agreed.
+
+A local build cannot be counted on to match a recorded checksum. The build picks its
+`/arch` flag from the machine it runs on (`cmake/AddOptimizationFlags.cmake`), and MSVC
+stamps a binary with the time it was built unless told not to. So "the binary matches the
+checksum of its commit" means: the binary is the one CI built.
+
+- A CI job builds `bitfs-turn` in Release from a pushed commit, with a fixed `/arch`
+  flag, and publishes the binary as a GitHub release named for the commit, with the
+  file's SHA-256 beside it. The job runs on a push to `master`, and by hand for any
+  branch.
+- CI builds the commit and the branch into that binary. A local build has neither and
+  says so.
+- At the start of a run `bitfs-turn` hashes its own file and writes the hash, its commit
+  and its branch into the run's manifest.
+- The publishing tool looks the commit's release up and compares the hash. No release, or
+  another hash: it refuses, and says to use the official build.
+
+The comparison is in the publishing tool, not in `bitfs-turn`, so that the search binary
+needs no network code. What this proves: the run came from committed, pushed code built
+one known way. What it does not prove: that nobody edited the files between the run and
+the upload. Publishers are trusted with that. A run with stored inputs has a second check
+that needs no trust: anyone can play a row and see whether the squish cancel is there.
+
+The release is also what makes a rerun possible for someone else: it is where a reader
+gets the exact binary a run was made with.
+
+### No kind of filter is assumed
+
+The first version asked which columns people filter by, so that the rows could be sorted
+for them, and treated that order as what makes a filter fast. The maintainer's answer: do
+not assume any limit on how complex a filter is. So the design promises two things that
+do not depend on the filter, and treats the order as a help on top:
+
+- Any filter can be written. A reader has the whole of SQL in their own DuckDB, over
+  every table: ranges, expressions, joins, groupings.
+- Any filter can be run fast, on a mirror. Its cost there is a scan of the columns it
+  names.
+
+"Filtering" under "The design" has the numbers.
+
+### The bully pushes are stored
+
+The maintainer's addition, with his answers on it, all of 2026-12-03.
+
+**What is stored.** A table of every push the probe can make, `bully_pushes`: a row for
+each of the 26 push distances at each of the 4096 angles of collision the knockback tells
+apart, 106,496 rows. In each squish cancel's row, a column listing the rows whose push
+cancels its squish. That is his shape: a small table of every push the probe might test,
+in each squish cancel's row the list of the row numbers of those that cancel, and a join
+on the list for a filter on the pushes. A list in the row was measured against a row for
+each push: it is about 35 times smaller and faster on every question tried ("Bully
+pushes: a list of placements in the squish cancel's row"). Three summary columns go
+beside the list, so that the common questions do not open it.
+
+**Where it is worked out.** In the export, not in the search. The ending's probe stays
+as it is: it stops at the first push that cancels the squish. The pipeline replays every
+solution after the search anyway, for the check on the game and for the movies. A step
+there plays every placement at the solution's last frame and writes the list into the
+solution. The stage's CSV, which the viewer reads, gets none of it for now.
+
+**How the export places the bully.** Placing the bully is a write to the game's memory.
+Hard rule 1 allowed that in one place, the probe inside the ending's metric script
+(`BitfsScEndingMetrics::Probe`). The export gets a metric script of its own, derived from
+the ending's and used by nothing else. At the squish's frame it saves, as the probe does.
+Then it plays every placement through the probe's own step for one placement
+(`ProbeOnce`) and records which ones cancel the squish. The write is the same marked
+write, through the same code, under the same rules for its sandbox. The maintainer
+extended hard rule 1's exception to this script (2026-12-03), and the rule names it beside
+the ending's probe. It gets the test the probe has: that the state after it is the same as
+a replay without it.
+
+Two small changes to the ending's code come with it, and neither changes what the probe
+does: `ProbeOnce` becomes reachable from a derived class, and each placement carries the
+step of its distance among the 26. Two other ways were set aside: a setting on the probe
+itself, off in the search, which changes the probe's loop; and a script of the export's
+own, with its own copy of the bully's placing.
+
+Not known until it is built: how many placements a squish is played with (130 at most),
+and what that adds to the export. Each placement is one frame and one load.
+
+**The list, not masks.** The maintainer's answer on the masks (2026-12-03): queries
+have to join the pushes to a table, to filter on the push's distance and the bully's
+angle. The list joins; bit masks cannot. So the list stays and no masks are added.
+
+**Every angle has a row.** The angle a filter needs is the angle of collision, by its
+actual number, not the kind of push (the maintainer, the same day). The game works it out
+when the bully knocks Mario back. `push_mario_out_of_object` takes `pushAngle`, the
+`atan2s` of Mario's offset from the bully, and sets Mario 115 units from the bully along
+it. `transfer_bully_speed` then works along the line between the two. Only the angle's
+top 12 bits, its HAU, reach that line, since `sins` and `coss` read an angle that way. So
+4096 angles, 65536 divided by 16, are all the knockback tells apart. A table with a row
+for each, at every distance, holds every push the probe can make: that was his point. The
+probe stays as it is. It aims its five directions at each distance from the squish's own
+geometry, and each push it plays falls on one of the rows.
+
+**What the angles cost.** On made-up angles the list is 19.0 bytes a squish cancel,
+where the list of placements was 6.6: as many numbers, but each says more. A row is 65
+bytes where it was 53, about a quarter larger, and the planning size costs $9.60 a month
+on R2 where it cost $7.80. A filter on the pushes takes up to 1.6 times as long: 368 ms
+where the placements took 232, for 20.5 million squish cancels ("The bully's angle: a
+table of every distance and angle").
+
+**What the list holds.** The pushes the probe played and found to cancel the squish. At
+each distance the probe plays five angles, so a squish cancel lists at most 130 of the
+table's rows. A filter on an angle finds a squish cancel when one of its played pushes
+has that angle. Whether a push at an angle between two played ones cancels the squish is
+not stored. A probe that plays more angles later makes the lists longer, and the table
+does not change.
+
+The export works the angle out as the game does. The probe plays one frame
+(`probeFrames` is 1). On that frame the game first moves the pyramid, and carries Mario
+with it if it was his platform. Then it finds which objects touch, and runs Mario's
+interactions before anything else moves him or the bully. Under the squish edge the
+pyramid is not his platform, and the export checks that. So the angle comes from Mario's
+place and the bully's after the probe's write, through the decomp's own `atan2s` in
+32-bit floats. Its HAU and the push's distance give the row. A test checks the angle
+against the game: worked through the speed transfer, it has to give Mario the facing the
+game gives him after the knockback. In one case the row's angle would not be the one the
+transfer uses: after the push the game moves Mario out of any wall within 50 units, and
+the transfer then works along another line. The test shows such a push. What to store
+for one is decided if one is found.
+
+### What reads the store, and what keeps its list of files
+
+The maintainer asked what there is besides DuckDB, and what each choice would mean here
+(2026-12-03). He took the recommendation below the same day. "The database" is three
+choices in this design:
+
+- **The engine**, the program that runs a reader's query. The design: DuckDB, on the
+  reader's own machine.
+- **The table layer**, what says which files make up the store and keeps track of new
+  columns and withdrawn runs. The design: the store's own `manifest.json`, kept by
+  `sc_db.py`.
+- **The file format.** The design: Parquet.
+
+They were compared on 2026-12-03 from the projects' own pages and issue trackers and from
+what users say, and the table layers were measured.
+
+**Engines.** DuckDB stays; the others, and why not:
+
+| engine | what it would mean here |
+|---|---|
+| DuckDB | Full SQL, runs on Windows, and knows R2 by name. It skips row groups by their statistics, and from 2.0 pages within them too. It keeps what it fetched for the rest of a session. 2.0 came out on 2026-10-21 and is supported until October 2027. Its Python package needs Python 3.11 or later. |
+| Polars | A dataframe library with part of SQL. It reads the same files, so a reader who prefers it can use it as things are. It skips row groups but not pages: it fetched three times DuckDB's bytes for the narrow filter below, and took 2.2 s for the broad one where DuckDB took 1.2, and 31 s over 528 files where DuckDB took 12. Its pages do not mention R2. |
+| DataFusion | Full SQL and good skipping, but more work to set up, and how to point it at R2 from Python is not documented. It offers nothing here that DuckDB lacks. |
+| chDB, clickhouse-local | They run on Windows only inside WSL. |
+| Basin SQL, Cloudflare's own (R2 SQL until 2026-10-01) | It runs queries on Iceberg tables in R2, with nothing installed on the reader's side. It charges $2.50 for each TB a query reads, as far as its pages show to the account that owns the bucket, and it cannot unnest a list, so the lists of pushes are closed to it. A charge for each query is what "No host with a hard limit" ruled out. |
+| a server (ClickHouse, PostgreSQL) | The fastest, with real indexes, but €150 to €260 a month for a machine that holds the store, and its upkeep. "Filtering" already leaves it for later. |
+
+**File formats.** Parquet stays. Lance has indexes for range filters and adds a column
+without rewriting files, and DuckDB reads it on Windows. But its savings in size are shown
+on text, not on numbers like ours, and nothing says DuckDB uses its indexes for a filter.
+Vortex has no 1.0 release, and its DuckDB extension has no Windows build. DuckDB 2.0
+writes Parquet's page index, which lets a filter skip parts of a row group.
+
+**Table layers.** Two formats were looked at beside the manifest. Both keep, for every
+file, its size and the smallest and largest value of each column, so a query can skip
+whole files without opening them. Both keep snapshots of the table to go back to, and can
+delete single rows.
+
+- **DuckLake**, DuckDB's own format: 1.0 in April 2026, 1.1 since October. Its catalog
+  is a DuckDB file, kept beside the data. It matches columns by an id, deletes rows,
+  merges small files (`ducklake_merge_adjacent_files`) in an order the table names, which
+  may be an expression, and has readers in Spark, Trino and DataFusion. A catalog file
+  has one writer at a time, as the manifest has. For us: readers need DuckDB with the
+  `ducklake` extension. A deleted row stays in its file until the file is rewritten, so
+  the files alone no longer say what the store holds. Faults met in the measurement
+  below: files registered from outside (`ducklake_add_data_files`) were stored by
+  absolute path, so a reader's mirror cannot point the catalog at its own copy, and they
+  were not skipped properly. Open faults on Windows: #1956, registered remote files
+  cannot be read when the catalog's data folder is local; #1957, a lake on a disk cannot
+  be moved. A user on Hacker News in October 2026 advised reading its bug tracker first:
+  the format's spec is at 1.0, its implementation not yet.
+- **Iceberg in Cloudflare's Basin Catalog** (R2 Data Catalog until 2026-10-01, generally
+  available since then, billed since 2026-08-03). The standard format, with readers in
+  most engines. The catalog's operations cost $9 a million past the first million a
+  month, nothing at this size. It removes old snapshots by itself, for free. Its
+  compaction only joins files, so it would undo the sorted order, and Iceberg cannot
+  record a Morton order; `merge` would stay the store's own. A read-only key for one
+  catalog became possible on 2026-12-03, and nobody has reported using it yet. DuckDB
+  reads and writes these tables from 2.0, with faults still being fixed in November 2026.
+  Publishing would go through PyIceberg, at version 0.12. A delete leaves a file of
+  deleted rows that every reader applies until a rewrite. Iceberg's metadata holds
+  absolute paths, so a copy elsewhere is read only by engines that can rewrite them, as
+  DuckDB can (`allow_moved_paths`). And readers would depend on Cloudflare's catalog
+  service as well as on R2.
+
+**What was measured.** The same 68 million rows (the run of "One run's squish cancels",
+replicated with jitter, in the balanced order) in 33 files of 77 MB. One setup at the
+planning size has 41 files of 1 GB. They were read as plain Parquet named by a
+manifest, as a DuckLake over the same files, and as an Iceberg table over them that
+PyIceberg wrote. Polars read the plain files the same way. A local server answered every
+request after 80 ms, as R2 does (63 to 122 ms), and shared 50 MB/s among all its
+answers, as a home line would. Each query ran in a new DuckDB 1.5.6, so nothing was kept
+from before, and then once more in the same session. The time is the best of two runs,
+from opening the store to the result:
+
+| first query of a session | narrow count | narrow, whole rows | broad count |
+|---|---|---|---|
+| plain Parquet and the manifest | 1.08 s | 1.37 s | 1.37 s |
+| the same, DuckDB told the files never change | 1.00 s | 1.28 s | 1.22 s |
+| DuckLake, its catalog read over the network | 2.38 s | 2.67 s | 2.66 s |
+| DuckLake, its catalog downloaded first | 0.81 s | 1.12 s | 1.06 s |
+| Iceberg | 1.20 s | 1.49 s | 1.50 s |
+
+The narrow and broad filters are those of "Filtering 102 million rows". At 120 ms a
+request every row but the downloaded catalog, which was not run again, kept its place, a
+third to a half slower.
+
+What the numbers say:
+
+- Opening the store takes time before any query. The manifest and one file's footer, the
+  part of a Parquet file that says what each row group holds, took 0.25 s. Iceberg read
+  five files one after another: 0.47 s. DuckLake's catalog, read
+  over the network, took fifteen reads one after another: 1.3 s. Downloaded in one
+  request, the same catalog took 0.2 s.
+- Plain Parquet asks each file's size, then fetches its footer, before it can skip
+  anything: 65 requests and 4.2 MB for the 33 files. DuckLake knows the sizes from its
+  catalog. DuckLake and Iceberg both skip whole files: Iceberg opened 5 of the 33 for the
+  narrow filter. At 33 files that saved bytes more
+  than time, since the files are fetched side by side.
+- DuckLake opened 21 files where its own catalog needed 5. Files registered from outside
+  are not skipped properly in the DuckLake that comes with DuckDB 1.5.6: a fault closed
+  on 2026-10-10 (#1442), most likely fixed only in DuckLake for DuckDB 2.0. On files
+  DuckLake wrote itself it opened exactly the files its catalog allowed. Those files had
+  lost the sorted order, because DuckLake writes in parallel, so 19 of its 61 were
+  needed.
+- The second query of a session took 2 to 166 ms on plain Parquet with the settings, and
+  3 to 191 ms on DuckLake. Iceberg took 169 to 289 ms: it read its metadata again for
+  every query. Plain Parquet without the settings took 199 to 295 ms: it asked every file
+  whether it had changed.
+- Over many files the footers add up. The same files linked 16 times, 528 files, about
+  four fifths of what all 16 setups have at the planning size: a count with no filter
+  fetched 69 MB in 1,055 requests and took about 3.5 s, before any data. Without the
+  settings every later query asked all 528 files again and took 1.7 to 2.2 s; with them,
+  4 to 665 ms. A footer grows with a file's row groups: 55 kB here, about 0.7 MB for a
+  1 GB file of the planning size. That is about 29 MB for one setup and 460 MB for all
+  16, so the first query of a session over the whole store would take about nine seconds
+  longer at 50 MB/s. A filter that names the setup opens a sixteenth of the files. A
+  format that skips files would open only those a filter can touch.
+
+Not measured: DuckDB 2.0, which sends many more requests to an object store at once,
+because its Python package needs Python 3.11 and the machine that measured had 3.9 and
+3.10. R2 itself, where a new connection also costs an encryption handshake. Files of
+1 GB. Basin Catalog's own service, which adds a request to it before Iceberg's metadata.
+
+**Decided: the plain files and the manifest, as designed, with DuckDB told that the files
+never change.** The files stay the whole truth: any engine reads them, a mirror is a
+plain copy, `merge` keeps the sorted order, and no software that is still new stands
+between a reader and the data. On the 33 files a first query took about a second,
+and the ones after it a fraction of that.
+
+**The speed-up to plan: a DuckLake catalog over the same files.** `sc_db.py publish` would
+build it from the manifest at every publish, and a reader's tool would download it at the
+start of a session. DuckLake's own site describes this use as a "frozen" DuckLake. It was
+the fastest here, and it opens only the files a filter can touch, which matters most for
+a query over many setups. It would be an index, not the store: the manifest and the files
+stay as they are, and a reader without it loses only speed. Two things to settle first,
+in the week's test with DuckDB 2.0: that DuckLake then skips registered files properly,
+and how it stores their paths.
+
+**Set aside:**
+
+- DuckLake as the store itself, its catalog the truth and DuckLake writing and merging the
+  files. The files alone would no longer say what the store holds, the sorted order would
+  rest on a sort key not yet tried, and every reader would meet the faults above.
+- Iceberg in Basin Catalog. It was slower than both here, it adds a catalog service to
+  depend on, its compaction would undo the order, publishing would go through PyIceberg
+  0.12, and a mirror is readable only by engines that rewrite its paths.
+
+What would change this: several people publishing at the same time, which needs a catalog
+with a server (DuckLake on PostgreSQL, or Basin Catalog); or a need to see the store as it
+was at an earlier date, which snapshots give.
+
+## The design
+
+### The store
+
+```
+<store>/
+  schema.json            every column: name, type, unit, meaning, the commit it came with
+  manifest.json          the files that are live in each table
+  runs/                  one row for each published run
+  configs/<sha256>.json  each distinct config, once
+  handovers/<sha256>     the hand-overs a run started from, once each
+  squish_cancels/pyramid=84/corner=3/edge=x/part-*.parquet
+  bully_pushes.parquet   every push the probe can make: 26 distances, 4096 angles
+  inputs/part-*.parquet  the input trees of the runs that store their inputs
+```
+
+The files are Parquet. A reader's DuckDB opens them where they are, over the network or
+on a disk, and fetches only the columns and the row groups a filter needs. Nothing runs
+in the cloud, so there is no compute to pay for and none to keep alive.
+
+The squish cancels are in one folder for each setup: the pyramid (slot 84 or 83), the
+oscillation corner (1 to 4) and the squish edge (x or z), 16 folders in all. A filter that
+names the setup opens that folder only.
+
+A data file is never changed once written; `manifest.json` is the one file that is. A
+publish adds files. Small files are merged into large sorted ones now and then (`merge`
+below), which writes new files and then drops the old ones from `manifest.json`. A reader
+goes by the manifest, so a merge under way is never seen half done. The reader's view
+names the files the manifest lists, so DuckDB never has to list the bucket: a listing is
+slow, and R2 bills it at the price of a write. The manifest can be made again from the
+files, since each file records which runs it holds and which files it replaced.
+
+A run's hand-overs are kept for every run, as the solutions file the stage read. A rerun
+needs them, and anyone can go on from them. Runs that start from the same hand-overs
+share one file.
+
+### Setting up the store on R2
+
+The maintainer does this once, in Cloudflare's dashboard. The menu names are those on
+Cloudflare's own pages in November 2026, and may have moved since.
+
+1. **An account**, with two-factor login on. It owns the bucket and the bill.
+2. **R2.** It has to be bought before anything else, in a checkout on the dashboard's R2
+   page, which most likely asks for a card. The free part still applies: 10 GB stored, a
+   million writes and ten million reads a month.
+3. **A budget alert**: Manage Account, Billing, Billable Usage, "Create budget alert". It
+   sends an email when the month's usage-based spend passes an amount, and stops nothing.
+   A low amount, such as $5, shows a runaway reader early ("No cap on the bill").
+4. **The bucket**: on the R2 page, "Create bucket".
+   - A name of lowercase letters, digits and hyphens. Every reader's paths start with it
+     (`r2://<name>/`), so it is chosen once.
+   - A location hint where most readers are: `enam` for eastern North America, `wnam` for
+     western, `weur` and `eeur` for Europe, `apac` for Asia, `oc` for Oceania. A query
+     makes many requests, and each goes to that region. The hint counts only when the
+     bucket is first made.
+   - No jurisdiction, and the Standard storage class.
+   - Nothing public: no `r2.dev` address and no custom domain. Readers come in with keys.
+   - No lifecycle rules, which delete files by age, and no Basin Catalog.
+5. **The publisher's key**: on the R2 page, "Manage API tokens", then "Create Account API
+   token", with "Object Read & Write" on this bucket alone. The page then shows an Access
+   Key ID and a Secret Access Key, the secret only once. They go into a password manager,
+   and on the publisher's machine into the user environment variables `R2_ACCESS_KEY_ID`
+   and `R2_SECRET_ACCESS_KEY`, beside `R2_ACCOUNT_ID`, the account's id that the R2 page
+   shows. The week's test and `sc_db.py` read them from there. They never go into the
+   repository, a config file or a chat.
+6. **A reader's key** for each person: the same, with "Object Read only" on this bucket,
+   named after its reader. The pair goes to that reader alone, who keeps it the same way.
+   Deleting the token shuts them out within about a minute.
+
+### A row
+
+One squish cancel. Its columns are the ending's solution metrics under the names they
+have today, so the database, the stage's CSV and `scripts/ending_coverage.py` use one
+vocabulary. Each number has the game's own type.
+
+| columns | what they are |
+|---|---|
+| `run`, `ordinal` | the run, and the squish cancel's number in it: together the row's name |
+| `marioX`, `marioY`, `marioZ`, `fSpd`, `ySpeed`, `faceYaw` | Mario on the frame before the squish, where the row's inputs end |
+| `pyraNormX`, `pyraNormY`, `pyraNormZ`, `xzSum` | the pyramid's normal on that frame |
+| `edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing` | the same Mario in the squish edge's own terms, which mean the same on every setup |
+| `squishFrame`, `probeNormX`, `probeNormZ` | the squish's frame and the normal on it |
+| `probeIndex`, `probeDx`, `probeDz`, `probeSpeed`, `probeHeight` | the first push that cancels the squish: where the bully is, and Mario after it |
+| `pushes` | the pushes that cancel the squish, as a list of their rows in the table of pushes; empty for a run that did not work them out |
+| `pushCount`, `pushShortest`, `pushLongest`, `placementsPlayed` | how many pushes cancel the squish, the shortest and the longest of them in units, and how many placements were played |
+| `framesToSpare`, `ceilingStop` | the tilt left over, and whether the fall ended in a ceiling stop |
+| `approach`, `boosted`, `departureFrame`, `leaveAction`, `leaveSpeed`, `leaveYaw`, `leaveCUp`, `quickturn`, `leaveEdgeDistance`, `strainBackFrames`, `nutLandings` | how Mario got there |
+| `deterministic`, `inputsStored` | the run's two ways back to the movie, repeated in the row |
+| `inputsParent`, `inputsTail` | the row's inputs: its parent node in the run's tree, and its own last frames. Empty when the run does not store inputs |
+
+The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
+and `edge`.
+
+`deterministic` and `inputsStored` are the run's, and the reader's view could take them
+from the runs table. They are in the row's file too, so that a filter on them needs no
+join. A column that is the same for a whole run costs at most a bit a row.
+
+Rules for growth:
+
+- Every column but `run` and `ordinal` may be empty. A new column is in the files written
+  after it was added, and reads as empty in the older ones.
+- A column is never renamed and never changes type or meaning. A changed meaning is a new
+  column.
+- Numbered kinds (`approach`, `leaveAction`) are stored as their numbers. Their names are
+  in `schema.json`, and the reader's view adds them as text.
+
+A row's inputs end on the frame before the squish. The bully that cancels it is not in
+them, as it is not in the stage's movies today. The `probe` columns say where it has to
+be for the first push that cancels the squish, and `pushes` lists the others.
+
+Columns expected next, none of them needed for the first version: the hand-over a row came
+from with its crossing's speed and normal, and what the targeted mode aims at with its
+error.
+
+### The table of pushes, and a squish cancel's pushes
+
+The table of pushes, `bully_pushes`, has 106,496 rows. It says what a push's number
+means:
+
+| columns | what they are |
+|---|---|
+| `push` | 0 to 106,495: the distance's step times 4096, plus the angle's HAU |
+| `distanceStep`, `distance` | which of the 26 push distances, and the distance itself: 52.1 units for the shortest, 2.512 more for each step, 114.9 for the longest |
+| `hau`, `angle` | the angle of collision: its HAU, 0 to 4095, and the same angle in the game's own units, the HAU times 16, from -32768 to 32752 |
+
+The distances are the probe's own. The angles are all that the knockback tells apart, so
+every push the probe makes at those distances has a row. A probe with other distances
+later adds rows for them, numbered from 106,496 on, and the rows before keep their
+meaning.
+
+A squish cancel's `pushes` column lists the rows whose push cancels its squish. A
+distance alone is a range of numbers: `list_max(pushes) >= 20 * 4096` asks whether a push
+of step 20 or more cancels it, 102.3 units or more. Unnesting the list and joining it to
+the table gives a row for each push, with its distance and its angle. A query on both:
+
+```sql
+SELECT run, ordinal, distance, hau
+FROM (SELECT run, ordinal, unnest(pushes) AS push
+      FROM squish_cancels
+      WHERE fSpd BETWEEN 2 AND 4)
+JOIN bully_pushes USING (push)
+WHERE distance >= 100 AND hau BETWEEN 3090 AND 3110;
+```
+
+What the list does not hold is where exactly the bully stands for a push, and Mario's
+state after it. For the first push that cancels the squish the row has both (the `probe`
+columns). For any other, `sc_db.py m64 <run> <ordinal> --push <push>` replays the row,
+plays the probe's push on that row, and prints the bully's place and Mario after it.
+
+The pushes are worked out when a run's solutions are exported, from every placement the
+squish's geometry admits (`CatchPlacements`; "The bully pushes are stored" has how). A run
+published before that exists has an empty `pushes`, and its run says so (`pushesStored`).
+
+### A run
+
+One row for each published run:
+
+| columns | what they are |
+|---|---|
+| `run` | the run's id: its start time and 8 digits of its manifest's hash, so ids sort by time |
+| `commit`, `branch`, `exeSha256`, `compiler`, `platform` | the official build that ran |
+| `game`, `dllSha256`, `movie`, `movieSha256` | the game and the source movie |
+| `stage`, `stageType`, `startFrame`, `seed`, `threads`, `deterministic`, `shots`, `maxSolutions` | the search |
+| `inputsStored`, `pushesStored` | whether the rows' inputs are in the store; whether their pushes were worked out |
+| `pyramid`, `corner`, `edge`, `targetNx`, `targetNz` | the setup |
+| `configSha256` | the whole config, kept once under `configs/` |
+| `inputSha256`, `inputRun`, `handOvers` | the hand-overs it started from, kept under `handovers/`, and the run that made them when that was published |
+| `solutions`, `replayedOnGame`, `seconds`, `frameAdvances` | what it found and what it cost |
+| `sweep`, `mode` | the sweep it belongs to, and pipeline or targeted; empty until those exist |
+| `publishedBy`, `publishedAt`, `retracted` | who published it and when; whether it was withdrawn |
+
+A run found to be wrong is withdrawn by marking it. The reader's view leaves its rows out
+at once, and the next merge drops them. A fault in one commit can be withdrawn by commit.
+
+### Publishing
+
+1. `bitfs-turn` runs as it does today and writes `solutions/<stage>.json`. New: beside it
+   a run manifest, `solutions/<stage>.run.json`, with everything the run's row needs.
+2. `sc_db.py publish <output directory> [--inputs stored|none]` checks, and refuses on
+   any failure:
+   - the binary's hash is the official build's for its commit;
+   - the game DLL's hash is the unlocked build's that `scripts/unlock_libsm64.py` pins;
+   - the movie is the file committed under that path at that commit;
+   - the stage's solutions were replayed on the game, which a corner stage already does
+     before they count;
+   - the run has a way back to its movies: it is deterministic, or its inputs are being
+     stored.
+3. With stored inputs it builds the input tree, rebuilds every row's inputs from it and
+   compares them. It sorts the rows and writes the Parquet files.
+4. It shows what it is about to upload: the rows, the bytes, this run's input bytes a
+   row, and the store's size and price a month after. It asks, unless told not to. Then
+   it uploads and adds the files to the manifest.
+
+Inputs are stored unless the publisher says `--inputs none`, which is allowed for a
+deterministic run only.
+
+The tool is a Python script with its own environment, like the viewer's. The pipeline
+gets no Parquet or network code.
+
+### Getting a row's movie
+
+`sc_db.py m64 <run> <ordinal> -o out.m64` takes the quick way when the run has it.
+
+**From stored inputs**, in seconds:
+
+1. It fetches the row and its run's input tree, and joins the row's inputs.
+2. It writes them as a solutions file of one solution, the format the stages already
+   read, with the row's state as its metrics.
+3. It runs `bitfs-turn --export-row <file> --out out.m64`. New, and small: the pipeline
+   plays the source movie to the start frame, applies the inputs, compares Mario and the
+   normal at the end with the row's, bit for bit, and writes the movie. A difference is
+   an error that names what differs.
+
+**By a rerun**, for a deterministic run without stored inputs:
+
+1. It fetches the run's row, its config and its hand-overs, and the official build of the
+   run's commit from its release, whose hash it checks.
+2. It runs that build: `bitfs-turn --config <the run's> --stage <stage>
+   --export-solution <ordinal> --out out.m64`. New, and small: the stage runs as it did,
+   and where its solutions are replayed on the game the one asked for is written as a
+   movie.
+3. It compares that solution's state with the row's, bit for bit. A difference means the
+   rerun did not repeat the run, and is an error.
+4. It keeps the rerun's solutions file in its own folder, so the next movie of the same
+   run takes seconds.
+
+Either way the movie is made by the framework, not by joining bytes in Python, and every
+fetch checks the row against the game.
+
+### Filtering
+
+A reader needs DuckDB and a key. `sc_db.py sql` prints the statements that open the store,
+and then it is SQL. They are an `r2` secret for the key, the certificate setting on
+Windows, a view over each table, and four settings that tell DuckDB the files never
+change: `enable_http_metadata_cache`, `parquet_metadata_cache` and
+`httpfs_connection_caching` on, and `validate_external_file_cache` set to
+`NO_VALIDATION`. With them a second query in a session fetches nothing it already has,
+and asks no file whether it changed ("What reads the store, and what keeps its list of
+files"). A query:
+
+```sql
+SELECT run, ordinal, marioX, marioY, marioZ, fSpd, faceYaw, approachName
+FROM squish_cancels
+WHERE pyramid = 84 AND corner = 3 AND edge = 'x'
+  AND probeNormX BETWEEN -0.2625 AND -0.2525
+  AND probeNormZ BETWEEN -0.2255 AND -0.2155
+  AND edgeAlong BETWEEN -320 AND -310
+  AND fSpd BETWEEN 2 AND 4
+  AND framesToSpare >= 1;
+```
+
+No kind of filter is assumed. The tables are `squish_cancels`, `bully_pushes`, `runs` and
+`inputs`, and a filter may be anything DuckDB's SQL can say over them: an expression (a
+distance from a point, the angle between two facings), a join (squish cancels with their
+pushes, or with their runs' seeds and configs), a grouping, a filter on the result of
+another. The files are plain Parquet, so any other tool that reads Parquet can be used
+in DuckDB's place.
+
+What a filter costs follows from one rule: it reads the columns it names, for every row
+it cannot skip. Two things let it skip.
+
+- The setup's folder. A filter that names the setup reads one of 16.
+- The rows' order. Merged files are sorted in the balanced order of "Filtering 102
+  million rows". A filter with a range on the normal, the place along the edge, the speed
+  or the facing skips most row groups: 10 to 180 MB to fetch in that test, where a scan
+  fetches 350 to 780. The five columns are a guess at what is filtered most. The order is
+  not part of the schema: it is how `merge` sorts, so it can change by merging again, and
+  nothing a reader wrote breaks.
+Where neither helps, the filter is a scan. A scan over the network fetches
+the whole of the columns it names: 129 MB for an expression on three columns of 20
+million squish cancels, and in proportion as the store grows. So the answer that holds
+for every filter is a mirror: `sc_db.py mirror <folder> [setup] [table]` copies the
+store, or one setup's folders, or one table, to a local disk, and brings it up to date
+when run again. On a mirror nothing is fetched and a scan runs at the machine's speed.
+
+What a scan costs on a mirror is measured above: 1 to 6 billionths of a second a row,
+and 12 to 21 for a question on the pushes' distance or angle. At the planning size one
+setup is about 625 million squish cancels. At those rates a scan of a few of its columns
+takes half a second to 4 seconds, and one that opens the list of pushes 7 to 13 seconds.
+All 16 setups take 16 times that. These are multiplications, not measurements, and they
+hold only while the disk delivers the columns as fast as they are read. A mirror of one
+setup would be about 41 GB.
+
+What is not designed: a machine in the cloud that runs filters for readers who cannot
+hold a mirror. It would be a rented server with the store's files on its own disk, at a
+fixed price a month. The files would not change for it. It is worth looking at once the
+store is larger than the readers' disks, and not before.
+
+### Growth: how much data, and what it costs
+
+| | squish cancels | their rows with inputs, 45 bytes each | with the pushes too, 65 bytes |
+|---|---|---|---|
+| one run of the ending | 68,000 | 3 MB | 4 MB |
+| one machine for a day, the whole pipeline over and over | 6 to 7 million | 0.3 GB | 0.4 GB |
+| one sweep: 16 setups, 30 cells, 5 seeds | 160 million | 7 GB | 10 GB |
+| one machine for a year | 2.5 billion | 115 GB | 160 GB |
+| the planning size | 10 billion | 460 GB | 650 GB |
+
+A run of the pipeline takes about a quarter of an hour and gives 60,000 to 70,000 squish
+cancels on the committed setup. Other hand-overs have given a tenth to a third of that.
+`maxSolutions` caps a run at 100,000. A row without stored inputs is 11 bytes less. The
+pushes' 20 bytes, the list of rows in the table of pushes with its summary columns, come
+from made-up pushes, about 20 a squish cancel, with made-up angles. The real number is
+not known until the export works them out.
+
+Kept on R2, a machine's year of rows costs $2.25 a month and the planning size $9.60;
+the first 10 GB are free.
+
+Nothing in the design has to change between a million rows and 10 billion. What grows is
+the number of large files in a setup's folder: about 41 of 1 GB each at the planning
+size.
+
+### What changes in the repository
+
+- `tasfw-bruteforcers/bitfs-turnaround/`: the run manifest, `--export-row` and
+  `--export-solution`. A test in `bitfs-turn --test` exports a row both ways and checks
+  the replay.
+- `cmake/`: an option that fixes the `/arch` flag, for the official build, and the commit
+  and branch built into the binary when CI passes them.
+- `.github/workflows/`: the job that builds and releases the official build.
+- `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
+  `merge`, `retract`.
+- Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
+  no more work per frame. Once a run it hashes its own file and writes the manifest.
+- The pushes, later (ROADMAP 4.31): the export plays every placement for each solution,
+  and the solutions file carries the list: for each push that cancels the squish, its
+  row in the table of pushes, from its distance's step and its angle's HAU. That is the
+  pipeline and the ending's scripts, not the framework. The search does not change, and
+  the stage's CSV does not get the pushes.
+
+Two things the pipeline does today are worth changing for published runs, and neither is
+needed first. The solutions file is indented JSON, 1.37 GB for the run above; without the
+indentation it would be about a quarter of that. And a published run has no use for the
+stage's movie export (`"export": false`), which writes a file for every solution.
+
+### What the design does not do
+
+- It stores squish cancels and their pushes only. The CSV's sampled states are not rows.
+  Hand-overs are kept as files, not as a table to filter.
+- It does not remove a squish cancel that two runs both found. Each is a find of its run.
+- The viewer does not read it. A filter's result could be given to the viewer later.
+- It does not run the sweep. A sweep driver (ROADMAP 4.6) calls `publish` after each run.
+
+### Build order
+
+The account on R2 and the week's test come first. The maintainer sets up the account once
+this design is merged ("Setting up the store on R2"), and the test needs none of the steps
+below.
+
+1. The pipeline: the run manifest and `--export-row`, with the test.
+2. `sc_db.py` on a local folder as the store: `publish` without the checksum check,
+   `sql`, `m64` from stored inputs. The whole round trip works with no account anywhere.
+3. The official build in CI, and the checksum check in `publish`. Then the rerun:
+   `--export-solution`, `m64` by a rerun, and one deterministic run made on two machines
+   and compared.
+4. The cloud store on R2: the readers' keys, the first published runs, `mirror`.
+5. `merge`, once there are enough runs for it to matter, and `retract`.
+6. The pushes: the export step that works them out (ROADMAP 4.31), then the `pushes`
+   column and the table of pushes.

@@ -113,7 +113,7 @@ its place with numbers, and "it is cleaner" is not a number.
 | `movies/` | The committed source movies: `bitfs-pyramid-jp.m64` (JP, 3,804 frames; the tests, the perf suite and CI use it), `bitfs-pyramid-track-jp.m64` (JP, 3,833 frames; the same movie with the BitFS track platform started, made by `trackstart`: Mario walks a circle on the platform from frame 3095, it moves from 3117, and from the slide kick at 3165 the movie is the pyramid movie 29 frames later, so its frame 3279 is the pyramid movie's 3250; `config.json` names it since 2026-11-24, its stages at 3279, README.md "On the track movie"), `bitfs-osc-final-jp.m64` (JP, 3,726 frames; the oscillations done by hand to frame 3604, once the source of a final-oscillation experiment, unreferenced now), `1keyU.m64` (US, 7,628 frames; a whole 1-key run, the source of the US way into BitFS) and `bitfs-pyramid-us.m64` (US, 3,871 frames; `1keyU.m64` to its BitFS entry, then the JP movie from its own: its frame 3397 is the JP movie's 3330, the libsm64 tests run on it when `res\` has the US DLL). Also the maintainer's example movies the ending's tests replay (`bitfs-turn --test`): `pyramid_<home x>_<corner>.m64`, eight corners of the two pyramids, `uscx_5.m64`, `uscz_pyramid_-1945_southeast_-p15259_p82917_p41379.m64.m64` (the uscz example), `SingleBullyBlueprint2024.m64` (the third example, its squish cancel by a bully hacked at the level's first frame; ROADMAP 4.11) and `pyramid_-1945_southwest_-p35726_p87575_-p20781.m64` (the fourth example: the uscx example turned half a turn, oscillations in corner 3 and the squish off the +z edge, with a fall that moves sideways up the edge; the ending stage's own search is run on it, ROADMAP 4.11, and the dr stage's from its fifth crossing, ROADMAP 4.12, and from its seventh, ROADMAP 4.26). |
 | `scripts/` | `build.ps1` (the supported build entry point on Windows), `test.ps1`, `perf.ps1` and its compare script, `unlock_libsm64.py` (the game from a ROM or the CI key), `perf_scaling_hang.ps1`, `dll_symbols.py`, `dll_layout.py` (the layout table from a DLL's DWARF), `dll_game_bytes.py` (a build's `LibSm64KnownGameBytes` entry from its COFF symbols: where the game's bytes of `.data` and `.bss` end and the C runtime's begin), `decomp_diff.py` with `decomp_pin.json` (the copied decomp files against their pinned upstream revision; docs/decomp.md), `action_names.py` (`tasfw-scripts/inc/Sm64ActionNames.hpp`, the Mario actions' names from the copied `Sm64.hpp`, which the stages' CSV rows carry beside the action's hex; `--check` in CI), `decode_cache_model.py` (a model of a scattershot run's block tree and what a per-thread savestate cache would save of its decoding; ROADMAP 4.3), `are_cell_model.py` (where Mario must rest on the pyramid for a wanted adjusted remainder error, in the game's float32 arithmetic: the width and spacing of the position bands per axis; ROADMAP 4.8), `ending_coverage.py` (what the squish cancels in an ending's solution files cover: Mario's facing, speed and place on the frame before the squish, the frames of tilt each had to spare, which ended in a ceiling stop, and the share of all the runs' cells each run has; ROADMAP 4.27), `fetch_deps.py` (the dependency tarballs into `build/downloads` with retries, from the CMake files' own names, URLs and hashes; CI runs it after restoring that directory from its cache). |
 | `cmake/` | `AddOptimizationFlags` (arch flag, FP determinism, LTO unless `TASFW_LTO=OFF`, OpenMP; applied to every first-party target), `Warnings` (`/W3`, `/W4`, `-Wall -Wextra` on every first-party target, and `TASFW_WARNINGS_AS_ERRORS`) and `SystemIncludes` (fetched dependencies as system headers, so their warnings never count). |
-| `docs/` | Provenance of the DLL (libsm64.md), what was copied from the decomp and at which revision (decomp.md), compiler pitfalls, performance, and how to TAS with the framework (tasing.md). |
+| `docs/` | Provenance of the DLL (libsm64.md), what was copied from the decomp and at which revision (decomp.md), compiler pitfalls, performance, how to TAS with the framework (tasing.md), and the design of the solutions database (solutions-database.md; ROADMAP 4.7, a design with the maintainer's decisions: Parquet files on Cloudflare R2, read by DuckDB on each reader's machine; nothing built). |
 
 ## Build and run
 
@@ -206,13 +206,17 @@ its place with numbers, and "it is cleaner" is not a number.
 1. **Game state must be a pure function of (start save, inputs).** Only change the game by
    advancing frames with inputs (`AdvanceFrameWrite`, `Apply`). Direct pokes into DLL memory
    (marked `//! UNSAFE` where they exist) cannot be replayed from a savestate and silently
-   corrupt the search. Reads are fine. The one exception is a probe inside a metric script
-   (the maintainer, 2026-10-05; `BitfsScEndingMetrics::Probe`): it may write game memory,
-   then only advance frames with written inputs and read until its sandbox ends, never
-   load, save or run a child, since a plain advance takes no savestate and the sandbox's
-   revert replays from a clean one (a save it needs is made before the write); the write
-   is marked `//! UNSAFE`, and a test checks that the state after the probe is identical
-   to a replay without it, advanced to and loaded back to (`bitfs-turn --test`). Any
+   corrupt the search. Reads are fine. The one exception is a probe inside a metric
+   script. There are two such probes: the ending's (the maintainer, 2026-10-05;
+   `BitfsScEndingMetrics::Probe`), and the export's, which plays every placement of the
+   bully on a squish cancel to list the pushes that cancel it (the maintainer,
+   2026-12-03; docs/solutions-database.md, "The bully pushes are stored"; not built
+   yet). A probe may write game memory, then only advance frames with written inputs and
+   read until its sandbox ends, never load, save or run a child, since a plain advance
+   takes no savestate and the sandbox's revert replays from a clean one (a save it needs
+   is made before the write); the write is marked `//! UNSAFE`, and a test checks that
+   the state after the probe is identical to a replay without it, advanced to and loaded
+   back to (`bitfs-turn --test`). Any
    desync (a replay of the same inputs from the same save reaching a different state, a
    decoded block not matching its recording) is a critical error: establish the root
    cause; never tolerate it as a rate.
@@ -256,9 +260,9 @@ its place with numbers, and "it is cleaner" is not a number.
    `Load`, `LongLoad` and the child-script and ad-hoc runners, the frame through
    `GetCurrentFrame`. Game memory is read with `ReadState("symbol")`, the one way a script
    sees it (its typed, const and guarded form, and the write side, `HackMemory`, are Phase
-   5's, with the hacks; until then the one write is the metric probe rule 1 allows), and a
-   script's state reaches a run on another resource through `ExportSave` and the builder's
-   `ImportSave`. Savestate management is
+   5's, with the hacks; until then the only writes are the metric probes rule 1 allows),
+   and a script's state reaches a run on another resource through `ExportSave` and the
+   builder's `ImportSave`. Savestate management is
    automatic in the normal case; the
    manual methods are escape hatches, and a design that needs a script author to call or
    know something new is the wrong design. This holds for user scripts, stage scripts and
