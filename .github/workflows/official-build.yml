@@ -24,7 +24,9 @@ name: official build
 
 on:
   push:
-    branches: [master]
+    # sc-db-official-build is here for the workflow's first run, before it is merged: a run by
+    # hand needs the workflow on master first. It is taken out again before the merge.
+    branches: [master, sc-db-official-build]
   workflow_dispatch:
 
 # Two runs for one commit, a push's and one started by hand, take turns, so only one of them
