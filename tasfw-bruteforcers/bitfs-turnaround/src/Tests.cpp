@@ -1691,6 +1691,72 @@ TEST_CASE("sc-ending: the stage's rules accept the southwest example and its pro
 	CHECK(solution.probeHeight - BitfsScEndingMetrics::LavaHeight >= args.squishMinClearance);
 }
 
+// A squish cancel's row back to its movie (docs/solutions-database.md, "Getting a row's
+// movie"; ROADMAP 4.7). The fourth example's squish cancel, as the ending finds it with the
+// movie's own inputs, made into a row with the values the database keeps of its state. The
+// export replays it, finds that state bit for bit and writes the movie, and the movie played
+// from the game's start reaches the same state. A value one bit off, a frame off, a value
+// missing, or a float the row holds more precisely than a float can be is named, alone, and
+// no movie is written.
+TEST_CASE("export-row: a squish cancel's row replays to its state and writes its movie; a value that differs is named")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = SouthwestMovie(pipeline);
+	REQUIRE_MESSAGE(fs::exists(movie), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	auto found = RunSouthwest(resources[0], SouthwestArgs(), std::numeric_limits<int64_t>::max(), 5);
+	REQUIRE(found.size() == 1);
+	const BitfsScEndingSolution& squish = found[0].data;
+	SolutionSet row;
+	row.stage = "ending";
+	row.type = "sc-ending";
+	row.startFrame = SouthwestCrossing;
+	row.setup = SolutionSetup { 84, 3, "x" };
+	row.solutions.push_back(SolutionRecord { found[0].m64Diff, {
+		{ "squishFrame", double(squish.squishFrame) }, { "marioX", squish.marioX }, { "marioY", squish.marioY }, { "marioZ", squish.marioZ },
+		{ "fSpd", squish.fSpd }, { "ySpeed", squish.ySpeed }, { "faceYaw", double(squish.faceYaw) },
+		{ "pyraNormX", squish.pyraNormX }, { "pyraNormY", squish.pyraNormY }, { "pyraNormZ", squish.pyraNormZ } } });
+	CHECK(row.solutions[0].m64Diff.frames.begin()->first == uint64_t(SouthwestCrossing));
+	CHECK(row.solutions[0].m64Diff.frames.rbegin()->first == uint64_t(squish.squishFrame - 1));
+
+	const fs::path out = TestOutputDirectory() / "export-row.m64";
+	fs::remove(out);
+	std::vector<std::string> problems = ExportRowMovie(resources[0], movie, row, out);
+	const std::string firstProblem = problems.empty() ? std::string() : problems.front();
+	CHECK_MESSAGE(problems.empty(), firstProblem);
+	REQUIRE(fs::exists(out));
+
+	// The movie on its own: played from the game's start, the same state at the same frame.
+	SolutionSet replay = row;
+	replay.startFrame = squish.squishFrame;
+	replay.solutions[0].m64Diff.frames.clear();
+	CHECK(ExportRowMovie(resources[0], out, replay, TestOutputDirectory() / "export-row-again.m64").empty());
+
+	auto problemsWith = [&](auto change)
+	{
+		SolutionSet changed = row;
+		change(changed.solutions[0].metrics);
+		fs::remove(out);
+		std::vector<std::string> named = ExportRowMovie(resources[0], movie, changed, out);
+		CHECK_FALSE(fs::exists(out));
+		return named;
+	};
+	std::vector<std::string> named = problemsWith([&](std::map<std::string, double>& m) { m["marioX"] = double(std::nextafter(squish.marioX, INFINITY)); });
+	REQUIRE(named.size() == 1);
+	CHECK(named[0].starts_with("marioX: "));
+	named = problemsWith([&](std::map<std::string, double>& m) { m["squishFrame"] += 1; });
+	REQUIRE(named.size() == 1);
+	CHECK(named[0].starts_with("squishFrame: "));
+	named = problemsWith([&](std::map<std::string, double>& m) { m.erase("pyraNormY"); });
+	REQUIRE(named.size() == 1);
+	CHECK(named[0] == "pyraNormY: the row has none");
+	named = problemsWith([&](std::map<std::string, double>& m) { m["fSpd"] = double(squish.fSpd) + 1e-12; });
+	REQUIRE(named.size() == 1);
+	CHECK(named[0].starts_with("fSpd: "));
+}
+
 // The fall to the catch (ROADMAP 4.11, 2026-11-20). The squish needs the top more than 78
 // above Mario, which a fall from the edge has on its seventh air frame; the example's is
 // squished after six, because it moves sideways up the rising edge and the top over it rises 20,

@@ -2079,7 +2079,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). Nothing is built.
+      [docs/solutions-database.md](docs/solutions-database.md). The first of its five pull
+      requests is built: the round trip on a local folder (below).
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2135,7 +2136,23 @@ goals are (status as stated by the maintainer, 2026-09-08):
       8` for four heavy queries at once, and it fetches more than 1.5.6 for whole rows
       and for the pushes question.
       Still to run: the daytime and the other days, a reader's key on a second machine,
-      and the reads billed against the bucket's metrics. The building waits for his go.
+      and the reads billed against the bucket's metrics.
+
+      He gave the go for the building the same evening, in five pull requests, each ending
+      at a check of its own (the design, "Build order"): the round trip on a local folder,
+      the database viewer, the official build and the rerun, the store on R2, and the
+      pushes.
+
+      The first is built (2026-12-03; the design, "Built"): the run manifest beside every
+      stage's solutions, `bitfs-turn --export-row` with its test, and `scripts/sc_db.py`
+      with `publish`, `sql` and `m64` on a store in a folder. Ending runs on the committed
+      config were published to a folder, filtered with SQL, and rows' movies were made on
+      the game and checked bit for bit. `sc_db.py` has no test in CI yet: the round trip
+      was run by hand, and the input tree was checked on made-up rows from a script that
+      is not in the repository. `publish` takes runs made on bitfs-sbb's build, the one CI
+      runs and readers get, or on wafel v0.8.1, the JP build every test and run on the
+      maintainer's machine uses (the maintainer, 2026-12-04; the design, "Which game
+      builds a run may be made on").
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
@@ -7415,11 +7432,11 @@ goals are (status as stated by the maintainer, 2026-09-08):
         stays at 1 in the committed config.
         Still open, each the maintainer's or a later measurement:
         - The ending's cap on its solutions. The committed config ends the stage
-          at 10,000 squish cancels (`maxSolutions`). Two of the three runs above
-          had over 22,000 by their 500,000th shot, so they would have stopped
-          at about half their shots, before the later departures were reached.
-          Whether the stage stops there, or runs its shots out, is the
-          maintainer's.
+          at 100,000 squish cancels (`maxSolutions`) since 2026-12-01 (4.34). At a
+          cap of 10,000, two of the three runs above would have stopped at about
+          half their shots, before the later departures were reached: they had
+          over 22,000 by their 500,000th shot. Whether the stage stops at the cap,
+          or runs its shots out, is the maintainer's.
         - What is left of the search's cost. 55% of its states are in searches
           that find nothing, from departures where a catch is nearly possible.
           The bound judges those by the face's geometry, which is good to a unit
@@ -8378,7 +8395,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
         now. Not run. It is a setting, so the maintainer decides it.
       - The built runs ended with 61,392 to 75,785 squish cancels, under the working
         config's `maxSolutions` of 100,000. A run from more hand-overs could end at
-        that cap before its shots are fired (the known problems in AGENTS.md).
+        that cap before its shots are fired (the known problems in AGENTS.md). An
+        ending of 2026-12-03, from the 64 hand-overs of a `dr-final` run of the day
+        before, reached it at shot 497,345 of its 500,000 (4.7).
       - The move fails 99 calls in 100. The rule on the tilt above would spare a third
         of those calls. Not built: its five air frames are measured, not derived.
       - Half of `PARALLEL`'s draws hold the stick down the edge, toward the target

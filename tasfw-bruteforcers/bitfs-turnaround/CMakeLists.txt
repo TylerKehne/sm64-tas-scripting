@@ -1,11 +1,14 @@
 # bitfs-turn: the BitFS squish-cancel pipeline as config-selected stages (ROADMAP 1.4).
 #
-# The DLL-free part (config schema, solution files, argument helpers) is a library so that
-# tasfw-tests can cover it without libsm64; the stages and the executable need the game.
+# The DLL-free part (config schema, solution files, argument helpers, the run manifest's
+# SHA-256) is a library so that tasfw-tests can cover it without libsm64; the stages and
+# the executable need the game.
 
 add_library(tasfw-bitfs-pipeline STATIC
 	"src/PipelineConfig.cpp"
 	"src/PipelineConfig.hpp"
+	"src/Sha256.cpp"
+	"src/Sha256.hpp"
 	"src/SolutionSet.cpp"
 	"src/SolutionSet.hpp"
 	"src/StageArgs.cpp"
@@ -47,6 +50,29 @@ set_target_properties(tasfw-bitfs-turnaround PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/out"
 )
 add_optimization_flags(tasfw-bitfs-turnaround)
+
+# The compiler and the platform that the run manifest names (main.cpp). The build knows
+# both, so the source needs no fork on the compilers' macros (AGENTS.md, "Cross-platform
+# compatibility is a requirement"): msvc, clang-cl, clang or gcc with its version, and
+# windows or linux with x64 or arm64.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+	set(_compiler "clang-cl")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	set(_compiler "gcc")
+else()
+	string(TOLOWER "${CMAKE_CXX_COMPILER_ID}" _compiler)
+endif()
+string(TOLOWER "${CMAKE_SYSTEM_NAME}" _system)
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _processor)
+if(_processor MATCHES "^(amd64|x86_64)$")
+	set(_processor "x64")
+elseif(_processor MATCHES "^(arm64|aarch64)$")
+	set(_processor "arm64")
+endif()
+target_compile_definitions(tasfw-bitfs-turnaround PRIVATE
+	"TASFW_COMPILER=\"${_compiler} ${CMAKE_CXX_COMPILER_VERSION}\""
+	"TASFW_PLATFORM=\"${_system}-${_processor}\""
+)
 
 # Tests.cpp includes doctest: the same Clang 21 / libstdc++ 15 `<ciso646>` #warning as
 # tasfw-tests (tasfw-tests/CMakeLists.txt, docs/compilers.md).
