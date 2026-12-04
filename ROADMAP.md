@@ -2203,8 +2203,14 @@ goals are (status as stated by the maintainer, 2026-09-08):
       and keeps the rerun for the run's other movies. All of it was checked on the
       maintainer's machine. A release was served from that machine in GitHub's place, and
       the checks ran from a script outside the repository, as the first two pull
-      requests' did. What is left is the workflow's first run, which can only happen on
-      GitHub. It makes the run on a second machine, the check this pull request ends at.
+      requests' did. The workflow's first run was made from the pull request's branch the
+      same day, through a push trigger for the branch that was taken out before the
+      merge. It released the branch's commit and made the determinism check's run on two
+      GitHub runners, and the maintainer's desktop made it a third time with the same
+      release. The three runs were the same in every value compared, on two kinds of
+      processor and three versions of Windows. So a deterministic run is shown to repeat
+      on another machine, for this run of 5,000 shots, and every official build checks it
+      again.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies

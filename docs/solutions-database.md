@@ -409,14 +409,16 @@ chooses.
 | one movie | seconds | the run's whole search again: about an hour for the ending's 500,000 shots. After that every movie of that run is at hand |
 | what it needs to keep working | a build that plays a movie | the run's own official build, thread count, game and movie, and a search that repeats on the reader's machine |
 
-Not shown yet: that a deterministic run gives the same squish cancels on another machine.
-On one machine it does. The same binary made one run twice, the same both times, and a
-second build of the same code with the same instruction set made it the same again
-("Built"). The official build has one fixed instruction set and the game is the same file
-everywhere, so it should on any machine. With every official build its workflow makes
-that run on two machines and compares them (README.md, "The official build"). The
-workflow has not run yet, since it runs only on GitHub. Its first result is wanted before
-the first run without stored inputs is published.
+A deterministic run gives the same squish cancels on another machine. That was shown on
+2026-12-04, on three machines. The official build of one commit made the determinism
+check's run on two GitHub runners, Windows Server 2022 and 2025 on AMD EPYC processors,
+and on the maintainer's desktop, Windows 11 on an Intel Core i9-13900K. The three runs
+kept the same solutions file, made the same number of frame advances, saves and loads,
+and wrote the same movie ("Built"). With every official build the workflow makes that
+run on two machines again and compares them (README.md, "The official build"). It is one
+run of 5,000 shots, and a published run is longer. A rerun that does not repeat its run
+gives no movie, not a wrong one: `m64` checks that the rerun kept as many squish cancels
+as the run, and that the row's squish cancel is the same bit for bit.
 
 A third way, each row holding the seeds of its segments, was looked at and set aside. A
 seed is 8 bytes that do not compress, so it is no smaller than the inputs. It needs the
@@ -1614,6 +1616,29 @@ squish cancel. The local Release build made the same run again. It is another bi
 the same code, and the instruction set it detects on this machine is AVX2 too. Only the
 binary's hash and the commit and branch it names differed.
 
-Not run yet: the workflow, and with it the run on a second machine. A workflow runs only
-on GitHub. This one starts on a push to `master` or by hand, and GitHub offers the start
-by hand only for a workflow that is already on `master`.
+The workflow's first run was on 2026-12-04, from this pull request's branch. GitHub offers
+the start by hand only for a workflow that is already on `master`, so a push trigger for
+the branch was added for that run and taken out before the merge. The run
+([47445386597](https://github.com/TylerKehne/sm64-tas-scripting/actions/runs/47445386597))
+took four and a half minutes:
+
+- The build job built `bitfs-turn` with MSVC 19.52 in 134 s and released it as
+  `bitfs-turn-7fa4d3f0e563d2fae317247f30b2f1a8052adb36`, SHA-256 `786a4bf7…`. The release
+  stays, as every release does. It names the branch, `sc-db-official-build`.
+- Each check downloaded the release, checked its SHA-256 and installed the latest Visual
+  C++ runtime, 14.52 on both runners. The run took 50 s on `windows-2022` and 55 s on
+  `windows-2025`, each with 4 processors, AMD EPYC 7763.
+- The two runs were the same in every value `scripts/determinism_check.py` compares: the
+  solutions file's SHA-256 and its 46 squish cancels, the 9,683,285 frame advances, 5,185
+  saves and 1,431,982 loads, the binary, its commit and branch, the game, the source
+  movie, and the movie of the first squish cancel.
+
+The same run was made a third time on the maintainer's desktop, Windows 11 on an Intel
+Core i9-13900K with 32 processors, in 23 s. The release's binary came through
+`sc_db.py`'s own download, the one a rerun uses, and its SHA-256 matched. On bitfs-sbb's
+game, which CI unlocks, the run was the same as the runners' in every value. On wafel
+v0.8.1's game, the other build `publish` takes, it was the same too, except for the
+game's own hash. Its solutions file is also the one the local builds made (above), which
+are MSVC 19.51's. So two compiler versions gave the same squish cancels on this run. A
+rerun still asks for the run's own binary: one run that came out the same under two
+compilers does not show that every run will.
