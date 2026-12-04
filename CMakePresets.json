@@ -72,6 +72,16 @@
 			}
 		},
 		{
+			"name": "msvc-official",
+			"displayName": "MSVC Release, the official build of bitfs-turn (CI's: .github/workflows/official-build.yml)",
+			"inherits": "msvc",
+			"binaryDir": "${sourceDir}/build/Official",
+			"cacheVariables": {
+				"CMAKE_BUILD_TYPE": "Release",
+				"TASFW_ARCH_FLAGS": "/arch:AVX2"
+			}
+		},
+		{
 			"name": "clang-cl",
 			"hidden": true,
 			"inherits": [
@@ -198,6 +208,10 @@
 		{
 			"name": "msvc-relwithdebinfo",
 			"configurePreset": "msvc-relwithdebinfo"
+		},
+		{
+			"name": "msvc-official",
+			"configurePreset": "msvc-official"
 		},
 		{
 			"name": "clang-cl-debug",

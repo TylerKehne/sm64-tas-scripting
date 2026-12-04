@@ -625,6 +625,24 @@ The comparison was always false, so MSVC builds never ran the `/arch` probe and 
 without any `/arch` flag while clang-cl got `-march=native`. Fixed 2026-09-07; always write
 `if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")`.
 
+## CMake pitfall: no `{n}` in a regular expression
+
+CMake's regular expressions have no counted repetition. `MATCHES "^[0-9a-f]{40}$"` does not
+mean 40 hex digits, and it refused every real commit hash when the official build's commit
+check was first written (2026-12-04). The check in
+`tasfw-bruteforcers/bitfs-turnaround/CMakeLists.txt` takes the length with
+`string(LENGTH)` and the characters with `^[0-9a-f]*$` instead.
+
+## PowerShell pitfall: several `-CMakeArgs` under `-File`
+
+`-File` hands a script its arguments as plain strings, without reading them as PowerShell.
+Run from a PowerShell prompt, `powershell -File scripts\build.ps1 -CMakeArgs
+'-DA=1','-DB=2','-DC=3'` gave the script one string, `-DA=1,-DB=2,-DC=3`, and CMake set `A`
+to `1,-DB=2,-DC=3` (2026-12-04, building the official preset with a commit and a branch).
+Several arguments go through `-Command` instead:
+`powershell -ExecutionPolicy Bypass -Command "& scripts\build.ps1 -CMakeArgs '-DA=1','-DB=2'"`.
+One argument works either way.
+
 ## Toolchain notes
 
 - OpenMP: MSVC provides the 2.0 runtime via `-openmp`; clang-cl uses `-Xclang -fopenmp`
@@ -635,5 +653,8 @@ without any `/arch` flag while clang-cl got `-march=native`. Fixed 2026-09-07; a
   turns it off for a toolchain whose LTO is broken (GCC 14, below).
 - `-march=native` is accepted by clang-cl and detected as such; MSVC gets an `/arch` flag
   from a configure-time probe. Clang builds add `-Wno-invalid-feature-combination` beside it
-  (the AVX10 pitfall below).
+  (the AVX10 pitfall below). `TASFW_ARCH_FLAGS` replaces what is detected with the flags it
+  names, in the compiler's own form: the official build's preset, `msvc-official`, sets
+  `/arch:AVX2`, so that its binary does not depend on the machine that built it (README.md,
+  "The official build").
 - `__rdtsc` comes from `<intrin.h>` on MSVC and `<x86intrin.h>` elsewhere (`ResourceWork.hpp`).

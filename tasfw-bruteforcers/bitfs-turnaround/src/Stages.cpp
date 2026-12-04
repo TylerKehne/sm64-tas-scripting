@@ -1436,3 +1436,16 @@ std::vector<std::string> ExportRowMovie(LibSm64& game, const fs::path& movie, co
 		throw std::runtime_error("cannot load movie " + movie.string());
 	return TopLevelScriptBuilder<ExportRow>::Build(m64).ImportResource(&game).Run(row.startFrame, row.solutions[0], pyramid, out).problems;
 }
+
+std::vector<std::string> ExportSolutionMovie(LibSm64& game, const fs::path& movie, const SolutionSet& set, size_t ordinal, const fs::path& out)
+{
+	if (ordinal >= set.solutions.size())
+		return { "the stage kept " + std::to_string(set.solutions.size()) + " solution(s), so it has no solution " + std::to_string(ordinal) };
+	SolutionSet row;
+	row.stage = set.stage;
+	row.type = set.type;
+	row.startFrame = set.startFrame;
+	row.setup = set.setup;
+	row.solutions.push_back(set.solutions[ordinal]);
+	return ExportRowMovie(game, movie, row, out);
+}

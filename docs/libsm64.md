@@ -653,6 +653,14 @@ bitfs-sbb build (wafel v0.8.5's) reaches the same golden state and counts ("Know
 builds"). The US game is not in CI, by decision (2026-09-13): the local run covers it
 (`scripts\test.ps1` with `res\sm64_us_0.dll` present, "A movie for the US game").
 
+The official build's workflow, `.github/workflows/official-build.yml`, uses the same secret
+the same way for its determinism check (README.md, "The official build"). On each of its
+two runners it unlocks 4 copies of the bitfs-sbb build into `res/` and runs the release's
+`bitfs-turn` on them. Without the secret it builds and releases the binary and skips the
+check. Its artifacts are each run's manifest, log and movie of the first squish cancel, and
+a `machine.txt`; the unlocked game is not among them. The manifest names the game's
+SHA-256, which `scripts/unlock_libsm64.py` already records, never its bytes.
+
 ## Reproducing the DLL from source (not yet done)
 
 Wafel's DLLs are compiled from a decomp fork maintained by branpk that builds the game for

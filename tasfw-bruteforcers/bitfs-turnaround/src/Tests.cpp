@@ -10,9 +10,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -1755,6 +1758,92 @@ TEST_CASE("export-row: a squish cancel's row replays to its state and writes its
 	named = problemsWith([&](std::map<std::string, double>& m) { m["fSpd"] = double(squish.fSpd) + 1e-12; });
 	REQUIRE(named.size() == 1);
 	CHECK(named[0].starts_with("fSpd: "));
+}
+
+namespace
+{
+	std::string FileBytes(const fs::path& file)
+	{
+		std::ifstream stream(file, std::ios::binary);
+		return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+	}
+}
+
+// A squish cancel's movie both ways (docs/solutions-database.md, "Getting a row's movie";
+// ROADMAP 4.7): by a rerun of its stage, as `bitfs-turn --export-solution` makes it, and from
+// its row's inputs, as `--export-row` does. The ending from the fourth example's last
+// crossing, on the corner, one thread, deterministic, runs twice and keeps the same squish
+// cancels in the same order, which is what a rerun rests on. Its last squish cancel is made
+// into a movie both ways: each reaches the solution's state on the game bit for bit, and the
+// two are the same file. A number past the last solution is named, and nothing is written.
+TEST_CASE("export-solution: an ending run again keeps the same squish cancels, and a solution's movie is the one its row gives")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = SouthwestMovie(pipeline);
+	REQUIRE_MESSAGE(fs::exists(movie), "the fourth example movie is not beside the config's movie");
+	pipeline.threads = 1;
+	pipeline.outputDirectory = TestOutputDirectory();
+	StageConfig stage = StageOfType(pipeline, "sc-ending");
+	stage.input.reset();
+	stage.m64 = movie;
+	stage.startFrame = SouthwestCrossing;
+	stage.args.erase("initialFrame"); // the config reads it from its input; without one the stage starts from its own frame
+	stage.args["targetQuadrant"] = 4;  // the corner the final run goes toward, which an input's oscillations would give
+	stage.scattershot["deterministic"] = true;
+	stage.scattershot["seed"] = 6;
+	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["csvSamplePeriod"] = 1000000; // the rows the ending forces, in the test directory (ROADMAP 4.37)
+	stage.visualize.reset(); // no viewer window from a test
+	std::vector<LibSm64> games;
+	OneResource(pipeline, games);
+	std::shared_ptr<const BitfsCornerLevel> level;
+	auto runStage = [&]()
+	{
+		StageResource on(games[0], pipeline, stage, level);
+		StageContext context { pipeline, stage, on.pointers, games[0], nullptr };
+		return RunStage(context);
+	};
+	const SolutionSet first = runStage();
+	const SolutionSet second = runStage();
+	REQUIRE(!first.solutions.empty());
+	CHECK(first.ToJson() == second.ToJson());
+
+	const size_t last = first.solutions.size() - 1;
+	const fs::path bySolution = TestOutputDirectory() / "export-solution.m64";
+	const fs::path byRow = TestOutputDirectory() / "export-solution-row.m64";
+	fs::remove(bySolution);
+	fs::remove(byRow);
+	std::vector<std::string> problems = ExportSolutionMovie(games[0], movie, first, last, bySolution);
+	const std::string firstProblem = problems.empty() ? std::string() : problems.front();
+	CHECK_MESSAGE(problems.empty(), firstProblem);
+
+	// The row as scripts/sc_db.py m64 hands it to --export-row: the solution's inputs and, as
+	// its metrics, the state the database keeps of it.
+	SolutionSet row;
+	row.stage = first.stage;
+	row.type = first.type;
+	row.startFrame = first.startFrame;
+	row.setup = first.setup;
+	SolutionRecord record { first.solutions[last].m64Diff, {} };
+	for (const char* name : { "squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "faceYaw", "pyraNormX", "pyraNormY", "pyraNormZ" })
+		record.metrics[name] = Metric(first.solutions[last], name);
+	row.solutions.push_back(record);
+	CHECK(ExportRowMovie(games[0], movie, row, byRow).empty());
+	REQUIRE(fs::exists(bySolution));
+	REQUIRE(fs::exists(byRow));
+	CHECK(FileBytes(bySolution) == FileBytes(byRow));
+
+	const fs::path none = TestOutputDirectory() / "export-solution-none.m64";
+	fs::remove(none);
+	problems = ExportSolutionMovie(games[0], movie, first, first.solutions.size(), none);
+	REQUIRE(problems.size() == 1);
+	CHECK(problems[0].ends_with("no solution " + std::to_string(first.solutions.size())));
+	CHECK_FALSE(fs::exists(none));
+
+	char line[160];
+	std::snprintf(line, sizeof(line), "%zu squish cancel(s) in %d shots, the same on both runs; solution %zu's movie the same file both ways",
+		first.solutions.size(), 300, last);
+	MESSAGE(line);
 }
 
 // The fall to the catch (ROADMAP 4.11, 2026-11-20). The squish needs the top more than 78

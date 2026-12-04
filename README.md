@@ -41,7 +41,10 @@ uses the cmake/ninja bundled with Visual Studio if none are on PATH, and configu
 with `-Compiler clang`). Output goes to `build\<Config>\out\bitfs-turn.exe`
 (`build\<Config>-clang` for clang-cl). Visual Studio and VS Code pick up the same presets
 when you open the folder, and `-CMakeArgs '-DTASFW_WARNINGS_AS_ERRORS=ON'` reproduces the
-CI build.
+CI build. `-Config Official` builds with the official build's preset, `msvc-official`:
+Release, MSVC only, with the instruction set fixed at AVX2 instead of the one detected for
+this machine (the CMake option `TASFW_ARCH_FLAGS`), into `build\Official`. Built on your
+machine it names no commit, so it is still a local build ("The official build").
 
 Tests: `powershell -ExecutionPolicy Bypass -File scripts\test.ps1`. Benchmarks:
 `scripts\perf.ps1`. Both accept `-Compiler clang` for the clang-cl build.
@@ -79,6 +82,7 @@ The executable needs files that are not in git (see [docs/libsm64.md](docs/libsm
 ```
 bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run]
 bitfs-turn [--config <file>] --export-row <solutions file> --out <out.m64> [--movie <source.m64>]
+bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <out.m64>
 ```
 
 `bitfs-turn.exe` runs the BitFS squish-cancel pipeline described by its config: every
@@ -127,6 +131,11 @@ run, the searched run off along the edge from the same run, whose squish cancels
 at over 16 of speed and are caught after five air frames,
 the crouch slide beside a turnaround, a frame each, from that run, and what a stick,
 a stick with Z, a stick held back and a stick with B make of a landing stop's first frame.
+Two cases check the movies of the solutions database, from the same example's last
+crossing: a squish cancel's movie made from its row by `--export-row`, with a value
+changed in the row named and no movie written; and the ending run twice in the
+deterministic mode, both runs keeping the same squish cancels, with a solution's movie
+made by `--export-solution` the same file as the one `--export-row` makes from its row.
 The regime, the refusals and the first oscillation in every corner run on
 the uscz setup they were measured on, its target normal mirrored into each corner,
 whatever setup the config carries) and hands everything after it
@@ -179,8 +188,8 @@ deterministic mode, its `maxShots` and `maxSolutions`, the setup and the config'
 normal, whether the solutions were replayed on the game and how many the replay dropped,
 and the frame advances, saves and loads. Computing the SHA-256s adds a few seconds to a
 stage: 6 s for the 2.0 GB solutions file of an 18-minute ending that kept 100,000 squish
-cancels (2026-12-03). The commit and the branch are empty until the official build exists
-(docs/solutions-database.md, "Which builds may publish: the official build"). An ending's
+cancels (2026-12-03). The official build writes its commit and branch there too, and a
+local build `null` for both ("The official build"). An ending's
 solutions file names its setup too: `setup`, the pyramid's slot, the corner and the squish
 edge (`x` or `z`).
 
@@ -195,6 +204,15 @@ of them is the same: the source movie up to the solution's end, with the solutio
 in it. Otherwise it names each value that differs, writes nothing and exits 1. `--movie`
 plays another source movie than the config's, on the game version its header names. Like
 `--dry-run` it loads one DLL and runs the layout check first.
+
+`--stage <name> --export-solution <n> --out <out.m64>` runs the stage as `--stage` does,
+then makes the movie of its solution `n` and checks it as `--export-row` checks a row.
+Solutions are counted from 0, in the order of the solutions file the stage wrote. It is
+how a row's movie is made when its run stored no inputs: the run is made again with the
+same build, config and seed, and a deterministic run finds the same squish cancels in the
+same order ("The solutions database"). So the stage has to be an ending in the
+deterministic mode, and `--export-solution` refuses any other before the search starts. A
+solution past the last one writes nothing and exits 1.
 
 What an ending's squish cancels cover is read from its solutions file (ROADMAP 4.27):
 
@@ -1022,6 +1040,76 @@ leaves out of the comparison, so `MarioAction == 0x04000440` filters the cell ab
 A `visualize` column or filter the stage does not emit is reported in the tab's title and the
 log, and that tab stays empty.
 
+# The official build
+
+The official build is `bitfs-turn.exe` as CI builds it from a pushed commit. Only its runs
+can be published to the solutions database, and a reader who makes a published run again
+needs the very file that made it ("The solutions database"). A build made on your own
+machine cannot be that file. The build picks its instruction set from the machine, and
+MSVC writes the time of the build into the binary. So the official build is made once for
+each commit, by CI, and kept.
+
+`.github/workflows/official-build.yml` makes it on every push to `master`, and by hand for
+any branch (on GitHub: Actions, "official build", "Run workflow"). It builds with the
+`msvc-official` preset: MSVC, Release, the instruction set fixed at AVX2, and the commit
+and the branch built into the binary. It releases the binary on GitHub as
+`bitfs-turn-<commit>`, with its SHA-256 beside it in `bitfs-turn.exe.sha256`. A commit's
+release is never replaced. The runs published from it name its SHA-256, and the same
+commit built again would be another file. A later run of the workflow for the same commit
+builds nothing and checks the release that is there.
+
+Every build of `bitfs-turn` prints, when it starts, which build it is. Its run manifests
+name the commit and the branch, or `null` for a local build:
+
+```
+build: the official build of commit <40 hex digits> on master
+build: a local build; scripts/sc_db.py publish refuses its runs and takes the official build's (README.md, "The official build")
+```
+
+The official build runs on 64-bit Windows, on a processor with AVX2. It needs the latest
+Visual C++ v14 Redistributable (x64), from https://aka.ms/vc14/vc_redist.x64.exe. A
+program needs a Visual C++ runtime at least as new as the Visual Studio that built it. The
+official build is made with Visual Studio 2026, so a machine whose runtime came with
+Visual Studio 2022 needs the update.
+
+Run it in a clone of this repository at its commit, with the copies of the game that
+"Runtime inputs" describes, and name the config, since none comes with it: `bitfs-turn.exe
+--config tasfw-bruteforcers/bitfs-turnaround/config.json`. A config's relative paths are
+read from the config's own folder, unless it sets `baseDirectory`.
+
+**The determinism check.** A run that stores no inputs is made again on the reader's
+machine to get a row's movie. That works only if a deterministic run finds the same squish
+cancels on every machine. So with every official build the workflow makes one
+deterministic run on two machines and compares the two. On two runners of different
+Windows images, `windows-2022` and `windows-2025`, the release's binary runs
+`tasfw-bruteforcers/bitfs-turnaround/determinism-check.json`: the ending from the
+southwest example's last crossing, 5,000 shots on 4 threads, deterministic, with the cost
+model off so that the work counts are exact. It then writes the movie of the run's first
+squish cancel (`--export-solution 0`). `scripts/determinism_check.py` compares the two runs:
+the solutions file by its SHA-256 and its count; the frame advances, saves and loads; the
+binary, the game and the source movie; and the movie written. Any difference fails the
+workflow. The check needs the game, so it runs only where the `LIBSM64_KEY` secret is, as
+PR CI's game steps do. It is not part of PR CI, since the framework does not depend on the
+official build (the maintainer, 2026-12-04).
+
+The same run on your machine, with the release's binary and copies of the game in `res\`:
+
+```
+bitfs-turn.exe --config tasfw-bruteforcers/bitfs-turnaround/determinism-check.json --stage ending --export-solution 0 --out check.m64
+```
+
+It writes its manifest to `build\determinism-check\solutions\ending.run.json`. Copy it as
+`run.json` into a folder with `check.m64`, and compare that folder with another machine's:
+`python scripts/determinism_check.py <folder> <folder>`. The workflow keeps its two runs'
+folders as artifacts, `determinism-windows-2022` and `determinism-windows-2025`, each with a
+`machine.txt` that says what the machine was. The game has to be the same build on both
+machines: CI's is bitfs-sbb's, which `scripts/unlock_libsm64.py` makes. On the maintainer's
+machine the run takes 23 s and keeps 46 squish cancels.
+
+`scripts\build.ps1 -Config Official` builds with the same preset on your machine. It names
+no commit, so it is still a local build: it shows that the preset builds, and its runs
+cannot be published.
+
 # The solutions database
 
 `scripts/sc_db.py` keeps the squish cancels of published runs in a store of Parquet files,
@@ -1047,14 +1135,19 @@ starts it.
 output directory's `solutions/`. It refuses the run unless all of these hold:
 
 - the stage is an ending, and its manifest names its setup;
+- the run was made by the official build of a commit ("The official build"). `publish`
+  downloads that build from the commit's release into `build/releases/<commit>/` and
+  compares its SHA-256 with the one the manifest names. A run is refused if a local build
+  made it, if its commit has no release, or if the file that made it is not the
+  release's;
 - the solutions file and the hand-overs beside the manifest are the ones the run wrote and
   read (by their SHA-256), so a run's `solutions/` folder can be moved or copied before it
   is published;
 - the game's DLL is one of two builds: bitfs-sbb's, which `scripts/unlock_libsm64.py`
   unlocks, or wafel v0.8.1, the build docs/libsm64.md calls pinned
   (docs/solutions-database.md, "Which game builds a run may be made on");
-- the source movie is the file committed under its path (at `HEAD`, until a run names its
-  commit);
+- the source movie is the file committed under its path at the run's commit, which has to
+  be in your clone (`git fetch` it when it is not);
 - the solutions were replayed on the game, as a stage on the corner does, or the stage ran
   on the game;
 - there is a way back to the movies: the inputs are stored (the default), or the run was
@@ -1081,10 +1174,26 @@ runs it after them and prints the first rows of the result:
 python scripts/sc_db.py sql "SELECT run, ordinal, fSpd, edgeAlong, approachName FROM squish_cancels WHERE framesToSpare > 0"
 ```
 
-`m64` puts a row's inputs back together from its run's input tree and hands them to
-`bitfs-turn --export-row` with the run's source movie. The game is the config's
-(`--config`, else the `config.json` beside the executable). The movie is written only if
-the game reaches the row's state bit for bit.
+`m64` makes a row's movie in one of two ways, whichever its run has. From a run that
+stores its inputs, it puts the row's inputs back together from the run's input tree and
+hands them to `bitfs-turn --export-row` with the run's source movie. Any build does that:
+`--exe`, else the one in `build\Release\out`. The game is the config's (`--config`, else
+the `config.json` beside the executable). The movie is written only if the game reaches
+the row's state bit for bit.
+
+From a deterministic run that stores no inputs, `m64` makes the run again. It needs the
+run's own build: it downloads the official build of the run's commit from its release, or
+takes `--exe`, which has to be that same file. It writes the run's config into
+`analysis/reruns/<run>/` with three changes: this machine's copies of the game (where
+`--config` has them, else the config beside `build\Release\out`'s `bitfs-turn`, else the
+committed one), that folder for the output, and the viewer and the stage's movie export
+turned off. Nothing the search reads changes. The run's hand-overs are copied into the
+same folder. Then it runs `bitfs-turn --stage <stage> --export-solution <ordinal>` there.
+That takes as long as the run took, and as many copies of the game as the run had
+threads. The movie is written only if the rerun kept as many squish cancels as the run,
+and its squish cancel with the row's number matches the row bit for bit. The rerun's
+files stay in `analysis/reruns/<run>/`, so the run's other movies take seconds: they come
+from its solutions file through `--export-row`.
 
 # The database viewer
 
@@ -1179,5 +1288,9 @@ is made by `sc_db.py m64`: it is played in the game and written only if the game
 the row's state bit for bit. So it needs `bitfs-turn` (`--exe`, else
 `build/Release/out`'s) and the game's DLL that its config names (`--config`, else the
 `config.json` beside the executable). The database viewer says so when either is missing.
+The movie of a row whose run stores no inputs is made by making the run again, with the
+run's official build ("The solutions database"). `m64` downloads that build unless you
+name a `--exe`, and a named one has to be that build. The first such movie of a run takes as long as
+the run took, and the status line says so. The run's other movies then take seconds.
 The first movie that fails stops the rest, and the database viewer shows why it failed.
 Stop ends the movies once the one being made is done.

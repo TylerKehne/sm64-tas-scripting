@@ -69,9 +69,29 @@ if(_processor MATCHES "^(amd64|x86_64)$")
 elseif(_processor MATCHES "^(arm64|aarch64)$")
 	set(_processor "arm64")
 endif()
+# The commit and branch the official build is made from, which CI passes
+# (.github/workflows/official-build.yml) and the run manifest records. A build without them
+# is a local build, and says so when it runs (main.cpp): scripts/sc_db.py publish refuses its
+# runs (docs/solutions-database.md, "Which builds may publish"). Pass them only to a build
+# folder of their own, as CI's preset has (msvc-official): CMake keeps them in the folder's
+# cache, and every later build there would name that commit.
+set(TASFW_COMMIT "" CACHE STRING "The commit the official build of bitfs-turn is made from (CI's alone)")
+set(TASFW_BRANCH "" CACHE STRING "The branch of that commit (CI's alone)")
+string(LENGTH "${TASFW_COMMIT}" _commit_length) # CMake's regular expressions have no {40}
+if(NOT TASFW_COMMIT MATCHES "^[0-9a-f]*$" OR NOT (_commit_length EQUAL 0 OR _commit_length EQUAL 40))
+	message(FATAL_ERROR "TASFW_COMMIT must be a commit's full 40-digit hash, not \"${TASFW_COMMIT}\"")
+endif()
+if(NOT TASFW_BRANCH MATCHES "^[A-Za-z0-9._/-]*$")
+	message(FATAL_ERROR "TASFW_BRANCH must be a branch name of letters, digits and . _ / - only, not \"${TASFW_BRANCH}\"")
+endif()
+if((TASFW_COMMIT STREQUAL "") AND NOT (TASFW_BRANCH STREQUAL "") OR (TASFW_BRANCH STREQUAL "") AND NOT (TASFW_COMMIT STREQUAL ""))
+	message(FATAL_ERROR "TASFW_COMMIT and TASFW_BRANCH are given together or not at all")
+endif()
 target_compile_definitions(tasfw-bitfs-turnaround PRIVATE
 	"TASFW_COMPILER=\"${_compiler} ${CMAKE_CXX_COMPILER_VERSION}\""
 	"TASFW_PLATFORM=\"${_system}-${_processor}\""
+	"TASFW_COMMIT=\"${TASFW_COMMIT}\""
+	"TASFW_BRANCH=\"${TASFW_BRANCH}\""
 )
 
 # Tests.cpp includes doctest: the same Clang 21 / libstdc++ 15 `<ciso646>` #warning as

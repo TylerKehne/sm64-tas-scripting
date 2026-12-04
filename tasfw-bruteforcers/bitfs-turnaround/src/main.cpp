@@ -4,6 +4,7 @@
 //
 //   bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]
 //   bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]
+//   bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <m64>
 //
 // Without --config the file is config.json next to the executable. Every stage writes its
 // solutions to <outputDirectory>/solutions/<stage>.json, and beside them the run's manifest,
@@ -12,7 +13,9 @@
 // ("start" in the config, or --start), reads its input from the file its input stage wrote
 // last time. --test runs the executable's own optional tests on the config's game
 // (Tests.cpp) and hands the arguments after it to doctest. --export-row makes a squish
-// cancel's movie from its row in the database (scripts/sc_db.py m64).
+// cancel's movie from its row in the database, and --export-solution by a rerun of its
+// stage (scripts/sc_db.py m64). A run says whether this is the official build, which CI
+// makes and which alone publishes, or a local one (README.md, "The official build").
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -22,8 +25,10 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -60,13 +65,28 @@ namespace
 		fs::path exportRow;    // --export-row: a row's file, with --out and optionally --movie
 		fs::path out;
 		fs::path movie;
+		std::optional<size_t> exportSolution; // --export-solution: the solution's number in its stage's file, with --stage and --out
 	};
+
+	// The commit and the branch CI built this binary from, the official build's; empty in a
+	// local build (CMakeLists.txt).
+	constexpr std::string_view BuildCommit = TASFW_COMMIT;
+	constexpr std::string_view BuildBranch = TASFW_BRANCH;
+
+	void PrintBuild()
+	{
+		if constexpr (BuildCommit.empty())
+			std::printf("build: a local build; scripts/sc_db.py publish refuses its runs and takes the official build's (README.md, \"The official build\")\n");
+		else
+			std::printf("build: the official build of commit %.*s on %.*s\n", int(BuildCommit.size()), BuildCommit.data(), int(BuildBranch.size()), BuildBranch.data());
+	}
 
 	void PrintUsage()
 	{
 		std::printf(
 			"usage: bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]\n"
 			"       bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]\n"
+			"       bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <m64>\n"
 			"  --config <file>  pipeline config (default: config.json next to the executable)\n"
 			"  --stage <name>   run only this stage, reading its input from the solutions file\n"
 			"                   its input stage wrote earlier\n"
@@ -82,7 +102,12 @@ namespace
 			"                   <file> played on the game from its start frame, the state at its\n"
 			"                   end compared bit for bit with the one it records, and the movie\n"
 			"                   written to --out <m64> when they are the same; --movie <m64> is the\n"
-			"                   source movie (default: the config's). scripts/sc_db.py m64 runs it\n");
+			"                   source movie (default: the config's). scripts/sc_db.py m64 runs it\n"
+			"  --export-solution <n>  with --stage, an ending stage whose search is deterministic:\n"
+			"                   the stage runs as --stage runs it, then its solution <n> (from 0, in\n"
+			"                   the order of its solutions file) is played on the game, checked as\n"
+			"                   --export-row checks a row, and written to --out <m64>; a rerun of a\n"
+			"                   published run (scripts/sc_db.py m64)\n");
 	}
 
 	bool ParseOptions(int argc, char** argv, Options& options)
@@ -125,6 +150,13 @@ namespace
 					return false;
 				(arg == "--export-row" ? options.exportRow : arg == "--out" ? options.out : options.movie) = v;
 			}
+			else if (arg == "--export-solution")
+			{
+				const char* v = value();
+				if (!v || !*v || std::string_view(v).size() > 9 || std::string_view(v).find_first_not_of("0123456789") != std::string_view::npos)
+					return false;
+				options.exportSolution = size_t(std::stoull(v));
+			}
 			else if (arg == "--list")
 				options.list = true;
 			else if (arg == "--dry-run")
@@ -140,7 +172,7 @@ namespace
 			else
 				return false;
 		}
-		return true;
+		return !(options.exportSolution && !options.exportRow.empty()); // two ways to a movie, one at a time
 	}
 
 	void CheckInputsExist(const PipelineConfig& pipeline)
@@ -441,16 +473,56 @@ namespace
 		return 0;
 	}
 
+	// --export-solution reruns a stage to make one of its squish cancels' movies (docs/
+	// solutions-database.md, "Getting a row's movie"). Refused before anything runs where a
+	// rerun could not give the run's solutions back: a stage whose solutions are not squish
+	// cancels, or a search that is not deterministic.
+	void CheckExportSolution(const Options& options, const PipelineConfig& pipeline)
+	{
+		if (options.stage.empty())
+			ConfigError("--export-solution needs --stage <name>, the stage to run again");
+		if (options.out.empty())
+			ConfigError("--export-solution needs --out <m64>, the file the movie is written to");
+		const StageConfig* stage = pipeline.FindStage(options.stage);
+		if (!stage)
+			ConfigError("no stage named \"" + options.stage + "\" (see --list)");
+		if (stage->type != "sc-ending")
+			ConfigError("--export-solution makes a squish cancel's movie, and stage \"" + stage->name + "\" is a " + stage->type + " stage");
+		if (!pipeline.ScattershotConfiguration(*stage).Deterministic)
+			ConfigError("--export-solution runs stage \"" + stage->name + "\" again to find its solutions again, which needs its search to be deterministic"
+				" (\"deterministic\" in its scattershot block); it is not, so the run would find others");
+	}
+
+	// The movie of the solution --export-solution names, from its stage's solutions as the stage
+	// saved them: played on the game and checked as a row is (ExportSolutionMovie, Stages.hpp).
+	int ExportSolution(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, const SolutionSet& set, size_t ordinal, const fs::path& out)
+	{
+		std::vector<std::string> problems = ExportSolutionMovie(game, stage.m64.value_or(pipeline.m64), set, ordinal, out);
+		if (!problems.empty())
+		{
+			std::fprintf(stderr, "error: no movie was written for solution %zu of stage %s:\n", ordinal, stage.name.c_str());
+			for (const std::string& problem : problems)
+				std::fprintf(stderr, "  %s\n", problem.c_str());
+			return 1;
+		}
+		std::printf("wrote %s: solution %zu of stage %s, its state the game's at frame %lld\n", out.string().c_str(), ordinal, stage.name.c_str(),
+			(long long)set.solutions[ordinal].metrics.at("squishFrame"));
+		return 0;
+	}
+
 	int Run(const Options& options)
 	{
 		PipelineConfig pipeline = PipelineConfig::Load(options.config);
 		if (!options.start.empty())
 			pipeline.SetStart(options.start);
+		PrintBuild();
 		if (options.list)
 		{
 			ListStages(pipeline);
 			return 0;
 		}
+		if (options.exportSolution)
+			CheckExportSolution(options, pipeline);
 
 		CheckInputsExist(pipeline);
 		if (options.stage.empty() || pipeline.startStage == options.stage)
@@ -646,8 +718,8 @@ namespace
 					{ "startedAt", startedAt },
 					{ "seconds", seconds },
 					{ "exe", { { "path", getPathToSelf().string() }, { "sha256", files.exeSha256 } } },
-					{ "commit", nullptr }, // built into the official build (docs/solutions-database.md, "Which builds may publish")
-					{ "branch", nullptr },
+					{ "commit", BuildCommit.empty() ? json(nullptr) : json(std::string(BuildCommit)) }, // the official build's; null in a local build (docs/solutions-database.md, "Which builds may publish")
+					{ "branch", BuildBranch.empty() ? json(nullptr) : json(std::string(BuildBranch)) },
 					{ "compiler", TASFW_COMPILER }, // both named by the build (CMakeLists.txt)
 					{ "platform", TASFW_PLATFORM },
 					{ "game", files.game },
@@ -687,7 +759,12 @@ namespace
 		};
 
 		if (!options.stage.empty())
-			return runOne(*toRun.front()) > 0 ? 0 : 1;
+		{
+			const size_t found = runOne(*toRun.front());
+			if (!options.exportSolution)
+				return found > 0 ? 0 : 1;
+			return ExportSolution(games[0], pipeline, *toRun.front(), produced.at(toRun.front()->name), *options.exportSolution, options.out);
+		}
 
 		// A start names where the run begins: the stages before it are skipped, and the first
 		// one run reads its input from the file its input stage wrote (runOne's error without it).

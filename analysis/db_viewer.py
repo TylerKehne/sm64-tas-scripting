@@ -33,7 +33,8 @@ long across the plot as up it. A resize redraws the plot once, when it has ended
 The table shows the first 1,000 rows of the result. Movies are made for the rows selected in
 the table, or for the first rows of the result (of a binned result, the first rows of the
 query it bins), by `sc_db.py m64`, each played in the game and checked, so they need
-bitfs-turn and the game's DLL.
+bitfs-turn and the game's DLL. The first movie of a run that stores no inputs makes the run
+again with its official build, as long as the run took, and the status line says so.
 """
 import argparse
 import os
@@ -836,19 +837,30 @@ class DbViewer:
         self.exporting = True
         self.stopping = False
         self.stop_button.config(state=self.tk.NORMAL)
-        threading.Thread(target=self.export, args=(pairs, Path(folder), exe), daemon=True).start()
+        threading.Thread(target=self.export, args=(pairs, Path(folder)), daemon=True).start()
 
-    def export(self, pairs, folder, exe):
+    def export(self, pairs, folder):
         """Each movie by `sc_db.py m64`, which plays it in the game and checks it; the first
-        that fails stops the rest, and its message is shown."""
-        command = ["--store", str(self.store.root), "--exe", str(exe)] + (["--config", str(self.config)] if self.config else [])
+        that fails stops the rest, and its message is shown. --exe goes to m64 only when the
+        reader named one: without it m64 takes the local build for a run that stores its
+        inputs, and the run's official build for a rerun of one that does not, which any
+        other file would be refused for."""
+        command = (["--store", str(self.store.root)] + (["--exe", str(self.exe)] if self.exe else [])
+                   + (["--config", str(self.config)] if self.config else []))
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        connection = self.store.connect()  # this thread's own, for the rows of the movies' runs
+        runs = {}
         for i, (run, ordinal) in enumerate(pairs):
             if self.stopping:
                 self.results.put(("export stopped", i, len(pairs), str(folder)))
                 return
             out = folder / f"{run}_{ordinal}.m64"
-            self.results.put(("export progress", i, len(pairs), out.name))
+            if run not in runs:
+                found = connection.execute("SELECT * FROM runs WHERE run = ?", [run])
+                values = found.fetchone()
+                runs[run] = dict(zip([d[0] for d in found.description], values)) if values else None
+            rerun_seconds = runs[run]["seconds"] if runs[run] and sc_db.rerun_pending(runs[run]) else None
+            self.results.put(("export progress", i, len(pairs), out.name, rerun_seconds))
             done = subprocess.run([sys.executable, str(SC_DB), "m64", str(run), str(ordinal), "-o", str(out)] + command,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", **flags)
             if done.returncode != 0:
@@ -859,8 +871,11 @@ class DbViewer:
     def stop_export(self):
         self.stopping = True
 
-    def took_export_progress(self, i, total, name):
-        self.say(f"Making movie {i + 1:,} of {total:,}: {name}")
+    def took_export_progress(self, i, total, name, rerun_seconds=None):
+        rerun = "" if rerun_seconds is None else (
+            f". Its run stores no inputs, so the run is made again first, which took {rerun_seconds:,.0f} s when it was made; "
+            "its other movies then take seconds")
+        self.say(f"Making movie {i + 1:,} of {total:,}: {name}{rerun}")
 
     def took_export_done(self, total, folder):
         self.exporting = False

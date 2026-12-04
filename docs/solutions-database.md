@@ -1,8 +1,9 @@
 # The solutions database (ROADMAP 4.7): design
 
-**Status: a design, being built.** The first two of its five pull requests are built: the
-run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local folder
-(2026-12-03), and the database viewer on that folder (2026-12-04; "Built"). Written
+**Status: a design, being built.** The first three of its five pull requests are built:
+the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local
+folder (2026-12-03), then the database viewer on that folder, and the official build with
+the rerun (2026-12-04; "Built"). Written
 2026-12-03, and revised with the maintainer's answers that
 day and the next. All of them are under "What is decided", among them the host,
 Cloudflare R2, what reads the store, DuckDB on plain Parquet files, and the game builds a
@@ -60,8 +61,11 @@ What the maintainer asked for (2026-12-03):
   the normal mode they do not.
 - **Rerun**: making a run again from its seed, with its own build, config and hand-overs,
   to get its squish cancels back. It works only for a run made in the deterministic mode.
-- **Official build**: `bitfs-turn` as CI built it from a pushed commit, with its checksum
-  recorded.
+- **Official build**: `bitfs-turn` as CI built it from a pushed commit, released on GitHub
+  with its checksum (README.md, "The official build"). Any other build is a **local
+  build**, and says so when it starts.
+- **Determinism check**: one deterministic run made by an official build on two machines,
+  and the two runs compared. A rerun rests on it.
 - **Placement**: one place the squish probe puts the bully, behind Mario. There are up to
   130 for a squish: 26 push distances from 52.1 to 114.9 units, each in 5 directions,
   aimed from that squish's own geometry.
@@ -406,10 +410,13 @@ chooses.
 | what it needs to keep working | a build that plays a movie | the run's own official build, thread count, game and movie, and a search that repeats on the reader's machine |
 
 Not shown yet: that a deterministic run gives the same squish cancels on another machine.
-It has only been used on one. The official build has one fixed instruction set and the
-game is the same file everywhere, so it should. Before the first run without stored
-inputs is published, one deterministic run is made on two machines and compared (build
-order, step 3).
+On one machine it does. The same binary made one run twice, the same both times, and a
+second build of the same code with the same instruction set made it the same again
+("Built"). The official build has one fixed instruction set and the game is the same file
+everywhere, so it should on any machine. With every official build its workflow makes
+that run on two machines and compares them (README.md, "The official build"). The
+workflow has not run yet, since it runs only on GitHub. Its first result is wanted before
+the first run without stored inputs is published.
 
 A third way, each row holding the seeds of its segments, was looked at and set aside. A
 seed is 8 bytes that do not compress, so it is no smaller than the inputs. It needs the
@@ -1315,10 +1322,15 @@ size.
 
 - `tasfw-bruteforcers/bitfs-turnaround/`: the run manifest, `--export-row` and
   `--export-solution`. A test in `bitfs-turn --test` exports a row both ways and checks
-  the replay.
-- `cmake/`: an option that fixes the `/arch` flag, for the official build, and the commit
-  and branch built into the binary when CI passes them.
-- `.github/workflows/`: the job that builds and releases the official build.
+  the replay. Its `CMakeLists.txt` builds the commit and the branch into the binary when
+  CI passes them (`TASFW_COMMIT`, `TASFW_BRANCH`), and `determinism-check.json` is the run
+  the determinism check makes.
+- `cmake/` and `CMakePresets.json`: an option that fixes the instruction set
+  (`TASFW_ARCH_FLAGS`), and the official build's preset (`msvc-official`), which sets it
+  to `/arch:AVX2`.
+- `.github/workflows/official-build.yml`: the job that builds and releases the official
+  build, and the determinism check after it. `scripts/determinism_check.py` compares the
+  check's runs.
 - `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
   `merge`, `retract`.
 - `analysis/db_viewer.py`, the database viewer, and `analysis/viewer_shared.py`, the filter
@@ -1528,3 +1540,80 @@ cancels on a local disk. The checks ran from scripts that are not in the reposit
   unticked, each axis filled the plot. A scripted resize is measured in
   docs/performance-changelog.md ("2026-12-04: both viewers redraw once a resize has
   ended").
+
+**The official build and the rerun**, the third pull request (2026-12-04):
+
+- `.github/workflows/official-build.yml` builds `bitfs-turn` on every push to `master`,
+  and by hand for a branch, with the `msvc-official` preset: MSVC, Release, `/arch:AVX2`
+  through `TASFW_ARCH_FLAGS`, and the commit and the branch built in. It releases the
+  binary as `bitfs-turn-<commit>` with its SHA-256 (README.md, "The official build"). A
+  commit's release is made once and never replaced: published runs name its hash, and a
+  second build of the commit would be another file. A later run of the workflow for the
+  same commit checks the release that is there instead. Then the determinism check runs
+  the release's binary on two runners of different Windows images and compares the two
+  runs. It runs with every official build and is not part of PR CI (the maintainer,
+  2026-12-04). Its runners first install the latest Visual C++ runtime, as the release's
+  notes ask a reader to: `windows-2022` has the runtime of Visual Studio 2022, older than
+  the Visual Studio 2026 the build is made with.
+- `bitfs-turn` prints at its start which build it is: the official build of a commit on a
+  branch, or a local build. CI checks that line before it releases the binary. A local
+  build writes `null` for the commit and the branch in its run manifests. CMake takes the
+  commit only as a full 40-digit hash, the branch only in letters, digits and `. _ / -`,
+  and neither without the other.
+- `sc_db.py publish` checks the build. It downloads the commit's release into
+  `build/releases/<commit>/` and compares the SHA-256s. It refuses a local build's run, a
+  commit with no release, and a run of another file than the release's. It checks the
+  source movie at the run's commit, which has to be in the reader's clone, instead of at
+  `HEAD`.
+- `bitfs-turn --stage <name> --export-solution <n> --out <m64>` runs an ending stage and
+  makes the movie of its solution `n`, checked as `--export-row` checks a row. It refuses,
+  before the search starts, a stage that is not an ending or not deterministic. Its test
+  in `bitfs-turn --test` runs the ending from the southwest example's last crossing twice,
+  300 shots on one thread in the deterministic mode, in 8 s. Both runs kept the same 12
+  squish cancels. The last one's movie was the same file whether `--export-solution` made
+  it or `--export-row` made it from a row of its state. A solution past the last wrote
+  nothing.
+- `sc_db.py m64` makes the movie of a run without stored inputs by a rerun, as "Getting a
+  row's movie" says. The run's config is rewritten for the reader's machine: its copies of
+  the game, an output folder of the rerun's own, `analysis/reruns/<run>/`, and neither the
+  viewer nor the stage's movie export. Nothing the search reads changes. The folder is
+  kept. A later movie of the same run is made from it with `--export-row` when the folder
+  holds the whole rerun: a manifest that names the run's binary and as many squish
+  cancels as the run kept.
+- The database viewer's movies go through `m64`, which makes a rerun's too. The viewer
+  passes `--exe` on only when the reader named one, since a rerun refuses any file but the
+  run's official build. Its status line says when a movie makes its run again, and how
+  long the run took (docs/viewers.md, "Movies"). This was checked through the viewer's own
+  export code, which starts one `m64` process for each movie, as the window does. It made
+  two movies of a run that stores no inputs, the first by a rerun and the second from the
+  kept rerun, and one of a run that stores them. Each was the same file as the one `m64`
+  made from stored inputs.
+
+`publish` and `m64` were checked with a script that is not in the repository, against a
+release served from this machine instead of GitHub. The run was the determinism check's
+(below), made by a build with a commit and a branch passed to CMake by hand, as CI passes
+them.
+
+- `publish` refused the run of a local build, then the run while its commit had no
+  release, then the run while the release held another build.
+- With the right file released, the run was published twice, with its inputs and with
+  `--inputs none`.
+- The movies of rows 0 and 5 were made from stored inputs, by a rerun (row 0, 24 s), and
+  from the kept rerun (row 5, under a second). Each row's movies were the same file, and
+  row 0's was the same file as the movie the run's own `--export-solution 0` wrote.
+- With Mario's x one float higher in solution 7 of the kept rerun, `m64` refused that row
+  and wrote nothing. With the file put back, it made the movie.
+
+The determinism check's run, `determinism-check.json`, is the ending from the southwest
+example's last crossing: 5,000 shots on 4 threads, deterministic, the cost model off. On
+the maintainer's machine it takes 23 s and keeps 46 squish cancels, every one replayed on
+the game and matched. The same binary made it twice, and every value
+`scripts/determinism_check.py` compares was the same: the solutions file's SHA-256, the
+9,683,285 frame advances, 5,185 saves and 1,431,982 loads, and the movie of the first
+squish cancel. The local Release build made the same run again. It is another binary of
+the same code, and the instruction set it detects on this machine is AVX2 too. Only the
+binary's hash and the commit and branch it names differed.
+
+Not run yet: the workflow, and with it the run on a second machine. A workflow runs only
+on GitHub. This one starts on a push to `master` or by hand, and GitHub offers the start
+by hand only for a workflow that is already on `master`.

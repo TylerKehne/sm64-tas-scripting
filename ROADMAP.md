@@ -2085,9 +2085,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). The first two of its five
-      pull requests are built: the round trip on a local folder, and the database viewer
-      (below).
+      [docs/solutions-database.md](docs/solutions-database.md). The first three of its five
+      pull requests are built: the round trip on a local folder, the database viewer, and
+      the official build with the rerun (below).
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2188,6 +2188,23 @@ goals are (status as stated by the maintainer, 2026-09-08):
         is to be measured then.
       - The viewer takes `--store`, as `sc_db.py` does. The design's `--mirror`, and R2 as
         the default store, come with that pull request.
+
+      The third is built (2026-12-04; the design, "Built"): the official build and the
+      rerun. A workflow of its own, `.github/workflows/official-build.yml`, builds
+      `bitfs-turn` with the instruction set fixed at AVX2 and the commit and the branch
+      built in, on every push to `master` and by hand for a branch. It releases the binary
+      as `bitfs-turn-<commit>`, never replaced, then makes one deterministic run on two
+      runners of different Windows images and compares the two. The maintainer's decision
+      (2026-12-04): that check runs with every official build, and not in PR CI, since the
+      framework does not depend on the official build. `sc_db.py publish` takes only the
+      official build's runs, checked against the commit's release by SHA-256.
+      `bitfs-turn --export-solution` runs an ending stage again and makes the movie of
+      one of its squish cancels. `sc_db.py m64` uses it for a run that stores no inputs,
+      and keeps the rerun for the run's other movies. All of it was checked on the
+      maintainer's machine. A release was served from that machine in GitHub's place, and
+      the checks ran from a script outside the repository, as the first two pull
+      requests' did. What is left is the workflow's first run, which can only happen on
+      GitHub. It makes the run on a second machine, the check this pull request ends at.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
