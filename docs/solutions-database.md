@@ -29,6 +29,9 @@ What the maintainer asked for (2026-12-03):
 8. Very many rows: every sweep and every targeted run is published. Filtering speed comes
    first, and no kind of filter is ruled out.
 9. The bully pushes that cancel each squish are stored too.
+10. A light app like the viewer, over the store: filters that make the query, SQL written
+    by hand as well, the result drawn as the viewer draws a run, and movies exported from
+    it (asked the same evening; "The database viewer").
 
 ## Words used here
 
@@ -524,6 +527,79 @@ second Windows machine with a reader's key, Python 3.11 or later for DuckDB 2.0 
 machine that runs it, and rclone. Its files can be made from a run's solutions file as
 the pipeline writes it today, so the test waits for none of the building.
 
+**The test's first evening, 2026-12-03.** It ran on the maintainer's machine alone, with
+his own key; no reader has a key yet. The files are one setup's folder at the planned
+file size: four files of about 1 GB, 3.94 GB in all, 68 million rows in 556 row groups.
+They were made as in "Filtering 102 million rows": the run of "One run's squish cancels"
+copied 1,000 times, in the balanced order. Each row has made-up pushes, 19.2 bytes a row
+as in "The bully's angle". `bully_pushes` and a manifest sit beside them, under
+`weektest/` in the bucket. His internet connection uploads at 200 Mbit/s and downloads
+at 300. Every request
+DuckDB made was counted from DuckDB's own log.
+
+- The key writes, reads and lists the bucket. A small request took 63 to 103 ms. Reading
+  a small file in a new session took 140 to 320 ms.
+- rclone uploaded the four files in 155 s, at the connection's 24 MiB/s. It copied them all back
+  in 106 s, at 36 MiB/s. `rclone check` found the copy the same as the store, with every
+  file the manifest names in it.
+- Opening the store took 0.5 to 0.9 s: the manifest and two footers. A 1 GB file's footer
+  is 0.5 to 0.8 MB, as planned.
+
+The first query of a new session, and what it fetched. The filters are those of
+"Filtering 102 million rows". The scan is an expression over three whole columns. The
+pushes question is the one in "The table of pushes", at 70 units where it says 100,
+since the made-up pushes reach 82 at the most:
+
+| query | DuckDB 1.5.6 | DuckDB 2.0.1 |
+|---|---|---|
+| a count, no filter | 0.36 to 0.60 s, 2.3 MB | 0.28 to 0.30 s, 1.5 MB |
+| the narrow filter, a count | 0.80 to 1.50 s, 8 MB | 0.50 to 0.58 s, 11 MB |
+| the narrow filter, whole rows | 1.14 to 1.25 s, 15 MB | 2.35 to 2.61 s, 73 MB |
+| the broad filter, a count | 0.95 to 1.69 s, 24 MB | 0.86 to 1.23 s, 28 MB |
+| a scan of three columns | 13.6 to 13.7 s, 504 MB | 14.0 to 14.8 s, once 26.7 s, 505 to 540 MB |
+| the pushes question | 14.9 to 15.4 s, 554 MB | 20.1 to 21.0 s, 757 MB |
+
+- The same query again in the same session took 1 to 260 ms on both versions, and
+  fetched little or nothing. The exception is the pushes question on 2.0.1: it took 12.7 to
+  13.5 s and fetched 477 MB again.
+- A scan runs as fast as the connection downloads: 504 MB in 13.6 s is 37 MB/s, the
+  speed rclone got. A setup at the planning size is about ten times these files, so a
+  scan of it over this connection takes minutes. That is the case for a mirror, as planned.
+- Four scans at once, in four processes. On 1.5.6 each took 54 to 57 s: the connection was
+  shared evenly, and no request failed. DuckDB 2.0.1 as installed took 57 to 221 s. It
+  sends many more requests at once (`async_threads` is 128). Some of them waited 1 to 3
+  minutes, timed out after 30 s, or lost their connection. DuckDB retried them, and every
+  answer was right. With `async_threads = 8`, 2.0.1 took 53 to 54 s with no failure, and a
+  query run alone was no slower. With 16, one of the four still took 74 s.
+- None of about 54,000 requests met the Windows certificate fault, on either version,
+  without the `ca_cert_file` setting.
+- The two queries that fetch more on 2.0.1 fetched just as much with any of
+  `parquet_prefetch_column_gap = 0`, `external_file_cache_request_sizing = 'EXACT'` or
+  `external_file_cache_spill = true`.
+- DuckLake on 2.0.1 skips registered files properly. Of the four files, the narrow filter
+  opened the two that their statistics leave possible. That settles the fault #1442 of
+  "What reads the store". The catalog stores a registered file's whole `r2://` address.
+  A mirror cannot use such a catalog: DuckLake joins the mirror's folder to that address,
+  and the path does not exist. Relative paths fix it. In the catalog's own tables, the
+  schema's folder was emptied and each file's path cut to the part under
+  `squish_cancels/`. Then the same catalog worked on R2, opening the same files, and on a
+  mirror, with no request at all; there the narrow and broad filters took 30 to 50 ms. The
+  catalog is 4.5 MB, and 20 kB compressed.
+- The queries made about 53,100 GETs and 460 HEADs, and received about 33 GB. R2 bills
+  neither the bytes nor, within its free ten million a month, the reads. The bucket's
+  metrics on the R2 page should show about 54,000 Class B operations for that evening.
+
+**Decided: DuckDB 2.0, with `async_threads = 8`** (the maintainer, 2026-12-03, choosing
+2.0.1 over 1.5.6). The catalog of "What reads the store" needs 2.0, since 1.5.6's
+DuckLake does not skip registered files. With that setting 2.0.1 shares the connection
+as evenly as 1.5.6. What 2.0.1 fetches beyond 1.5.6, for whole rows and for the pushes
+question, costs time only over the network, never on a mirror. So `sc_db.py` needs
+Python 3.11 or later, which DuckDB 2.0's Python package does.
+
+Still to run: the same queries in the daytime and on other days of the week; a reader's
+key on a second machine, and that deleting it shuts the reader out; and the reads billed,
+against the bucket's metrics.
+
 ### Which builds may publish: the official build
 
 As proposed and agreed.
@@ -772,6 +848,8 @@ Not measured: DuckDB 2.0, which sends many more requests to an object store at o
 because its Python package needs Python 3.11 and the machine that measured had 3.9 and
 3.10. R2 itself, where a new connection also costs an encryption handshake. Files of
 1 GB. Basin Catalog's own service, which adds a request to it before Iceberg's metadata.
+The week's test measured the first three on R2 on 2026-12-03 ("Before the first real
+upload").
 
 **Decided: the plain files and the manifest, as designed, with DuckDB told that the files
 never change.** The files stay the whole truth: any engine reads them, a mirror is a
@@ -786,7 +864,10 @@ the fastest here, and it opens only the files a filter can touch, which matters 
 a query over many setups. It would be an index, not the store: the manifest and the files
 stay as they are, and a reader without it loses only speed. Two things to settle first,
 in the week's test with DuckDB 2.0: that DuckLake then skips registered files properly,
-and how it stores their paths.
+and how it stores their paths. The test's first evening settled both. DuckLake 2.0.1
+skips the files properly. It stores each file's whole address, which a mirror cannot
+use, and the catalog works on both R2 and a mirror once its paths are made relative to
+the store ("Before the first real upload").
 
 **Set aside:**
 
@@ -807,7 +888,8 @@ was at an earlier date, which snapshots give.
 
 ```
 <store>/
-  schema.json            every column: name, type, unit, meaning, the commit it came with
+  schema.json            every column: name, type, unit, meaning, whether it is categorical,
+                         the commit it came with
   manifest.json          the files that are live in each table
   runs/                  one row for each published run
   configs/<sha256>.json  each distinct config, once
@@ -954,6 +1036,35 @@ The pushes are worked out when a run's solutions are exported, from every placem
 squish's geometry admits (`CatchPlacements`; "The bully pushes are stored" has how). A run
 published before that exists has an empty `pushes`, and its run says so (`pushesStored`).
 
+### The input tree's table
+
+As proposed and agreed (the maintainer, 2026-12-03). The idea, the row's two columns
+(`inputsParent`, `inputsTail`) and the numbers measured on one run come first in this
+design. This is the table under `inputs/`, one row for each node of a run's tree, sorted
+by run and then node:
+
+| column | type | what it is |
+|---|---|---|
+| `run` | as in the runs table | whose tree |
+| `node` | uint32 | the node's number in its run's tree, from 1. Node 0 is the root: the run's start frame, with no frames of its own |
+| `parent` | uint32 | the parent node's number, 0 for the root |
+| `start` | uint16 | how many frames after the run's start frame this node's frames begin |
+| `frames` | blob | the frames the node adds to its parent, 4 bytes each, as in an .m64 file |
+
+A row's inputs are put back together by walking from its `inputsParent` up to the root,
+14 nodes on average and 24 at most on the run measured. The nodes' frames go in order of
+`start`, then the row's tail. The whole must end on the frame before the squish: the
+run's start frame plus the number of frames is `squishFrame`. Anything else is an error.
+
+- `start` costs one number a node: 11,849 nodes for 68,264 rows on the run measured. It
+  gives the rebuild its check. It also lets plain SQL say where a squish cancel parts from
+  its nearest relative in its run, without walking the tree: where its parent node ends.
+- A node's number means nothing outside its run. A run's tree is written once, when the
+  run is published, and nothing renumbers it later.
+- Sorted by run, one run's tree is a few row groups: 104 kB on the run measured.
+- A row whose inputs are the beginning of another row's has an empty tail. Rows with the
+  same inputs have the same parent and the same tail.
+
 ### A run
 
 One row for each published run:
@@ -1032,14 +1143,16 @@ fetch checks the row against the game.
 
 ### Filtering
 
-A reader needs DuckDB and a key. `sc_db.py sql` prints the statements that open the store,
-and then it is SQL. They are an `r2` secret for the key, the certificate setting on
-Windows, a view over each table, and four settings that tell DuckDB the files never
+A reader needs DuckDB 2.0 and a key. `sc_db.py sql` prints the statements that open the
+store, and then it is SQL. They are an `r2` secret for the key, the certificate setting
+on Windows, a view over each table, and four settings that tell DuckDB the files never
 change: `enable_http_metadata_cache`, `parquet_metadata_cache` and
 `httpfs_connection_caching` on, and `validate_external_file_cache` set to
 `NO_VALIDATION`. With them a second query in a session fetches nothing it already has,
 and asks no file whether it changed ("What reads the store, and what keeps its list of
-files"). A query:
+files"). One more setting, `async_threads = 8`, keeps DuckDB from sending so many
+requests at once that some wait minutes or time out, as several heavy queries at once
+did in the week's test ("Before the first real upload"). A query:
 
 ```sql
 SELECT run, ordinal, marioX, marioY, marioZ, fSpd, faceYaw, approachName
@@ -1089,6 +1202,46 @@ hold a mirror. It would be a rented server with the store's files on its own dis
 fixed price a month. The files would not change for it. It is worth looking at once the
 store is larger than the readers' disks, and not before.
 
+### The database viewer
+
+The maintainer's decisions (2026-12-03): an app of its own, sharing code with the viewer
+where that makes sense, and a plot of positions with arrows, as the viewer draws, with no
+colours for now.
+
+- It is `analysis/db_viewer.py`, started by a reader: `python analysis/db_viewer.py
+  [--mirror <folder>]`. It opens the store as `sc_db.py sql` does, on R2 or on a mirror,
+  and runs in `sc_db.py`'s environment. It makes that environment on its first start, as
+  the viewer makes its own, from a Python of 3.11 or later, which DuckDB 2.0 needs.
+- It shares the viewer's filter panel and its arrows. They move into a module the two
+  import, and the viewer works as it did. Reading a CSV, and the port through which the
+  search hands a run to the viewer, stay in the viewer.
+- The window has the filter panel on the left, the plot, a box with the query under the
+  plot, and a table of the result's rows.
+- The filter panel lists the columns of `squish_cancels`. A column that `schema.json`
+  marks categorical gets checkboxes with counts, any other a least and a greatest value.
+  As in the viewer, a column's counts and range are over the rows that pass every filter
+  but its own.
+- The panel writes the query into the box: a `WHERE` with a condition for each filter.
+  The query can be edited, or written from scratch, and Run sends it. While the box holds
+  a query the panel did not write, the panel says so, until it is reset.
+- Nothing is queried before Run is pressed. Over R2 a query takes a second or more
+  ("Before the first real upload").
+- The plot is the viewer's: an arrow for Mario's position along his facing, as long as
+  his speed, from the row's `marioX`, `marioZ`, `faceYaw` and `fSpd`, with z across and x
+  up as the viewer has them. Every arrow has one colour. DuckDB bins the rows as the viewer does, 0.1 units of
+  position, 16 of facing and 0.1 of speed, and returns one row and a count for each bin.
+  So only the bins come back to the app, however many rows the query has. Past the
+  viewer's cap on arrows it doubles the bins, as the viewer does.
+- A query written by hand is drawn when its result has those four columns, and gives
+  movies when it has `run` and `ordinal`. Otherwise the app says which are missing.
+- The table shows the first 1,000 rows of the result. Clicking an arrow shows its bin's
+  rows instead.
+- Movies: for the rows selected in the table, or for the whole result up to a number the
+  reader sets, the app runs `sc_db.py m64` and writes the movies to a folder, each named
+  from its row's run and ordinal. Each movie is played in the game and checked ("Getting a
+  row's movie"). So exporting needs the game's DLL and `bitfs-turn` on the reader's
+  machine, and the app says so when they are missing.
+
 ### Growth: how much data, and what it costs
 
 | | squish cancels | their rows with inputs, 45 bytes each | with the pushes too, 65 bytes |
@@ -1123,6 +1276,8 @@ size.
 - `.github/workflows/`: the job that builds and releases the official build.
 - `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
   `merge`, `retract`.
+- `analysis/db_viewer.py`, the database viewer, and a module with the filter panel and the
+  arrows, moved out of `analysis/visualizer.py` for the two to share.
 - Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
   no more work per frame. Once a run it hashes its own file and writes the manifest.
 - The pushes, later (ROADMAP 4.31): the export plays every placement for each solution,
@@ -1141,14 +1296,14 @@ stage's movie export (`"export": false`), which writes a file for every solution
 - It stores squish cancels and their pushes only. The CSV's sampled states are not rows.
   Hand-overs are kept as files, not as a table to filter.
 - It does not remove a squish cancel that two runs both found. Each is a find of its run.
-- The viewer does not read it. A filter's result could be given to the viewer later.
+- The viewer does not read it. The database viewer does ("The database viewer").
 - It does not run the sweep. A sweep driver (ROADMAP 4.6) calls `publish` after each run.
 
 ### Build order
 
-The account on R2 and the week's test come first. The maintainer sets up the account once
-this design is merged ("Setting up the store on R2"), and the test needs none of the steps
-below.
+The account on R2 and the week's test come first. The account is set up ("Setting up the
+store on R2"; the bucket `sm64-bitfs-squish-cancels`, 2026-12-03), and the test needs none
+of the steps below.
 
 1. The pipeline: the run manifest and `--export-row`, with the test.
 2. `sc_db.py` on a local folder as the store: `publish` without the checksum check,
@@ -1160,3 +1315,5 @@ below.
 5. `merge`, once there are enough runs for it to matter, and `retract`.
 6. The pushes: the export step that works them out (ROADMAP 4.31), then the `pushes`
    column and the table of pushes.
+7. The database viewer. It needs only step 2, since it works on a local folder, so it can
+   come at any point after that.

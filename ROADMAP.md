@@ -2119,10 +2119,33 @@ goals are (status as stated by the maintainer, 2026-09-08):
         manifest names, told that the files never change. A DuckLake catalog built from
         the manifest at every publish is planned as an index a reader downloads. He had
         asked what there is besides DuckDB, and took this recommendation.
+      - Which DuckDB: 2.0, with `async_threads = 8` among the settings `sc_db.py sql`
+        prints, his choice of 2.0.1 over 1.5.6 after the week's first evening. The
+        catalog needs 2.0, and the setting lets several heavy queries share a home
+        connection. `sc_db.py` therefore needs Python 3.11 or later.
 
-      Next: he sets up the account on R2 once the design is merged, and the week's test
-      runs on it (docs/solutions-database.md, "Setting up the store on R2"). The test
-      needs none of the building, which waits for his go.
+      The account on R2 is set up (2026-12-03): the bucket `sm64-bitfs-squish-cancels`
+      and the publisher's key (docs/solutions-database.md, "Setting up the store on
+      R2"). The week's test ran its first evening that day on his machine alone, with
+      four files of 1 GB under `weektest/` in the bucket (the design, "Before the first
+      real upload"). A narrow filter took 0.5 to 1.5 s on a first query and a repeat 1 to
+      260 ms. A scan ran as fast as his connection downloads, 37 MB/s. rclone copied the
+      store back and the copy checked. DuckLake on DuckDB 2.0.1 skips files properly, and
+      serves a mirror once its paths are relative. DuckDB 2.0.1 needed `async_threads =
+      8` for four heavy queries at once, and it fetches more than 1.5.6 for whole rows
+      and for the pushes question.
+      Still to run: the daytime and the other days, a reader's key on a second machine,
+      and the reads billed against the bucket's metrics. The building waits for his go.
+
+      He asked the same evening for a light app like the viewer, over the store: filters
+      that make the query, SQL written by hand as well, the result drawn, and movies
+      exported from it. His decisions: an app of its own, sharing the viewer's code where
+      that makes sense, and the viewer's plot of positions with arrows, with no colours for
+      now. It is in the design ("The database viewer"; step 7 of the build order). The
+      input tree's own table was agreed the same evening. The design had had the idea, the
+      row's two columns (`inputsParent`, `inputsTail`) and the numbers measured on one run,
+      but not the columns of `inputs/`, how its nodes are numbered, or how a row's inputs
+      are put back together. It has them now ("The input tree's table").
 
       What was measured for the design that day, on the ending run of 2026-12-02 (68,264
       squish cancels):
