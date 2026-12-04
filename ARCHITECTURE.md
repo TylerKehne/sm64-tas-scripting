@@ -243,11 +243,11 @@ Other cursor operations: `Load(f)`, `LongLoad(f)` (no caching, always saves at t
 
 **Invariant:** every reachable game state must equal "load the start save, then apply the
 resolved inputs frame by frame." Anything that writes DLL memory directly breaks replay and
-therefore breaks savestate reuse and scattershot decoding. The metric script's probe is the
-one exception (AGENTS.md, hard rule 1): its writes live inside a sandbox that, after them,
-advances with written inputs and reads only, so no savestate is taken after them (a plain
-advance takes none; a replaying load or an explicit save would) and the revert loads a
-clean one made before.
+therefore breaks savestate reuse and scattershot decoding. A metric script's probe is the
+one exception (AGENTS.md, hard rule 1: the ending's, and one planned for the export of the
+bully pushes): its writes live inside a sandbox that, after them, advances with written
+inputs and reads only, so no savestate is taken after them (a plain advance takes none; a
+replaying load or an explicit save would) and the revert loads a clean one made before.
 
 ## Top-level scripts, builders and metric scripts
 
@@ -553,7 +553,7 @@ Stage types, in the order the committed config uses them:
    departure, the first frame at whose end the pyramid is not Mario's platform; the
    solution is a frame within the window after it from which the metric script's squish
    probe (a bully hacked next to Mario in its knockback action, one frame played, in a
-   sandbox that is reverted: the one write hard rule 1 allows; tried at each push the game
+   sandbox that is reverted, as hard rule 1 allows a probe; tried at each push the game
    allows in turn, the shortest first, ROADMAP 4.30) leaves Mario idle, fast and
    above the lava, with the pyramid's normal the target's two floats on that frame; or,
    with no target in the config, at any normal on the hand-over's own lattice, which
