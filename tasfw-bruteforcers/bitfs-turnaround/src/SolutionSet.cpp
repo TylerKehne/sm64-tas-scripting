@@ -37,6 +37,8 @@ json SolutionSet::ToJson() const
 	root["solutions"] = std::move(list);
 	if (!passSolutions.empty())
 		root["passSolutions"] = passSolutions;
+	if (setup)
+		root["setup"] = json { { "pyramid", setup->pyramid }, { "corner", setup->corner }, { "edge", setup->edge } };
 	return root;
 }
 
@@ -83,6 +85,14 @@ SolutionSet SolutionSet::FromJson(const json& root)
 		throw std::runtime_error("solution set: \"passSolutions\" must be an array");
 	for (const json& count : passes)
 		set.passSolutions.push_back(count.get<int64_t>());
+
+	if (root.contains("setup"))
+	{
+		const json& setup = root.at("setup");
+		if (!setup.is_object() || !setup.contains("pyramid") || !setup.contains("corner") || !setup.contains("edge"))
+			throw std::runtime_error("solution set: \"setup\" must be an object with \"pyramid\", \"corner\" and \"edge\"");
+		set.setup = SolutionSetup { setup.at("pyramid").get<int>(), setup.at("corner").get<int>(), setup.at("edge").get<std::string>() };
+	}
 	return set;
 }
 

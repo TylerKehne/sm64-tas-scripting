@@ -62,3 +62,12 @@ ImportedCorner ImportCorner(LibSm64& game, const PipelineConfig& pipeline, const
 // height, and the pyramid's normal. A solution that differs is dropped, with a line saying
 // which and how. Returns the number dropped.
 size_t VerifyOnGame(const StageContext& context, SolutionSet& set);
+
+// A squish cancel's row back to its movie (`bitfs-turn --export-row`; docs/solutions-
+// database.md, "Getting a row's movie"). `row` holds one solution: its inputs from the set's
+// start frame and, as its metrics, the state the database keeps of it. They are played on
+// the game from that frame of `movie`, and the state at their end is compared bit for bit
+// with the row's (ExportRow, ExportSolutions.hpp), on the pyramid the set's setup names (84
+// without one). The movie is written to `out` only when they are the same. Returns what
+// kept it from being written, a line each; empty when it was written.
+std::vector<std::string> ExportRowMovie(LibSm64& game, const std::filesystem::path& movie, const SolutionSet& row, const std::filesystem::path& out);

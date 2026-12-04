@@ -1,9 +1,11 @@
 # The solutions database (ROADMAP 4.7): design
 
-**Status: a design. Nothing here is built.** Written 2026-12-03, and revised the same day
-with the maintainer's answers. All of them are under "What is decided", among them the
-host, Cloudflare R2, and what reads the store: DuckDB, on plain Parquet files. No decision
-is left open.
+**Status: a design, being built.** The first of its five pull requests is built: the run
+manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local folder
+(2026-12-03; "Built"). Written 2026-12-03, and revised with the maintainer's answers that
+day and the next. All of them are under "What is decided", among them the host,
+Cloudflare R2, what reads the store, DuckDB on plain Parquet files, and the game builds a
+run may be made on. No decision is left open.
 
 ## What it is for
 
@@ -629,6 +631,25 @@ that needs no trust: anyone can play a row and see whether the squish cancel is 
 The release is also what makes a rerun possible for someone else: it is where a reader
 gets the exact binary a run was made with.
 
+### Which game builds a run may be made on
+
+The maintainer's decision, 2026-12-04: either of two builds of the game.
+
+- bitfs-sbb's, which `scripts/unlock_libsm64.py` unlocks. CI runs on it, and a reader gets
+  the game from that script.
+- wafel v0.8.1's, the build docs/libsm64.md calls pinned. Every test and run of the JP
+  game on the maintainer's machine has been made on it.
+
+The two agree on everything compared so far. CI runs bitfs-sbb's build against values
+measured on v0.8.1, and they match: Mario's exact state at frame 3330, and the exact work
+counts of the perf suite's framework workloads, its Tier C (docs/libsm64.md). Ten squish
+cancels' movies made on both builds were the same file ("Built").
+
+A run records the build it was made on (`dllSha256`). A reader makes a row's movie on
+their own build, and gets it only if the game reaches the row's state bit for bit. So a
+row on which the two builds disagreed would get no movie, never a wrong one. A rerun is checked the
+same way, against the run's rows.
+
 ### No kind of filter is assumed
 
 The first version asked which columns people filter by, so that the rows could be sorted
@@ -888,15 +909,15 @@ was at an earlier date, which snapshots give.
 
 ```
 <store>/
-  schema.json            every column: name, type, unit, meaning, whether it is categorical,
-                         the commit it came with
-  manifest.json          the files that are live in each table
-  runs/                  one row for each published run
-  configs/<sha256>.json  each distinct config, once
-  handovers/<sha256>     the hand-overs a run started from, once each
+  schema.json              every column: name, type, unit, meaning, whether it is
+                           categorical, the commit it came with
+  manifest.json            the files that are live in each table
+  runs/                    one row for each published run
+  configs/<sha256>.json    each distinct config, once
+  handovers/<sha256>.json  the hand-overs a run started from, once each
   squish_cancels/pyramid=84/corner=3/edge=x/part-*.parquet
-  bully_pushes.parquet   every push the probe can make: 26 distances, 4096 angles
-  inputs/part-*.parquet  the input trees of the runs that store their inputs
+  bully_pushes.parquet     every push the probe can make: 26 distances, 4096 angles
+  inputs/part-*.parquet    the input trees of the runs that store their inputs
 ```
 
 The files are Parquet. A reader's DuckDB opens them where they are, over the network or
@@ -1093,7 +1114,8 @@ at once, and the next merge drops them. A fault in one commit can be withdrawn b
 2. `sc_db.py publish <output directory> [--inputs stored|none]` checks, and refuses on
    any failure:
    - the binary's hash is the official build's for its commit;
-   - the game DLL's hash is the unlocked build's that `scripts/unlock_libsm64.py` pins;
+   - the game DLL's hash is bitfs-sbb's unlocked build's, which `scripts/unlock_libsm64.py`
+     pins, or wafel v0.8.1's ("Which game builds a run may be made on");
    - the movie is the file committed under that path at that commit;
    - the stage's solutions were replayed on the game, which a corner stage already does
      before they count;
@@ -1120,10 +1142,13 @@ gets no Parquet or network code.
 1. It fetches the row and its run's input tree, and joins the row's inputs.
 2. It writes them as a solutions file of one solution, the format the stages already
    read, with the row's state as its metrics.
-3. It runs `bitfs-turn --export-row <file> --out out.m64`. New, and small: the pipeline
-   plays the source movie to the start frame, applies the inputs, compares Mario and the
-   normal at the end with the row's, bit for bit, and writes the movie. A difference is
-   an error that names what differs.
+3. It runs `bitfs-turn --export-row <file> --movie <the run's movie> --out out.m64`,
+   once it has checked that the movie under the run's path in the reader's repository is
+   the run's (`movieSha256`). New, and small: the pipeline plays the source movie to the
+   start frame, applies the inputs, compares Mario and the normal at the end with the
+   row's, bit for bit, and writes the movie. A difference is an error that names what
+   differs. What it compares is the frame (`squishFrame`), Mario's position, speeds and
+   facing, and the normal of the setup's pyramid.
 
 **By a rerun**, for a deterministic run without stored inputs:
 
@@ -1317,3 +1342,67 @@ of the steps below.
    column and the table of pushes.
 7. The database viewer. It needs only step 2, since it works on a local folder, so it can
    come at any point after that.
+
+The building comes in five pull requests, each of which ends at a check of its own (the
+maintainer, 2026-12-03). The whole is too large to review as one, and the first steps
+decide what the later ones build on: what the run manifest records, how the input tree is
+built, what `--export-row` checks. A mistake found there costs one pull request, not all
+of them.
+
+1. **The round trip on a local folder**: steps 1 and 2. It ends with a real run published
+   to a folder, filtered with SQL, and a row's movie made, played in the game and checked.
+2. **The database viewer**: step 7, on the folder of the first.
+3. **The official build and the rerun**: step 3. It ends with one deterministic run made
+   on two machines and compared.
+4. **The store on R2**: steps 4 and 5. It ends with the first runs published to R2, read
+   through a reader's key and through a mirror.
+5. **The pushes**: step 6. It touches the ending's scripts and the probe that hard rule 1
+   allows the export, so it stands alone.
+
+None of them is meant to change `tasfw-core` or `tasfw-scattershot`. If one turns out to
+need that, its design goes to the maintainer first (AGENTS.md, hard rule 10).
+
+### Built
+
+**The round trip on a local folder**, the first pull request (2026-12-03):
+
+- Every stage of `bitfs-turn` writes its run manifest beside its solutions,
+  `solutions/<stage>.run.json` (README.md, "Running the pipeline"). An ending's solutions
+  file names its setup.
+- `bitfs-turn --export-row` makes a row's movie and checks it bit for bit. Its test in
+  `bitfs-turn --test` takes a squish cancel that the stage's rules find from the southwest
+  example's last crossing, writes its movie, and plays the movie alone to its end. Then it
+  changes one value at a time and checks that each change is named and no movie is
+  written: Mario's x by one float, the frame by one, the normal's y left out, and the
+  speed by a millionth of a millionth.
+- `scripts/sc_db.py` has `publish`, `sql` and `m64` on a store in a folder (README.md, "The
+  solutions database"). On a folder, the statements `sql` prints are the views and
+  `parquet_metadata_cache` only. The key, the certificate setting, the network caches and
+  `async_threads` come with the store on R2.
+- The input tree is built as the design says. Tried on 20,000 sets of made-up rows, with
+  rows that are the beginning of others, rows that are the same and empty rows, every row
+  came back the same, and every node was needed.
+
+The round trip was run on runs of the ending on the committed config, from the 64
+hand-overs of a `dr-final` run. The game was bitfs-sbb's build, its copies in a folder of
+their own that the run's config named as its `dllDirectory`.
+
+- A run of the committed 500,000 shots stopped at its cap of 100,000 squish cancels, at
+  shot 497,345, after 18 minutes. Every one of them was replayed on the game and matched.
+  Computing the SHA-256 of its 2.0 GB solutions file for the manifest took 6.0 s more.
+- `publish` read, checked and wrote that run in 21 s: 44.5 bytes a row, 12.6 of them the
+  inputs, with a tree of 16,308 nodes in 190 KB. The design's measurement had 45.1 and
+  11.2, on a run of 68,264.
+- A run of 20,000 shots, 6,602 squish cancels, took 46.1 bytes a row, 15.3 of them the
+  inputs. The tree's file costs more a row in a small run, as "One run's squish cancels"
+  expected.
+- A filter or a join over the 100,000 rows took 0.23 s, of which the query was under
+  0.02 s. The rest was the start of Python, DuckDB and the store's views. `m64` made a
+  movie in under half a second.
+- Ten rows' movies were made on bitfs-sbb's build and on the pinned wafel v0.8.1 build.
+  The ten cover all five approaches, with a ceiling stop and without. Each movie matched
+  its row bit for bit on both builds, and both builds wrote the same file. Two of them,
+  played alone to their end, reached their rows' state again.
+- A deterministic run of 3,000 shots was published with `--inputs none`, and `m64` said
+  that its rows have no stored inputs. The same option was refused for a run that is not
+  deterministic.

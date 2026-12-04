@@ -78,6 +78,7 @@ The executable needs files that are not in git (see [docs/libsm64.md](docs/libsm
 
 ```
 bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run]
+bitfs-turn [--config <file>] --export-row <solutions file> --out <out.m64> [--movie <source.m64>]
 ```
 
 `bitfs-turn.exe` runs the BitFS squish-cancel pipeline described by its config: every
@@ -165,6 +166,35 @@ evictions and pool reuses (what the per-thread memory cap is up against; ROADMAP
 where the threads' CPU time went: the resource's own advance, save and load as shares of
 the process CPU time over the stage, with the cost of each, and the share outside the
 resource, which is the framework, the scripts and the search (docs/performance.md, "Tier D").
+
+Beside its solutions every stage writes its run manifest,
+`<outputDirectory>/solutions/<stage>.run.json`. It holds what `scripts/sc_db.py publish`
+needs to check the run and make its row in the solutions database ("The solutions
+database"). It names the files the run used and wrote, each by its path and its SHA-256:
+the executable, the game's DLL (the first copy), the source movie, the config (its whole
+text too), the hand-overs the stage read and the solutions it wrote. With them come when
+the stage started (UTC) and how long it took, the compiler, the platform and the game's
+version, the stage's name, type, start frame and resource, the search's seed, threads and
+deterministic mode, its `maxShots` and `maxSolutions`, the setup and the config's target
+normal, whether the solutions were replayed on the game and how many the replay dropped,
+and the frame advances, saves and loads. Computing the SHA-256s adds a few seconds to a
+stage: 6 s for the 2.0 GB solutions file of an 18-minute ending that kept 100,000 squish
+cancels (2026-12-03). The commit and the branch are empty until the official build exists
+(docs/solutions-database.md, "Which builds may publish: the official build"). An ending's
+solutions file names its setup too: `setup`, the pyramid's slot, the corner and the squish
+edge (`x` or `z`).
+
+`--export-row <file> --out <out.m64>` makes one squish cancel's movie and checks it. The
+file is a solutions file with one solution, which `sc_db.py m64` writes from a row of the
+database. It plays the source movie to the file's start frame on the config's game,
+applies the solution's inputs, and compares the game's state with the solution's metrics,
+bit for bit: `squishFrame` with the frame the inputs end on; `marioX`, `marioY`, `marioZ`,
+`fSpd`, `ySpeed` and `faceYaw`; and `pyraNormX`, `pyraNormY` and `pyraNormZ` of the pyramid
+the file's `setup` names (slot 84 without one). It writes the movie only when every one
+of them is the same: the source movie up to the solution's end, with the solution's inputs
+in it. Otherwise it names each value that differs, writes nothing and exits 1. `--movie`
+plays another source movie than the config's, on the game version its header names. Like
+`--dry-run` it loads one DLL and runs the layout check first.
 
 What an ending's squish cancels cover is read from its solutions file (ROADMAP 4.27):
 
@@ -984,3 +1014,67 @@ leaves out of the comparison, so `MarioAction == 0x04000440` filters the cell ab
 
 A `visualize` column or filter the stage does not emit is reported in the tab's title and the
 log, and that tab stays empty.
+
+# The solutions database
+
+`scripts/sc_db.py` keeps the squish cancels of published runs in a store of Parquet files,
+which DuckDB reads in place, with nothing loaded into a database first (ROADMAP 4.7; the
+design is
+[docs/solutions-database.md](docs/solutions-database.md)). For now the store is a folder on
+a disk. It moves to Cloudflare R2 later, in the design's build order.
+
+```
+python scripts/sc_db.py publish <output directory or run manifest> [--inputs stored|none] [--by <name>] [--yes]
+python scripts/sc_db.py sql [<query>] [--rows <n>]
+python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--exe <bitfs-turn>] [--config <file>]
+```
+
+Each takes `--store <folder>`, or the folder in the environment variable `SC_DB_STORE`.
+The tool runs in its own environment, `scripts/.sc_db-venv`, which it makes on its first
+start from `scripts/sc_db_requirements.txt`. It makes it with the Python it was started
+with, and DuckDB 2 needs 3.11 or later, so start it once with such a Python (on Windows,
+`py -3.12 scripts/sc_db.py ...`). After that it runs in its environment whichever Python
+starts it.
+
+`publish` reads an ending stage's run manifest: the one it is given, or the one in the
+output directory's `solutions/`. It refuses the run unless all of these hold:
+
+- the stage is an ending, and its manifest names its setup;
+- the solutions file and the hand-overs beside the manifest are the ones the run wrote and
+  read (by their SHA-256), so a run's `solutions/` folder can be moved or copied before it
+  is published;
+- the game's DLL is one of two builds: bitfs-sbb's, which `scripts/unlock_libsm64.py`
+  unlocks, or wafel v0.8.1, the build docs/libsm64.md calls pinned
+  (docs/solutions-database.md, "Which game builds a run may be made on");
+- the source movie is the file committed under its path (at `HEAD`, until a run names its
+  commit);
+- the solutions were replayed on the game, as a stage on the corner does, or the stage ran
+  on the game;
+- there is a way back to the movies: the inputs are stored (the default), or the run was
+  deterministic (`--inputs none`);
+- the run found a squish cancel and is not in the store already;
+- every solution's inputs run without a gap from the start frame to the frame before its
+  squish, every metric has a column, and every float is a 32-bit float.
+
+Then it builds the run's input tree: the inputs its squish cancels share, each stretch
+stored once (docs/solutions-database.md, "The input tree's table"). It puts every row's
+inputs back together from the tree and compares them with the solutions file. It writes
+the rows, the tree and the run's row as Parquet in a staging folder in the store. It shows
+the rows, the bytes, the inputs' bytes a row, and the store's size and its price a month
+on R2 after the publish, and asks before it adds them (`--yes` does not ask). A run is named by its start time, UTC, and 8 digits
+of its manifest's SHA-256: `20261204-042952-4a982fdf`.
+
+`sql` prints the statements that open the store in DuckDB: a view over each table,
+`squish_cancels`, `runs` and `inputs`. The first adds `approachName` and
+`leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
+`pyramid`, `corner` and `edge`, taken from the names of its folders. Given a query, `sql`
+runs it after them and prints the first rows of the result:
+
+```
+python scripts/sc_db.py sql "SELECT run, ordinal, fSpd, edgeAlong, approachName FROM squish_cancels WHERE framesToSpare > 0"
+```
+
+`m64` puts a row's inputs back together from its run's input tree and hands them to
+`bitfs-turn --export-row` with the run's source movie. The game is the config's
+(`--config`, else the `config.json` beside the executable). The movie is written only if
+the game reaches the row's state bit for bit.

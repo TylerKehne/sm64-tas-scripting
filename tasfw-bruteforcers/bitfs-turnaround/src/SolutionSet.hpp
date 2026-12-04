@@ -20,6 +20,18 @@ struct SolutionRecord
 	std::map<std::string, double> metrics;
 };
 
+// The setup a stage's solutions are on (AGENTS.md's glossary, "uscx / uscz"): the pyramid's
+// gObjectPool slot, the corner the oscillations ran in, 1 to 4, and the squish edge, "x" or
+// "z", the axis it runs along. The ending states it; the solutions database files its
+// squish cancels by it (docs/solutions-database.md, "The store").
+struct SolutionSetup
+{
+	int pyramid = 84;
+	int corner = 0;
+	std::string edge;
+	bool operator==(const SolutionSetup&) const = default;
+};
+
 struct SolutionSet
 {
 	std::string stage;
@@ -30,11 +42,13 @@ struct SolutionSet
 	// then each oscillation's, the yield before the hand-over trims it); empty for a stage of
 	// one pass. The pipeline's tests read the first oscillation's yield from it.
 	std::vector<int64_t> passSolutions;
+	// The setup, for a stage that states one (the ending); absent for the others.
+	std::optional<SolutionSetup> setup;
 
 	// {"stage", "type", "startFrame", "solutions": [{"frames": [[frame, buttons, x, y], ...],
-	// "metrics": {name: number}}], "passSolutions": [n, ...] when there were passes}. Infinite
-	// and NaN metrics are written as null and read back as +infinity (JSON has no
-	// representation for them).
+	// "metrics": {name: number}}], "passSolutions": [n, ...] when there were passes, "setup":
+	// {"pyramid", "corner", "edge"} when there is one}. Infinite and NaN metrics are written
+	// as null and read back as +infinity (JSON has no representation for them).
 	nlohmann::json ToJson() const;
 	static SolutionSet FromJson(const nlohmann::json& json);
 	void Save(const std::filesystem::path& file) const;

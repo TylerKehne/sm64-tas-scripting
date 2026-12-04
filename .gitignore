@@ -71,3 +71,6 @@ perf/reference/
 
 # Python bytecode from the scripts and the hooks
 __pycache__/
+
+# the environment scripts/sc_db.py makes for itself on its first start
+scripts/.sc_db-venv/

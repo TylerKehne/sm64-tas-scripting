@@ -1093,7 +1093,9 @@ namespace
 			.ConfigureMetricScript(args)
 			.Visualize(context.stage.visualize)
 			.Run<Scattershot_BitfsScEnding>(args);
-		return ToSet(context, solutions);
+		SolutionSet set = ToSet(context, solutions);
+		set.setup = SolutionSetup { args.platform, args.oscQuadrant, args.squishEdgeX != 0 ? "z" : "x" }; // a z-aligned edge faces along x
+		return set;
 	}
 
 	// --- pyramid-osc-approach: the original single-threaded experiment ---------------------------
@@ -1414,4 +1416,23 @@ size_t VerifyOnGame(const StageContext& context, SolutionSet& set)
 	}
 	set.solutions = std::move(kept);
 	return dropped;
+}
+
+std::vector<std::string> ExportRowMovie(LibSm64& game, const fs::path& movie, const SolutionSet& row, const fs::path& out)
+{
+	if (row.solutions.size() != 1)
+		throw std::runtime_error("a row's file holds one solution, not " + std::to_string(row.solutions.size()));
+	if (row.startFrame < 0)
+		throw std::runtime_error("a row's file needs the frame its inputs start at (\"startFrame\")");
+	const int pyramid = row.setup ? row.setup->pyramid : 84;
+	bool isPyramid = false;
+	for (const ExpectedObject& object : BitFsExpectedObjects)
+		isPyramid = isPyramid || (object.slot == pyramid && std::string_view(object.behavior) == "bhvBitfsTiltingInvertedPyramid");
+	if (!isPyramid)
+		throw std::runtime_error("a row's pyramid must be the slot of a tilting pyramid (BitFsObjects.hpp: 84 or 83), not " + std::to_string(pyramid));
+
+	M64 m64(movie);
+	if (!m64.load())
+		throw std::runtime_error("cannot load movie " + movie.string());
+	return TopLevelScriptBuilder<ExportRow>::Build(m64).ImportResource(&game).Run(row.startFrame, row.solutions[0], pyramid, out).problems;
 }

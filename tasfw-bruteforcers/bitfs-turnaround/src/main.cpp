@@ -3,22 +3,30 @@
 // ("Configuration") for the file format and Stages.cpp for what each stage type does.
 //
 //   bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]
+//   bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]
 //
 // Without --config the file is config.json next to the executable. Every stage writes its
-// solutions to <outputDirectory>/solutions/<stage>.json; a stage run alone, or the first
-// stage of a run started later ("start" in the config, or --start), reads its input from
-// the file its input stage wrote last time. --test runs the executable's own optional
-// tests on the config's game (Tests.cpp) and hands the arguments after it to doctest.
+// solutions to <outputDirectory>/solutions/<stage>.json, and beside them the run's manifest,
+// <stage>.run.json: what the solutions database needs to publish the run (docs/solutions-
+// database.md, "Publishing"). A stage run alone, or the first stage of a run started later
+// ("start" in the config, or --start), reads its input from the file its input stage wrote
+// last time. --test runs the executable's own optional tests on the config's game
+// (Tests.cpp) and hands the arguments after it to doctest. --export-row makes a squish
+// cancel's movie from its row in the database (scripts/sc_db.py m64).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include <BitFsObjects.hpp>
 #include <BitfsCorner.hpp>
@@ -28,11 +36,13 @@
 #include "PipelineConfig.hpp"
 #include "ProcessCycles.hpp"
 #include "SelfPath.hpp"
+#include "Sha256.hpp"
 #include "SolutionSet.hpp"
 #include "StageArgs.hpp"
 #include "Stages.hpp"
 #include "Tests.hpp"
 
+using nlohmann::json;
 namespace fs = std::filesystem;
 
 namespace
@@ -47,12 +57,16 @@ namespace
 		bool help = false;
 		bool test = false;
 		int testArguments = 0; // index of the first argument after --test
+		fs::path exportRow;    // --export-row: a row's file, with --out and optionally --movie
+		fs::path out;
+		fs::path movie;
 	};
 
 	void PrintUsage()
 	{
 		std::printf(
 			"usage: bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]\n"
+			"       bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]\n"
 			"  --config <file>  pipeline config (default: config.json next to the executable)\n"
 			"  --stage <name>   run only this stage, reading its input from the solutions file\n"
 			"                   its input stage wrote earlier\n"
@@ -63,7 +77,12 @@ namespace
 			"  --dry-run        resolve paths, check the files exist, load one DLL and print its\n"
 			"                   layout report, then exit without searching\n"
 			"  --test           run the executable's own optional tests on the config's game;\n"
-			"                   everything after it goes to doctest (e.g. -tc=*are-fixer*)\n");
+			"                   everything after it goes to doctest (e.g. -tc=*are-fixer*)\n"
+			"  --export-row <file>  a squish cancel's row back to its movie: the one solution in\n"
+			"                   <file> played on the game from its start frame, the state at its\n"
+			"                   end compared bit for bit with the one it records, and the movie\n"
+			"                   written to --out <m64> when they are the same; --movie <m64> is the\n"
+			"                   source movie (default: the config's). scripts/sc_db.py m64 runs it\n");
 	}
 
 	bool ParseOptions(int argc, char** argv, Options& options)
@@ -98,6 +117,13 @@ namespace
 				if (!v)
 					return false;
 				options.start = v;
+			}
+			else if (arg == "--export-row" || arg == "--out" || arg == "--movie")
+			{
+				const char* v = value();
+				if (!v)
+					return false;
+				(arg == "--export-row" ? options.exportRow : arg == "--out" ? options.out : options.movie) = v;
 			}
 			else if (arg == "--list")
 				options.list = true;
@@ -313,6 +339,48 @@ namespace
 		}
 	}
 
+	// --- the run manifest (docs/solutions-database.md, "Publishing" and "A run") ---------------
+
+	// What every stage's manifest shares, worked out once a run: the config as the run read
+	// it, and the executable and the game's DLL by their hashes.
+	struct RunFiles
+	{
+		fs::path config;
+		std::string configText;
+		std::string configSha256;
+		std::string exeSha256;
+		fs::path dll;
+		std::string dllSha256;
+		std::string game;
+	};
+
+	std::string ReadFileText(const fs::path& file)
+	{
+		std::ifstream stream(file, std::ios::binary);
+		if (!stream)
+			throw std::runtime_error("cannot read " + file.string());
+		return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+	}
+
+	// The time now, UTC, as 2026-12-03T22:40:12Z.
+	std::string UtcNow()
+	{
+		const auto now = std::chrono::system_clock::now();
+		const auto day = std::chrono::floor<std::chrono::days>(now);
+		const std::chrono::year_month_day date { day };
+		const std::chrono::hh_mm_ss time { std::chrono::floor<std::chrono::seconds>(now - day) };
+		char text[64];
+		std::snprintf(text, sizeof(text), "%04d-%02u-%02uT%02d:%02d:%02dZ", int(date.year()), unsigned(date.month()), unsigned(date.day()),
+			int(time.hours().count()), int(time.minutes().count()), int(time.seconds().count()));
+		return text;
+	}
+
+	// <outputDirectory>/solutions/<stage>.run.json, beside the stage's solutions file.
+	fs::path ManifestFile(const PipelineConfig& pipeline, const std::string& stageName)
+	{
+		return pipeline.SolutionsFile(stageName).replace_extension(".run.json");
+	}
+
 	void ListStages(const PipelineConfig& pipeline)
 	{
 		std::printf("stage types:\n");
@@ -327,6 +395,45 @@ namespace
 				stage.exportM64 ? "  export" : "",
 				stage.m64 ? ("  m64 " + stage.m64->filename().string()).c_str() : "");
 		}
+	}
+
+	// --export-row (docs/solutions-database.md, "Getting a row's movie"): the game is the
+	// config's DLL for the game the movie is for, the movie the config's unless --movie names
+	// one.
+	int RunExportRow(const Options& options)
+	{
+		if (options.out.empty())
+			ConfigError("--export-row needs --out <m64>, the file the movie is written to");
+		PipelineConfig pipeline = PipelineConfig::Load(options.config);
+		if (!options.movie.empty())
+		{
+			pipeline.m64 = fs::absolute(options.movie);
+			M64 header(pipeline.m64);
+			if (!header.load())
+				ConfigError("cannot load movie " + pipeline.m64.string());
+			pipeline.countryCode = header.metadata.countryCode;
+		}
+		const SolutionSet row = SolutionSet::Load(options.exportRow);
+		if (row.solutions.size() != 1 || row.startFrame < 0)
+			ConfigError(options.exportRow.string() + " must hold one solution and the frame its inputs start at (\"startFrame\")");
+
+		std::vector<LibSm64> one = BuildResources(pipeline, 1, 0);
+		StageConfig stage;
+		stage.name = "export-row";
+		stage.startFrame = row.startFrame;
+		if (!VerifyGame(one[0], pipeline, stage))
+			return 1;
+		std::vector<std::string> problems = ExportRowMovie(one[0], pipeline.m64, row, options.out);
+		if (!problems.empty())
+		{
+			std::fprintf(stderr, "error: the row does not replay on the game, so no movie was written:\n");
+			for (const std::string& problem : problems)
+				std::fprintf(stderr, "  %s\n", problem.c_str());
+			return 1;
+		}
+		std::printf("wrote %s: the row's state is the game's at frame %lld\n", options.out.string().c_str(),
+			(long long)row.solutions[0].metrics.at("squishFrame"));
+		return 0;
 	}
 
 	int Run(const Options& options)
@@ -376,6 +483,17 @@ namespace
 			(stage->OnCorner() ? anyCorner : anyGame) = true;
 		std::vector<LibSm64> games = BuildResources(pipeline, anyGame ? pipeline.threads : 1, anyCorner ? pipeline.threads : 0);
 
+		// What every stage's manifest names: the config, the executable and the game (copy 0,
+		// which the corner stages' solutions are replayed on; every copy is the same file).
+		RunFiles files;
+		files.config = fs::absolute(options.config).lexically_normal();
+		files.configText = ReadFileText(options.config);
+		files.configSha256 = Sha256Hex(files.configText);
+		files.exeSha256 = Sha256File(getPathToSelf());
+		files.dll = fs::absolute(games[0].config.dllPath).lexically_normal();
+		files.dllSha256 = Sha256File(files.dll);
+		files.game = LibSm64::VersionName(games[0].config.countryCode);
+
 		// Before any stage runs: the stage about to run names the frame.
 		if (!toRun.empty())
 		{
@@ -406,6 +524,16 @@ namespace
 				}
 			}
 
+			// The manifest names the input by its file, which the stage read or which the stage
+			// before it wrote this run.
+			json inputRecord = nullptr;
+			if (stage.input)
+			{
+				const fs::path file = pipeline.SolutionsFile(*stage.input);
+				inputRecord = { { "stage", *stage.input }, { "path", fs::absolute(file).lexically_normal().string() }, { "sha256", Sha256File(file) },
+					{ "count", input->solutions.size() } };
+			}
+
 			std::printf("\n=== stage %s (%s, frame %lld) ===\n", stage.name.c_str(), stage.type.c_str(), (long long)stage.startFrame);
 
 			// The stage's resources: the game's copies, or corners built for this stage, each
@@ -432,6 +560,7 @@ namespace
 				for (LibSm64& game : games)
 					resources.push_back(&game);
 
+			const std::string startedAt = UtcNow();
 			auto start = std::chrono::steady_clock::now();
 			uint64_t tscStart = get_time();
 			uint64_t cyclesBefore = 0;
@@ -442,10 +571,11 @@ namespace
 
 			StageContext context { pipeline, stage, resources, games[0], input };
 			SolutionSet output = RunStage(context);
+			size_t dropped = 0;
 			if (stage.OnCorner())
 			{
 				size_t found = output.solutions.size();
-				size_t dropped = VerifyOnGame(context, output);
+				dropped = VerifyOnGame(context, output);
 				std::printf("    replayed on the game: %zu of %zu solution(s) match%s\n", found - dropped, found, dropped ? "; the rest are dropped" : "");
 			}
 			output.Select(stage.select, "stages[" + stage.name + "].select");
@@ -496,6 +626,57 @@ namespace
 					counters.dirtyPagesMax, counters.dirtyPagesMax * pagesize / 1024, counters.faults, counters.baselinesMax);
 
 			size_t count = output.solutions.size();
+
+			// The run's manifest, beside its solutions: what scripts/sc_db.py publish needs to
+			// publish the run (docs/solutions-database.md, "Publishing" and "A run"). Written
+			// after the numbers above, so it changes none of them.
+			{
+				const Configuration search = pipeline.ScattershotConfiguration(stage);
+				const fs::path moviePath = fs::absolute(stage.m64.value_or(pipeline.m64)).lexically_normal();
+				const fs::path solutionsFile = fs::absolute(pipeline.SolutionsFile(stage.name)).lexically_normal();
+				json setup = nullptr;
+				if (output.setup)
+					setup = { { "pyramid", output.setup->pyramid }, { "corner", output.setup->corner }, { "edge", output.setup->edge } };
+				json manifest = {
+					{ "startedAt", startedAt },
+					{ "seconds", seconds },
+					{ "exe", { { "path", getPathToSelf().string() }, { "sha256", files.exeSha256 } } },
+					{ "commit", nullptr }, // built into the official build (docs/solutions-database.md, "Which builds may publish")
+					{ "branch", nullptr },
+					{ "compiler", TASFW_COMPILER }, // both named by the build (CMakeLists.txt)
+					{ "platform", TASFW_PLATFORM },
+					{ "game", files.game },
+					{ "dll", { { "path", files.dll.string() }, { "sha256", files.dllSha256 } } },
+					{ "movie", { { "path", moviePath.string() }, { "sha256", Sha256File(moviePath) } } },
+					{ "config", { { "path", files.config.string() }, { "sha256", files.configSha256 }, { "text", files.configText } } },
+					{ "stage", stage.name },
+					{ "stageType", stage.type },
+					{ "startFrame", stage.startFrame },
+					{ "resource", stage.resource },
+					{ "seed", search.Seed },
+					{ "threads", search.TotalThreads },
+					{ "deterministic", search.Deterministic },
+					{ "maxShots", search.MaxShots },
+					{ "maxSolutions", search.MaxSolutions },
+					{ "setup", setup },
+					{ "targetNx", pipeline.targetNx ? json(*pipeline.targetNx) : json(nullptr) },
+					{ "targetNz", pipeline.targetNz ? json(*pipeline.targetNz) : json(nullptr) },
+					{ "input", inputRecord },
+					{ "solutions", { { "path", solutionsFile.string() }, { "sha256", Sha256File(solutionsFile) }, { "count", count } } },
+					{ "replayedOnGame", stage.OnCorner() },
+					{ "droppedOnReplay", dropped },
+					{ "frameAdvances", work.frameAdvances },
+					{ "saves", work.saves },
+					{ "loads", work.loads },
+				};
+				const fs::path file = ManifestFile(pipeline, stage.name);
+				std::ofstream stream(file, std::ios::binary);
+				stream << manifest.dump(1, '\t') << '\n';
+				if (!stream)
+					throw std::runtime_error("cannot write " + file.string());
+				std::printf("    manifest: %s\n", file.string().c_str());
+			}
+
 			produced[stage.name] = std::move(output);
 			return count;
 		};
@@ -545,6 +726,8 @@ int main(int argc, char** argv)
 				arguments.push_back(argv[i]);
 			return RunTests(options.config, int(arguments.size()), arguments.data());
 		}
+		if (!options.exportRow.empty())
+			return RunExportRow(options);
 		return Run(options);
 	}
 	catch (const std::exception& e)

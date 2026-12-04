@@ -1,12 +1,15 @@
 #include <doctest/doctest.h>
 
 #include <PipelineConfig.hpp>
+#include <Sha256.hpp>
 #include <SolutionSet.hpp>
 #include <StageArgs.hpp>
 
 #include <cmath>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 
 // The bitfs-turn config schema, solution files and argument helpers (ROADMAP 1.4), without
 // the game: paths resolve against the file, unknown keys are rejected, solutions round-trip.
@@ -186,6 +189,38 @@ TEST_CASE("Solution sets round-trip through JSON, including non-finite metrics")
 	CHECK(set.Metric("fSpd") == 30.5);
 	CHECK_FALSE(set.Metric("missing").has_value());
 	CHECK_FALSE(SolutionSet().Metric("fSpd").has_value());
+
+	// The setup goes with the set when there is one (the ending's), and only then.
+	CHECK_FALSE(back.setup.has_value());
+	CHECK_FALSE(j.contains("setup"));
+	set.setup = SolutionSetup { 83, 2, "z" };
+	SolutionSet withSetup = SolutionSet::FromJson(json::parse(set.ToJson().dump()));
+	REQUIRE(withSetup.setup.has_value());
+	CHECK(*withSetup.setup == SolutionSetup { 83, 2, "z" });
+	CHECK_THROWS_AS(SolutionSet::FromJson(json::parse(R"({"setup": {"pyramid": 84}})")), std::runtime_error);
+}
+
+// The run manifest names files by their SHA-256 (docs/solutions-database.md, "Publishing"):
+// the standard's own examples (FIPS 180-4), and a file that crosses the reader's chunks.
+TEST_CASE("SHA-256 of bytes and of a file is the standard's")
+{
+	CHECK(Sha256Hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+	CHECK(Sha256Hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+	CHECK(Sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+	CHECK(Sha256Hex(std::string(55, 'a')) == "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"); // the padding in the same block
+	CHECK(Sha256Hex(std::string(56, 'a')) == "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"); // the padding in a block of its own
+
+	const fs::path file = fs::temp_directory_path() / "tasfw-test-sha256.bin";
+	{
+		std::ofstream stream(file, std::ios::binary);
+		const std::string million(1000000, 'a');
+		for (int i = 0; i < 3; i++)
+			stream << million;
+	}
+	CHECK(Sha256File(file) == Sha256Hex(std::string(3000000, 'a')));
+	fs::remove(file);
+	CHECK(Sha256Hex(std::string(1000000, 'a')) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
+	CHECK_THROWS_AS(Sha256File(fs::temp_directory_path() / "tasfw-test-no-such-file.bin"), std::runtime_error);
 }
 
 TEST_CASE("Select sorts by metrics in order and keeps the first n")
