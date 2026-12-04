@@ -1103,12 +1103,12 @@ It writes its manifest to `build\determinism-check\solutions\ending.run.json`. C
 `python scripts/determinism_check.py <folder> <folder>`. The workflow keeps its two runs'
 folders as artifacts, `determinism-windows-2022` and `determinism-windows-2025`, each with a
 `machine.txt` that says what the machine was. The game has to be the same build on both
-machines: CI's is bitfs-sbb's, which `scripts/unlock_libsm64.py` makes. With wafel
-v0.8.1's game, the build docs/libsm64.md calls pinned, the run has come out the same too,
-but the script then reports the game's hash as different. The run keeps 46 squish
-cancels. It takes 23 s on the maintainer's machine, and 50 to 55 s on GitHub's runners,
-which have 4 processors. The workflow's first run and a third run on the maintainer's
-machine were the same in every value (docs/solutions-database.md, "Built").
+machines: CI's is bitfs-sbb's, which `scripts/unlock_libsm64.py` makes. Wafel v0.8.1's
+game, the build docs/libsm64.md calls pinned, gave the same run too when it was tried, but
+the script then reports the game's hash as different. The run keeps 46 squish cancels. It
+takes 23 s on the maintainer's machine, and 50 to 55 s on GitHub's runners, which have 4
+processors. When the workflow first ran, its two runners and the maintainer's machine
+made the same run, the same in every value (docs/solutions-database.md, "Built").
 
 `scripts\build.ps1 -Config Official` builds with the same preset on your machine. It names
 no commit, so it is still a local build: it shows that the preset builds, and its runs
