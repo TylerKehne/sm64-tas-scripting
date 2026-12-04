@@ -9777,6 +9777,17 @@ goals are (status as stated by the maintainer, 2026-09-08):
 
       Done when: the maintainer has decided whether the move stays.
 
+- [ ] **4.40 The workflows use actions made for Node.js 20.** Found 2026-12-04 in the
+      warnings GitHub attached to the official build's first run and to PR CI's jobs.
+      GitHub has deprecated Node.js 20 for actions. It runs such an action on Node.js 24
+      instead, and adds a warning to every job that uses one. In `build.yml` these are
+      `actions/cache@v4` and `ilammy/msvc-dev-cmd@v1`. `official-build.yml` has those
+      two, and `actions/upload-artifact@v4` and `actions/download-artifact@v4` besides.
+      Every job passes with them. Not done: move each to a version made for Node.js 24,
+      where one exists.
+
+      Done when: a run of each workflow has no Node.js 20 warning.
+
 ## Phase 5: toward a game- and console-agnostic framework
 
 Not scheduled. Listed so decisions in earlier phases do not paint us into a corner.
