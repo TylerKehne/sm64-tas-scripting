@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <BitfsCorner.hpp>
+#include <BitfsScEndingPushes.hpp>
 #include <LibSm64.hpp>
 #include <Sm64Resource.hpp>
 
@@ -62,6 +63,28 @@ ImportedCorner ImportCorner(LibSm64& game, const PipelineConfig& pipeline, const
 // height, and the pyramid's normal. A solution that differs is dropped, with a line saying
 // which and how. Returns the number dropped.
 size_t VerifyOnGame(const StageContext& context, SolutionSet& set);
+
+// The bully pushes that cancel each squish of an ending's solutions (ROADMAP 4.31; docs/
+// solutions-database.md, "The bully pushes are stored"). Every solution is replayed on the
+// stage's own resources, the corners of a stage on the corner or the game's copies of a
+// stage on the game, split among them with a thread for each, and on the frame before its
+// squish the export's probe (BitfsScEndingPushes) plays every placement of the bully. Each
+// solution gets the pushes that cancel its squish, by their numbers in the table of pushes,
+// and the metrics pushCount, pushShortest and pushLongest (the distances in units) and
+// placementsPlayed. The replay plays the kind of resource the search ran on, so a squish it
+// does not cancel as the search recorded (the first push that cancels it another than the
+// search's, or Mario's speed or height after it another) is a desync (AGENTS.md, hard rule
+// 1), and it throws.
+void WorkOutPushes(const StageContext& context, SolutionSet& set);
+
+// The pushes that cancel a row's squish (`bitfs-turn --export-row ... --push`): the row's one
+// solution played on the game from its set's start frame of `movie`, and every placement of
+// the bully played on the frame its inputs end on, with the probe of the ending stage `stage`
+// as `pipeline` gives it and the geometry of the row's setup. `input` is the stage's input,
+// the hand-overs its run read, for settings that name it (`input:<metric>`, StageArgs.hpp);
+// null for a stage without one. In the order the probe plays them, each with where the bully
+// was written and Mario a frame after it.
+std::vector<BitfsScEndingPushes::Push> RowPushes(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, const std::filesystem::path& movie, const SolutionSet& row, const SolutionSet* input);
 
 // A squish cancel's row back to its movie (`bitfs-turn --export-row`; docs/solutions-
 // database.md, "Getting a row's movie"). `row` holds one solution: its inputs from the set's

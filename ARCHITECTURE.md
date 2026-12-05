@@ -244,8 +244,8 @@ Other cursor operations: `Load(f)`, `LongLoad(f)` (no caching, always saves at t
 **Invariant:** every reachable game state must equal "load the start save, then apply the
 resolved inputs frame by frame." Anything that writes DLL memory directly breaks replay and
 therefore breaks savestate reuse and scattershot decoding. A metric script's probe is the
-one exception (AGENTS.md, hard rule 1: the ending's, and one planned for the export of the
-bully pushes): its writes live inside a sandbox that, after them, advances with written
+one exception (AGENTS.md, hard rule 1: the ending's, and the export's of the bully pushes,
+`BitfsScEndingPushes`): its writes live inside a sandbox that, after them, advances with written
 inputs and reads only, so no savestate is taken after them (a plain advance takes none; a
 replaying load or an explicit save would) and the revert loads a clean one made before.
 
@@ -561,7 +561,14 @@ Stage types, in the order the committed config uses them:
    A solution also records Mario on the frame before the squish (his position, facing and
    speeds, and his facing and place in the squish edge's own terms) and the frames of tilt
    it had to spare; `scripts/ending_coverage.py` reads these to say what a run's squish
-   cancels cover (ROADMAP 4.27). The committed config has one stage of this type,
+   cancels cover (ROADMAP 4.27). After the search, and after a corner stage's replay check
+   on the game, the pipeline replays every solution once more on the stage's own
+   resources and plays every placement of the bully on its last frame. On the corner the
+   bully's push is the game's, bit for bit. A metric script derived from the ending's does
+   it, with the probe's own code for one placement (`BitfsScEndingPushes`, the second
+   probe hard rule 1 allows). Each solution then lists the pushes that cancel its squish,
+   by their numbers in the solutions database's table of pushes (ROADMAP 4.31). The
+   committed config has one stage of this type,
    `ending`: it starts from the final oscillation stage's crossings toward corner 4, with
    the x-aligned +z edge the squish edge (uscx). Both kinds of squish edge are served by
    the same scripts and the same stages (the maintainer, 2026-11-23 and 24): the corner

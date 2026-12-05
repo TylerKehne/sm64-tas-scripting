@@ -2085,9 +2085,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). The first four of its five
-      pull requests are built: the round trip on a local folder, the database viewer, the
-      official build with the rerun, and the store on R2 (below).
+      [docs/solutions-database.md](docs/solutions-database.md). All five of its pull
+      requests are built: the round trip on a local folder, the database viewer, the
+      official build with the rerun, the store on R2, and the bully pushes (below). What is
+      left is the check of a reader's key, which comes last.
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2122,7 +2123,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
         rows. A squish cancel's list holds the row numbers of its pushes, and the probe
         stays as it is. On made-up angles the list is 19 bytes a squish cancel where the
         list of placements was 6.6: a row is 65 bytes where it was 53, $9.60 a month at
-        the planning size where it was $7.80.
+        the planning size where it was $7.80. The real pushes took 11.9 bytes a row, with
+        their summary columns (2026-12-04; below).
       - What reads the store: DuckDB, on the plain Parquet files that the store's
         manifest names, told that the files never change. A DuckLake catalog built from
         the manifest at every publish is planned as an index a reader downloads. He had
@@ -2245,6 +2247,40 @@ goals are (status as stated by the maintainer, 2026-09-08):
         a mirror. Which of these, if any, is the maintainer's.
       - Neither `sc_db.py` nor the viewer has a test in CI yet, as before: part 4 was
         checked from scripts outside the repository too.
+
+      The fifth is built (2026-12-04; the design, "Built"): the bully pushes (4.31). After
+      an ending's search, and a corner stage's replay check on the game, the pipeline
+      replays the solutions once more on the stage's own resources, a thread for each: on
+      the corner for the committed config (the maintainer, 2026-12-04). On the frame
+      before the squish it plays every placement of the bully, through the export's
+      metric script, `BitfsScEndingPushes`. Each solution then lists the pushes that
+      cancel its squish, by their numbers in the table of pushes, with their count, the
+      shortest and the longest, and the placements played. A squish that the replay
+      cancels another way than the search recorded is a desync, and the run stops (hard
+      rule 1); none has. The maintainer made the replay check optional the same day, for
+      the time it takes: a stage with `"replayOnGame": false` skips it, and each row
+      records whether its squish cancel was played on the game (`checkedOnGame`).
+      `publish` writes that column where it refused such a run before. `sc_db.py` stores
+      the list in the row, `pushes`, and writes the table of pushes, `bully_pushes`, with
+      a store's first publish. It refuses a run whose lists are not as `bitfs-turn` writes
+      them, and `m64 --push` plays one push of a row through `bitfs-turn --export-row
+      --push`. `scripts/ending_coverage.py` counts a run's squish cancels by their pushes.
+      Measured on an ending of the committed config from the `dr-final` hand-overs of
+      2026-12-02, which kept 100,000 squish cancels in 365,272 shots on 16 threads: 55.4
+      placements played a squish cancel, 31.4 pushes that cancel it, every squish cancel
+      kept, in 101.5 s on 16 copies of the game against the search's 377 s. Made again
+      with the pushes on 16 corners, the same ending's pushes took 11.3 s and its
+      replay check 668.4 s. Published to a folder, the pushes took 11.9 bytes a row
+      with their summary columns, where the design had planned 20, and `m64 --push`
+      played a push of a row. Two tests in `bitfs-turn --test` check it against the game.
+      On the maintainer's example the export's probe leaves the game as a plain replay
+      does, its first push that cancels is the ending probe's, and each of the 63 pushes
+      that cancel gives the game's facing and speed bit for bit through the knockback
+      rebuilt from the decomp. On an ending run's 12 squish cancels nothing is dropped,
+      the pushes worked out on the corner are the same as on three copies of the game,
+      and each row plays the same pushes. A deterministic ending of 920 squish cancels
+      wrote the same solutions file, byte for byte, with its pushes worked out on the
+      game and on the corner. Open: the reader's key, as above.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
@@ -6111,9 +6147,19 @@ goals are (status as stated by the maintainer, 2026-09-08):
       took about 7 s together. The export used to replay them on the game a second time
       (3.0 s) and now replays them on the corner (1.2 s;
       docs/performance-changelog.md). Still to do: split the game's replay check across
-      several copies of the game, which would take about 0.15 s with 16. An all-corner run loads one copy
-      today (`main.cpp`, `BuildResources`), so the start-up time and memory of the extra
-      copies need measuring before deciding how many to load.
+      several copies of the game, which would take about 0.15 s with 16. An all-corner run
+      loads one copy (`main.cpp`, `BuildResources`).
+      Since 2026-12-04 a stage can turn the check off, `"replayOnGame": false` (the
+      maintainer, for the time it takes), and the solutions database records which
+      squish cancels were played on the game (`checkedOnGame`). The committed config
+      leaves it on. On an ending that kept 100,000 squish cancels the check took
+      668.4 s on one copy of the game and one corner, where the search took 352 s
+      and the bully pushes after the check 11.3 s on 16 corners (4.31). The pushes
+      were first worked out on a copy of the game for each thread, and those copies were
+      measured for this item: on 16 threads the 15 extra copies took about 106 MB of
+      memory, 7 MB each, and a small run started no slower with them (5.4 to 5.6 s,
+      against 5.1 to 5.7 s with one copy). The pushes now run on the stage's own
+      resources, so an all-corner run loads one copy again.
 - [ ] **4.24 A row forced into the CSV while the CSV is off prints a write error.** Found
       2026-11-20 running the ending with `csvSamplePeriod` 0. A script can force a row
       into the CSV (`ForceAddToCsv`; the ending forces its departures, its catches and
@@ -7911,7 +7957,29 @@ goals are (status as stated by the maintainer, 2026-09-08):
       Not verified: a build with GCC; the other edge (`"targetEdge": "z"`); the stages
       before the ending, which the change does not touch. The perf suite does not run
       the ending (its Tier D stages are `tilt-target`).
-- [ ] **4.31 How much room a squish cancel leaves the bully.** The maintainer's two
+- [x] **4.31 How much room a squish cancel leaves the bully.** Done 2026-12-04, with the
+      solutions database's fifth pull request (4.7). A solution carries the pushes that
+      cancel its squish, as the game plays them. After an ending's search the pipeline
+      plays every placement the catch admits on the frame before each squish
+      (`BitfsScEndingPushes`) and lists those that cancel it, by their numbers in the table
+      of pushes, which give each push's distance and angle of collision; `pushShortest`
+      and `pushLongest` are the shortest and the longest distance. It plays them on the
+      stage's own resource, the corner for the committed config, which plays them as the
+      game does, bit for bit (the maintainer, 2026-12-04; a test compares the two).
+      `scripts/ending_coverage.py` counts a run's squish cancels by them. On an ending of
+      100,000 squish cancels from the `dr-final` hand-overs of 2026-12-02:
+      - 31.4 pushes a squish cancel, from 1 to 88, of 55.4 placements played.
+      - The units from the shortest push to the longest: under 5 for 18,012, the whole
+        range of 60 or more for 14,043.
+      - Every push within a unit of the shortest, the squish cancels the maintainer wants
+        tracked: 9,880, from 1,338 lineages.
+      - The shortest push is under 55 units for 94,062. The angles at it are 4 to 7
+        degrees wide for most.
+      - By approach, the pushes each and the units between the shortest and the longest,
+        on average: the run off 71.5 and 57.8, the brake 38.0 and 30.0, the slide to the
+        edge 22.4 and 16.8, the dive recover 12.3 and 8.7.
+
+      The maintainer's two
       decisions on 4.30 (2026-11-29). A squish cancel counts when only one push within
       a unit gives it, but such squish cancels are to be tracked eventually. And a
       solution is to record the range of pushes that cancel its squish, eventually.
@@ -9900,7 +9968,7 @@ Not scheduled. Listed so decisions in earlier phases do not paint us into a corn
   consumer and the measure of the design: a write inside a metric script's sandbox, which
   hard rule 1 now allows under its discipline, that this input type would replace. The
   export's probe of every placement of the bully (4.7, 4.31; allowed by the rule since
-  2026-12-03, not built) would be the second.
+  2026-12-03, built 2026-12-04) is the second.
 - **A savestate policy the run chooses** (3.11, tabled here 2026-09-13). What the design
   discussion settled before tabling it:
   - The policy is a property of the scenario, not of the resource type. It is configured

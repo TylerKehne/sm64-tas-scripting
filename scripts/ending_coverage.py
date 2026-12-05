@@ -32,6 +32,15 @@ table by approach counts them beside the squish cancels that had a frame of tilt
 "run off" is a leave from a run at over 16 of speed; a file from before 2026-12-01 has those
 under "brake" or "no approach".
 
+The pushes are the pushes of the bully that cancel a squish, as the game played them on the
+frame before the squish (ROADMAP 4.31). A push is a distance and an angle of collision; its
+number is its row in the solutions database's table of pushes (scripts/sc_db.py,
+bully_pushes). The pipeline works them out after an ending's search, so a file from a run
+before 2026-12-04 has none. The script counts how many each squish cancel has, how far apart
+its shortest and longest push are (the room it leaves the bully), the squish cancels whose
+pushes all lie within a unit, which the maintainer wants tracked, and how wide the angles of
+collision are at the shortest push and at the longest.
+
 The stage writes these with every solution (edgeFacing, edgeAlong, edgeOutside,
 heightAboveLava, framesToSpare, ceilingStop). A file from before it did has no place and no
 ceiling stops; its facing is read from
@@ -47,6 +56,10 @@ import os
 from collections import Counter
 
 APPROACH = {0: "no approach", 1: "dive recover", 2: "brake", 3: "dive slide", 4: "crouch slide", 5: "run off"}
+
+# A push's number: its distance's step times ANGLES_PER_STEP, plus the angle of collision's
+# HAU (BitfsScEndingPushes::Number; scripts/sc_db.py).
+ANGLES_PER_STEP = 4096
 
 
 def signed16(value):
@@ -115,12 +128,31 @@ def read(path, straightOffYaw, squishEdge):
             row["height"] = m["heightAboveLava"]
         elif straightOffYaw is not None:
             row["facing"] = signed16(m["leaveYaw"] - straightOffYaw) * 360.0 / 65536.0
+        row["pushes"] = None
+        if solution.get("pushes"):
+            row["pushes"] = [int(n) for n in solution["pushes"]]
+            row["shortest"] = m["pushShortest"]
+            row["longest"] = m["pushLongest"]
         # A lineage: the inputs up to the departure. Squish cancels that share them differ only
         # in the fall.
         departure = m.get("departureFrame", -1)
         row["lineage"] = tuple(tuple(frame) for frame in solution["frames"] if frame[0] < departure)
         rows.append(row)
     return path, rows
+
+
+def arc_degrees(haus):
+    """The narrowest arc that holds every angle given in HAU, in degrees."""
+    values = sorted(set(haus))
+    if len(values) < 2:
+        return 0.0
+    gaps = [b - a for a, b in zip(values, values[1:])] + [values[0] + ANGLES_PER_STEP - values[-1]]
+    return (ANGLES_PER_STEP - max(gaps)) * 360.0 / ANGLES_PER_STEP
+
+
+def angles_at(pushes, step_of):
+    """The angles of collision, in HAU, of the pushes at one distance's step."""
+    return [n % ANGLES_PER_STEP for n in pushes if n // ANGLES_PER_STEP == step_of]
 
 
 def spread(values, width, unit=""):
@@ -229,6 +261,33 @@ def main():
                  len(heightUnits), int(max(heightUnits) - min(heightUnits)) + 1, min(heightUnits), max(heightUnits)))
     else:
         print("\nplace: not in these files (they predate edgeAlong)")
+
+    # The pushes: how many, how far apart the shortest and the longest are, and how wide the
+    # angles of collision are at each of those two distances.
+    pushed = [row for row in rows if row["pushes"] is not None]
+    if pushed:
+        counts = [len(row["pushes"]) for row in pushed]
+        room = [row["longest"] - row["shortest"] for row in pushed]
+        print("\npushes that cancel the squish (%d squish cancels have them):" % len(pushed))
+        print("  pushes each, steps of 10: " + spread(counts, 10))
+        print("  from %d to %d, %.1f on average" % (min(counts), max(counts), sum(counts) / len(counts)))
+        print("  units from the shortest push to the longest, steps of 5: " + spread(room, 5.0))
+        print("  every push within a unit of the shortest: %s squish cancels (lineages in brackets)"
+              % counted([row for row in pushed if row["longest"] - row["shortest"] < 1.0]).strip())
+        print("  the shortest push, units, steps of 5: " + spread([row["shortest"] for row in pushed], 5.0))
+        print("  the longest push, units, steps of 5: " + spread([row["longest"] for row in pushed], 5.0))
+        atShortest = [arc_degrees(angles_at(row["pushes"], min(row["pushes"]) // ANGLES_PER_STEP)) for row in pushed]
+        atLongest = [arc_degrees(angles_at(row["pushes"], max(row["pushes"]) // ANGLES_PER_STEP)) for row in pushed]
+        print("  how wide the angles are at the shortest push, degrees, steps of 1: " + spread(atShortest, 1.0))
+        print("  and at the longest push: " + spread(atLongest, 1.0))
+        print("  by approach: squish cancels, pushes each and units from the shortest to the longest, on average")
+        for k, _ in kinds.most_common():
+            part = [row for row in pushed if row["approach"] == k]
+            if part:
+                print("  %-22s %6d %7.1f %7.1f" % (k, len(part), sum(len(row["pushes"]) for row in part) / len(part),
+                                                   sum(row["longest"] - row["shortest"] for row in part) / len(part)))
+    else:
+        print("\npushes: not in these files (a run's solutions carry them since 2026-12-04, ROADMAP 4.31)")
 
     normals = Counter(row["normal"] for row in rows)
     print("\nnormal at the squish (x, z): %d" % len(normals))

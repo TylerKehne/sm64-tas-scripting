@@ -117,6 +117,7 @@ SQUISH_CANCELS = [
     ("leaveEdgeDistance", "float32", "units", "Mario's distance from the top's nearest edge when he left", False),
     ("strainBackFrames", "int8", "frames", "frames after the departure with the pyramid his platform again while he is in the air", True),
     ("nutLandings", "int8", "", "landings on the platform after the departure", True),
+    ("checkedOnGame", "bool", "", "whether the squish cancel was played on the game before it was kept: by a stage on the game, or by a corner stage's replay check", True),
     ("deterministic", "bool", "", "whether the run was made in the search's deterministic mode, so it can be made again from its seed", True),
     ("inputsStored", "bool", "", "whether the row's inputs are in the store", True),
     ("inputsParent", "uint32", "", "the row's parent node in its run's input tree", False),
@@ -156,6 +157,7 @@ RUNS = [
     ("handOvers", "int32", "", "how many hand-overs the run started from", False),
     ("solutions", "int32", "", "how many squish cancels the run kept", False),
     ("replayedOnGame", "bool", "", "whether the solutions were replayed on the game before they counted (a stage on the corner)", True),
+    ("checkedOnGame", "bool", "", "whether the squish cancels were played on the game before they were kept: by a stage on the game, or by a corner stage's replay check", True),
     ("seconds", "float64", "s", "the stage's wall time", False),
     ("frameAdvances", "int64", "", "the frames the stage advanced, over every thread", False),
     ("sweep", "string", "", "the sweep the run belongs to; empty until sweeps exist", False),
@@ -174,7 +176,25 @@ INPUTS = [
     ("frames", "binary", "", "the frames the node adds to its parent, 4 bytes a frame as in an .m64 file", False),
 ]
 
-TABLES = {"squish_cancels": SQUISH_CANCELS, "runs": RUNS, "inputs": INPUTS}
+# The table of pushes (docs/solutions-database.md, "The table of pushes, and a squish
+# cancel's pushes"): a row for every push the ending's probe can make. A squish cancel's
+# pushes column lists the rows whose push cancels its squish. One file, bully_pushes.parquet,
+# written by the first publish to a store that lacks it.
+BULLY_PUSHES = [
+    ("push", "uint32", "", "the push's number: its distance's step times 4096, plus its angle's HAU", False),
+    ("distanceStep", "int8", "", "which of the 26 push distances, 0 the shortest", False),
+    ("distance", "float32", "units", "how far the knockback moves Mario: 52.1 at the shortest, 2.512 more a step, 114.9 at the longest", False),
+    ("hau", "uint16", "", "the angle of collision's HAU, the angle divided by 16: 0 to 4095", False),
+    ("angle", "int16", "angle units", "the angle of collision, the direction from the bully to Mario, in the game's units: the HAU times 16", False),
+]
+
+TABLES = {"squish_cancels": SQUISH_CANCELS, "runs": RUNS, "inputs": INPUTS, "bully_pushes": BULLY_PUSHES}
+
+# The push numbers (BitfsScEndingPushes::Number): a distance's step times ANGLES_PER_STEP,
+# plus the angle's HAU, of the probe's PUSH_STEPS distances.
+ANGLES_PER_STEP = 4096
+PUSH_STEPS = 26
+BULLY_PUSHES_FILE = "bully_pushes.parquet"
 
 # The columns the squish_cancels view adds to the table's own. The setup's come from the
 # names of the folders its files are in, and the database viewer lists them as categories.
@@ -189,6 +209,32 @@ DUCKDB_TYPES = {"string": "VARCHAR", "binary": "BLOB", "bool": "BOOLEAN", "int8"
 
 # The row's state that bitfs-turn --export-row compares with the game's, bit for bit.
 EXPORT_STATE = ["squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "faceYaw", "pyraNormX", "pyraNormY", "pyraNormZ"]
+
+
+def push_distances():
+    """The probe's push distances in its own 32-bit floats (CatchPlacements in
+    BitfsScEndingMetrics.cpp): the bully from 0.1 inside its reach of Mario, 63 units at most,
+    to 0.1 from his centre, in 25 even steps, and the push 115 less that."""
+    import numpy as np
+    f = np.float32
+    longest, shortest, margin = f(115), f(52), f(0.1)
+    farthest = longest - shortest - margin
+    nearest = margin
+    return [longest - (farthest - (farthest - nearest) * f(step) / f(PUSH_STEPS - 1)) for step in range(PUSH_STEPS)]
+
+
+def bully_pushes_rows():
+    """The table of pushes as lists of its columns' values, in the order of the numbers."""
+    distances = push_distances()
+    rows = {name: [] for name, *_ in BULLY_PUSHES}
+    for step in range(PUSH_STEPS):
+        for hau in range(ANGLES_PER_STEP):
+            rows["push"].append(step * ANGLES_PER_STEP + hau)
+            rows["distanceStep"].append(step)
+            rows["distance"].append(float(distances[step]))
+            rows["hau"].append(hau)
+            rows["angle"].append(hau * 16 - (65536 if hau >= 2048 else 0))
+    return rows
 
 
 # --- the tool's own environment ---------------------------------------------------------
@@ -624,6 +670,7 @@ class Store:
             + " FROM " + source("squish_cancels", f", hive_partitioning = true, hive_types = {{{hive_types}}}")
             + keep + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')}{keep};",
+            f"CREATE OR REPLACE VIEW bully_pushes AS SELECT * FROM {source('bully_pushes')};",
         ]
         return "\n".join(statements)
 
@@ -976,8 +1023,6 @@ def check_run(manifest, inputs_mode, solutions, handovers):
     if hashlib.sha256(committed).hexdigest() != manifest["movie"]["sha256"]:
         refuse(f"the movie the run played is not the file committed as {relative} at {commit[:12]}")
 
-    if manifest.get("resource") != "game" and not manifest.get("replayedOnGame"):
-        refuse("the stage ran on the corner and its solutions were not replayed on the game")
     if inputs_mode == "none" and not manifest.get("deterministic"):
         refuse("--inputs none leaves no way back to the movies of a run that is not deterministic")
     return relative
@@ -985,15 +1030,19 @@ def check_run(manifest, inputs_mode, solutions, handovers):
 
 def collect_rows(manifest, solutions_file):
     """The run's squish cancels as typed columns and their inputs as bytes, read from its
-    solutions file, every refusal checked on the way."""
+    solutions file, every refusal checked on the way. The pushes column is in the columns:
+    each solution's list, or None for every row of a run that did not work them out."""
     import numpy as np
 
     start_frame = manifest["startFrame"]
     metric_columns = [c for c in SQUISH_CANCELS if c[0] not in
-                      ("run", "ordinal", "pushes", "pushCount", "pushShortest", "pushLongest", "placementsPlayed", "deterministic", "inputsStored", "inputsParent", "inputsTail")]
+                      ("run", "ordinal", "pushes", "deterministic", "checkedOnGame", "inputsStored", "inputsParent", "inputsTail")]
     known = {c[0] for c in metric_columns}
     values = {c[0]: [] for c in metric_columns}
     inputs = []
+    pushes_stored = bool(manifest.get("pushesStored"))
+    pushes = []
+    distances = push_distances()
 
     def take(solution):
         ordinal = len(inputs)
@@ -1002,6 +1051,7 @@ def collect_rows(manifest, solutions_file):
         unknown = set(metrics) - known
         if unknown:
             refuse(f"solution {ordinal} has metrics with no column in sc_db.py: {', '.join(sorted(unknown))}")
+        pushes.append(check_pushes(ordinal, solution.get("pushes"), metrics, pushes_stored, distances))
         array = np.asarray(frames, dtype=np.int64).reshape(-1, 4)
         if len(array) and not np.array_equal(array[:, 0], start_frame + np.arange(len(array))):
             gap = int(np.flatnonzero(array[:, 0] != start_frame + np.arange(len(array)))[0])
@@ -1026,7 +1076,35 @@ def collect_rows(manifest, solutions_file):
     columns = {}
     for name, kind, _, _, _ in metric_columns:
         columns[name] = typed_column(name, kind, values[name])
+    columns["pushes"] = pushes
     return columns, inputs
+
+
+def check_pushes(ordinal, pushes, metrics, stored, distances):
+    """A solution's pushes as publish stores them, refused unless they are what bitfs-turn
+    writes: in a run that worked them out (its manifest's pushesStored), each solution's
+    numbers in the table of pushes, ascending and none twice, as many as its pushCount, and
+    its pushShortest and pushLongest the distances of the shortest and the longest of them,
+    bit for bit. In a run that did not, no solution has any."""
+    import numpy as np
+    if not stored:
+        if pushes is not None:
+            refuse(f"solution {ordinal} has pushes, and the run manifest says the run did not work them out (pushesStored)")
+        return None
+    if not isinstance(pushes, list) or not pushes:
+        refuse(f"solution {ordinal} has no pushes, and the run manifest says the run worked them out (pushesStored)")
+    if any(type(n) is not int or not 0 <= n < PUSH_STEPS * ANGLES_PER_STEP for n in pushes):
+        refuse(f"solution {ordinal} lists pushes that are not rows of the table of pushes (0 to {PUSH_STEPS * ANGLES_PER_STEP - 1})")
+    if any(a >= b for a, b in zip(pushes, pushes[1:])):
+        refuse(f"solution {ordinal}'s pushes are not in ascending order, each once")
+    if metrics.get("pushCount") != len(pushes):
+        refuse(f"solution {ordinal} lists {len(pushes)} pushes, and its pushCount is {metrics.get('pushCount')}")
+    for name, step in (("pushShortest", pushes[0] // ANGLES_PER_STEP), ("pushLongest", pushes[-1] // ANGLES_PER_STEP)):
+        value = metrics.get(name)
+        if value is None or np.float32(value) != distances[step] or float(np.float32(value)) != value:
+            refuse(f"solution {ordinal}'s {name} is {value}, and its pushes' {'shortest' if name == 'pushShortest' else 'longest'} "
+                   f"is the table's step {step}, {float(distances[step])!r} units")
+    return pushes
 
 
 def typed_column(name, kind, values):
@@ -1038,7 +1116,8 @@ def typed_column(name, kind, values):
         if kind == "float32" and not np.array_equal(doubles.astype(np.float32).astype(np.float64), doubles, equal_nan=True):
             refuse(f"metric {name} has values that are not 32-bit floats, which the game's numbers are")
         return values
-    limits = {"int8": (-2 ** 7, 2 ** 7 - 1), "int16": (-2 ** 15, 2 ** 15 - 1), "int32": (-2 ** 31, 2 ** 31 - 1), "uint32": (0, 2 ** 32 - 1), "bool": (0, 1)}[kind]
+    limits = {"int8": (-2 ** 7, 2 ** 7 - 1), "int16": (-2 ** 15, 2 ** 15 - 1), "int32": (-2 ** 31, 2 ** 31 - 1), "uint16": (0, 2 ** 16 - 1),
+              "uint32": (0, 2 ** 32 - 1), "bool": (0, 1)}[kind]
     out = []
     for v in values:
         if v is None:
@@ -1057,11 +1136,13 @@ def ordered(table, source):
     cut into 64 equal parts, so each has an equal share of the order and a filter on any of
     them skips row groups (docs/solutions-database.md, "Filtering 102 million rows"). Ties go
     by run and ordinal, so the same rows always come in the same order. The runs are in the
-    order of their ids, the input trees by run and node."""
+    order of their ids, the input trees by run and node, the table of pushes by number."""
     if table == "runs":
         return f"SELECT * FROM {source} ORDER BY run"
     if table == "inputs":
         return f"SELECT * FROM {source} ORDER BY run, node"
+    if table == "bully_pushes":
+        return f"SELECT * FROM {source} ORDER BY push"
     parts = ", ".join(f"(row_number() OVER (ORDER BY \"{column}\" NULLS LAST, run, ordinal) - 1) * 64 // count(*) OVER () AS _part{k}"
                       for k, column in enumerate(BALANCED))
     key = " | ".join(f"(((_part{k} >> {bit}) & 1) << {len(BALANCED) * bit + k})" for bit in range(6) for k in range(len(BALANCED)))
@@ -1133,6 +1214,12 @@ def publish(args):
     print(f"run {run}: stage {manifest['stage']} of {manifest['startedAt']}, {manifest['solutions']['count']:,} squish cancels, "
           f"by the official build of commit {manifest['commit'][:12]} on {manifest['branch']}. Its files, its build and its settings "
           "pass the checks; reading its solutions")
+    # A stage on the game found its squish cancels there; a stage on the corner played them on
+    # the game in its replay check, unless its config turned the check off ("replayOnGame").
+    checked = manifest.get("resource") == "game" or bool(manifest.get("replayedOnGame"))
+    if not checked:
+        print("its squish cancels were not played on the game: the stage ran on the corner with its replay check off "
+              "(\"replayOnGame\": false), so checkedOnGame is false on every row")
 
     columns, inputs = collect_rows(manifest, solutions_file)
     count = len(inputs)
@@ -1140,9 +1227,9 @@ def publish(args):
     data = dict(columns)
     data["run"] = [run] * count
     data["ordinal"] = list(range(count))
-    for name in ("pushes", "pushCount", "pushShortest", "pushLongest", "placementsPlayed"):
-        data[name] = [None] * count
+    pushes_stored = bool(manifest.get("pushesStored"))
     data["deterministic"] = [bool(manifest["deterministic"])] * count
+    data["checkedOnGame"] = [checked] * count
     data["inputsStored"] = [stored] * count
     tree = None
     if stored:
@@ -1169,11 +1256,11 @@ def publish(args):
         "compiler": manifest["compiler"], "platform": manifest["platform"], "game": manifest["game"], "dllSha256": manifest["dll"]["sha256"],
         "movie": movie, "movieSha256": manifest["movie"]["sha256"], "stage": manifest["stage"], "stageType": manifest["stageType"],
         "startFrame": manifest["startFrame"], "seed": manifest["seed"], "threads": manifest["threads"], "deterministic": manifest["deterministic"],
-        "shots": manifest["maxShots"], "maxSolutions": manifest["maxSolutions"], "inputsStored": stored, "pushesStored": False,
+        "shots": manifest["maxShots"], "maxSolutions": manifest["maxSolutions"], "inputsStored": stored, "pushesStored": pushes_stored,
         "pyramid": setup["pyramid"], "corner": setup["corner"], "edge": setup["edge"], "targetNx": manifest.get("targetNx"),
         "targetNz": manifest.get("targetNz"), "configSha256": config_sha, "inputSha256": record["sha256"] if record else None,
         "inputRun": None, "handOvers": record["count"] if record else None, "solutions": count, "replayedOnGame": manifest["replayedOnGame"],
-        "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"], "sweep": None, "mode": None,
+        "checkedOnGame": checked, "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"], "sweep": None, "mode": None,
         "publishedBy": args.by or git("config", "user.name") or "", "publishedAt": utc_now(), "retracted": False,
     }
 
@@ -1188,6 +1275,11 @@ def publish(args):
         if tree is not None:
             written["inputs"] = (f"inputs/part-{run}.parquet", len(tree["node"]))
             write_table(staging / written["inputs"][0], "inputs", tree, [run])
+        # The table of pushes, once a store: it holds no run's rows, so no run is noted in it.
+        add_pushes_table = not store.manifest()["tables"].get("bully_pushes")
+        if add_pushes_table:
+            written["bully_pushes"] = (BULLY_PUSHES_FILE, PUSH_STEPS * ANGLES_PER_STEP)
+            write_table(staging / BULLY_PUSHES_FILE, "bully_pushes", bully_pushes_rows(), [])
         extras = {f"configs/{config_sha}.json": config_text.encode("utf-8")}
         if record:
             extras[f"handovers/{record['sha256']}.json"] = handovers_file.read_bytes()
@@ -1203,6 +1295,12 @@ def publish(args):
         print(f"  {count:,} rows in {written['squish_cancels'][0]}: {sizes['squish_cancels']:,} bytes, {sizes['squish_cancels'] / count:.1f} a row")
         if tree is not None:
             print(f"  the input tree, {len(tree['node']):,} nodes: {sizes['inputs']:,} bytes; the run's inputs take {input_bytes / count:.1f} bytes a row")
+        if pushes_stored:
+            push_bytes = column_bytes(staging / written["squish_cancels"][0], {"pushes", "pushCount", "pushShortest", "pushLongest", "placementsPlayed"})
+            listed = sum(len(p) for p in data["pushes"])
+            print(f"  the pushes that cancel each squish, {listed / count:.1f} on average: {push_bytes / count:.1f} bytes a row with their summary columns")
+        if add_pushes_table:
+            print(f"  the table of pushes, which the store has not got yet, {BULLY_PUSHES_FILE}: {sizes['bully_pushes']:,} bytes")
         print(f"  the run's row, and {len(extras)} file(s) under configs/ and handovers/: {new_bytes:,} bytes in all")
         if not confirm_upload(store, new_bytes, args.yes, "add them?"):
             print("nothing added")
@@ -1210,6 +1308,11 @@ def publish(args):
 
         for table, (path, _) in written.items():
             if not store.add(path, staging / path):
+                if table == "bully_pushes":
+                    # The same table, left by a publish stopped half way or added by one beside
+                    # this: kept, since a reader may be reading it, and listed at its own size.
+                    sizes[table] = len(store.read(path)[0])
+                    continue
                 # A file of this run's name with no run in the manifest: what an upload stopped
                 # half way leaves. It is replaced, unless the run was published meanwhile.
                 if run in store.published_runs():
@@ -1226,6 +1329,10 @@ def publish(args):
         if any(run in entry["runs"] for entry in manifest["tables"].get("runs", [])):
             refuse(f"run {run} was published while this publish ran")
         for table, (path, rows) in written.items():
+            if table == "bully_pushes":
+                if not manifest["tables"].get(table):  # else a publish beside this one listed it
+                    manifest["tables"][table] = [{"path": path, "rows": rows, "bytes": sizes[table], "runs": []}]
+                continue
             manifest["tables"].setdefault(table, []).append({"path": path, "rows": rows, "bytes": sizes[table], "runs": [run]})
         return manifest
 
@@ -1369,6 +1476,12 @@ def m64(args):
     if not movie.exists() or sha256_file(movie) != run["movieSha256"]:
         raise SystemExit(f"{movie} is not the run's movie: it is missing or another file than the one the run played")
     out = Path(args.out).resolve()
+    if args.push is not None:
+        if not run["pushesStored"]:
+            raise SystemExit(f"run {args.run} did not work out its pushes (pushesStored), so its rows list none to play")
+        if args.push not in row["pushes"]:
+            raise SystemExit(f"push {args.push} does not cancel the squish of row {args.ordinal} of run {args.run}; the {len(row['pushes'])} that do: "
+                             + ", ".join(str(n) for n in row["pushes"]))
     if not run["inputsStored"]:
         m64_by_rerun(store, run, row, movie, args, out)
         return
@@ -1385,12 +1498,29 @@ def m64(args):
     if not exe.exists():
         raise SystemExit(f"{exe} does not exist; build it (scripts/build.ps1 -Config Release) or name one with --exe")
     frames = [[run["startFrame"] + k, buttons, x, y] for k, (buttons, x, y) in enumerate(FRAME.iter_unpack(data))]
-    export_row(exe, Path(args.config).resolve() if args.config else None, movie, run, row, frames, out)
+    if args.push is None:
+        export_row(exe, Path(args.config).resolve() if args.config else None, movie, run, row, frames, out)
+        return
+    # A push is played by the run's own ending stage, from the run's own config made to run on
+    # this machine and with the run's own hand-overs, so the probe plays what it played in the
+    # run: the stage's settings may name its input ("input:<metric>").
+    folder = Path(tempfile.mkdtemp(prefix="sc_db_push_"))
+    try:
+        stored = stored_run_config(store, run)
+        write_handovers(store, run, stored, folder)
+        config = folder / "config.json"
+        config.write_text(json.dumps(rerun_config(stored, run, movie, folder, reader_dlls(args.config)), indent=1) + "\n", encoding="utf-8")
+        export_row(exe, config, movie, run, row, frames, out, args.push)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
-def export_row(exe, config, movie, run, row, frames, out):
+def export_row(exe, config, movie, run, row, frames, out, push=None):
     """bitfs-turn --export-row: the row's inputs played on the game from the run's start frame,
-    the state at their end compared with the row's bit for bit, and the movie written."""
+    the state at their end compared with the row's bit for bit, and the movie written. With a
+    push, the run's ending stage then plays every placement of the bully on the row's last
+    frame and prints that push: where the bully was, and Mario after it. config is then the
+    run's own (rerun_config)."""
     solution_set = {
         "stage": run["stage"], "type": run["stageType"], "startFrame": run["startFrame"],
         "setup": {"pyramid": row["pyramid"], "corner": row["corner"], "edge": row["edge"]},
@@ -1403,11 +1533,13 @@ def export_row(exe, config, movie, run, row, frames, out):
         command = [str(exe), "--export-row", str(row_file), "--movie", str(movie), "--out", str(out)]
         if config:
             command[1:1] = ["--config", str(config)]
+        if push is not None:
+            command += ["--stage", run["stage"], "--push", str(push)]
         result = subprocess.run(command)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     if result.returncode != 0:
-        raise SystemExit(f"bitfs-turn --export-row failed (exit {result.returncode}); no movie")
+        raise SystemExit(f"bitfs-turn --export-row failed (exit {result.returncode})" + ("; no movie" if push is None else ""))
 
 
 def m64_by_rerun(store, run, row, movie, args, out):
@@ -1432,22 +1564,14 @@ def m64_by_rerun(store, run, row, movie, args, out):
     if rerun_kept(manifest, run):
         solution = read_solution(solutions, row["ordinal"])
         compare_with_row(run, row, solution)
-        export_row(exe, config, movie, run, row, solution["frames"], out)
+        export_row(exe, config, movie, run, row, solution["frames"], out, args.push)
         return
 
-    config_bytes = store.read(f"configs/{run['configSha256']}.json")[0]
-    if config_bytes is None:
-        raise SystemExit(f"{store.location} has no configs/{run['configSha256']}.json, the run's config")
-    stored = json.loads(strip_comments(config_bytes.decode("utf-8")))
-    stage = next(stage for stage in stored["stages"] if stage["name"] == run["stage"])
+    stored = stored_run_config(store, run)
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "solutions").mkdir(parents=True)
-    if run["inputSha256"]:
-        handovers = store.read(f"handovers/{run['inputSha256']}.json")[0]
-        if handovers is None:
-            raise SystemExit(f"{store.location} has no handovers/{run['inputSha256']}.json, the hand-overs the run started from")
-        (folder / "solutions" / f"{stage['input']}.json").write_bytes(handovers)
+    write_handovers(store, run, stored, folder)
     config.write_text(json.dumps(rerun_config(stored, run, movie, folder, reader_dlls(args.config)), indent=1) + "\n", encoding="utf-8")
     print(f"run {run['run']} stores no inputs, so it is made again: stage {run['stage']}, {run['shots']:,} shots on {run['threads']} threads "
           f"by the official build of commit {run['commit'][:12]}, which took {run['seconds']:.0f} s when the run was made. "
@@ -1459,9 +1583,34 @@ def m64_by_rerun(store, run, row, movie, args, out):
         raise SystemExit(f"the rerun did not make the run again: it kept {count} squish cancels, the run {run['solutions']:,}")
     if result.returncode != 0:
         raise SystemExit(f"bitfs-turn --export-solution failed (exit {result.returncode}); no movie")
-    compare_with_row(run, row, read_solution(solutions, row["ordinal"]))
+    solution = read_solution(solutions, row["ordinal"])
+    compare_with_row(run, row, solution)
     shutil.move(made, out)
     print(f"wrote {out}")
+    if args.push is not None:
+        export_row(exe, config, movie, run, row, solution["frames"], out, args.push)  # from the rerun just kept, in seconds
+
+
+def write_handovers(store, run, config, folder):
+    """The hand-overs the run started from, as the store keeps them, where bitfs-turn reads
+    its stage's input with `config` made to write into `folder` (rerun_config): the solutions
+    folder there, under the name of the stage they came from. Nothing for a run without."""
+    if not run["inputSha256"]:
+        return
+    handovers = store.read(f"handovers/{run['inputSha256']}.json")[0]
+    if handovers is None:
+        raise SystemExit(f"{store.location} has no handovers/{run['inputSha256']}.json, the hand-overs the run started from")
+    stage = next(stage for stage in config["stages"] if stage["name"] == run["stage"])
+    (folder / "solutions").mkdir(parents=True, exist_ok=True)
+    (folder / "solutions" / f"{stage['input']}.json").write_bytes(handovers)
+
+
+def stored_run_config(store, run):
+    """The run's config as the store keeps it, configs/<its SHA-256>.json."""
+    config_bytes = store.read(f"configs/{run['configSha256']}.json")[0]
+    if config_bytes is None:
+        raise SystemExit(f"{store.location} has no configs/{run['configSha256']}.json, the run's config")
+    return json.loads(strip_comments(config_bytes.decode("utf-8")))
 
 
 def rerun_kept(manifest, run):
@@ -1550,9 +1699,9 @@ def mirror(args):
     """A copy of the store, or of some of it, in a folder on a disk, read with --store <folder>
     (docs/solutions-database.md, "Filtering"). Run again, it brings the copy up to date: it
     fetches the files the copy lacks, writes the store's manifest last, and then removes the
-    files it fetched before that the store no longer lists. The runs table, the schema, and
-    the configs and hand-overs of the runs are always copied; --setup and --table choose what
-    else, and the last run's choice is what the copy holds."""
+    files it fetched before that the store no longer lists. The runs table, the table of
+    pushes, the schema, and the configs and hand-overs of the runs are always copied; --setup
+    and --table choose what else, and the last run's choice is what the copy holds."""
     import duckdb
     source = open_store(args.store)
     target = FolderStore(args.folder)
@@ -1571,7 +1720,7 @@ def mirror(args):
         if not match:
             raise SystemExit(f"--setup {setup}: a setup is <pyramid>/<corner>/<edge>, such as 84/3/x")
         folders.append(f"squish_cancels/pyramid={match[1]}/corner={match[2]}/edge={match[3]}/")
-    tables = set(args.table or TABLES) | {"runs"}
+    tables = set(args.table or TABLES) | {"runs", "bully_pushes"}
     chosen = {}
     for table in TABLES:
         entries = manifest["tables"].get(table, []) if table in tables else []
@@ -1687,6 +1836,8 @@ def merge(args):
     retracted = sorted({entry["run"] for entry in manifest["retracted"]})
     plan = []
     for table in TABLES:
+        if table == "bully_pushes":
+            continue  # one small file, written once, with no run's rows in it
         folders = {}
         for entry in manifest["tables"].get(table, []):
             folders.setdefault(entry["path"].rsplit("/", 1)[0], []).append(entry)
@@ -1817,7 +1968,7 @@ def main():
     p.set_defaults(handler=publish)
 
     p = commands.add_parser("sql", parents=[common], help="print what opens the store in DuckDB, or run a query after it")
-    p.add_argument("query", nargs="?", help="a query over squish_cancels, runs and inputs")
+    p.add_argument("query", nargs="?", help="a query over squish_cancels, runs, inputs and bully_pushes")
     p.add_argument("--rows", type=int, default=40, help="how many rows of the result to show")
     p.set_defaults(handler=sql)
 
@@ -1829,12 +1980,14 @@ def main():
                                  "the run's official build, checked by its SHA-256 (default: downloaded from its commit's release)")
     p.add_argument("--config", help="a bitfs-turn config, for where this machine's game DLLs are (default: the one beside "
                                     "build/Release/out's bitfs-turn, else the committed one)")
+    p.add_argument("--push", type=int, help="one of the row's pushes, by its number in the table of pushes: once the movie is written, "
+                                            "the push is played on the row's last frame, and the bully's place and Mario after it are printed")
     p.set_defaults(handler=m64)
 
     p = commands.add_parser("mirror", parents=[common], help="copy the store, or some of it, to a folder, or bring the copy up to date")
     p.add_argument("folder", help="the mirror's folder; read it with --store <folder>")
     p.add_argument("--setup", action="append", help="only this setup's squish cancels, <pyramid>/<corner>/<edge> such as 84/3/x; may be given more than once")
-    p.add_argument("--table", action="append", choices=list(TABLES), help="only these tables; the runs are always copied")
+    p.add_argument("--table", action="append", choices=list(TABLES), help="only these tables; the runs and the table of pushes are always copied")
     p.set_defaults(handler=mirror)
 
     p = commands.add_parser("retract", parents=[common], help="withdraw runs: their rows are left out, and dropped by the next merge")

@@ -3,8 +3,12 @@
 #include "StageArgs.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <chrono>
 #include <cmath>
+#include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <cstdio>
@@ -13,6 +17,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include <tasfw/Inputs.hpp>
 #include <tasfw/Script.hpp>
@@ -963,7 +968,12 @@ namespace
 
 	// --- sc-ending: Scattershot_BitfsScEnding (the final run, the approach, the leave, the squish test) ---
 
-	SolutionSet RunScEnding(StageContext& context)
+	// The ending's arguments, read from its stage's as its search has them. Without the
+	// stage's own "targetQuadrant" the target corner follows from the corner the oscillations
+	// ran in: the input's, or without an input `setup`'s, the corner an ending's solutions
+	// file states (a row's push is played with no hand-overs). `report` prints the corners
+	// and the squish edge.
+	BitfsScEndingArgs ScEndingArgs(const StageContext& context, const SolutionSetup* setup, bool report)
 	{
 		const std::string where = ArgsWhere(context);
 		const json& a = context.stage.args;
@@ -1001,8 +1011,12 @@ namespace
 			// on x for a z-aligned one. An input without the normal has 0 here, which no
 			// corner has. The values are taken at once: GCC 14.2 reports a std::optional tested
 			// and read in one condition as a read of an uninitialized value (docs/compilers.md).
-			const double inputNx = context.input ? context.input->Metric("pyraNormX").value_or(0.0) : 0.0;
-			const double inputNz = context.input ? context.input->Metric("pyraNormZ").value_or(0.0) : 0.0;
+			const double inputNx = context.input ? context.input->Metric("pyraNormX").value_or(0.0)
+				: setup ? double(BitfsScEndingMetrics::CornerSignX(setup->corner)) : 0.0;
+			const double inputNz = context.input ? context.input->Metric("pyraNormZ").value_or(0.0)
+				: setup ? double(BitfsScEndingMetrics::CornerSignZ(setup->corner)) : 0.0;
+			if (setup && setup->edge != edge)
+				ConfigError("stage \"" + context.stage.name + "\" squishes off the " + edge + "-aligned edge, and the solutions' setup says the " + setup->edge + "-aligned one");
 			if (!a.contains("targetQuadrant") && inputNx != 0.0 && inputNz != 0.0 && (edge == "x" || edge == "z"))
 			{
 				const int targetSignX = (inputNx > 0.0 ? 1 : -1) * (edge == "z" ? -1 : 1);
@@ -1022,7 +1036,8 @@ namespace
 				ConfigError("\"targetEdge\" in " + where + " must be \"x\" or \"z\", the axis the squish ledge runs along (uscx, uscz), not \"" + edge + "\"");
 			args.oscQuadrant = oscSignX > 0 ? (oscSignZ > 0 ? 1 : 2) : (oscSignZ > 0 ? 4 : 3);
 			edge = std::string(args.squishEdgeX + args.squishEdgeZ > 0 ? "+" : "-") + (args.squishEdgeX != 0 ? "x" : "z") + " (the " + edge + "-aligned edge)";
-			std::printf("sc-ending: the final run goes from corner %d toward corner %d, the squish edge %s\n", args.oscQuadrant, args.targetQuadrant, edge.c_str());
+			if (report)
+				std::printf("sc-ending: the final run goes from corner %d toward corner %d, the squish edge %s\n", args.oscQuadrant, args.targetQuadrant, edge.c_str());
 			// The oscillation solutions end at a crossing, Mario running toward one chord end while
 			// the normal, caught up, steps toward the other: their roughTargetAngle is that other end,
 			// so his heading is its opposite (the ends differ by a half turn). Measured on the
@@ -1084,7 +1099,12 @@ namespace
 		{
 			ConfigError("\"targetQuadrant\" in " + where + " must name a corner adjacent to \"oscQuadrant\"");
 		}
+		return args;
+	}
 
+	SolutionSet RunScEnding(StageContext& context)
+	{
+		BitfsScEndingArgs args = ScEndingArgs(context, nullptr, true);
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		auto input = PipeIn<BitfsScEndingSolution>(context.input);
 		auto solutions = Scattershot_BitfsScEnding::ConfigureScattershot(config)
@@ -1416,6 +1436,135 @@ size_t VerifyOnGame(const StageContext& context, SolutionSet& set)
 	}
 	set.solutions = std::move(kept);
 	return dropped;
+}
+
+void WorkOutPushes(const StageContext& context, SolutionSet& set)
+{
+	if (set.solutions.empty() || context.resources.empty())
+		return;
+	const BitfsScEndingArgs args = ScEndingArgs(context, nullptr, false); // the search's own
+	const auto start = std::chrono::steady_clock::now();
+
+	// The solutions split among the stage's resources, taking them in turn, each resource's
+	// replayed by a thread of its own, as in the search.
+	const size_t threads = std::min(context.resources.size(), set.solutions.size());
+	std::vector<std::vector<const M64Diff*>> diffs(threads);
+	for (size_t i = 0; i < set.solutions.size(); i++)
+		diffs[i % threads].push_back(&set.solutions[i].m64Diff);
+	std::vector<std::vector<ExportPushes::Solution>> found(threads);
+	std::vector<std::exception_ptr> failures(threads);
+	const Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
+	{
+		std::vector<std::thread> workers;
+		workers.reserve(threads);
+		for (size_t t = 0; t < threads; t++)
+		{
+			workers.emplace_back([&, t]()
+				{
+					try
+					{
+						M64 m64 = LoadMovie(config); // each thread its own, as each of the search's has
+						auto status = TopLevelScriptBuilder<ExportPushes>::Build(m64).ImportResource(context.resources[t]).ConfigureMetricScript(args).Run(set.startFrame, diffs[t]);
+						if (!status.asserted)
+							throw std::runtime_error("the pushes were read for " + std::to_string(status.solutions.size()) + " of " + std::to_string(diffs[t].size()) + " solution(s)");
+						found[t] = std::move(status.solutions);
+					}
+					catch (...)
+					{
+						failures[t] = std::current_exception();
+					}
+				});
+		}
+		for (std::thread& worker : workers)
+			worker.join();
+	}
+	for (const std::exception_ptr& failure : failures)
+	{
+		if (failure)
+			std::rethrow_exception(failure);
+	}
+
+	// Each squish as the replay cancels it, against the search's record: on the frame the
+	// search found it, with the pyramid not Mario's platform, the first push that cancels it
+	// the search's, and Mario's speed and height after that push the search's, bit for bit.
+	// The replay plays the kind of resource the search ran on, so a squish it cancels another
+	// way is a desync, which stops the run (AGENTS.md, hard rule 1).
+	size_t pushes = 0;
+	size_t played = 0;
+	size_t shared = 0; // pushes of a squish that fell on the number another push of it has
+	for (size_t i = 0; i < set.solutions.size(); i++)
+	{
+		SolutionRecord& record = set.solutions[i];
+		const ExportPushes::Solution& solution = found[i % threads][i / threads];
+		const auto metric = [&](const char* name)
+		{
+			auto it = record.metrics.find(name);
+			return it != record.metrics.end() ? it->second : std::numeric_limits<double>::quiet_NaN();
+		};
+		const auto same = [](float replayed, double recorded) { return std::bit_cast<uint32_t>(replayed) == std::bit_cast<uint32_t>(float(recorded)); };
+		char problem[320] = "";
+		if (double(solution.frame) != metric("squishFrame"))
+			std::snprintf(problem, sizeof(problem), "its inputs end at frame %lld, and it records its squish from frame %.17g", (long long)solution.frame, metric("squishFrame"));
+		else if (solution.onPlatform)
+			std::snprintf(problem, sizeof(problem), "the pyramid is Mario's platform on the frame before the squish");
+		else if (double(solution.firstCancel) != metric("probeIndex"))
+			std::snprintf(problem, sizeof(problem), "the first push that cancels the squish is placement %d of %d in the replay, and %.17g in the search",
+				solution.firstCancel, solution.placementsPlayed, metric("probeIndex"));
+		else if (!same(solution.cancels.front().speed, metric("probeSpeed")) || !same(solution.cancels.front().height, metric("probeHeight")))
+			std::snprintf(problem, sizeof(problem), "after the first push that cancels the squish the replay has Mario at speed %.9g and height %.9g, the search at %.9g and %.9g",
+				double(solution.cancels.front().speed), double(solution.cancels.front().height), metric("probeSpeed"), metric("probeHeight"));
+		if (problem[0] != '\0')
+			throw std::runtime_error("stage \"" + context.stage.name + "\": solution " + std::to_string(i) + " plays another way in the replay than in the search, a desync: " + problem);
+
+		std::vector<int32_t> numbers;
+		numbers.reserve(solution.cancels.size());
+		float shortest = solution.cancels.front().distance;
+		float longest = shortest;
+		for (const BitfsScEndingPushes::Push& push : solution.cancels)
+		{
+			numbers.push_back(push.number);
+			shortest = std::min(shortest, push.distance);
+			longest = std::max(longest, push.distance);
+		}
+		std::sort(numbers.begin(), numbers.end());
+		const size_t before = numbers.size();
+		numbers.erase(std::unique(numbers.begin(), numbers.end()), numbers.end());
+		shared += before - numbers.size();
+		pushes += numbers.size();
+		played += size_t(solution.placementsPlayed);
+		record.metrics["pushCount"] = double(numbers.size());
+		record.metrics["pushShortest"] = shortest;
+		record.metrics["pushLongest"] = longest;
+		record.metrics["placementsPlayed"] = solution.placementsPlayed;
+		record.pushes = std::move(numbers);
+	}
+
+	const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+	const size_t count = set.solutions.size();
+	std::printf("    bully pushes: %zu squish cancel(s), %zu push(es) that cancel them (%.1f each) of %zu placements played (%.1f each), in %.1f s on %zu thread(s)\n",
+		count, pushes, double(pushes) / double(count), played, double(played) / double(count), seconds, threads);
+	if (shared > 0)
+		std::printf("    %zu push(es) fell on the number of another push of the same squish, and are listed once\n", shared);
+}
+
+std::vector<BitfsScEndingPushes::Push> RowPushes(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, const fs::path& movie, const SolutionSet& row, const SolutionSet* input)
+{
+	if (stage.type != "sc-ending")
+		ConfigError("a push is a squish cancel's, and stage \"" + stage.name + "\" is a " + stage.type + " stage");
+	if (row.solutions.size() != 1 || row.startFrame < 0 || !row.setup)
+		throw std::runtime_error("a row's file holds one solution, the frame its inputs start at (\"startFrame\") and its setup");
+	std::vector<Sm64Resource*> none;
+	const StageContext context { pipeline, stage, none, game, input };
+	const BitfsScEndingArgs args = ScEndingArgs(context, &*row.setup, false);
+
+	M64 m64(movie);
+	if (!m64.load())
+		throw std::runtime_error("cannot load movie " + movie.string());
+	const std::vector<const M64Diff*> diffs { &row.solutions[0].m64Diff };
+	auto status = TopLevelScriptBuilder<ExportPushes>::Build(m64).ImportResource(&game).ConfigureMetricScript(args).Run(row.startFrame, diffs);
+	if (!status.asserted)
+		throw std::runtime_error("the row's pushes could not be read");
+	return status.solutions[0].cancels;
 }
 
 std::vector<std::string> ExportRowMovie(LibSm64& game, const fs::path& movie, const SolutionSet& row, const fs::path& out)

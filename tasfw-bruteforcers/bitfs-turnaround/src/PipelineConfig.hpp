@@ -27,6 +27,7 @@ struct StageConfig
 	nlohmann::json args;                      // stage-type-specific; see Stages.cpp
 	nlohmann::json select;                    // SolutionSet::Select, applied to the output
 	bool exportM64 = false;                   // write one .m64 per solution
+	bool replayOnGame = true;                 // a corner stage's solutions replayed on the game before they count (Stages.hpp, VerifyOnGame)
 	std::optional<Visualization> visualize;   // the run's viewer (ROADMAP 4.4): the pipeline's viewer script, this stage's plot
 	// Which resource the stage runs on (README.md, "Configuration"): "game", the DLL, one
 	// copy per thread (the default); or "corner", the BitFS corner (ROADMAP 4.13), one per
@@ -34,7 +35,8 @@ struct StageConfig
 	// ("objects": "pyramid", "otherPyramid", "trackPlatform", "bully"; an empty list for
 	// Mario alone). The objects are the pipeline's, stated once at the top level, unless the
 	// stage names its own; a corner stage with neither is an error. A corner stage's
-	// solutions are replayed on the game before they count (Stages.hpp, VerifyOnGame).
+	// solutions are replayed on the game before they count (Stages.hpp, VerifyOnGame),
+	// unless its "replayOnGame" is false.
 	std::string resource = "game";
 	BitfsCornerObjects objects;
 	// How many frames before startFrame the corner is imported ("lead", default 16): the

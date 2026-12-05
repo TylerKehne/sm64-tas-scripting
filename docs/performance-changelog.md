@@ -4,6 +4,35 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-04: an ending stage works out its bully pushes on its own resources, and a corner stage's replay check on the game can be turned off (ROADMAP 4.31, 4.7, 4.23)
+
+Not a framework change; the pipeline (`WorkOutPushes` in `Stages.cpp`, `main.cpp`,
+`PipelineConfig`) and the ending's scripts. After an ending's search, and after a corner
+stage's replay check on the game, a new step replays every squish cancel on the stage's
+own resources, a thread for each. On the frame before its squish it plays every placement
+of the bully, to list the pushes that cancel it. On a corner stage the resources are the
+corners the search ran on, so an all-corner run still loads one copy of the game. The step
+was first built on a copy of the game for each thread. The maintainer had it moved to the
+stage's own resources, and made the replay check optional, `"replayOnGame": false`
+(2026-12-04). The search does no more work, and no gated workload changes: Tier D runs no
+ending. On a corner stage the frame advances, saves and loads the stage prints now count
+the pushes, as they count the replay check's run on a corner.
+
+| What was measured | Time |
+|---|---|
+| The pushes of a deterministic ending's 920 squish cancels (111,114 placements), on one copy of the game | 7.3 s |
+| The same pushes on one corner; the solutions file the same, byte for byte | 0.4 s |
+| The pushes of an ending that kept 100,000 squish cancels (5.54 million placements), on 16 copies of the game | 101.5 s, where the search took 377 s |
+| The pushes of the same ending made again (5.84 million placements), on 16 corners | 11.3 s, where the search took 352 s |
+| That run's replay check on the game, on one copy and one corner, which `"replayOnGame": false` skips | 668.4 s |
+
+The deterministic ending is the determinism check's (`determinism-check.json`) on one
+thread with 25,000 shots. With the pushes on the corner the frame advances the stage
+printed rose by 137,810: the pushes' own frames, which the copies of the game had not
+counted. With the replay check off they fell by 26,696 from there: the check's run on a
+corner. The copies of the game the first version loaded took about 7 MB of memory each,
+106 MB for 15, and no start-up time that showed (ROADMAP 4.23).
+
 ## 2026-12-04: both viewers redraw once a resize has ended, and draw square to their units (ROADMAP 4.4, 4.7)
 
 Not a framework change; the two viewers only, through the code they share

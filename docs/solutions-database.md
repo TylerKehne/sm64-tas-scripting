@@ -1,11 +1,11 @@
 # The solutions database (ROADMAP 4.7): design
 
-**Status: a design, being built.** The first four of its five pull requests are built:
+**Status: a design, built but for one check.** All five of its pull requests are built:
 the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local
 folder (2026-12-03), then the database viewer on that folder, the official build with the
-rerun, and the store on R2 with the first two runs published to it (2026-12-04; "Built").
-A reader's key is checked last, and until then everything uses the publisher's key (the
-maintainer, 2026-12-04). Written
+rerun, the store on R2 with the first two runs published to it, and the bully pushes
+(2026-12-04; "Built"). A reader's key is checked last, and until then everything uses the
+publisher's key (the maintainer, 2026-12-04). Written
 2026-12-03, and revised with the maintainer's answers that
 day and the next. All of them are under "What is decided", among them the host,
 Cloudflare R2, what reads the store, DuckDB on plain Parquet files, and the game builds a
@@ -696,10 +696,15 @@ pushes: a list of placements in the squish cancel's row"). Three summary columns
 beside the list, so that the common questions do not open it.
 
 **Where it is worked out.** In the export, not in the search. The ending's probe stays
-as it is: it stops at the first push that cancels the squish. The pipeline replays every
-solution after the search anyway, for the check on the game and for the movies. A step
-there plays every placement at the solution's last frame and writes the list into the
-solution. The stage's CSV, which the viewer reads, gets none of it for now.
+as it is: it stops at the first push that cancels the squish. After the search, and after
+a corner stage's replay check on the game, a step of its own replays every solution,
+plays every placement at the solution's last frame, and writes the list into the
+solution. It replays on the stage's own resources, a thread for each: the corners of a
+stage on the corner, the copies of the game of a stage on the game (the maintainer,
+2026-12-04). The corner plays the bully's push as the game does, bit for bit, and a test
+compares the two. On 16 corners the pushes of 100,000 squish cancels took 11.3 s,
+where 16 copies of the game took 101.5 s. The stage's CSV, which the viewer reads, gets
+none of it for now.
 
 **How the export places the bully.** Placing the bully is a write to the game's memory.
 Hard rule 1 allowed that in one place, the probe inside the ending's metric script
@@ -718,8 +723,10 @@ step of its distance among the 26. Two other ways were set aside: a setting on t
 itself, off in the search, which changes the probe's loop; and a script of the export's
 own, with its own copy of the bully's placing.
 
-Not known until it is built: how many placements a squish is played with (130 at most),
-and what that adds to the export. Each placement is one frame and one load.
+How many placements a squish is played with, and what that adds, was not known until it was
+built. On an ending that kept 100,000 squish cancels it was 55.4 placements a squish cancel
+of the 130 at most, and 31.4 of them cancelled the squish. The step took 101.5 s on 16
+threads, where the search took 377 s (2026-12-04; "Built").
 
 **The list, not masks.** The maintainer's answer on the masks (2026-12-03): queries
 have to join the pushes to a table, to filter on the push's distance and the bully's
@@ -741,7 +748,9 @@ where the list of placements was 6.6: as many numbers, but each says more. A row
 bytes where it was 53, about a quarter larger, and the planning size costs $9.60 a month
 on R2 where it cost $7.80. A filter on the pushes takes up to 1.6 times as long: 368 ms
 where the placements took 232, for 20.5 million squish cancels ("The bully's angle: a
-table of every distance and angle").
+table of every distance and angle"). The real pushes cost less: on a run of 100,000
+squish cancels, with 31.4 pushes each, the list and its summary columns took 11.9 bytes a
+row ("Built").
 
 **What the list holds.** The pushes the probe played and found to cancel the squish. At
 each distance the probe plays five angles, so a squish cancel lists at most 130 of the
@@ -761,7 +770,8 @@ against the game: worked through the speed transfer, it has to give Mario the fa
 game gives him after the knockback. In one case the row's angle would not be the one the
 transfer uses: after the push the game moves Mario out of any wall within 50 units, and
 the transfer then works along another line. The test shows such a push. What to store
-for one is decided if one is found.
+for one is decided if one is found. None has been: the test's 1,006 pushes that cancel a
+squish, from two movies, each give the game's facing and speed bit for bit.
 
 ### What reads the store, and what keeps its list of files
 
@@ -1026,14 +1036,15 @@ vocabulary. Each number has the game's own type.
 | `pushCount`, `pushShortest`, `pushLongest`, `placementsPlayed` | how many pushes cancel the squish, the shortest and the longest of them in units, and how many placements were played |
 | `framesToSpare`, `ceilingStop` | the tilt left over, and whether the fall ended in a ceiling stop |
 | `approach`, `boosted`, `departureFrame`, `leaveAction`, `leaveSpeed`, `leaveYaw`, `leaveCUp`, `quickturn`, `leaveEdgeDistance`, `strainBackFrames`, `nutLandings` | how Mario got there |
+| `checkedOnGame` | whether the squish cancel was played on the game before it was kept, repeated from the run |
 | `deterministic`, `inputsStored` | the run's two ways back to the movie, repeated in the row |
 | `inputsParent`, `inputsTail` | the row's inputs: its parent node in the run's tree, and its own last frames. Empty when the run does not store inputs |
 
 The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
 and `edge`.
 
-`deterministic` and `inputsStored` are the run's, and the reader's view could take them
-from the runs table. They are in the row's file too, so that a filter on them needs no
+`deterministic`, `inputsStored` and `checkedOnGame` are the run's, and the reader's view
+could take them from the runs table. They are in the row's file too, so that a filter on them needs no
 join. A column that is the same for a whole run costs at most a bit a row.
 
 Rules for growth:
@@ -1047,7 +1058,8 @@ Rules for growth:
 
 A row's inputs end on the frame before the squish. The bully that cancels it is not in
 them, as it is not in the stage's movies today. The `probe` columns say where it has to
-be for the first push that cancels the squish, and `pushes` lists the others.
+be for the first push that cancels the squish. `pushes` lists every push that cancels it,
+that one included.
 
 Columns expected next, none of them needed for the first version: the hand-over a row came
 from with its crossing's speed and normal, and what the targeted mode aims at with its
@@ -1135,7 +1147,7 @@ One row for each published run:
 | `pyramid`, `corner`, `edge`, `targetNx`, `targetNz` | the setup |
 | `configSha256` | the whole config, kept once under `configs/` |
 | `inputSha256`, `inputRun`, `handOvers` | the hand-overs it started from, kept under `handovers/`, and the run that made them when that was published |
-| `solutions`, `replayedOnGame`, `seconds`, `frameAdvances` | what it found and what it cost |
+| `solutions`, `replayedOnGame`, `checkedOnGame`, `seconds`, `frameAdvances` | what it found, whether it was checked on the game, and what it cost |
 | `sweep`, `mode` | the sweep it belongs to, and pipeline or targeted; empty until those exist |
 | `publishedBy`, `publishedAt`, `retracted` | who published it and when; whether it was withdrawn |
 
@@ -1157,10 +1169,15 @@ run's own row, which stays.
    - the game DLL's hash is bitfs-sbb's unlocked build's, which `scripts/unlock_libsm64.py`
      pins, or wafel v0.8.1's ("Which game builds a run may be made on");
    - the movie is the file committed under that path at that commit;
-   - the stage's solutions were replayed on the game, which a corner stage already does
-     before they count;
    - the run has a way back to its movies: it is deterministic, or its inputs are being
      stored.
+
+   A run whose squish cancels were not played on the game is published too: a stage on
+   the corner with its replay check turned off (`"replayOnGame": false`). The maintainer
+   made the check optional for the time it takes (2026-12-04): 668.4 s of an ending
+   that kept 100,000 squish cancels, where its search took 352 s. The rows say
+   whether their squish cancels were played on the game (`checkedOnGame`), and a row's
+   movie is checked on the game when it is made ("Getting a row's movie").
 3. With stored inputs it builds the input tree, rebuilds every row's inputs from it and
    compares them. It sorts the rows and writes the Parquet files.
 4. It shows what it is about to upload: the rows, the bytes, this run's input bytes a
@@ -1198,8 +1215,8 @@ gets no Parquet or network code.
    run's commit from its release, whose hash it checks.
 2. It runs that build: `bitfs-turn --config <the run's> --stage <stage>
    --export-solution <ordinal> --out out.m64`. New, and small: the stage runs as it did,
-   and where its solutions are replayed on the game the one asked for is written as a
-   movie.
+   and the solution asked for is played on the game, checked as a row is, and written as
+   a movie.
 3. It compares that solution's state with the row's, bit for bit. A difference means the
    rerun did not repeat the run, and is an error.
 4. It keeps the rerun's solutions file in its own folder, so the next movie of the same
@@ -1331,26 +1348,30 @@ spec of this app and of the viewer, and of the code they share.
 
 ### Growth: how much data, and what it costs
 
-| | squish cancels | their rows with inputs, 45 bytes each | with the pushes too, 65 bytes |
+| | squish cancels | their rows with inputs, 40 bytes each | with the pushes too, 52 bytes |
 |---|---|---|---|
 | one run of the ending | 68,000 | 3 MB | 4 MB |
-| one machine for a day, the whole pipeline over and over | 6 to 7 million | 0.3 GB | 0.4 GB |
-| one sweep: 16 setups, 30 cells, 5 seeds | 160 million | 7 GB | 10 GB |
-| one machine for a year | 2.5 billion | 115 GB | 160 GB |
-| the planning size | 10 billion | 460 GB | 650 GB |
+| one machine for a day, the whole pipeline over and over | 6 to 7 million | 0.3 GB | 0.3 GB |
+| one sweep: 16 setups, 30 cells, 5 seeds | 160 million | 6 GB | 8 GB |
+| one machine for a year | 2.5 billion | 100 GB | 130 GB |
+| the planning size | 10 billion | 400 GB | 520 GB |
 
 A run of the pipeline takes about a quarter of an hour and gives 60,000 to 70,000 squish
 cancels on the committed setup. Other hand-overs have given a tenth to a third of that.
-`maxSolutions` caps a run at 100,000. A row without stored inputs is 11 bytes less. The
-pushes' 20 bytes, the list of rows in the table of pushes with its summary columns, come
-from made-up pushes, about 20 a squish cancel, with made-up angles. The real number is
-not known until the export works them out.
+`maxSolutions` caps a run at 100,000. The bytes are those of an ending that kept 100,000
+squish cancels, published to a folder (2026-12-04): 51.3 bytes a row in its file, and 0.9
+for its input tree. A row without stored inputs is 9.5 bytes less. The pushes, the list of
+rows in the table of pushes with its summary columns, took 11.9 bytes a row, with 31.4
+pushes a squish cancel. The design had planned 20 bytes for them, from made-up pushes,
+about 20 a squish cancel. Other hand-overs have given more pushes a squish cancel: 74 and
+79 on the two small runs of the determinism check and the tests. There the column takes
+more room.
 
-Kept on R2, a machine's year of rows costs $2.25 a month and the planning size $9.60;
+Kept on R2, a machine's year of rows costs $1.80 a month and the planning size $7.65;
 the first 10 GB are free.
 
 Nothing in the design has to change between a million rows and 10 billion. What grows is
-the number of large files in a setup's folder: about 41 of 1 GB each at the planning
+the number of large files in a setup's folder: about 33 of 1 GB each at the planning
 size.
 
 ### What changes in the repository
@@ -1372,11 +1393,12 @@ size.
   panel and the arrows, moved out of `analysis/visualizer.py` for the two to share.
 - Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
   no more work per frame. Once a run it hashes its own file and writes the manifest.
-- The pushes, later (ROADMAP 4.31): the export plays every placement for each solution,
-  and the solutions file carries the list: for each push that cancels the squish, its
-  row in the table of pushes, from its distance's step and its angle's HAU. That is the
-  pipeline and the ending's scripts, not the framework. The search does not change, and
-  the stage's CSV does not get the pushes.
+- The pushes (ROADMAP 4.31): after the search and the replay check, the pipeline plays
+  every placement for each solution, on the stage's own resources, and the solutions file
+  carries the list: for
+  each push that cancels the squish, its row in the table of pushes, from its distance's
+  step and its angle's HAU. That is the pipeline and the ending's scripts, not the
+  framework. The search does not change, and the stage's CSV does not get the pushes.
 
 Two things the pipeline does today are worth changing for published runs, and neither is
 needed first. The solutions file is indented JSON, 1.37 GB for the run above; without the
@@ -1785,3 +1807,96 @@ The first runs (2026-12-04):
 - No reader's key has been checked. That check comes last, after the fifth pull request,
   and until then everything uses the publisher's key (the maintainer, 2026-12-04; ROADMAP
   4.7). It needs a token that only the maintainer can make.
+
+**The bully pushes**, the fifth pull request (2026-12-04):
+
+- After an ending's search, and after a corner stage's replay check on the game,
+  `bitfs-turn` works out the pushes (`WorkOutPushes` in `Stages.cpp`). It replays the
+  solutions on the stage's own resources: the corners of a stage on the corner, the
+  copies of the game of a stage on the game. It splits the solutions among them, taking
+  them in turn, with a thread for each. Then it puts what they find back in the
+  solutions' order, so the result does not depend on how many threads there are. Each
+  solution is replayed from the stage's start frame. On its last frame, the frame before
+  the squish, the export's metric script, `BitfsScEndingPushes`, plays every placement
+  `CatchPlacements` offers, each through `ProbeOnce`, and records which ones cancel the
+  squish (`Cancels`, the ending probe's own test). It was first built on the game for
+  every stage, with a copy of the game for each thread, about 7 MB of memory each
+  (ROADMAP 4.23). The maintainer had the pushes played on the stage's own resources
+  instead (2026-12-04), so an all-corner run loads one copy of the game, as before.
+- Each squish is checked against the search's record before its pushes are kept: the
+  frame is the one the search found it on, the pyramid is not Mario's platform there, the
+  first push that cancels it is the search's (`probeIndex`), and Mario's speed and height
+  after that push are the search's, bit for bit. The replay runs on the kind of resource
+  the search ran on, so a squish that fails is a desync, and the run stops with an error
+  (AGENTS.md, hard rule 1). None has failed.
+- A corner stage's replay check on the game can be turned off, `"replayOnGame": false`
+  (the maintainer, 2026-12-04). The run manifest's `replayedOnGame` says whether it ran.
+  `publish` no longer refuses a corner run without it. It writes `checkedOnGame` into the
+  run's row and into each squish cancel's: true when the squish cancels were played on
+  the game before they were kept, by a stage on the game or by a corner stage's replay
+  check.
+- Each solution gets `pushes`, the numbers of the pushes that cancel its squish, in
+  ascending order and each once, and the metrics `pushCount`, `pushShortest`,
+  `pushLongest` and `placementsPlayed`.
+- The ending's code changed in the two ways the design said, and in two more. Nothing
+  the probe does changed. As the design said, `ProbeOnce` is reachable from a derived
+  class, and each placement carries its step among the 26 distances. The probe's test of
+  a push moved into a function of its own, `Cancels`, also reachable, so that the export
+  judges a push as the probe does. And `ProbeOnce` reads Mario's facing after the push,
+  for the test below. In the pipeline, one function works the ending's arguments out for
+  the search and for the pushes (`ScEndingArgs`).
+- `bitfs-turn --export-row ... --stage <ending> --push <n>` plays a row's pushes once its
+  movie is made, and prints push `n`: its distance and angle, where the bully was written,
+  and Mario after it. The stage's settings are the run's own. Where they name the stage's
+  input, the input's solutions are read from the output directory, as for `--stage`.
+- `sc_db.py publish` checks each solution's list and stores it in the row's `pushes`
+  column, with its summary columns beside it (README.md, "The solutions database"). The
+  first publish to a store also writes the table of pushes, `bully_pushes.parquet`:
+  106,496 rows, 49 kB. `sql` has a view of it, `mirror` always copies it, and `merge`
+  leaves it as it is. `m64 --push` runs `bitfs-turn --export-row --push` with the run's
+  own config and hand-overs.
+- `scripts/ending_coverage.py` counts a run's squish cancels by their pushes (ROADMAP
+  4.31).
+- Two tests in `bitfs-turn --test` check it against the game:
+  - On the maintainer's example movie the export's probe plays 109 placements on the frame
+    before the squish, as many as the ending's catch counts there, and plays none sooner.
+    Its first push that cancels is the ending probe's, with Mario's action, speed and
+    height the same bit for bit. The frames after it, advanced to and loaded back to, are
+    a plain replay's, and a second run reads the same: the test hard rule 1 asks of a
+    probe. Each push's distance is the table's for its step. For each of the 63 pushes
+    that cancel, the knockback rebuilt from the decomp's code, from the stored angle,
+    gives Mario's facing and speed as the game leaves them, bit for bit.
+  - An ending run from the fourth example's last crossing keeps its 12 squish cancels
+    through the replay on the game and the pushes. The pushes worked out on the corner
+    are the same as on three copies of the game. Each list is in order and agrees with
+    its summary columns. A row of each plays the same pushes through `--push`'s code,
+    also when the stage's start frame is named from its input. For each of the 943
+    pushes the rebuilt knockback gives the game's facing and speed.
+- A deterministic ending of 25,000 shots on one thread, the determinism check's with its
+  shots raised, wrote the same solutions file, byte for byte, with its pushes worked out
+  on the game and on the corner, and again with its replay check off: 920 squish
+  cancels, 111,114 placements played. The pushes took 7.3 s on the game and 0.4 s on the
+  corner.
+- Measured on an ending of the committed config from the `dr-final` hand-overs of
+  2026-12-02, 500,000 shots on 16 threads, which reached the cap of 100,000 squish
+  cancels at shot 365,272. The search took 377 s. The replay on the game and the writing
+  of the 2.06 GB solutions file took about 11 minutes together, on one thread (ROADMAP
+  4.23). The pushes took 101.5 s on 16 copies of the game: 55.4 placements played a
+  squish cancel, 31.4 pushes that cancel it, and every squish cancel kept. The same
+  ending was made again with the pushes on the corner. It is not deterministic, so it
+  found other squish cancels, and it reached the cap at shot 343,312. Its search took
+  352 s, its replay check 668.4 s on one copy of the game and one corner, and its
+  pushes 11.3 s on 16 corners, for 5.84 million placements. Published to a folder, a row
+  took 51.3 bytes and the input tree 0.9 more; the pushes and their summary columns were
+  11.9 of the 51.3. The summary columns agreed with the join on the table of pushes for
+  all 100,000 rows. `m64 --push` played a push of a row: 54.612 units, the angle of
+  collision -16649, and Mario idle after it at 413.2 of speed, 120.5 above the lava.
+
+`sc_db.py`'s part was checked with a script that is not in the repository, as the earlier
+pull requests' were: that run and the determinism check's published to a store in a
+folder, the views and the join read back, and `m64 --push` on a push the row lists and on
+one it does not, which was refused. `checkedOnGame` was checked the same way: two runs of
+920 squish cancels published into a copy of that store, one with the replay check and
+one without. They read true and false, by run and by row, the older run's rows read
+empty, and the database viewer offers the column as a filter. The movie of a row of the
+run without the check was made and matched the game bit for bit.

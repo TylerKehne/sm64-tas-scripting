@@ -542,7 +542,10 @@ not, once the cost model is off (`"costModel": false` in `config.json` for a dia
 - A solution is only ever a diff, and every export replays it from the stage's start frame
   on the stage's own resource (`ExportSolutions`). On a corner stage, the replay check first
   keeps only the solutions the game reproduces (`VerifyOnGame`), so an exported movie is,
-  either way, what the game does with those inputs.
+  either way, what the game does with those inputs. A corner stage with
+  `"replayOnGame": false` skips that check. Its movies are then what the corner does,
+  which the parity tests show to be what the game does (ROADMAP 4.13), but nothing in the
+  run plays them on the game.
 
 **Exports.** Each stage writes `<outputDirectory>/solutions/<stage>.json` (frames as
 `[frame, buttons, stickX, stickY]` plus the named metrics) and, with `"export": true`, one

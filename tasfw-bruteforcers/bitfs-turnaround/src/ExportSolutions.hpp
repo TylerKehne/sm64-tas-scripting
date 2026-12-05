@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include <BitfsScEndingPushes.hpp>
 #include <Sm64Resource.hpp>
 #include <tasfw/Inputs.hpp>
 #include <tasfw/Script.hpp>
@@ -147,4 +148,69 @@ private:
 		std::snprintf(line, sizeof(line), "%s: the row has %.17g, the game %lld", name, *row, (long long)game);
 		CustomStatus.problems.push_back(line);
 	}
+};
+
+// The bully pushes that cancel each solution's squish (ROADMAP 4.31; docs/solutions-
+// database.md, "The bully pushes are stored"). Replays each diff from `startFrame` in a
+// sandbox and reads the export's probe (BitfsScEndingPushes) on the frame it ends on, the
+// frame before the squish, where the probe plays every placement of the bully. Keeps how
+// many placements were played, which was the first whose push cancels the squish, and
+// every push that does.
+class ExportPushes : public TopLevelScript<Sm64Resource, BitfsScEndingPushes>
+{
+public:
+	struct Solution
+	{
+		int64_t frame = -1;      // the frame the diff ends on
+		bool onPlatform = false; // the pyramid was Mario's platform there, so nothing was played
+		int placementsPlayed = 0;
+		int firstCancel = -1;    // the first placement, in CatchPlacements' order, whose push cancels the squish; -1 for none
+		std::vector<BitfsScEndingPushes::Push> cancels; // every push that cancels it, in that order
+	};
+	class CustomScriptStatus
+	{
+	public:
+		std::vector<Solution> solutions; // one for each diff, in their order
+	};
+	CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+	ExportPushes(int64_t startFrame, const std::vector<const M64Diff*>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+	bool validation() override { return true; }
+
+	bool execution() override
+	{
+		LongLoad(_startFrame);
+		Save(); // every replay below returns here by a load, not by playing the movie again
+		CustomStatus.solutions.reserve(_diffs.size());
+		for (const M64Diff* diff : _diffs)
+		{
+			ExecuteAdhoc([&]()
+				{
+					Apply(*diff);
+					Solution solution;
+					solution.frame = int64_t(GetCurrentFrame());
+					const auto& probe = GetMetrics(solution.frame);
+					solution.onPlatform = probe.onPlatform;
+					solution.placementsPlayed = int(probe.played.size());
+					for (size_t index = 0; index < probe.played.size(); index++)
+					{
+						if (!probe.played[index].cancels)
+							continue;
+						if (solution.firstCancel < 0)
+							solution.firstCancel = int(index);
+						solution.cancels.push_back(probe.played[index]);
+					}
+					CustomStatus.solutions.push_back(std::move(solution));
+					return true;
+				});
+		}
+		return true;
+	}
+
+	bool assertion() override { return CustomStatus.solutions.size() == _diffs.size(); }
+
+private:
+	int64_t _startFrame;
+	const std::vector<const M64Diff*>& _diffs;
 };

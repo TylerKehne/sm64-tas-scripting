@@ -5,6 +5,7 @@
 #include "Tests.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -31,6 +32,7 @@
 
 #include <BitFsAreFixer.hpp>
 #include <BitFsObjects.hpp>
+#include <BitfsScEndingPushes.hpp>
 #include <MarioDeath.hpp>
 #include <Sm64ActionNames.hpp>
 #include <Scattershot_BitfsDr.hpp>
@@ -42,18 +44,30 @@ namespace
 {
 	fs::path g_config;
 
-	// One resource on the config's first DLL, built in place like the pipeline's (a LibSm64
-	// is never moved), cost model off so every count is exact.
+	// Copies of the game on the config's DLLs, `count` of them from the copy numbered
+	// `first`, built in place like the pipeline's (a LibSm64 is never moved), cost model off
+	// so every count is exact. Each copy needs a DLL of its own: a process loads a path once.
+	void GameCopies(PipelineConfig pipeline, size_t first, size_t count, std::vector<LibSm64>& resources)
+	{
+		pipeline.threads = int(first + count);
+		const std::vector<fs::path> paths = pipeline.DllPaths();
+		resources.reserve(resources.size() + count);
+		for (size_t i = first; i < first + count; i++)
+		{
+			LibSm64Config config;
+			config.dllPath = paths.at(i);
+			config.saveMode = pipeline.saveMode;
+			if (!LibSm64::VersionFromPath(config.dllPath, config.countryCode))
+				config.countryCode = pipeline.countryCode;
+			resources.emplace_back(config);
+			resources.back().useCostModel = false;
+		}
+	}
+
+	// One resource on the config's first DLL.
 	void OneResource(const PipelineConfig& pipeline, std::vector<LibSm64>& resources)
 	{
-		LibSm64Config config;
-		config.dllPath = pipeline.DllPaths().at(0);
-		config.saveMode = pipeline.saveMode;
-		if (!LibSm64::VersionFromPath(config.dllPath, config.countryCode))
-			config.countryCode = pipeline.countryCode;
-		resources.reserve(1);
-		resources.emplace_back(config);
-		resources.back().useCostModel = false;
+		GameCopies(pipeline, 0, 1, resources);
 	}
 
 	// What a stage runs on, built as the pipeline builds it (main.cpp): the game itself, or
@@ -847,6 +861,7 @@ namespace
 		float marioZ = 0;
 		float marioVelY = 0;
 		float fSpd = 0;
+		int16_t faceYaw = 0;
 		uint32_t action = 0;
 		float nX = 0;
 		float nY = 0;
@@ -863,7 +878,8 @@ namespace
 	// `frames` frames from it on, advanced to and then loaded back to. With the ending's
 	// metric script it asks for every recorded frame's metrics, which the engine computes on
 	// the advance anyway, and that runs the squish probe on the frames the next frame's face
-	// squishes him on; with the default metric script it is the plain replay the other is
+	// squishes him on; with the export's (BitfsScEndingPushes) the same, and that plays every
+	// placement there; with the default metric script it is the plain replay the others are
 	// compared with.
 	template <class TMetricScript>
 	class ProbeTrace : public TopLevelScript<Sm64Resource, TMetricScript>
@@ -884,8 +900,12 @@ namespace
 			std::vector<int> probeBullyHits;    // whether the bully was among them
 			std::vector<int> probeInvinc;       // and his invincibility timer after
 			std::vector<int64_t> probeFrames;   // and the frame
+			std::vector<int> probeIndices;      // and the placement, in CatchPlacements' order
 			std::vector<int> catches;           // the catch read on each counted frame
 			std::vector<float> targetNx;        // the normal the metric measures the error against, per counted frame
+			std::vector<BitfsScEndingPushes::Push> played; // the export's probe: every placement played on the first frame it played any
+			float bullyHitbox = 0;              // the bully's hitbox radius and Mario's, which the knockback reads
+			float marioHitbox = 0;
 		};
 		CustomScriptStatus CustomStatus = CustomScriptStatus();
 
@@ -901,6 +921,8 @@ namespace
 			Object* objectPool = (Object*)(this->ReadState("gObjectPool"));
 			Object* pyramid = &objectPool[84];
 			Object* bully = &objectPool[27];
+			CustomStatus.bullyHitbox = bully->hitboxRadius;
+			CustomStatus.marioHitbox = marioState->marioObj->hitboxRadius;
 			for (int i = 0; i < 300 && CustomStatus.departureFrame < 0; i++)
 			{
 				this->AdvanceFrameRead();
@@ -930,7 +952,18 @@ namespace
 
 		void Record(std::vector<ProbeTraceFrame>& into, bool count, MarioState* marioState, Object* pyramid, Object* bully)
 		{
-			if constexpr (!std::is_same_v<TMetricScript, DefaultMetricScript<Sm64Resource>>)
+			if constexpr (std::is_same_v<TMetricScript, BitfsScEndingPushes>)
+			{
+				const auto& metrics = this->GetMetrics(int64_t(this->GetCurrentFrame()));
+				if (count && !metrics.played.empty())
+				{
+					CustomStatus.probedFrames++;
+					CustomStatus.probeFrames.push_back(int64_t(this->GetCurrentFrame()));
+					if (CustomStatus.played.empty())
+						CustomStatus.played = metrics.played;
+				}
+			}
+			else if constexpr (!std::is_same_v<TMetricScript, DefaultMetricScript<Sm64Resource>>)
 			{
 				const auto& metrics = this->GetMetrics(int64_t(this->GetCurrentFrame()));
 				if (count && metrics.probed)
@@ -943,6 +976,7 @@ namespace
 					CustomStatus.probeBullyHits.push_back(metrics.probeBullyHit ? 1 : 0);
 					CustomStatus.probeInvinc.push_back(metrics.probeInvincTimer);
 					CustomStatus.probeFrames.push_back(int64_t(this->GetCurrentFrame()));
+					CustomStatus.probeIndices.push_back(metrics.probeIndex);
 				}
 				if (count)
 				{
@@ -960,6 +994,7 @@ namespace
 			f.marioZ = marioState->pos[2];
 			f.marioVelY = marioState->vel[1];
 			f.fSpd = marioState->forwardVel;
+			f.faceYaw = marioState->faceAngle[1];
 			f.action = marioState->action;
 			f.nX = pyramid->oTiltingPyramidNormalX;
 			f.nY = pyramid->oTiltingPyramidNormalY;
@@ -1843,6 +1878,324 @@ TEST_CASE("export-solution: an ending run again keeps the same squish cancels, a
 	char line[160];
 	std::snprintf(line, sizeof(line), "%zu squish cancel(s) in %d shots, the same on both runs; solution %zu's movie the same file both ways",
 		first.solutions.size(), 300, last);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The knockback of a bully's push as the decomp works it out (interaction.c:
+	// push_mario_out_of_object, then bully_knock_back_mario with init_bully_collision_data
+	// and transfer_bully_speed), in the same 32-bit floats. From Mario as the frame starts
+	// with him and the bully as the probe writes it: the angle of collision, and Mario's
+	// facing and speed after the knockback. It leaves out the wall check of
+	// push_mario_out_of_object: there is no wall beside the pyramid's top.
+	struct Knockback
+	{
+		int16_t angle = 0;   // push_mario_out_of_object's pushAngle
+		int16_t faceYaw = 0; // Mario after the knockback
+		float speed = 0;
+	};
+
+	Knockback KnockBack(float marioX, float marioZ, float forwardVel, int16_t faceYaw, float bullyX, float bullyZ, float bullySpeed, int16_t bullyYaw, float bullyHitbox, float marioHitbox)
+	{
+		// The push: Mario set the two hitbox radii and the padding from the bully, on the
+		// line from the bully to him.
+		Knockback after;
+		after.angle = atan2s(marioZ - bullyZ, marioX - bullyX);
+		const float minDistance = bullyHitbox + marioHitbox + BitfsScEndingMetrics::PushPadding;
+		const float pushedX = bullyX + minDistance * sins(uint16_t(after.angle));
+		const float pushedZ = bullyZ + minDistance * coss(uint16_t(after.angle));
+
+		// Each body's velocity, a negative speed turned round; then the speed along the line
+		// between them handed from Mario to the bully, or the other way when Mario stands.
+		struct Body
+		{
+			float posX;
+			float posZ;
+			float velX;
+			float velZ;
+			float ratio;
+		};
+		const auto body = [](float x, float z, float speed, int16_t yaw, float ratio)
+		{
+			if (speed < 0.0f)
+			{
+				speed *= -1.0f;
+				yaw = int16_t(yaw + 0x8000);
+			}
+			return Body { x, z, speed * sins(uint16_t(yaw)), speed * coss(uint16_t(yaw)), ratio };
+		};
+		Body mario = body(pushedX, pushedZ, forwardVel, faceYaw, bullyHitbox * 3 / 53);
+		Body bully = body(bullyX, bullyZ, bullySpeed, bullyYaw, 53.0f / bullyHitbox);
+		const auto transfer = [](Body& one, Body& two)
+		{
+			const float rx = two.posX - one.posX;
+			const float rz = two.posZ - one.posZ;
+			const float projected1 = (rx * one.velX + rz * one.velZ) / (rx * rx + rz * rz);
+			const float projected2 = (-rx * two.velX - rz * two.velZ) / (rx * rx + rz * rz);
+			two.velX += two.ratio * projected1 * rx - projected2 * -rx;
+			two.velZ += two.ratio * projected1 * rz - projected2 * -rz;
+			one.velX += -projected1 * rx + one.ratio * projected2 * -rx;
+			one.velZ += -projected1 * rz + one.ratio * projected2 * -rz;
+		};
+		if (forwardVel != 0.0f)
+			transfer(mario, bully);
+		else
+			transfer(bully, mario);
+
+		// Mario faces along his new velocity, at its speed. Where that is more than a quarter
+		// turn from where he faced, he is turned round and the speed made negative.
+		const int16_t newYaw = atan2s(mario.velZ, mario.velX);
+		after.faceYaw = newYaw;
+		after.speed = std::sqrt(mario.velX * mario.velX + mario.velZ * mario.velZ);
+		const int16_t turn = int16_t(newYaw - faceYaw);
+		if (turn < -0x4000 || turn > 0x4000)
+		{
+			after.faceYaw = int16_t(after.faceYaw + 0x8000);
+			after.speed *= -1.0f;
+		}
+		return after;
+	}
+
+	// The small bully's hitbox and hurtbox radii (the decomp's sSmallBullyHitbox) and Mario's
+	// hitbox radius, which the knockback and the push distances are made of.
+	constexpr float SmallBullyHitbox = 73.0f;
+	constexpr float SmallBullyHurtbox = 63.0f;
+	constexpr float MarioHitbox = 37.0f;
+
+	// A push step's distance, as the probe works it out for the small bully and Mario
+	// (CatchPlacements) and as the database's table of pushes holds it (scripts/sc_db.py,
+	// push_distances): PushCount steps from just over 52 to just under 115.
+	float StepDistance(int step)
+	{
+		const float longest = SmallBullyHitbox + MarioHitbox + BitfsScEndingMetrics::PushPadding;
+		const float farthest = longest - (longest - SmallBullyHurtbox) - BitfsScEndingMetrics::ReachMargin;
+		const float nearest = BitfsScEndingMetrics::ReachMargin;
+		const float behind = farthest - (farthest - nearest) * float(step) / float(BitfsScEndingMetrics::PushCount - 1);
+		return longest - behind;
+	}
+
+	bool SameBits(float a, float b)
+	{
+		return std::bit_cast<uint32_t>(a) == std::bit_cast<uint32_t>(b);
+	}
+
+	bool SamePushes(const std::vector<BitfsScEndingPushes::Push>& a, const std::vector<BitfsScEndingPushes::Push>& b)
+	{
+		return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const BitfsScEndingPushes::Push& x, const BitfsScEndingPushes::Push& y)
+			{
+				return x.number == y.number && x.cancels == y.cancels && x.action == y.action && x.faceYaw == y.faceYaw
+					&& SameBits(x.speed, y.speed) && SameBits(x.height, y.height) && SameBits(x.bullyX, y.bullyX) && SameBits(x.bullyZ, y.bullyZ);
+			});
+	}
+}
+
+// The export's probe (BitfsScEndingPushes; docs/solutions-database.md, "The bully pushes are
+// stored"; ROADMAP 4.31). The ending's probe stops at the first push that cancels the squish;
+// the export's plays every placement the catch offers. On the maintainer's example movie it
+// first plays on the frame before the squish, as many placements as the ending's catch counts
+// there. Its first push that cancels is the ending probe's, with Mario's action, speed and
+// height after it the same bit for bit. It leaves no trace: the frames after it, advanced to
+// and loaded back to, are the plain replay's (hard rule 1), and a second run reads the same.
+// Each push's number is its step and its angle of collision, and its distance is the table's
+// for its step. The angle is the one the game takes from Mario and the bully. For every push
+// that cancels, the knockback worked out from the decomp's code gives Mario's facing and speed
+// as the game leaves them, bit for bit, so the angle stored is the one the knockback read.
+TEST_CASE("export-pushes: on the example's catch the export's probe plays every placement with the knockback's own angle, and leaves the game as it found it")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	Configuration config = pipeline.ScattershotConfiguration(pipeline.stages.at(0));
+	M64 m64(ExampleMovie(config));
+	REQUIRE_MESSAGE(m64.load(), "the example movie is not beside the config's movie");
+
+	const int frames = 10;
+	const BitfsScEndingArgs args = ExampleArgs();
+	auto plain = TopLevelScriptBuilder<ProbeTrace<DefaultMetricScript<Sm64Resource>>>::Build(m64).ImportResource(&resources[0]).Run(ExampleCrossing, frames);
+	REQUIRE(plain.asserted);
+	auto ending = TopLevelScriptBuilder<ProbeTrace<BitfsScEndingMetrics>>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(ExampleCrossing, frames);
+	REQUIRE(ending.asserted);
+	REQUIRE(ending.probedFrames == 1);
+	REQUIRE(ending.squishCancels == 1);
+	const size_t at = size_t(ending.probeFrames[0] - plain.departureFrame); // the frame before the squish, among the recorded ones
+	REQUIRE(at < plain.forward.size());
+
+	auto pushes = TopLevelScriptBuilder<ProbeTrace<BitfsScEndingPushes>>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(ExampleCrossing, frames);
+	REQUIRE(pushes.asserted);
+	REQUIRE(!pushes.probeFrames.empty());
+	CHECK(pushes.probeFrames[0] == ending.probeFrames[0]);
+	CHECK(int(pushes.played.size()) == ending.catches[at]);
+	CHECK(pushes.forward == plain.forward);
+	CHECK(pushes.reloaded == plain.forward);
+
+	const auto first = std::find_if(pushes.played.begin(), pushes.played.end(), [](const BitfsScEndingPushes::Push& push) { return push.cancels; });
+	REQUIRE(first != pushes.played.end());
+	CHECK(int(first - pushes.played.begin()) == ending.probeIndices[0]);
+	CHECK(first->action == ending.probeActions[0]);
+	CHECK(SameBits(first->speed, ending.probeSpeeds[0]));
+	CHECK(SameBits(first->height, ending.probeHeights[0]));
+
+	CHECK(pushes.bullyHitbox == SmallBullyHitbox);
+	CHECK(pushes.marioHitbox == MarioHitbox);
+	const ProbeTraceFrame& mario = plain.forward[at];
+	REQUIRE(mario.frame == ending.probeFrames[0]);
+	int cancels = 0;
+	int lowStep = BitfsScEndingMetrics::PushCount;
+	int highStep = -1;
+	for (const BitfsScEndingPushes::Push& push : pushes.played)
+	{
+		CAPTURE(push.number);
+		CHECK(push.number == BitfsScEndingPushes::Number(push.step, push.angle));
+		CHECK(SameBits(push.distance, StepDistance(push.step)));
+		const Knockback after = KnockBack(mario.marioX, mario.marioZ, mario.fSpd, mario.faceYaw, push.bullyX, push.bullyZ, args.bullySpeed, push.bullyYaw, SmallBullyHitbox, MarioHitbox);
+		CHECK(after.angle == push.angle);
+		if (!push.cancels)
+			continue;
+		cancels++;
+		lowStep = std::min(lowStep, push.step);
+		highStep = std::max(highStep, push.step);
+		CHECK(push.action == ACT_IDLE);
+		CHECK(after.faceYaw == push.faceYaw);
+		CHECK(SameBits(after.speed, push.speed));
+	}
+
+	auto again = TopLevelScriptBuilder<ProbeTrace<BitfsScEndingPushes>>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(ExampleCrossing, frames);
+	REQUIRE(again.asserted);
+	CHECK(again.probeFrames == pushes.probeFrames);
+	CHECK(SamePushes(again.played, pushes.played));
+	CHECK(again.forward == plain.forward);
+
+	char line[320];
+	std::snprintf(line, sizeof(line), "the export's probe played %zu placements on frame %lld (on %d recorded frame(s) in all); %d pushes cancel the squish, steps %d to %d; the first is placement %d, the ending probe's",
+		pushes.played.size(), (long long)pushes.probeFrames[0], pushes.probedFrames, cancels, lowStep, highStep, int(first - pushes.played.begin()));
+	MESSAGE(line);
+}
+
+// The pushes of an ending run's squish cancels (WorkOutPushes, Stages.hpp; ROADMAP 4.31): the
+// ending from the fourth example's last crossing, as the export-solution case runs it, then
+// what the pipeline does after the search: the replay on the game (VerifyOnGame) and the
+// pushes on the stage's own resource, here one corner. Each squish cancel's replay there is
+// cancelled first by the push the search recorded. The same pushes are worked out on three
+// copies of the game, whose threads each take every third squish cancel: the corner gives
+// the game's pushes, bit for bit, and how the squish cancels are split among threads
+// changes nothing. Each squish cancel carries its pushes,
+// in ascending order and each once, as many as its pushCount, with its pushShortest and
+// pushLongest the distances of its first and last push's step. A row of each, as
+// scripts/sc_db.py m64 --push hands it to --export-row, plays the same pushes (RowPushes).
+// Each push's angle is the one the game takes from Mario on the row's frame and the bully,
+// and the decomp's knockback gives the facing and the speed the game leaves him with.
+TEST_CASE("export-pushes: an ending run's squish cancels get the game's pushes on the corner, on one resource or three, and each row plays the same")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = SouthwestMovie(pipeline);
+	REQUIRE_MESSAGE(fs::exists(movie), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> games;
+	GameCopies(pipeline, 0, 1, games);
+	std::vector<LibSm64> three;
+	GameCopies(pipeline, 1, 3, three);
+	pipeline.threads = 1;
+	pipeline.outputDirectory = TestOutputDirectory();
+	StageConfig stage = StageOfType(pipeline, "sc-ending");
+	stage.input.reset();
+	stage.m64 = movie;
+	stage.startFrame = SouthwestCrossing;
+	stage.args.erase("initialFrame"); // as in the export-solution case
+	stage.args["targetQuadrant"] = 4;
+	stage.scattershot["deterministic"] = true;
+	stage.scattershot["seed"] = 6;
+	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["csvSamplePeriod"] = 1000000;
+	stage.visualize.reset();
+	const float bullySpeed = float(stage.args.value("bullySpeed", double(BitfsScEndingArgs().bullySpeed)));
+
+	std::shared_ptr<const BitfsCornerLevel> level;
+	StageResource on(games[0], pipeline, stage, level);
+	StageContext context { pipeline, stage, on.pointers, games[0], nullptr };
+	SolutionSet set = RunStage(context);
+	REQUIRE(!set.solutions.empty());
+	CHECK(VerifyOnGame(context, set) == 0);
+	const size_t found = set.solutions.size();
+	SolutionSet onGame = set;
+	CHECK_NOTHROW(WorkOutPushes(context, set)); // on the stage's corner, as the pipeline works them out
+	std::vector<Sm64Resource*> threeGames { &three[0], &three[1], &three[2] };
+	const StageContext gameContext { pipeline, stage, threeGames, games[0], nullptr };
+	CHECK_NOTHROW(WorkOutPushes(gameContext, onGame));
+	REQUIRE(set.solutions.size() == found);
+	REQUIRE(onGame.solutions.size() == found);
+	CHECK(onGame.ToJson() == set.ToJson());
+
+	size_t pushCount = 0;
+	size_t played = 0;
+	for (size_t i = 0; i < set.solutions.size(); i++)
+	{
+		CAPTURE(i);
+		const SolutionRecord& record = set.solutions[i];
+		REQUIRE(record.pushes.has_value());
+		const std::vector<int32_t>& numbers = *record.pushes;
+		REQUIRE(!numbers.empty());
+		CHECK(std::adjacent_find(numbers.begin(), numbers.end(), [](int32_t a, int32_t b) { return a >= b; }) == numbers.end());
+		CHECK(Metric(record, "pushCount") == double(numbers.size()));
+		CHECK(Metric(record, "placementsPlayed") >= double(numbers.size()));
+		CHECK(SameBits(float(Metric(record, "pushShortest")), StepDistance(numbers.front() / BitfsScEndingPushes::AnglesPerStep)));
+		CHECK(SameBits(float(Metric(record, "pushLongest")), StepDistance(numbers.back() / BitfsScEndingPushes::AnglesPerStep)));
+		pushCount += numbers.size();
+		played += size_t(Metric(record, "placementsPlayed"));
+
+		// The row as scripts/sc_db.py m64 hands it to --export-row: the inputs and, as its
+		// metrics, the state the database keeps of the squish cancel.
+		SolutionSet row;
+		row.stage = set.stage;
+		row.type = set.type;
+		row.startFrame = set.startFrame;
+		row.setup = set.setup;
+		SolutionRecord rowRecord { record.m64Diff, {} };
+		for (const char* name : { "squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "faceYaw", "pyraNormX", "pyraNormY", "pyraNormZ" })
+			rowRecord.metrics[name] = Metric(record, name);
+		row.solutions.push_back(rowRecord);
+		const auto sortedNumbers = [](const std::vector<BitfsScEndingPushes::Push>& pushes)
+		{
+			std::vector<int32_t> sorted;
+			for (const BitfsScEndingPushes::Push& push : pushes)
+				sorted.push_back(push.number);
+			std::sort(sorted.begin(), sorted.end());
+			sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+			return sorted;
+		};
+		const std::vector<BitfsScEndingPushes::Push> cancels = RowPushes(games[0], pipeline, stage, movie, row, nullptr);
+		CHECK(sortedNumbers(cancels) == numbers);
+		if (i == 0)
+		{
+			// The committed config names the ending's start frame from its hand-overs
+			// ("initialFrame": "input:equilibriumFrame"), so a row's pushes are played with the
+			// run's hand-overs as the stage's input: the same pushes.
+			StageConfig fromInput = stage;
+			fromInput.input = "handover";
+			fromInput.args["initialFrame"] = "input:equilibriumFrame";
+			SolutionSet handOver;
+			handOver.stage = "handover";
+			handOver.solutions.push_back(SolutionRecord { {}, { { "equilibriumFrame", double(SouthwestCrossing) } } });
+			CHECK(sortedNumbers(RowPushes(games[0], pipeline, fromInput, movie, row, &handOver)) == numbers);
+			CHECK_THROWS_WITH_AS(RowPushes(games[0], pipeline, fromInput, movie, row, nullptr), doctest::Contains("but the stage has no input"), std::exception);
+		}
+
+		const float x = float(Metric(record, "marioX"));
+		const float z = float(Metric(record, "marioZ"));
+		const float speed = float(Metric(record, "fSpd"));
+		const int16_t face = int16_t(Metric(record, "faceYaw"));
+		for (const BitfsScEndingPushes::Push& push : cancels)
+		{
+			CAPTURE(push.number);
+			const Knockback after = KnockBack(x, z, speed, face, push.bullyX, push.bullyZ, bullySpeed, push.bullyYaw, SmallBullyHitbox, MarioHitbox);
+			CHECK(after.angle == push.angle);
+			CHECK(after.faceYaw == push.faceYaw);
+			CHECK(SameBits(after.speed, push.speed));
+		}
+	}
+
+	char line[240];
+	std::snprintf(line, sizeof(line), "%zu squish cancel(s), every one kept on the game, with %.1f pushes each of %.1f placements played, the same on the corner and on three copies of the game; each row plays its pushes",
+		set.solutions.size(), double(pushCount) / double(set.solutions.size()), double(played) / double(set.solutions.size()));
 	MESSAGE(line);
 }
 
