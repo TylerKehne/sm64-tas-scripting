@@ -112,6 +112,8 @@ The panel sits on the left of the plot and works like a shop's filters (the main
   hold it. Checked values pass; with none checked, every row passes. Which columns are
   categorical is declared, never guessed from their values (the maintainer, 2026-10-03):
   in the viewer by the run's `categorical` list, in the database viewer by `schema.json`.
+  A column added to `sc_db.py` since the store's last publish is not in the store's
+  `schema.json` yet, so for it the database viewer goes by `sc_db.py`'s own list.
   A categorical column with more than 256 values (`FACET_VALUES_CAP`) becomes a range,
   and its section says so.
 - Every other column has a **min** and a **max** box, applied with Enter. Under them it
@@ -244,28 +246,72 @@ as CI does. On Windows it runs under `pythonw`, with no console.
 
 ### Starting it
 
+A double click starts it, with no argument (the maintainer, 2026-12-05): on
+`analysis/db_viewer.cmd` on Windows, and on `analysis/db_viewer.sh` on Linux where the file
+manager runs scripts; the `.sh` also runs from a terminal. The `.cmd` starts the app with
+the environment's `pythonw`, so that no console window opens. Before the environment is
+made, it starts the app with the newest Python (`py -3`, else `python`) in its own console,
+which shows the environment being made and stays open when the start fails. Each
+launcher keeps the line endings it needs in every checkout (`.gitattributes`): LF for the
+`.sh`, which Linux needs, and CR LF for the `.cmd`. From a console:
+
 ```
 python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 ```
 
-The store is `--store`, else the one `SC_DB_STORE` names, else the store on R2, and is
-opened as `sc_db.py sql` opens it (README.md, "The solutions database"). `--store` takes
-`r2://<bucket>[/<folder>]` or a folder, a mirror among them (the maintainer, 2026-12-04:
-a mirror is opened with `--store`, and there is no `--mirror`). The store on R2 needs a key
-in the environment: the publisher's for now, a reader's once the readers' keys are made
-(the maintainer, 2026-12-04). The window's title names the store, and no message shows
-the key. The app runs in `sc_db.py`'s environment and makes it on its first start, which
-needs Python 3.11 or later. `--exe` and `--config` are for the movies (below), which
-`sc_db.py m64` makes from the same store.
+The first window is the store window (below), and it waits for the reader, even when the
+store in its box would open (the maintainer, 2026-12-05). Its box starts with the store
+last chosen there, which this machine's settings file keeps (README.md, "The solutions
+database"); until one has been chosen, with the one `SC_DB_STORE` names, else the store on
+R2. Open, or Enter, opens it, or another store chosen first. When the store opens, the
+store window closes and the main window opens. When it cannot be opened, the store window
+stays, with the reason in red, and another store can be chosen; Cancel ends the app.
+`--store` opens a store at once, for one start, and is not kept: the store window then
+shows only when that store cannot be opened.
+
+A store is a folder, a mirror among them, or `r2://<bucket>[/<folder>]`, and is opened as
+`sc_db.py sql` opens it (the maintainer, 2026-12-04: there is no `--mirror`). The store on
+R2 needs a key in the environment: the publisher's for now, a reader's once the readers'
+keys are made (the maintainer, 2026-12-04). The window's title names the store, and no
+message shows the key.
+
+The app runs in `sc_db.py`'s environment and makes it on its first start, which needs
+Python 3.11 or later. A start with no console that finds the environment in need of an
+install starts again in a console, which shows the install. An error that ends the app is
+shown in a message box, and on the console when there is one. An error of the app's own
+code while it runs is shown on the status line. `--exe` and `--config` are for the movies
+(below), which `sc_db.py m64` makes from the same store.
+
+### The store window
+
+It lists the stores this machine knows: the store open, or asked for at the start, the one
+chosen last, the mirrors on this machine's list that are there, the one `SC_DB_STORE`
+names, and the store on R2. Its box also takes a store typed in, and Folder… picks a
+folder. Open, or Enter, opens the chosen store on a thread of its own, so that the window
+answers while it opens; Open is greyed meanwhile. A store that cannot be opened is refused
+in the window with the reason: no store in the folder, no key for R2, or R2 refusing the
+key. When the chosen store opens, the window closes and the store is kept in the settings
+file for the next start. Only a store chosen there is kept, so one that `--store` opened
+is not. Typing goes to the box as soon as the window opens, and Enter works from anywhere
+in the window. Cancel, Escape or the window's close button closes it and changes nothing.
+It opens in the middle of the main window, or of the screen when it is the first window.
 
 ### The window
 
-From left to right: the filter panel; then, from top to bottom, the three sizes, the plot
-and its toolbar, the query bar (Run, Reset, Autoscale, Equal scale), the query box, the
-table with its label and "Back to the result", and the movies' bar. The status line runs
-along the bottom and wraps at the window's width. The panes are separated by sashes. A
-query runs on a thread of its own, one at a time, so the window answers while DuckDB
-works; Run is greyed while one runs.
+Along the top runs the store line: "Store", Change…, and the store's location; for a
+mirror also the store it copies, the setups or tables it holds when not all, and when it
+was last brought up to date. Under it, from left to right: the filter panel; then, from
+top to bottom, the three sizes, the plot and its toolbar, the query bar (Run, Reset,
+Autoscale, Equal scale), the query box, the table with its label and "Back to the result",
+and the movies' bar. The status line runs along the bottom and wraps at the window's
+width. The panes are separated by sashes. A query runs on a thread of its own, one at a
+time, so the window answers while DuckDB works; Run is greyed while one runs.
+
+Change… opens the store window. A store it opens gets a new main window in this one's
+place, and this window's query thread and timers end with it. Change… is refused, with a
+message on the status line, while a query runs or movies are made, which would go on
+unseen. A store open in a window shows the rows it had when it was opened; Change… and
+Open on the same store open it again with what was published since.
 
 ### The filter panel and the query it writes
 
@@ -516,3 +562,4 @@ measured against these tables.
 | 2026-12-04 | The database viewer draws 200,000 arrows at the most, an arrow a row. A larger result is binned by a query the app writes into the box, where the sizes can be changed; the table lists the bins; a zoom only magnifies. Grouping on the screen by cells that follow the zoom was built first and rejected. |
 | 2026-12-04 | The database viewer shows the base query's size, the binned result's size and the bin size explicitly. Both plots are square to their units by default; an Equal scale box, unticked, stretches each axis to fill the plot. A resize redraws the plot once, when it has ended. |
 | 2026-12-04 | The database viewer opens a mirror with `--store <folder>`, as it opens any store; there is no `--mirror`. |
+| 2026-12-05 | The database viewer starts with a double click and no argument, on Windows and Linux alike. The store is chosen in the app and kept for the next start. The store window waits for the reader at the start, with the store chosen last in its box: a first window that opened that store by itself closed before he could choose another. Updating a mirror from the app is not built: the maintainer is thinking about how partial updates will work. |

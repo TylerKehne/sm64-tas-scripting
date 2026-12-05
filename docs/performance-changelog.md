@@ -4,6 +4,31 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-05: a store's views get the columns that none of its files has (ROADMAP 4.7)
+
+Not a framework change; `scripts/sc_db.py` (`Store.connect`) and the database viewer's
+list of categorical columns. A query that named a column none of the store's files has
+failed, as one naming `checkedOnGame` did on the store on R2 after the fifth pull request.
+Opening a store now makes the views, asks DuckDB for their columns, and makes them again
+with each missing column added, NULL in every row. For a store whose files have every
+column the statements are the same as before, byte for byte, so only a store with a
+column missing costs more to open.
+
+| What was measured | Before | After |
+|---|---|---|
+| Opening the store on R2 (two runs, one column missing), all of `connect`, two tries each | 0.87 and 0.90 s | 0.95 and 1.01 s |
+| Asking DuckDB for the views' columns, in that | - | 0.01 s, no request |
+| Making the views again with the missing column, in that | - | 0.09 s, no request |
+| Nine queries on a mirror of that store (168,226 rows), best of five each | 1 to 8 ms | 1 to 9 ms, the same answers |
+
+The nine queries were a plain count, a narrow and a wide filter, two filters on the
+setup's folders, one run's rows, a count by approach, a join on the table of pushes, and a
+filter on the runs. In each, DuckDB's plan (`EXPLAIN`) read the same columns of the files,
+with the same filters, as before the change, and the plain count is still answered from
+the files' footers. The form first tried combined each view's files with an empty table
+that has every column. It lost that: its plain count read the `run` column of every row
+group.
+
 ## 2026-12-04: an ending stage works out its bully pushes on its own resources, and a corner stage's replay check on the game can be turned off (ROADMAP 4.31, 4.7, 4.23)
 
 Not a framework change; the pipeline (`WorkOutPushes` in `Stages.cpp`, `main.cpp`,

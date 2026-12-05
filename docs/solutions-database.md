@@ -979,7 +979,12 @@ once both get in, without a catalog server. A data file is written only where th
 file of its name, so no upload replaces a file a reader may be reading.
 
 A mirror is a store in a folder whose manifest names the store it copies (`mirrorOf`).
-It is only read: `publish`, `merge` and `retract` refuse it.
+It is only read: `publish`, `merge` and `retract` refuse it. Its manifest also says when
+it was last brought up to date (`mirroredAt`), and what it holds of the store when not all
+(`mirrorSetups`, `mirrorTables`). The folders of a machine's mirrors are listed in a
+settings file of the user's there, and a `publish` from that machine brings the mirrors of
+the store it published to up to date (the maintainer, 2026-12-05: a publish goes to the
+store and to its mirrors).
 
 A run's hand-overs are kept for every run, as the solutions file the stage read. A rerun
 needs them, and anyone can go on from them. Runs that start from the same hand-overs
@@ -1050,7 +1055,9 @@ join. A column that is the same for a whole run costs at most a bit a row.
 Rules for growth:
 
 - Every column but `run` and `ordinal` may be empty. A new column is in the files written
-  after it was added, and reads as empty in the older ones.
+  after it was added, and reads as empty in the older ones. In a store that has no file
+  with it yet, it reads as empty in every row: `sc_db.py` adds to each view the columns
+  of its table that none of the view's files has.
 - A column is never renamed and never changes type or meaning. A changed meaning is a new
   column.
 - Numbered kinds (`approach`, `leaveAction`) are stored as their numbers. Their names are
@@ -1271,9 +1278,11 @@ the whole of the columns it names: 129 MB for an expression on three columns of 
 million squish cancels, and in proportion as the store grows. So the answer that holds
 for every filter is a mirror: `sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]
 [--table <table>]` copies the store, or one setup's folders, or some tables, to a local
-disk, and brings it up to date when run again. A mirror is read with `--store <folder>`,
-like any store in a folder (the maintainer, 2026-12-04; there is no `--mirror`). On a
-mirror nothing is fetched and a scan runs at the machine's speed.
+disk, and brings it up to date when run again. A publish made on the machine that holds
+the mirror brings it up to date too (the maintainer, 2026-12-05).
+A mirror is read with `--store <folder>`, like any store in a folder (the maintainer,
+2026-12-04; there is no `--mirror`). On a mirror nothing is fetched and a scan runs at
+the machine's speed.
 
 What a scan costs on a mirror is measured above: 1 to 6 billionths of a second a row,
 and 12 to 21 for a question on the pushes' distance or angle. At the planning size one
@@ -1281,12 +1290,25 @@ setup is about 625 million squish cancels. At those rates a scan of a few of its
 takes half a second to 4 seconds, and one that opens the list of pushes 7 to 13 seconds.
 All 16 setups take 16 times that. These are multiplications, not measurements, and they
 hold only while the disk delivers the columns as fast as they are read. A mirror of one
-setup would be about 41 GB.
+setup would be about 41 GB. Measured on 2026-12-05 on the week's test files (68 million
+rows in four files of 1 GB), each query cold, with Windows' file cache emptied before
+it: from an NVMe SSD, a count, a binned plot, the panel's ranges, a plot of every row
+and a narrow filter's whole rows took 0.07 to 0.44 s, 1.3 to 2 times their time from
+memory, so the processor set the pace. From a 7,200 rpm hard disk they took 22 to 35
+times as long: the plot of every row 9.5 s with 4 threads and 16.4 s with 32, against
+0.43 s. A query reads a few columns, in pieces of 250 to 375 KB spread through each
+file, and the disk moves its head to each, so it delivered 38 to 65 MB/s, about a home
+connection's speed; read from end to end, a file came at 152 MB/s. A mirror therefore
+belongs on an SSD. Those queries read 73 to 889 MB, which the SSD delivered at 0.9 to 2
+GB/s, so an SSD on a 20 Gbps USB port should keep up, and one on a 10 Gbps port take up
+to twice as long for the largest of them.
 
 What is not designed: a machine in the cloud that runs filters for readers who cannot
 hold a mirror. It would be a rented server with the store's files on its own disk, at a
 fixed price a month. The files would not change for it. It is worth looking at once the
-store is larger than the readers' disks, and not before.
+store is larger than the readers' disks, and not before. For a store of terabytes too,
+the maintainer's answer is a mirror on an SSD for a reader who wants the speed, and R2
+for one without (2026-12-05).
 
 ### The database viewer
 
@@ -1301,10 +1323,13 @@ size are shown explicitly; the plot is square to its units by default, with a bo
 stretch it; and a resize redraws the plot once, when it has ended. docs/viewers.md is the
 spec of this app and of the viewer, and of the code they share.
 
-- It is `analysis/db_viewer.py`, started by a reader: `python analysis/db_viewer.py
-  [--store <store>]`. It opens the store as `sc_db.py sql` does, on R2 or on a mirror,
-  and runs in `sc_db.py`'s environment. It makes that environment on its first start, as
-  the viewer makes its own, from a Python of 3.11 or later, which DuckDB 2.0 needs.
+- It is `analysis/db_viewer.py`, started by a reader with a double click on its launcher,
+  with no argument (the maintainer, 2026-12-05). The store is chosen in the app's first
+  window, which starts with the one chosen last and waits for the reader, and `--store`
+  opens another at once, for one start. It opens the store as `sc_db.py sql` does, on R2
+  or on a mirror, and runs in `sc_db.py`'s environment. It makes that environment on its
+  first start, as the viewer makes its own, from a Python of 3.11 or later, which DuckDB
+  2.0 needs.
 - It shares the viewer's filter panel and its arrows. They move into a module the two
   import, and the viewer works as it did. Reading a CSV, and the port through which the
   search hands a run to the viewer, stay in the viewer.
@@ -1900,3 +1925,65 @@ one it does not, which was refused. `checkedOnGame` was checked the same way: tw
 one without. They read true and false, by run and by row, the older run's rows read
 empty, and the database viewer offers the column as a filter. The movie of a row of the
 run without the check was made and matched the game bit for bit.
+
+A store can have no file with a column of its table. The store on R2 was one after the
+fifth pull request: all of its files were published before `checkedOnGame` existed. The
+copy of the store above had a newer file, so the case did not show there. DuckDB gives a
+view only the columns its files have, so a query that named such a column would fail.
+`sc_db.py` therefore adds the missing columns itself (`Store.connect`). It makes the
+views, asks DuckDB for their columns, and makes the views again with each column of the
+table that none of its files has, NULL in every row. Over R2, making them again fetches
+nothing, since DuckDB keeps the footers it read (the part of each file that says what
+its row groups hold), and takes 0.09 s; asking for the columns takes 0.01 s. `sql` with
+no query opens the store the same way before it prints the statements, so the printed
+views have the added columns too. A store whose files have every column gets the views
+it had before, byte for byte. On a store with a column missing, nine queries were
+compared with the views that lack it: DuckDB read the same columns of the files, with
+the same filters, and took as long. Among them was a plain count, which DuckDB still
+answers from the footers. The columns are not
+added by combining each view's files with an empty table that has every column: through
+that, a plain count reads a column of every row group instead of the footers. The
+database viewer offers such a column as `sc_db.py` describes it. So `checkedOnGame` has
+a checkbox for each value on the store on R2 too, though the store's `schema.json` does
+not list the column yet.
+
+**The database viewer's start, and the mirrors after a publish** (2026-12-05):
+
+- The database viewer starts with a double click and no argument (the maintainer,
+  2026-12-05). `analysis/db_viewer.cmd` starts it on Windows with the environment's
+  `pythonw`, so that no console window opens, and `analysis/db_viewer.sh` starts it on
+  Linux. The store is chosen in a window of the app, which lists this machine's mirrors
+  and the store on R2 and takes any store. It is the app's first window, and it waits for
+  the reader, with the store chosen last in its box. `--store` opens another at once, for
+  one start (docs/viewers.md, "Starting it"). The store line at the top of the main
+  window names the store, and for a mirror the store it copies and when it was last
+  brought up to date.
+- `sc_db.py` and the app keep this machine's settings in a file of the user's
+  (`settings_path()`): the list of mirrors, and the store last chosen in the app.
+- A publish goes to the store and to its mirrors (the maintainer, 2026-12-05). `mirror`
+  puts its folder on the list, and `publish` brings every mirror on the list of the store
+  it published to up to date. Each is brought up to date with the setups and tables it
+  was made with, which its manifest keeps (`mirrorSetups`, `mirrorTables`). A mirror that
+  is not there, as when its disk is not connected, stays on the list, and the next
+  publish that finds it brings it up to date; one gone for good is taken off the list by
+  hand, in the settings file. A folder on the list that holds a store of its own is taken
+  off it. A mirror that cannot be brought up to date is named, with how to bring it up to
+  date, and the publish is not undone. `retract` and `merge` leave the mirrors as they
+  are, until the next publish or `mirror`. Updating a mirror from the app is not built:
+  the maintainer is thinking about how partial updates will work.
+
+It was checked with scripts that are not in the repository. On stores in folders, with the
+two runs that the release of commit 7fa4d3f made: a publish followed by a full mirror and
+a partial one; a mirror moved away, which was skipped and stayed on the list; the same
+mirror back in its place, which the step a publish ends with brought up to date (that step
+was run on its own, since there was no third run to publish); a store of its own on the
+list, which came off it; a mirror with a broken manifest, which was named without undoing
+the publish; a retract and a merge, which left the mirrors as they were, and `mirror`
+after them; and the full mirror answering a query as the store did (27 checks). The app
+was driven through three starts: with a kept store that opens, where the first window
+waited and Enter in its box opened the store; with a kept store that is not there, then a
+store chosen in the first window, a change to another store and a Run in the new window;
+and with `--store`, which opened its store at once and did not keep it (16 checks).
+Started by its Windows launcher, it opened no console window, and its first window was
+still waiting 7 seconds later; with a broken settings file it showed the error in a
+message box. Nothing of it ran on Linux: the `.sh` was checked under Git Bash only.

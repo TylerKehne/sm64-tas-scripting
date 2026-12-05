@@ -2133,6 +2133,14 @@ goals are (status as stated by the maintainer, 2026-09-08):
         prints, his choice of 2.0.1 over 1.5.6 after the week's first evening. The
         catalog needs 2.0, and the setting lets several heavy queries share a home
         connection. `sc_db.py` therefore needs Python 3.11 or later.
+      - Counting and filtering over terabytes of rows has to be fast (the maintainer,
+        2026-12-05), past the planning size of 10 billion rows (520 GB): a few seconds at
+        best, under a minute at most, for any filter. As the design has it ("Filtering"),
+        that is a mirror's: a reader who wants the speed keeps a mirror of the store on an
+        SSD and reads it with `--store`, and one without reads R2, which slows as the
+        store grows (his decision the same day). A publish stays small, the viewer's
+        binning keeps a result small, and a mirror downloads the store once and then what
+        is new.
 
       The account on R2 is set up (2026-12-03): the bucket `sm64-bitfs-squish-cancels`
       and the publisher's key (docs/solutions-database.md, "Setting up the store on
@@ -2240,13 +2248,33 @@ goals are (status as stated by the maintainer, 2026-09-08):
       - Under a wide filter the panel's ranges still read the columns no filter names
         wherever rows pass. For a filter that a fifth of the 68 million rows pass, they
         took 18.9 s and 693 MB of a first Run's 26.7 s, where the plot took 6.6 s and 238
-        MB. At the planning size a setup has about nine times the rows. The ranges are
-        exact by design: each column's least and greatest over the rows the other filters
-        pass. A cheaper range changes what the panel shows: the whole store's range from
-        the statistics while a filter is in force, or ranges only on request, or only on
-        a mirror. Which of these, if any, is the maintainer's.
+        MB. The ranges are exact by design: each column's least and greatest over the rows
+        the other filters pass. A cheaper range changes what the panel shows: the whole
+        store's range from the statistics while a filter is in force, or ranges only on
+        request, or only on a mirror. Which is his to decide and open. It matters most to
+        a reader without a mirror. The viewer's binning keeps a result small, but not what
+        is read: DuckDB fetches the columns a query uses for every block of rows it cannot
+        skip. Reading R2 on his line, a Run with the panel's exact ranges stays under a
+        minute up to about 150 million rows for a filter on the columns the store is
+        sorted by, and up to about 65 million for a filter on any other column, which can
+        skip no block; a binned plot alone, up to about 600 and 190 million; a count on
+        one such column, up to about 700 million. The store held 168,226 rows on
+        2026-12-05. On a mirror on his SSD every query of the week's test stays under a
+        minute up to about 5 billion rows, scaled up from that test. At 1 TB the processor
+        sets the pace there, and the panel's exact ranges and a plot of every row take
+        about 2 minutes (the design, "Filtering", has the measurement). Set aside that
+        day, for his decision on the mirror: a rented server that runs the queries for
+        readers, at 99 to 259 euros a month for 8 to 16 cores at Hetzner; Basin SQL,
+        Cloudflare's engine next to R2, at $2.50 per TB read billed to the owner with no
+        cap, on Iceberg tables, for which the store's files would have to be rewritten,
+        since they hold no setup columns, which only their folders' names carry; and
+        counts per cell of a grid written with each publish, which serve only the grid's
+        columns at its bounds.
       - Neither `sc_db.py` nor the viewer has a test in CI yet, as before: part 4 was
-        checked from scripts outside the repository too.
+        checked from scripts outside the repository too, and so was part 5. One case for
+        such a test: a store none of whose files has a column of the table. The store on
+        R2 was one after part 5, and a query that named the new column failed there
+        (below).
 
       The fifth is built (2026-12-04; the design, "Built"): the bully pushes (4.31). After
       an ending's search, and a corner stage's replay check on the game, the pipeline
@@ -2280,7 +2308,39 @@ goals are (status as stated by the maintainer, 2026-09-08):
       the pushes worked out on the corner are the same as on three copies of the game,
       and each row plays the same pushes. A deterministic ending of 920 squish cancels
       wrote the same solutions file, byte for byte, with its pushes worked out on the
-      game and on the corner. Open: the reader's key, as above.
+      game and on the corner. Found after the merge: a query that named `checkedOnGame`
+      failed on the store on R2, whose files all came before the column. DuckDB gives a
+      view only the columns its files have. Each view now has every column of its
+      table, empty where no file has it, and the queries read what they read before (the
+      design, "Built"). Open: the reader's key, as above.
+
+      The database viewer starts with a double click and no argument (the maintainer,
+      2026-12-05; the design, "Built"). He found starting it from a console with the
+      store's path awkward. A launcher beside it, `analysis/db_viewer.cmd` on Windows and
+      `analysis/db_viewer.sh` on Linux, starts it, with no console window on Windows. The
+      store is chosen in a window of the app, which lists this machine's mirrors and the
+      store on R2 and takes any store. It is the app's first window and waits for the
+      reader, with the store chosen last in its box, which a settings file of the user's
+      keeps. A store that cannot be opened is refused in that window, with the reason. A
+      publish goes to the store and to its mirrors (his ask the same day): `mirror` puts
+      its folder on a list of this machine's mirrors in that file, and `publish` brings
+      the mirrors of the store it published to up to date, each with the setups and
+      tables it was made with. Scripts outside the repository checked it on folders, with
+      a full mirror and a partial one (27 checks), and drove the app through its start
+      and its store window and started it by its launcher (16 checks). Open:
+      - Updating a mirror from the app. He left it for later: he is thinking about how
+        partial updates will work.
+      - `retract` and `merge` do not bring the mirrors up to date; the next publish does,
+        or `mirror`. Until then a mirror still shows a retracted run's rows. He asked for
+        the publish; whether the other two changes should go to the mirrors as well is
+        his to decide.
+      - Nothing of it has run on Linux. No Linux machine was at hand, so the launcher's
+        paths were checked under Git Bash only, and the app's window and its settings
+        file's place on Linux are not checked.
+      - A mirror removes the files a merge replaced as soon as it is brought up to date,
+        where the store keeps them 24 hours for a reader that opened it before. A database
+        viewer open on that mirror then fails on its next query until the store is opened
+        again (Change…, Open).
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
