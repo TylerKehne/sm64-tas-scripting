@@ -2085,9 +2085,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       people, free or cheap with no way for the bill to grow, every sweep and targeted run
       published, each row with its run's seed and commit, publishing only from a binary
       whose checksum is its commit's, and the movie of any row fetchable. The design is in
-      [docs/solutions-database.md](docs/solutions-database.md). The first three of its five
-      pull requests are built: the round trip on a local folder, the database viewer, and
-      the official build with the rerun (below).
+      [docs/solutions-database.md](docs/solutions-database.md). The first four of its five
+      pull requests are built: the round trip on a local folder, the database viewer, the
+      official build with the rerun, and the store on R2 (below).
       The maintainer's decisions, the same day:
       - A row leads back to its movie in two ways, and both are supported: its inputs
         stored in the run's tree, or a rerun of a deterministic run from its seed.
@@ -2180,14 +2180,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       million rows made from them. Neither it nor `sc_db.py` has a test in CI yet: those
       checks ran from scripts outside the repository, and making them tests that CI runs
       is still to do.
-      Two things are left for the store on R2, the fourth pull request:
-      - A Run of the panel's own query also counts the panel's values and ranges. That
-        reads every column the panel lists, 47 of them. On those 100,000 rows on a local
-        disk it takes 0.1 s. Over R2, at the planning size, it can mean downloading those
-        columns whole. How the panel counts on R2, or whether it counts only on a mirror,
-        is to be measured then.
-      - The viewer takes `--store`, as `sc_db.py` does. The design's `--mirror`, and R2 as
-        the default store, come with that pull request.
+      Two things were left for the store on R2, the fourth pull request, and it did both
+      (below): the panel's counts were measured over R2 and made to skip what a filter
+      cannot pass, and the viewer takes `--store`, R2 by default, a mirror among the
+      stores it opens.
 
       The third is built (2026-12-04; the design, "Built"): the official build and the
       rerun. A workflow of its own, `.github/workflows/official-build.yml`, builds
@@ -2211,6 +2207,44 @@ goals are (status as stated by the maintainer, 2026-09-08):
       value compared, on two kinds of processor and three versions of Windows. So a
       deterministic run is shown to repeat on another machine, for this run of 5,000
       shots, and every official build checks it again.
+
+      The fourth is built (2026-12-04; the design, "Built"): the store on R2. `sc_db.py`
+      works on the bucket by default, `r2://sm64-bitfs-squish-cancels`, with a reader's or
+      the publisher's key from the environment, which it never prints. Its writes are
+      conditional, so two publishes at once both get their runs in. DuckDB writes the
+      store's files now, 12% smaller than pyarrow's. `mirror`, `retract` and `merge` are
+      built. The maintainer's decisions that day: an upload that leaves R2's price over $20
+      a month is asked about even with `--yes`, and a mirror is opened with `--store`, by
+      `sc_db.py` and the viewer alike, with no `--mirror`. Over R2 the viewer's panel now
+      counts under a `WHERE`, lists a column's values once a session, and takes a range
+      over every row from the files' statistics. On the week's test files, 68 million
+      rows, its counts and ranges fetched 25 to 62 MB where they had fetched 561 to 1,939,
+      with the same answers, except under a wide filter (docs/viewers.md, "What it
+      costs"). A script outside the repository checked it all on a folder and on a test
+      folder of the bucket, which it deleted after: the third pull request's round trip
+      again, the conditional writes, two publishes at once, a retract and a merge, and a
+      mirror; 35 checks passed. The first runs are published to the bucket: two full runs
+      of the pipeline on the committed config by master's official build (1a74e7b), with
+      only the viewer and the movie export off, 81,907 and 86,319 squish cancels with their
+      inputs, 38.7 and 39.0 bytes a row. A mirror of the store answered as R2 did and made
+      the same movies. Open:
+      - A reader's key. This pull request was to end with that check; it comes last
+        instead, after the fifth pull request, and until then everything uses the
+        publisher's key (the maintainer, 2026-12-04). It needs an "Object Read only" token
+        on the bucket, which only the maintainer can make (the design, "Setting up the
+        store on R2", step 6). The check will also show two answers of R2 that are so far
+        only expected, each of which `sc_db.py` turns into a message: a 401 for the key of
+        a deleted token, and a 403 when a key that may only read tries to write.
+      - Under a wide filter the panel's ranges still read the columns no filter names
+        wherever rows pass. For a filter that a fifth of the 68 million rows pass, they
+        took 18.9 s and 693 MB of a first Run's 26.7 s, where the plot took 6.6 s and 238
+        MB. At the planning size a setup has about nine times the rows. The ranges are
+        exact by design: each column's least and greatest over the rows the other filters
+        pass. A cheaper range changes what the panel shows: the whole store's range from
+        the statistics while a filter is in force, or ranges only on request, or only on
+        a mirror. Which of these, if any, is the maintainer's.
+      - Neither `sc_db.py` nor the viewer has a test in CI yet, as before: part 4 was
+        checked from scripts outside the repository too.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies

@@ -1119,16 +1119,33 @@ cannot be published.
 `scripts/sc_db.py` keeps the squish cancels of published runs in a store of Parquet files,
 which DuckDB reads in place, with nothing loaded into a database first (ROADMAP 4.7; the
 design is
-[docs/solutions-database.md](docs/solutions-database.md)). For now the store is a folder on
-a disk. It moves to Cloudflare R2 later, in the design's build order.
+[docs/solutions-database.md](docs/solutions-database.md)). The store is on Cloudflare R2,
+in the bucket `sm64-bitfs-squish-cancels`. A copy of it in a folder, a mirror, is read the
+same way, and so is a store of your own in a folder.
 
 ```
 python scripts/sc_db.py publish <output directory or run manifest> [--inputs stored|none] [--by <name>] [--yes]
 python scripts/sc_db.py sql [<query>] [--rows <n>]
 python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--exe <bitfs-turn>] [--config <file>]
+python scripts/sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]... [--table <table>]...
+python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--by <name>] [--yes]
+python scripts/sc_db.py merge [--yes] [--keep-hours <hours>] [--file-mb <MB>]
 ```
 
-Each takes `--store <folder>`, or the folder in the environment variable `SC_DB_STORE`.
+Each takes `--store`: `r2://<bucket>`, or `r2://<bucket>/<folder>` for a store in a folder
+of a bucket, or a folder on a disk. Without `--store` the store is the one the environment
+variable `SC_DB_STORE` names, and without that the store on R2,
+`r2://sm64-bitfs-squish-cancels`.
+
+The store on R2 needs a key, in three user environment variables: `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Each reader is to get a key of their own
+from the maintainer, a key that only reads; the publisher's key also writes
+(docs/solutions-database.md, "Setting up the store on R2"). The readers' keys come last,
+and until then the publisher's key is used for everything (the maintainer, 2026-12-04).
+Keep the key as you would a password: not in the
+repository, a config file or a chat. `sc_db.py` never prints it: where a message would show
+one of its values, it shows the variable's name.
+
 The tool runs in its own environment, `scripts/.sc_db-venv`, which it makes on its first
 start from `scripts/sc_db_requirements.txt`. It makes it with the Python it was started
 with, and DuckDB 2 needs 3.11 or later, so start it once with such a Python (on Windows,
@@ -1163,16 +1180,33 @@ output directory's `solutions/`. It refuses the run unless all of these hold:
 Then it builds the run's input tree: the inputs its squish cancels share, each stretch
 stored once (docs/solutions-database.md, "The input tree's table"). It puts every row's
 inputs back together from the tree and compares them with the solutions file. It writes
-the rows, the tree and the run's row as Parquet in a staging folder in the store. It shows
-the rows, the bytes, the inputs' bytes a row, and the store's size and its price a month
-on R2 after the publish, and asks before it adds them (`--yes` does not ask). A run is named by its start time, UTC, and 8 digits
-of its manifest's SHA-256: `20261204-042952-4a982fdf`.
+the rows, the tree and the run's row as Parquet, in a temporary folder. It shows the rows,
+the bytes and the inputs' bytes a row. It also shows the size after the publish, and the
+price a month that size costs on R2: the bucket's for the store on R2, and for a folder
+what the folder would cost there. Then it asks before it adds them; `--yes` does not ask.
+A run is named by its start time, UTC, and 8 digits of its manifest's SHA-256:
+`20261204-042952-4a982fdf`.
+
+R2 puts no cap on the bill, so `publish` watches it. When the price after an upload to R2
+would be over $20 a month, it asks even with `--yes`, and refuses when nobody is there to
+answer. $20 is the maintainer's figure (2026-12-04); the environment variable
+`SC_DB_ASK_ABOVE` changes it. It is not a limit: a yes goes past it.
+
+The files go in first, each written only where the store has no file of its name. Then
+`schema.json` and `manifest.json` are written, each only if nobody changed it since it was
+read; if somebody did, `publish` reads it again and adds to that. So two publishes at once
+both get their runs in. A reader goes by the manifest, so no reader sees a run until all
+its files are there.
 
 `sql` prints the statements that open the store in DuckDB: a view over each table,
 `squish_cancels`, `runs` and `inputs`. The first adds `approachName` and
 `leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
-`pyramid`, `corner` and `edge`, taken from the names of its folders. Given a query, `sql`
-runs it after them and prints the first rows of the result:
+`pyramid`, `corner` and `edge`, taken from the names of its folders. The views leave out
+the rows of retracted runs (below). For the store on R2 the statements begin with the key
+and the settings of docs/solutions-database.md, "Filtering". The key is printed as three
+placeholders, `'<R2_ACCESS_KEY_ID>'` and the like: put your key's values in their place to
+paste the statements into DuckDB yourself. Given a query, `sql` runs it after them, with
+your key, and prints the first rows of the result:
 
 ```
 python scripts/sc_db.py sql "SELECT run, ordinal, fSpd, edgeAlong, approachName FROM squish_cancels WHERE framesToSpare > 0"
@@ -1191,13 +1225,40 @@ takes `--exe`, which has to be that same file. It writes the run's config into
 `analysis/reruns/<run>/` with three changes: this machine's copies of the game (where
 `--config` has them, else the config beside `build\Release\out`'s `bitfs-turn`, else the
 committed one), that folder for the output, and the viewer and the stage's movie export
-turned off. Nothing the search reads changes. The run's hand-overs are copied into the
-same folder. Then it runs `bitfs-turn --stage <stage> --export-solution <ordinal>` there.
+turned off. Nothing the search reads changes. The run's config and hand-overs come from
+the store, and the hand-overs go into the same folder. Then it runs `bitfs-turn --stage
+<stage> --export-solution <ordinal>` there.
 That takes as long as the run took, and as many copies of the game as the run had
 threads. The movie is written only if the rerun kept as many squish cancels as the run,
 and its squish cancel with the row's number matches the row bit for bit. The rerun's
 files stay in `analysis/reruns/<run>/`, so the run's other movies take seconds: they come
 from its solutions file through `--export-row`.
+
+`mirror <folder>` copies the store into a folder. Run again, it brings the copy up to
+date: it fetches the files the copy lacks, and removes the ones the store no longer lists.
+R2 charges nothing for downloads. The copy is read with `--store <folder>`, by `sql`, `m64`
+and the database viewer, and then nothing is fetched over the network: a filter that the
+rows' order cannot speed up runs at the disk's speed (docs/solutions-database.md,
+"Filtering"). `--setup 84/3/x` copies one setup's squish cancels, and `--table` only the
+tables named. The runs, the schema, and the runs' configs and hand-overs are always
+copied. The copy holds what its last `mirror` asked for. A mirror is only read: `publish`,
+`merge` and `retract` refuse it and name the store it copies.
+
+`retract <run>...` withdraws runs found to be wrong, with a `--reason`. `--commit <sha>`
+withdraws every run of that commit's official build. The store's manifest lists the
+retracted runs, with who withdrew them and when. From then on the views leave their rows
+out, the `runs` view says `retracted` for them, and `m64` gives the reason. The rows stay
+in the files until the next `merge` drops them; a run's own row stays, marked.
+
+`merge` merges the store's small files into large ones. In each folder of a table, the
+files under 1 GB (`--file-mb`) are merged when there are two or more, into files of about
+1 GB. The squish cancels are written in the order filters skip by
+(docs/solutions-database.md, "Filtering 102 million rows"). A file that holds rows of a
+retracted run is rewritten without them, whatever its size. `merge` shows what it made
+and the price after, and asks as `publish` does. The new files go in first; then one write
+of the manifest puts them in the old ones' place. The old files stay in the store for 24
+hours (`--keep-hours`). A reader whose session opened the store before, or a mirror that
+read the manifest before, still finds them. A `merge` run after that time deletes them.
 
 # The database viewer
 
@@ -1209,13 +1270,14 @@ docs/solutions-database.md, "The database viewer", and the spec
 [docs/viewers.md](docs/viewers.md)).
 
 ```
-python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
+python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 ```
 
-The store is `--store`, else the folder in `SC_DB_STORE`, as for `sc_db.py`. The
-database viewer runs in `sc_db.py`'s environment, `scripts/.sc_db-venv`, and makes it on
-its first start as `sc_db.py` does, so that start needs Python 3.11 or later (on Windows,
-`py -3.12 analysis/db_viewer.py ...`). The environment's requirements include matplotlib
+The store is taken as `sc_db.py` takes it: `--store`, else `SC_DB_STORE`, else the store
+on R2, with your key ("The solutions database"). A mirror is opened with
+`--store <folder>`. The database viewer runs in `sc_db.py`'s environment,
+`scripts/.sc_db-venv`, and makes it on its first start as `sc_db.py` does, so that start
+needs Python 3.11 or later (on Windows, `py -3.12 analysis/db_viewer.py ...`). The environment's requirements include matplotlib
 for the database viewer. An environment made before that gets it on its first start.
 
 The window has the filter panel on the left, the plot, the query box under the plot and a

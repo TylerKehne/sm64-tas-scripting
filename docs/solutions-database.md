@@ -1,9 +1,11 @@
 # The solutions database (ROADMAP 4.7): design
 
-**Status: a design, being built.** The first three of its five pull requests are built:
+**Status: a design, being built.** The first four of its five pull requests are built:
 the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py` on a store in a local
-folder (2026-12-03), then the database viewer on that folder, and the official build with
-the rerun (2026-12-04; "Built"). Written
+folder (2026-12-03), then the database viewer on that folder, the official build with the
+rerun, and the store on R2 with the first two runs published to it (2026-12-04; "Built").
+A reader's key is checked last, and until then everything uses the publisher's key (the
+maintainer, 2026-12-04). Written
 2026-12-03, and revised with the maintainer's answers that
 day and the next. All of them are under "What is decided", among them the host,
 Cloudflare R2, what reads the store, DuckDB on plain Parquet files, and the game builds a
@@ -469,9 +471,12 @@ request for part of a file as one read is an inference: its pages do not say.
 nothing. So the publishing tool watches the bill: it shows the store's size and its price
 a month before and after every upload, and asks before an upload that takes the price past
 a figure the maintainer sets. That figure is his own and he can change it. It is not a
-ceiling. A reader can add to the bill only through reads. A program that queried in a loop
-all month could add tens to hundreds of dollars; the alert would show it, and deleting
-that reader's key stops it.
+ceiling. He set it at $20 a month (2026-12-04): an upload that leaves the price over $20 is
+asked about even when the publisher said `--yes`, and refused when nobody is there to
+answer. The environment variable `SC_DB_ASK_ABOVE` changes the figure. The size is the
+whole bucket's, since R2 bills the bucket. A reader can add to the bill only through
+reads. A program that queried in a loop all month could add tens to hundreds of dollars;
+the alert would show it, and deleting that reader's key stops it.
 
 **Readers' keys.** Each reader gets an API token of their own, "Object Read only",
 limited to this bucket. Deleting a token shuts that reader out within about a minute.
@@ -913,7 +918,10 @@ the store ("Before the first real upload").
 
 What would change this: several people publishing at the same time, which needs a catalog
 with a server (DuckLake on PostgreSQL, or Basin Catalog); or a need to see the store as it
-was at an earlier date, which snapshots give.
+was at an earlier date, which snapshots give. The first no longer applies since the store
+went on R2 (2026-12-04): R2 writes a file on a condition, so the manifest is written only
+if nobody changed it since it was read, and publishes at the same time each add their run
+in turn ("The store").
 
 ## The design
 
@@ -947,6 +955,21 @@ goes by the manifest, so a merge under way is never seen half done. The reader's
 names the files the manifest lists, so DuckDB never has to list the bucket: a listing is
 slow, and R2 bills it at the price of a write. The manifest can be made again from the
 files, since each file records which runs it holds and which files it replaced.
+
+Besides the live files, the manifest lists the retracted runs, each with who withdrew it,
+when and why ("A run"), and the files a merge replaced, each with when. A replaced file
+stays in the store for 24 hours, so that a reader whose session opened the store before
+the merge, or a mirror that read the manifest before it, still finds it. A merge run after
+that time deletes it.
+
+The manifest and `schema.json` are written only if nobody changed them since they were
+read: R2 takes a condition on a write, the file's version as it was read. A publish whose
+condition fails reads the manifest again and adds its run to that. So two publishes at
+once both get in, without a catalog server. A data file is written only where there is no
+file of its name, so no upload replaces a file a reader may be reading.
+
+A mirror is a store in a folder whose manifest names the store it copies (`mirrorOf`).
+It is only read: `publish`, `merge` and `retract` refuse it.
 
 A run's hand-overs are kept for every run, as the solutions file the stage read. A rerun
 needs them, and anyone can go on from them. Runs that start from the same hand-overs
@@ -1118,6 +1141,11 @@ One row for each published run:
 
 A run found to be wrong is withdrawn by marking it. The reader's view leaves its rows out
 at once, and the next merge drops them. A fault in one commit can be withdrawn by commit.
+The mark is in the manifest, since the files never change: `sc_db.py retract <run>...
+[--commit <sha>] [--reason <text>]` adds the runs to its list of retracted runs. The views
+leave out their squish cancels and input trees, and the `runs` view says `retracted` for
+them. The next merge drops those rows from the files and writes `retracted` into the
+run's own row, which stays.
 
 ### Publishing
 
@@ -1136,8 +1164,10 @@ at once, and the next merge drops them. A fault in one commit can be withdrawn b
 3. With stored inputs it builds the input tree, rebuilds every row's inputs from it and
    compares them. It sorts the rows and writes the Parquet files.
 4. It shows what it is about to upload: the rows, the bytes, this run's input bytes a
-   row, and the store's size and price a month after. It asks, unless told not to. Then
-   it uploads and adds the files to the manifest.
+   row, and the store's size and price a month after. It asks, unless told not to, and
+   always when the price after is over the maintainer's figure ("No cap on the bill").
+   Then it uploads the files, each where there is none of its name, and adds them to the
+   manifest, which it writes only if nobody changed it since it read it ("The store").
 
 Inputs are stored unless the publisher says `--inputs none`, which is allowed for a
 deterministic run only.
@@ -1222,9 +1252,11 @@ it cannot skip. Two things let it skip.
 Where neither helps, the filter is a scan. A scan over the network fetches
 the whole of the columns it names: 129 MB for an expression on three columns of 20
 million squish cancels, and in proportion as the store grows. So the answer that holds
-for every filter is a mirror: `sc_db.py mirror <folder> [setup] [table]` copies the
-store, or one setup's folders, or one table, to a local disk, and brings it up to date
-when run again. On a mirror nothing is fetched and a scan runs at the machine's speed.
+for every filter is a mirror: `sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]
+[--table <table>]` copies the store, or one setup's folders, or some tables, to a local
+disk, and brings it up to date when run again. A mirror is read with `--store <folder>`,
+like any store in a folder (the maintainer, 2026-12-04; there is no `--mirror`). On a
+mirror nothing is fetched and a scan runs at the machine's speed.
 
 What a scan costs on a mirror is measured above: 1 to 6 billionths of a second a row,
 and 12 to 21 for a question on the pushes' distance or angle. At the planning size one
@@ -1253,7 +1285,7 @@ stretch it; and a resize redraws the plot once, when it has ended. docs/viewers.
 spec of this app and of the viewer, and of the code they share.
 
 - It is `analysis/db_viewer.py`, started by a reader: `python analysis/db_viewer.py
-  [--mirror <folder>]`. It opens the store as `sc_db.py sql` does, on R2 or on a mirror,
+  [--store <store>]`. It opens the store as `sc_db.py sql` does, on R2 or on a mirror,
   and runs in `sc_db.py`'s environment. It makes that environment on its first start, as
   the viewer makes its own, from a Python of 3.11 or later, which DuckDB 2.0 needs.
 - It shares the viewer's filter panel and its arrows. They move into a module the two
@@ -1389,8 +1421,10 @@ of them.
 2. **The database viewer**: step 7, on the folder of the first.
 3. **The official build and the rerun**: step 3. It ends with one deterministic run made
    on two machines and compared.
-4. **The store on R2**: steps 4 and 5. It ends with the first runs published to R2, read
-   through a reader's key and through a mirror.
+4. **The store on R2**: steps 4 and 5. It ends with the first runs published to R2 and
+   read through a mirror. Reading them through a reader's key was to end it too; that
+   check comes last instead, after the fifth, and until then everything uses the
+   publisher's key (the maintainer, 2026-12-04).
 5. **The pushes**: step 6. It touches the ending's scripts and the probe that hard rule 1
    allows the export, so it stands alone.
 
@@ -1447,8 +1481,9 @@ their own that the run's config named as its `dllDirectory`.
 - `analysis/db_viewer.py` is built as "The database viewer" says, on a store in a folder:
   `python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]`
   (README.md, "The database viewer"). It takes the store as `sc_db.py` does, from
-  `--store` or `SC_DB_STORE`. `--mirror`, and R2 as the store, come with the fourth pull
-  request. It runs in `sc_db.py`'s environment, whose requirements now include
+  `--store` or `SC_DB_STORE`. R2 as the store came with the fourth pull request, and with
+  it a mirror opened through `--store` like any folder, in the place of the design's
+  `--mirror` (below). It runs in `sc_db.py`'s environment, whose requirements now include
   matplotlib.
 - The viewer's filter panel and its arrows are in `analysis/viewer_shared.py`, with the
   filter's text. The move changed nothing in the viewer: its seven test images were the
@@ -1644,3 +1679,109 @@ game's own hash. The solutions file is also the one the local builds made (above
 MSVC 19.51 compiled. So two compiler versions gave the same squish cancels on this run. A
 rerun still asks for the run's own binary: one run that is the same under two compilers
 does not show that every run will be.
+
+**The store on R2**, the fourth pull request (2026-12-04):
+
+- `sc_db.py` works on the store on R2 as on a folder, and the store on R2 is its default:
+  `r2://sm64-bitfs-squish-cancels`, unless `--store` or `SC_DB_STORE` names another,
+  `r2://<bucket>[/<folder>]` or a folder. The key comes from the three environment
+  variables of "Setting up the store on R2". The tool prints none of their values: every
+  message, a traceback among them, shows the variable's name where its value would be,
+  and `sql` prints the statements with placeholders in the key's place. boto3 reads and
+  writes the store's files, and DuckDB reads its tables. On Windows DuckDB is given
+  certifi's certificate bundle, for duckdb-httpfs issue #470.
+- The writes are conditional, as "The store" says. A data file is written only where the
+  store has no file of its name. The manifest and the schema are written only if they are
+  still the version that was read; a write that loses that race reads the file again and
+  makes its change on that. A store in a folder checks the same way, by the file's
+  SHA-256, and has one writer at a time.
+- DuckDB writes the store's files now, in the store's order, with Parquet's newer
+  encodings (its version 2): each float's four bytes stored apart, which compresses
+  better, and the other columns as dictionaries of their values, all of it zstd at level
+  9. On the first pull request's run, 100,000 squish cancels, that file is 3.90 MB where
+  pyarrow's was about 4.45 MB, 12% smaller, with the same rows and types. The balanced
+  order is worked out by a query in DuckDB now instead of in numpy, and on those rows it
+  is the same order, row for row. Each file's notes name the runs it holds and the files
+  it replaced.
+- Before an upload, `publish` and `merge` show what the bucket will hold and its price a
+  month. Over $20 a month the upload is asked about even with `--yes`, and refused when
+  nobody is there to answer (the maintainer, 2026-12-04; `SC_DB_ASK_ABOVE` changes the
+  figure). The size is the whole bucket's, files outside the store included, since R2
+  bills the bucket.
+- `mirror <folder>` copies the store into a folder, or one setup's squish cancels
+  (`--setup`), or some tables (`--table`), and brings the copy up to date when run again.
+  The copy's manifest names the store it copies. It is opened with `--store <folder>`, as
+  any store in a folder is (the maintainer, 2026-12-04: there is no `--mirror`), and it is
+  only read.
+- `retract` withdraws runs, or every run of a commit, with who withdrew them, when and
+  why. The views leave their rows out from then on, and `m64` gives the reason.
+- `merge` merges each folder's small files into files of about 1 GB, in the store's order,
+  and drops the retracted runs' rows on the way. It sorts in a database file of its own in
+  a temporary folder, so a sort larger than the memory goes to the disk. The files it
+  replaced stay for 24 hours, and a merge after that deletes them.
+- The database viewer takes the store as `sc_db.py` does, R2 by default, and names it in
+  its title.
+- The viewer's panel was measured over R2, as the second pull request left for this one,
+  and its queries were changed to skip what a filter cannot pass (docs/viewers.md,
+  "The filter panel and the query it writes"). Its counts are taken under a `WHERE`, a
+  column's values are listed once a session, and a range over every row comes from the
+  files' statistics. On the week's test files, 68 million rows in four files of 1 GB, a
+  first Run's counts and ranges fetched 25 MB with no filter where they had fetched
+  1,939 MB, and 62 MB under the narrow filter of "Filtering 102 million rows" where they
+  had fetched 561. The counts and ranges were the same, value for value. Under a filter
+  that a fifth of the rows pass, the ranges of the columns no filter names still read
+  693 MB, and whether that is worth changing is open (docs/viewers.md, "What it costs";
+  ROADMAP 4.7).
+- R2 refuses a key it does not know with HTTP's 401, and `sc_db.py` then says so in words
+  instead of a traceback; that was seen with a made-up key. Two more answers are expected
+  but not seen yet, since no reader's key has been made: the same 401 for the key of a
+  deleted token, and a 403 when a key that may only read tries to write. On the 403
+  `sc_db.py` says that the key may only read.
+
+`sc_db.py` was checked with a script that is not in the repository, as the first three
+pull requests' were. It ran on a store in a folder and on a test folder of the bucket,
+`r2://sm64-bitfs-squish-cancels/scdb-test-20261205-part4`, which it deleted at the end.
+All 35 checks passed:
+
+- The third pull request's round trip again, on both. The local build's run was refused.
+  The determinism check's runs, made by the release of commit 7fa4d3f, were published, the
+  one on bitfs-sbb's game with its inputs and the one on wafel v0.8.1's without them. A
+  second publish of a run was refused. The movies of rows 0 and 5 were made from stored
+  inputs, by a rerun that read its config and hand-overs from the store (24 to 26 s), and
+  from the kept rerun; each row's movies were the same file.
+- The conditional writes, on both. A write of the manifest based on a version that was no
+  longer there was refused. When another write came in between a change's read and its
+  write, the change read the manifest again and was made on that, and both changes were
+  kept.
+- On R2, the two full runs below were published at once by two processes, and both were
+  in the manifest after. The second was retracted, and its 86,319 rows were left out at
+  once: 81,999 were left. `merge` then made one file of the folder's four, 6.56 MB into
+  3.18 MB in 4.2 s, without the retracted run's rows or its input tree; the run's own row
+  stayed, marked. The merged file's rows were in the balanced order, the order `ordered`
+  gives them again, and its notes named its three runs, as the manifest did.
+- A mirror of that store answered a question as R2 did, and made the same movie.
+
+The first runs (2026-12-04):
+
+- Two full runs of the pipeline on the committed config, by master's official build,
+  commit 1a74e7b, with only the viewer and the stages' movie export turned off. Each ran
+  the four stages on the corner resource, the ending's 500,000 shots on 16 threads, and
+  every squish cancel was replayed on the game and matched. The first kept 81,907
+  squish cancels in 1,129 s, the second 86,319 in 1,175 s. The ending took 937 and 985 s
+  of that, its replay on the game about 550 s.
+- Both are published to the store on R2, at the bucket's top: `20261205-000501-4ee1feb5`
+  and `20261205-002348-a1405940`, with their inputs. A row takes 38.7 and 39.0 bytes,
+  9.5 to 9.6 of them its inputs, where the first pull request's run took 44.5. Each
+  publish took 20 s. The bucket holds 3.95 GB with the week's test files, inside R2's
+  free 10 GB.
+- The configs the store keeps for them name two folders of the maintainer's machine: the
+  output folder the runs were given, and the base folder, which `publish` strips only
+  where the build puts it, at the file's start. A rerun replaces both.
+- A mirror of the store fetched its 10 files, 8.5 MB, in 3.2 s. It answered a question
+  over both runs as R2 did. The movies of a row of each run were the same files from the
+  mirror as from R2, and each was checked on the game.
+- The viewer's panel queries gave the same counts and ranges as the old ones on this
+  store and on its mirror, with no filter, one filter and two.
+- No reader's key has been checked. That check comes last, after the fifth pull request,
+  and until then everything uses the publisher's key (the maintainer, 2026-12-04; ROADMAP
+  4.7). It needs a token that only the maintainer can make.

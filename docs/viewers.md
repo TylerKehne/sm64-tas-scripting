@@ -245,14 +245,18 @@ as CI does. On Windows it runs under `pythonw`, with no console.
 ### Starting it
 
 ```
-python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
+python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 ```
 
-The store is `--store`, else the folder in `SC_DB_STORE`, and is opened as `sc_db.py sql`
-opens it. The app runs in `sc_db.py`'s environment and makes it on its first start, which
-needs Python 3.11 or later. `--exe` and `--config` are for the movies (below). For now the
-store is a folder; `--mirror` and R2 come with the store on R2 (docs/solutions-database.md,
-"Build order").
+The store is `--store`, else the one `SC_DB_STORE` names, else the store on R2, and is
+opened as `sc_db.py sql` opens it (README.md, "The solutions database"). `--store` takes
+`r2://<bucket>[/<folder>]` or a folder, a mirror among them (the maintainer, 2026-12-04:
+a mirror is opened with `--store`, and there is no `--mirror`). The store on R2 needs a key
+in the environment: the publisher's for now, a reader's once the readers' keys are made
+(the maintainer, 2026-12-04). The window's title names the store, and no message shows
+the key. The app runs in `sc_db.py`'s environment and makes it on its first start, which
+needs Python 3.11 or later. `--exe` and `--config` are for the movies (below), which
+`sc_db.py m64` makes from the same store.
 
 ### The window
 
@@ -285,10 +289,28 @@ panel's query (below) counts as the panel's, whatever its sizes.
 
 A Run of the panel's own query, or of a binning of it, also counts the panel's values and
 ranges, each column's over the rows that pass every filter but its own, as the viewer
-does. That takes a query for each categorical column, one for the ranges of the columns
-no filter names, and one for each filtered column's range. One query with a
-`FILTER (WHERE ...)` clause on each of its aggregates was 25 times slower in DuckDB, even
-with every clause `FILTER (WHERE true)`, so they are kept apart.
+does. Every one of those queries filters with a `WHERE`, so that DuckDB skips the row
+groups the filter cannot pass. Over R2 most of a query's cost is what it fetches, so the
+skipping matters most there (below, "What it costs").
+
+- A categorical column's values are listed once a session, with their counts over every
+  row. The store does not change while it is open, so the list holds for the session.
+  When a filter names other columns, a second query counts the values under that filter,
+  and a value it finds no row of stays listed at 0.
+- The ranges of the columns no filter names come from one query over the rows the whole
+  filter passes, and each filtered column's range from one query of its own.
+- A range over every row, which is what a column has while no filter names another
+  column, is read from the statistics in the files' footers for the number and flag
+  columns. DuckDB has those footers already, so nothing more is fetched. A text column
+  such as `run` is read by a query, since a file's statistics may hold text cut short.
+  So are the setup's three columns, which come from the folders' names, not from the
+  files. While rows of a retracted run are still in the files, the statistics would count
+  them, so the query reads every column instead, until a `merge` drops those rows.
+
+Two other ways were slower. One query with a `FILTER (WHERE ...)` clause on each of its
+aggregates was 25 times slower in DuckDB on a disk, even with every clause
+`FILTER (WHERE true)`. And a count with such a clause in place of a `WHERE` reads the
+filter's columns for every row, since nothing can be skipped.
 
 ### The plot, the cap and the binning
 
@@ -397,6 +419,35 @@ query took 0.15 s with the panel's counts and 0.07 s without; a query of 300,000
 over the cap 0.21 s, and of a million rows 0.41 s, the medians of five Runs in one
 process (docs/solutions-database.md, "Built").
 
+Over R2 the cost is what has to be fetched. It was measured on the week's test files: one
+setup's folder of 68 million squish cancels in four files of 1 GB, in the balanced order
+(docs/solutions-database.md, "Before the first real upload"). Each Run went through the
+window's own code, first in a new session (cold) and then again in the same session
+(warm). The panel's counts and ranges were measured before and after they were made to
+filter with `WHERE` (2026-12-04):
+
+| Run of the panel's query | plot and table, cold | panel before, cold | panel now, cold | panel before, warm | panel now, warm |
+|---|---|---|---|---|---|
+| no filter, 68.3 million rows, binned | 17 to 18 s, 630 to 649 MB | 57.7 s, 1,939 MB | 6.3 to 11.0 s, 25 MB | 2.8 s | 0.0 s |
+| the narrow filter, 2,887 rows | 2.5 s, 76 MB | 22.1 s, 561 MB | 8.2 s, 62 MB | 2.2 s | 0.5 s |
+| one wide filter, `fSpd` 2 to 4, 13.8 million rows | 6.6 s, 238 MB | 26.9 s, 840 MB | 26.7 s, 720 MB | 1.8 s | 1.3 s |
+
+- The counts and the ranges were the same before and after, value for value, in every
+  case.
+- The narrow filter is the one of docs/solutions-database.md, "Filtering 102 million
+  rows": a range on each of the five columns the rows are sorted by.
+- With no filter, the 11.0 s run had one request fail and be sent again; the same queries
+  took 6.3 s in a run without that.
+- The value lists are 6.3 s and 25 MB of every first Run in a session.
+- Under the wide filter, 18.9 s and 693 MB of the 26.7 s are the ranges of the 43 columns
+  no filter names. A fifth of the rows pass that filter, so few row groups are skipped,
+  and each of those columns is read wherever rows pass. The counts under it took 0.5 s,
+  from what the value lists had fetched.
+
+At the planning size one setup has about nine times these rows (docs/solutions-database.md,
+"Filtering"). The reads that nothing skips grow with the rows. Whether the ranges under a
+wide filter are worth what they cost over R2 is open in ROADMAP 4.7.
+
 ## What a redraw costs
 
 Both viewers spend most of a redraw drawing the arrows' shafts, and that cost grows with
@@ -444,7 +495,10 @@ measured against these tables.
   repository: its arrows and bins against plain SQL on the 100,000-row store and on
   results of 300,000 and a million rows made from it, its three sizes in every case, and
   its window driven step by step with a screenshot of each (docs/solutions-database.md,
-  "Built"). Bringing those checks into the repository is open in ROADMAP 4.7.
+  "Built"). The panel's queries of 2026-12-04 were checked the same way against the ones
+  they replaced, over R2, with no filter, the narrow filter and one wide filter: the same
+  counts and ranges, value for value ("What it costs"). Bringing those checks into the
+  repository is open in ROADMAP 4.7.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -461,3 +515,4 @@ measured against these tables.
 | 2026-12-03 | The database viewer is an app of its own that shares the viewer's code where that makes sense, draws the viewer's arrows, and has one colour for now. |
 | 2026-12-04 | The database viewer draws 200,000 arrows at the most, an arrow a row. A larger result is binned by a query the app writes into the box, where the sizes can be changed; the table lists the bins; a zoom only magnifies. Grouping on the screen by cells that follow the zoom was built first and rejected. |
 | 2026-12-04 | The database viewer shows the base query's size, the binned result's size and the bin size explicitly. Both plots are square to their units by default; an Equal scale box, unticked, stretches each axis to fill the plot. A resize redraws the plot once, when it has ended. |
+| 2026-12-04 | The database viewer opens a mirror with `--store <folder>`, as it opens any store; there is no `--mirror`. |

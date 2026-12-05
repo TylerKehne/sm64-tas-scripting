@@ -3,11 +3,14 @@
 docs/solutions-database.md, "The database viewer"): the squish cancels of the solutions
 database, filtered, drawn as arrows and made into movies.
 
-    python analysis/db_viewer.py [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
+    python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 
-The store is --store, else the environment variable SC_DB_STORE, as for scripts/sc_db.py. The
-viewer runs in sc_db.py's environment, scripts/.sc_db-venv, and makes it on its first start
-as sc_db.py does, from a Python of 3.11 or later. It opens the store as `sc_db.py sql` does.
+The store is taken as scripts/sc_db.py takes it: --store, r2://<bucket>[/<folder>] or a
+folder, a mirror among them; else the environment variable SC_DB_STORE; else the store on
+R2, with the key in the environment variables R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and
+R2_SECRET_ACCESS_KEY. The viewer runs in sc_db.py's environment, scripts/.sc_db-venv, and
+makes it on its first start as sc_db.py does, from a Python of 3.11 or later. It opens the
+store as `sc_db.py sql` does.
 
 The window has the filter panel on the left (viewer_shared.py, the viewer's), the plot, the
 query box under it and a table of the result's rows. The panel lists the columns of
@@ -204,19 +207,28 @@ class StoreData:
 
     def facet_queries(self):
         """What counts and ranges the panel's columns under the filter in force, each column
-        over the rows that pass the filter on every other column, as the viewer's are: a
-        query for each categorical column, which lists every value it holds with its count;
-        one for the least and greatest values of the columns no filter names, over the rows
-        the whole filter passes; and one for each filtered column's. (One query with a
-        FILTER clause for each column's range took 25 times as long.)"""
+        over the rows that pass the filter on every other column, as the viewer's are. For
+        each categorical column, a query that lists every value it holds with its count over
+        all rows, and, when a filter names other columns, one that counts its values under
+        that filter. For the least and greatest values, one query for the columns no filter
+        names, over the rows the whole filter passes, and one for each filtered column's. A
+        range query over all rows is marked, for Queries.whole_bounds.
+
+        Every filter is a WHERE, so DuckDB skips the row groups it cannot pass: over R2 a
+        `count(*) FILTER (WHERE ...)` for each value read the filter's columns for every row
+        (docs/viewers.md, "The filter panel and the query it writes"). One query with a
+        FILTER clause for each column's range took 25 times as long as these, on a disk."""
         def others(column):
             return " AND ".join(self.condition(c, part) for c, part in self.filter.items() if c != column)
-        values = [(column, f"SELECT {column}, count(*) FILTER (WHERE {others(column) or 'true'}) FROM squish_cancels "
-                           f"GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}") for column in self.categorical]
+        values = []
+        for column in self.categorical:
+            where = others(column)
+            values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
+                           f"SELECT {column}, count(*) FROM squish_cancels WHERE {where} GROUP BY {column}" if where else None))
         names = [name for name, _, _ in self.columns]
         groups = [([c for c in names if c not in self.filter], others(None))] + [([c], others(c)) for c in names if c in self.filter]
         ranges = [(group, "SELECT " + ", ".join(f"min({c}), max({c})" for c in group) + " FROM squish_cancels"
-                   + (f" WHERE {where}" if where else "")) for group, where in groups if group]
+                   + (f" WHERE {where}" if where else ""), not where) for group, where in groups if group]
         return values, ranges
 
     def take(self, found):
@@ -334,9 +346,13 @@ class Queries:
     store's connection, so that the window answers while DuckDB works. Each job puts what it
     found on the results queue, which the window empties; a job that fails puts its error."""
 
-    def __init__(self, cursor, results):
+    def __init__(self, cursor, results, files=None, types=None):
         self.cursor = cursor
         self.results = results
+        self.files = files or ([], False)  # the squish cancels' files and whether their rows are the view's (sc_db's view_files)
+        self.types = types or {}  # the view's column types
+        self.listed = {}  # a categorical column's values over all rows, by its query: the store's views do not change in a session
+        self.statistics = None
         self.jobs = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -349,7 +365,7 @@ class Queries:
             try:
                 job(*args)
             except Exception as e:  # a query that fails, or a bug: the window says which
-                self.results.put(("error", str(e) if "duckdb" in type(e).__module__ else f"{type(e).__name__}: {e}"))
+                self.results.put(("error", sc_db.redact(str(e) if "duckdb" in type(e).__module__ else f"{type(e).__name__}: {e}")))
 
     def _names(self, query):
         return [d[0] for d in self.cursor.execute(f"SELECT * FROM (\n{query}\n) AS q LIMIT 0").description]
@@ -428,11 +444,74 @@ class Queries:
             table = (shown, first, more, f"The result's first {len(first):,} rows" if more else f"The result's {plural(len(first), 'row')}", False)
         self.results.put(("table",) + table)
         if facet_queries:
-            values, ranges = facet_queries
-            found = {column: self.cursor.execute(sql).fetchall() for column, sql in values}
-            bounds = [(group, self.cursor.execute(sql).fetchone()) for group, sql in ranges]
-            self.results.put(("facets", (found, bounds)))
+            self.results.put(("facets", self.facets(facet_queries)))
         self.results.put(("done", sent, drawn, source, source_names, time.perf_counter() - began, binned))
+
+    def facets(self, facet_queries):
+        """The panel's counts and ranges, by the queries of StoreData.facet_queries. A column's
+        values over every row are listed once a session; a value that the filter on the other
+        columns passes no row of stays listed at 0."""
+        values, ranges = facet_queries
+        found = {}
+        for column, listing, counting in values:
+            if listing not in self.listed:
+                self.listed[listing] = self.cursor.execute(listing).fetchall()
+            found[column] = self.listed[listing]
+            if counting and len(found[column]) <= FACET_VALUES_CAP:
+                counted = dict(self.cursor.execute(counting).fetchall())
+                found[column] = [(value, counted.get(value, 0)) for value, _ in found[column]]
+        bounds = [(group, self.whole_bounds(group, sql) if whole else self.cursor.execute(sql).fetchone()) for group, sql, whole in ranges]
+        return found, bounds
+
+    def whole_bounds(self, group, sql):
+        """The least and greatest values of columns over every row, as `sql` finds them, but
+        taken from the files' statistics for the number and flag columns: then none of those
+        is read whole over the network. The rest are read by a query of their own: the text
+        columns, whose statistics may hold text cut short, and the setup's, which come from
+        the folders' names."""
+        known = self.file_bounds()
+        rest = [column for column in group if column not in known]
+        if len(rest) == len(group):
+            return self.cursor.execute(sql).fetchone()
+        found = {}
+        if rest:
+            row = self.cursor.execute("SELECT " + ", ".join(f"min({c}), max({c})" for c in rest) + " FROM squish_cancels").fetchone()
+            found = {column: row[2 * i:2 * i + 2] for i, column in enumerate(rest)}
+        return tuple(value for column in group for value in (known.get(column) or found[column]))
+
+    def file_bounds(self):
+        """Each number and flag column's least and greatest values over every row, from the
+        statistics in the files' footers, which DuckDB has fetched already: column -> (least,
+        greatest). Nothing when the view leaves out rows of the files (retracted runs not yet
+        merged away), and nothing for a column a row group has no statistics for."""
+        if self.statistics is not None:
+            return self.statistics
+        self.statistics = {}
+        paths, exact = self.files
+        if not exact or not paths:
+            return self.statistics
+        import numpy
+        convert = {"FLOAT": lambda text: float(numpy.float32(text)), "DOUBLE": float, "BOOLEAN": lambda text: text.lower() == "true"}
+        for kind in ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"):
+            convert[kind] = int
+        listed = ", ".join(sc_db.sql_text(path) for path in paths)
+        found, missing, seen = {}, set(), set()
+        for column, low, high, nulls, count in self.cursor.execute(
+                "SELECT path_in_schema, stats_min_value, stats_max_value, stats_null_count, num_values "
+                f"FROM parquet_metadata([{listed}])").fetchall():
+            if self.types.get(column) not in convert:
+                continue
+            seen.add(column)
+            if low is None or high is None:
+                if nulls is None or nulls < count:  # no statistics, not a row group of NULLs
+                    missing.add(column)
+                continue
+            low, high = convert[self.types[column]](low), convert[self.types[column]](high)
+            before = found.get(column)
+            found[column] = (low, high) if before is None else (min(before[0], low), max(before[1], high))
+        # A column of NULLs in every row group has no least and no greatest value, as min() finds.
+        self.statistics = {column: found.get(column, (None, None)) for column in seen - missing}
+        return self.statistics
 
     def arrow_rows(self, query, columns, values, place):
         """The rows an arrow is drawn for, for the table: the result's rows with its values."""
@@ -472,7 +551,7 @@ class DbViewer:
         self.exe = exe
         self.config = config
         self.results = queue.Queue()
-        self.queries = Queries(connection.cursor(), self.results)
+        self.queries = Queries(connection.cursor(), self.results, store.view_files("squish_cancels"), {name: kind for name, kind, _ in columns})
         self.data = StoreData(columns, names)
         self.panel_query = self.data.query()
         self.result_query = None  # the query of the result the plot and the table show
@@ -488,7 +567,7 @@ class DbViewer:
         self.folder = None
 
         self.root = tk.Tk()
-        self.root.title(f"TASFW solutions database: {store.root}")
+        self.root.title(f"TASFW solutions database: {store.location}")
         self.root.geometry("1400x950")
         self.status = tk.Label(self.root, text="", anchor="w", justify=tk.LEFT, wraplength=1350)
         self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=6, pady=(0, 4))
@@ -845,7 +924,7 @@ class DbViewer:
         reader named one: without it m64 takes the local build for a run that stores its
         inputs, and the run's official build for a rerun of one that does not, which any
         other file would be refused for."""
-        command = (["--store", str(self.store.root)] + (["--exe", str(self.exe)] if self.exe else [])
+        command = (["--store", self.store.location] + (["--exe", str(self.exe)] if self.exe else [])
                    + (["--config", str(self.config)] if self.config else []))
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         connection = self.store.connect()  # this thread's own, for the rows of the movies' runs
@@ -920,11 +999,12 @@ def view_columns(store, connection):
 def main():
     parser = argparse.ArgumentParser(description="The database viewer: the squish cancels of the solutions database, "
                                                  "filtered, drawn and made into movies (docs/solutions-database.md).")
-    parser.add_argument("--store", default=os.environ.get("SC_DB_STORE"), help="the store's folder (default: SC_DB_STORE)")
+    parser.add_argument("--store", help=f"the store: r2://<bucket>[/<folder>], or a folder, a mirror among them "
+                                        f"(default: the environment variable SC_DB_STORE, else {sc_db.DEFAULT_STORE})")
     parser.add_argument("--exe", help="bitfs-turn, for the movies (default: build/Release/out's)")
     parser.add_argument("--config", help="bitfs-turn's config, for its game DLL (default: the one beside the executable)")
     args = parser.parse_args()
-    store = sc_db.Store(args.store)
+    store = sc_db.open_store(args.store)
     connection = store.connect()
     columns, names = view_columns(store, connection)
     DbViewer(store, connection, columns, names, Path(args.exe).resolve() if args.exe else None,
@@ -933,4 +1013,4 @@ def main():
 
 if __name__ == "__main__":
     sc_db.bootstrap(script=__file__, modules=("matplotlib",))
-    main()
+    sc_db.redacted(main)

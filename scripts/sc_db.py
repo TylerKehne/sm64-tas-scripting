@@ -2,13 +2,16 @@
 """The solutions database (ROADMAP 4.7; docs/solutions-database.md).
 
 Publishes an ending run's squish cancels into the store, opens the store in DuckDB, and
-makes a squish cancel's movie from its row. The store is a folder of Parquet files that
-DuckDB reads where they are. It moves to Cloudflare R2 later (the design's build order);
-for now it is a folder on a disk.
+makes a squish cancel's movie from its row. The store is Parquet files that DuckDB reads
+where they are: on Cloudflare R2, in the bucket r2://sm64-bitfs-squish-cancels, or in a
+folder on a disk, a mirror of the store on R2 among them.
 
-    python scripts/sc_db.py publish <output directory or run manifest> [--store <folder>] [--inputs stored|none] [--by <name>] [--yes]
-    python scripts/sc_db.py sql [--store <folder>] [<query>]
-    python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--store <folder>] [--exe <bitfs-turn>] [--config <file>]
+    python scripts/sc_db.py publish <output directory or run manifest> [--store <store>] [--inputs stored|none] [--by <name>] [--yes]
+    python scripts/sc_db.py sql [--store <store>] [<query>]
+    python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--store <store>] [--exe <bitfs-turn>] [--config <file>]
+    python scripts/sc_db.py mirror <folder> [--store <store>] [--setup <pyramid>/<corner>/<edge>]... [--table <table>]...
+    python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--store <store>] [--by <name>] [--yes]
+    python scripts/sc_db.py merge [--store <store>] [--yes] [--keep-hours <24>] [--file-mb <1024>]
 
 publish reads the run manifest bitfs-turn writes beside a stage's solutions
 (solutions/<stage>.run.json), checks the run, the binary that made it among the checks: it
@@ -20,9 +23,17 @@ movie: from a run that stores its inputs it joins the row's inputs from the run'
 has bitfs-turn play them on the game, compare the state with the row's and write the movie
 (--export-row). From a run that does not, it makes the run again with the run's official
 build (--export-solution), checks the row's squish cancel against the row, and keeps the
-rerun's solutions in analysis/reruns/<run>/ for the run's other movies.
+rerun's solutions in analysis/reruns/<run>/ for the run's other movies. mirror copies the
+store, or one setup's squish cancels, or some tables, to a folder, and brings the copy up to
+date when run again. retract withdraws runs: their rows are left out from then on. merge
+merges small files into large ones and drops the retracted runs' rows.
 
-The store is --store, else the environment variable SC_DB_STORE. The tool runs in its own
+The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
+SC_DB_STORE; else the store on R2. R2 takes a key from the environment variables
+R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, which the tool never prints: a
+reader's key reads, a publisher's also writes. An upload to R2 that leaves the price over $20
+a month, or the environment variable SC_DB_ASK_ABOVE's figure, is asked about even with
+--yes (docs/solutions-database.md, "No cap on the bill"). The tool runs in its own
 environment, scripts/.sc_db-venv, which it makes on first start from
 scripts/sc_db_requirements.txt with the Python it was started with (3.11 or later); later
 starts go into it from any Python. SC_DB_NO_BOOTSTRAP=1 uses the current Python's packages.
@@ -190,6 +201,8 @@ def bootstrap(script=None, modules=()):
     script = Path(script or __file__).resolve()
     try:
         import importlib
+        import boto3  # noqa: F401
+        import certifi  # noqa: F401
         import duckdb
         import numpy  # noqa: F401
         import pyarrow  # noqa: F401
@@ -200,7 +213,7 @@ def bootstrap(script=None, modules=()):
     except ImportError:
         pass
     if os.environ.get("SC_DB_NO_BOOTSTRAP"):
-        raise SystemExit(f"{script.name} needs duckdb 2, pyarrow and numpy{''.join(', ' + m for m in modules)} "
+        raise SystemExit(f"{script.name} needs duckdb 2, pyarrow, numpy, boto3 and certifi{''.join(', ' + m for m in modules)} "
                          "(SC_DB_NO_BOOTSTRAP is set, so nothing is installed)")
     python = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
@@ -483,59 +496,113 @@ def rebuild_inputs(nodes, parent, tail):
 
 # --- the store ------------------------------------------------------------------------------
 
-class Store:
-    """The store's folder: its manifest, which lists the files that are live in each table,
-    and its schema (docs/solutions-database.md, "The store")."""
+DEFAULT_STORE = "r2://sm64-bitfs-squish-cancels"  # the bucket of "Setting up the store on R2" (docs/solutions-database.md)
+R2_KEYS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")  # a reader's or a publisher's key, from the environment
+ASK_ABOVE = 20.0  # dollars a month on R2 (the maintainer, 2026-12-04): an upload that leaves the price over it is asked about even with --yes
+BALANCED = ["probeNormX", "probeNormZ", "edgeAlong", "fSpd", "faceYaw"]  # the columns of the squish cancels' order
+MERGE_FILE_BYTES = 1 << 30  # merge writes files of about this size (docs/solutions-database.md, "Growth")
+KEEP_REPLACED_HOURS = 24  # a file a merge replaced stays this long, for the readers and the mirrors that read the manifest before
 
-    def __init__(self, location):
-        if not location:
-            raise SystemExit("no store: give --store <folder> or set SC_DB_STORE")
-        if "://" in location:
-            raise SystemExit(f"{location}: only a folder can be the store for now; the store on R2 comes later (the design's build order)")
-        self.root = Path(location).resolve()
+
+def redact(text):
+    """Text with the names of the R2 key's variables in place of their values, for every
+    message the tool prints. An error from boto3 or DuckDB can hold the account's id in an
+    address, and a statement that failed can hold the key."""
+    text = str(text)
+    for name in R2_KEYS:
+        value = os.environ.get(name)
+        if value and len(value) >= 8:
+            text = text.replace(value, f"<{name}>")
+    return text
+
+
+def sql_text(value):
+    """A string as an SQL literal."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def empty_manifest():
+    return {"store": 1, "tables": {name: [] for name in TABLES}, "retracted": [], "replaced": []}
+
+
+def open_store(location=None):
+    """The store at a location: r2://<bucket>[/<folder>] for one on R2, else a folder on a disk,
+    a mirror among them. Without one, the environment variable SC_DB_STORE, else the store on
+    R2 (docs/solutions-database.md, "The store")."""
+    location = str(location or os.environ.get("SC_DB_STORE") or DEFAULT_STORE)
+    if location.startswith("r2://"):
+        return R2Store(location)
+    if "://" in location:
+        raise SystemExit(f"{location}: a store is r2://<bucket>[/<folder>], or a folder on a disk")
+    return FolderStore(location)
+
+
+class Store:
+    """A store, wherever it is (docs/solutions-database.md, "The store"). Its two JSON files,
+    the manifest, which lists the files that are live in each table, and the schema, are read
+    whole and replaced whole, and only if nobody replaced them since they were read. Its data
+    files are added and never changed. A subclass says where the bytes are: FolderStore on a
+    disk, R2Store on R2."""
 
     def manifest(self):
-        path = self.root / "manifest.json"
-        if not path.exists():
-            return {"store": 1, "tables": {name: [] for name in TABLES}}
-        return json.loads(path.read_text(encoding="utf-8"))
+        manifest = self.read_json("manifest.json")[0] or empty_manifest()
+        manifest.setdefault("retracted", [])
+        manifest.setdefault("replaced", [])
+        return manifest
 
     def schema(self):
-        path = self.root / "schema.json"
-        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"tables": {}, "names": {}}
+        return self.read_json("schema.json")[0] or {"tables": {}, "names": {}}
 
-    def write_json(self, name, value):
-        """A small file of the store, replaced whole: a reader sees it before or after, never
-        half written."""
-        path = self.root / name
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(json.dumps(value, indent=1) + "\n", encoding="utf-8")
-        os.replace(temporary, path)
+    def read_json(self, name):
+        """A JSON file of the store and its version, which replace() checks; (None, None) when
+        the file is not there."""
+        data, version = self.read(name)
+        return (json.loads(data), version) if data is not None else (None, None)
 
-    def size(self):
-        """The store's bytes: every file in its folder but a publish's staging."""
-        if not self.root.exists():
-            return 0
-        return sum(path.stat().st_size for path in self.root.rglob("*")
-                   if path.is_file() and not path.relative_to(self.root).parts[0].startswith(".staging-"))
+    def change_json(self, name, change):
+        """Replaces a JSON file of the store with change(its value), which may refuse. The file is
+        replaced only if nobody replaced it after it was read; else it is read and changed
+        again, so two publishes at once both get their runs in."""
+        while True:
+            value, version = self.read_json(name)
+            new = change(value)
+            if self.replace(name, (json.dumps(new, indent=1) + "\n").encode("utf-8"), version):
+                return new
+
+    def mirror_of(self):
+        """The store this folder is a mirror of, or None. A mirror is only read: publish, merge
+        and retract go to the store itself."""
+        return self.manifest().get("mirrorOf")
+
+    def writable(self):
+        """Refuses a mirror as the store to change."""
+        if self.mirror_of():
+            refuse(f"{self.location} is a mirror of {self.mirror_of()}, made by sc_db.py mirror, and is only read. Give --store {self.mirror_of()}")
+        return self
 
     def published_runs(self):
         return {run for entry in self.manifest()["tables"].get("runs", []) for run in entry["runs"]}
 
-    def open_statements(self):
-        """What opens the store in DuckDB: a view over each table's live files."""
+    def open_statements(self, printable=False):
+        """What opens the store in DuckDB: the key and the settings for R2 (printable puts
+        placeholders where the key goes), and a view over each table's live files. The views
+        leave out the rows of the retracted runs, and the runs view marks those runs."""
         manifest = self.manifest()
+        if not manifest["tables"].get("runs"):
+            return None
+        self.opened = manifest  # what the views name, for view_files
         names = self.schema().get("names", {})
+        retracted = sorted({entry["run"] for entry in manifest["retracted"]})
+        listed = ", ".join(sql_text(run) for run in retracted)
 
         def source(table, options=""):
             # The table's live files; with none, as when no run stores its inputs, no rows
             # but the table's columns.
-            paths = [(self.root / entry["path"]).as_posix() for entry in manifest["tables"].get(table, [])]
+            paths = [self.path(entry["path"]) for entry in manifest["tables"].get(table, [])]
             if not paths:
                 columns = ", ".join(f"NULL::{DUCKDB_TYPES[kind]} AS {name}" for name, kind, _, _, _ in TABLES[table])
                 return f"(SELECT {columns} WHERE false)"
-            files = ", ".join("'" + path.replace("'", "''") + "'" for path in paths)
-            return f"read_parquet([{files}], union_by_name = true{options})"
+            return f"read_parquet([{', '.join(sql_text(path) for path in paths)}], union_by_name = true{options})"
 
         def case(column, table):
             if not table:
@@ -543,29 +610,261 @@ class Store:
             whens = " ".join(f"WHEN {int(value)} THEN '{name}'" for value, name in sorted(table.items(), key=lambda item: int(item[0])))
             return f"CASE {column} {whens} END AS {column}Name"
 
-        if not manifest["tables"].get("runs"):
-            return None
+        keep = f" WHERE run NOT IN ({listed})" if retracted else ""
+        runs = f"SELECT * REPLACE (coalesce(retracted, false) OR run IN ({listed}) AS retracted)" if retracted else "SELECT *"
         hive_types = ", ".join(f"'{column}': {kind}" for column, kind in SETUP_COLUMNS.items())
-        statements = [
-            f"-- The solutions database at {self.root.as_posix()} (docs/solutions-database.md, \"Filtering\").",
-            "SET parquet_metadata_cache = true;",
-            f"CREATE OR REPLACE VIEW runs AS SELECT * FROM {source('runs')};",
+        statements = [f"-- The solutions database at {self.location} (docs/solutions-database.md, \"Filtering\")."]
+        if printable and isinstance(self, R2Store):
+            statements.append("-- Your key goes in place of the three <...>: the values of your environment variables of those names.")
+        statements += self.duckdb_settings(printable)
+        statements += [
+            f"CREATE OR REPLACE VIEW runs AS {runs} FROM {source('runs')};",
             "CREATE OR REPLACE VIEW squish_cancels AS SELECT *, "
             + ", ".join(case(column, names.get(column)) for column in NAMED_COLUMNS)
             + " FROM " + source("squish_cancels", f", hive_partitioning = true, hive_types = {{{hive_types}}}")
-            + ";",
-            f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')};",
+            + keep + ";",
+            f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')}{keep};",
         ]
         return "\n".join(statements)
+
+    def view_files(self, table):
+        """The files a table's view reads, as DuckDB names them, from the manifest the views were
+        made from, and whether the view's rows are all of the files' rows: not when rows of
+        retracted runs are in them, which the view leaves out."""
+        manifest = getattr(self, "opened", None) or self.manifest()
+        retracted = {entry["run"] for entry in manifest["retracted"]}
+        entries = manifest["tables"].get(table, [])
+        return [self.path(entry["path"]) for entry in entries], not any(set(entry["runs"]) & retracted for entry in entries)
 
     def connect(self):
         import duckdb
         statements = self.open_statements()
         if statements is None:
-            raise SystemExit(f"the store at {self.root} has no runs yet")
+            raise SystemExit(f"the store at {self.location} has no runs yet")
         connection = duckdb.connect()
         connection.execute(statements)
         return connection
+
+
+class FolderStore(Store):
+    """A store in a folder on a disk: one a publisher keeps there, or a mirror of the store on
+    R2 (mirror below). A folder has one writer at a time."""
+
+    size_label = "the store"
+
+    def __init__(self, location):
+        self.root = Path(location).resolve()
+        self.location = str(self.root)
+
+    def read(self, name):
+        path = self.root / name
+        if not path.exists():
+            return None, None
+        data = path.read_bytes()
+        return data, hashlib.sha256(data).hexdigest()
+
+    def replace(self, name, data, version):
+        path = self.root / name
+        current = path.read_bytes() if path.exists() else None
+        if (None if current is None else hashlib.sha256(current).hexdigest()) != version:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+        return True
+
+    def exists(self, name):
+        return (self.root / name).exists()
+
+    def add(self, name, source, overwrite=False):
+        """Copies a file in under its name in the store; False, and nothing copied, when the
+        store has a file of that name already, unless overwrite."""
+        target = self.root / name
+        if target.exists() and not overwrite:
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(target.name + ".tmp")
+        shutil.copyfile(source, temporary)
+        os.replace(temporary, target)
+        return True
+
+    def fetch(self, name, target):
+        shutil.copyfile(self.root / name, target)
+
+    def delete(self, names):
+        for name in names:
+            (self.root / name).unlink(missing_ok=True)
+
+    def size(self):
+        """The store's bytes: every file in its folder but a publish's staging, which the first
+        builds kept there."""
+        if not self.root.exists():
+            return 0
+        return sum(path.stat().st_size for path in self.root.rglob("*")
+                   if path.is_file() and not path.relative_to(self.root).parts[0].startswith(".staging-"))
+
+    def path(self, name):
+        return (self.root / name).as_posix()
+
+    def duckdb_settings(self, printable=False):
+        return ["SET parquet_metadata_cache = true;"]
+
+
+class R2Store(Store):
+    """The store on R2, r2://<bucket>[/<folder>] (docs/solutions-database.md, "The host:
+    Cloudflare R2"). The key is a reader's or a publisher's, from the environment variables
+    R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, and is never printed. DuckDB
+    reads the tables; boto3 reads and writes the files, with R2's conditional writes: a data
+    file is written only where there is none, and the manifest and the schema only if they
+    did not change since they were read."""
+
+    size_label = "the bucket"
+
+    def __init__(self, location):
+        rest = location[len("r2://"):].strip("/")
+        self.bucket, _, self.prefix = rest.partition("/")
+        if not self.bucket:
+            raise SystemExit(f"{location}: no bucket; the store on R2 is r2://<bucket>[/<folder>]")
+        self.location = f"r2://{rest}"
+        missing = [name for name in R2_KEYS if not os.environ.get(name)]
+        if missing:
+            raise SystemExit(f"the store at {self.location} needs a key for R2 in the environment variables {', '.join(R2_KEYS)}, "
+                             f"and {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set (README.md, \"The solutions database\"). "
+                             "A mirror is read with --store <its folder>")
+        self.account, self.key_id, self.secret = (os.environ[name] for name in R2_KEYS)
+        self._client = None
+
+    def key(self, name):
+        return f"{self.prefix}/{name}" if self.prefix else name
+
+    @property
+    def client(self):
+        if self._client is None:
+            import boto3
+            from botocore.config import Config
+            # Checksums only where a request needs one: R2 does not take the ones boto3 adds
+            # to every upload since 1.36.
+            self._client = boto3.client("s3", endpoint_url=f"https://{self.account}.r2.cloudflarestorage.com", region_name="auto",
+                                        aws_access_key_id=self.key_id, aws_secret_access_key=self.secret,
+                                        config=Config(retries={"max_attempts": 5, "mode": "standard"},
+                                                      request_checksum_calculation="when_required",
+                                                      response_checksum_validation="when_required"))
+        return self._client
+
+    @staticmethod
+    def status(error):
+        return error.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+
+    def read(self, name):
+        from botocore.exceptions import ClientError
+        try:
+            answer = self.client.get_object(Bucket=self.bucket, Key=self.key(name))
+        except ClientError as error:
+            if self.status(error) == 404:
+                return None, None
+            self.refused(error, name)
+            raise
+        return answer["Body"].read(), answer["ETag"]
+
+    def put(self, name, body, condition):
+        """One upload; False when R2 refuses it for its condition (412)."""
+        from botocore.exceptions import ClientError
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=self.key(name), Body=body, **condition)
+        except ClientError as error:
+            if self.status(error) == 412:
+                return False
+            self.refused(error, name, writing=True)
+            raise
+        return True
+
+    def refused(self, error, name, writing=False):
+        """R2's refusals of the key, said plainly: 401 for a key R2 does not know, such as one
+        whose token was deleted, and 403 for a key that may not do this, such as a reader's
+        that tries to write. Any other error is left to the caller."""
+        status = self.status(error)
+        if status == 401:
+            raise SystemExit(f"R2 does not take the key in R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY ({name} at {self.location}): "
+                             "it is not a key of the account in R2_ACCOUNT_ID, or its token was deleted, or the secret is not its own")
+        if status == 403 and writing:
+            raise SystemExit(f"R2 refused to write {name} at {self.location}: the key in R2_ACCESS_KEY_ID may only read. "
+                             "Publishing, merging and retracting need the publisher's key")
+        if status == 403:
+            raise SystemExit(f"R2 refused to read {name} at {self.location}: the key in R2_ACCESS_KEY_ID is not a key of this bucket")
+
+    def replace(self, name, data, version):
+        return self.put(name, data, {"IfMatch": version} if version else {"IfNoneMatch": "*"})
+
+    def exists(self, name):
+        from botocore.exceptions import ClientError
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=self.key(name))
+        except ClientError as error:
+            if self.status(error) == 404:
+                return False
+            self.refused(error, name)
+            raise
+        return True
+
+    def add(self, name, source, overwrite=False):
+        with open(source, "rb") as body:
+            return self.put(name, body, {} if overwrite else {"IfNoneMatch": "*"})
+
+    def fetch(self, name, target):
+        from botocore.exceptions import ClientError
+        try:
+            self.client.download_file(self.bucket, self.key(name), str(target))
+        except ClientError as error:
+            self.refused(error, name)
+            raise
+
+    def delete(self, names):
+        from botocore.exceptions import ClientError
+        names = list(names)
+        for start in range(0, len(names), 1000):
+            try:
+                answer = self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": self.key(name)} for name in names[start:start + 1000]],
+                                                                                "Quiet": True})
+            except ClientError as error:
+                self.refused(error, names[start], writing=True)
+                raise
+            if answer.get("Errors"):
+                first = answer["Errors"][0]
+                raise SystemExit(f"R2 did not delete {len(answer['Errors'])} file(s) at {self.location}, {first.get('Key')} among them: "
+                                 f"{first.get('Code')} {first.get('Message')}")
+
+    def size(self):
+        """The bucket's bytes, every file in it, a store in a folder of the bucket or not: what
+        R2 bills for."""
+        from botocore.exceptions import ClientError
+        total = 0
+        try:
+            for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket):
+                total += sum(item["Size"] for item in page.get("Contents", []))
+        except ClientError as error:
+            self.refused(error, "the bucket's list of files")
+            raise
+        return total
+
+    def path(self, name):
+        return f"r2://{self.bucket}/{self.key(name)}"
+
+    def duckdb_settings(self, printable=False):
+        """The key, and the settings of docs/solutions-database.md, "Filtering": the files never
+        change, so DuckDB keeps what it fetched and asks no file whether it changed; at most 8
+        requests at once; and on Windows a certificate bundle, for duckdb-httpfs issue #470."""
+        if printable:
+            key_id, secret, account = "'<R2_ACCESS_KEY_ID>'", "'<R2_SECRET_ACCESS_KEY>'", "'<R2_ACCOUNT_ID>'"
+        else:
+            key_id, secret, account = sql_text(self.key_id), sql_text(self.secret), sql_text(self.account)
+        settings = [f"CREATE OR REPLACE SECRET sc_db (TYPE r2, KEY_ID {key_id}, SECRET {secret}, ACCOUNT_ID {account});",
+                    "SET enable_http_metadata_cache = true;", "SET parquet_metadata_cache = true;", "SET httpfs_connection_caching = true;",
+                    "SET validate_external_file_cache = 'NO_VALIDATION';", "SET async_threads = 8;"]
+        if os.name == "nt":
+            import certifi
+            settings.append(f"SET ca_cert_file = {sql_text(Path(certifi.where()).as_posix())};")
+        return settings
 
 
 # --- publish ----------------------------------------------------------------------------------
@@ -751,22 +1050,36 @@ def typed_column(name, kind, values):
     return out
 
 
-def balanced_order(columns):
-    """The rows' order in a file: a Morton order over the normal's x and z on the squish's
-    frame, the place along the squish edge, the speed and the facing. Each column is ranked
-    and cut into 64 equal parts, so each has an equal share of the order and a filter on any
-    of them skips row groups (docs/solutions-database.md, "Filtering 102 million rows")."""
-    import numpy as np
-    count = len(columns[0])
-    key = np.zeros(count, dtype=np.uint64)
-    for k, values in enumerate(columns):
-        numbers = np.asarray([np.nan if v is None else v for v in values], dtype=np.float64)
-        ranks = np.empty(count, dtype=np.int64)
-        ranks[np.argsort(numbers, kind="stable")] = np.arange(count)
-        part = (ranks * 64 // max(count, 1)).astype(np.uint64)
-        for bit in range(6):
-            key |= ((part >> np.uint64(bit)) & np.uint64(1)) << np.uint64(5 * bit + k)
-    return np.argsort(key, kind="stable")
+def ordered(table, source):
+    """A table's rows from a relation, in the order the store keeps them. The squish cancels are
+    in the balanced order: a Morton order over the normal's x and z on the squish's frame, the
+    place along the squish edge, the speed and the facing. Each of those columns is ranked and
+    cut into 64 equal parts, so each has an equal share of the order and a filter on any of
+    them skips row groups (docs/solutions-database.md, "Filtering 102 million rows"). Ties go
+    by run and ordinal, so the same rows always come in the same order. The runs are in the
+    order of their ids, the input trees by run and node."""
+    if table == "runs":
+        return f"SELECT * FROM {source} ORDER BY run"
+    if table == "inputs":
+        return f"SELECT * FROM {source} ORDER BY run, node"
+    parts = ", ".join(f"(row_number() OVER (ORDER BY \"{column}\" NULLS LAST, run, ordinal) - 1) * 64 // count(*) OVER () AS _part{k}"
+                      for k, column in enumerate(BALANCED))
+    key = " | ".join(f"(((_part{k} >> {bit}) & 1) << {len(BALANCED) * bit + k})" for bit in range(6) for k in range(len(BALANCED)))
+    return (f"SELECT * EXCLUDE ({', '.join(f'_part{k}' for k in range(len(BALANCED)))}) FROM (SELECT *, {parts} FROM {source}) "
+            f"ORDER BY {key}, run, ordinal")
+
+
+def copy_to_parquet(connection, query, path, runs, replaces=()):
+    """One of the store's Parquet files, a query's rows written by DuckDB: zstd at level 9,
+    Parquet's version 2 encodings (the floats byte-stream-split, the other columns in
+    dictionaries), row groups of 122,880 rows, and in its notes the runs it holds and the
+    files it replaced, so the manifest can be made again from the files
+    (docs/solutions-database.md, "The store")."""
+    notes = f"{{'sc_db.runs': {sql_text(json.dumps(sorted(runs)))}, 'sc_db.replaces': {sql_text(json.dumps(list(replaces)))}}}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection.execute(f"COPY ({query}) TO {sql_text(path.as_posix())} (FORMAT parquet, COMPRESSION zstd, COMPRESSION_LEVEL 9, "
+                       f"PARQUET_VERSION V2, ROW_GROUP_SIZE {ROW_GROUP_ROWS}, KV_METADATA {notes})")
+    return path.stat().st_size
 
 
 def arrow_type(kind):
@@ -776,25 +1089,15 @@ def arrow_type(kind):
             "list<uint32>": pa.list_(pa.uint32())}[kind]
 
 
-def write_table(path, table_columns, data, runs, order=None):
-    """One of the store's Parquet files: zstd at level 9, the floats byte-stream-split, row
-    groups of 122,880 rows, and in its notes the runs it holds and the files it replaced, so
-    the manifest can be made again from the files (docs/solutions-database.md, "The store")."""
+def write_table(path, table, data, runs):
+    """A table's file from the rows publish gathered, as lists of the columns' values: typed by
+    the table's columns, in the store's order."""
+    import duckdb
     import pyarrow as pa
-    import pyarrow.parquet as pq
-    arrays = {}
-    for name, kind, _, _, _ in table_columns:
-        values = data[name]
-        if order is not None:
-            values = [values[i] for i in order]
-        arrays[name] = pa.array(values, type=arrow_type(kind))
-    table = pa.table(arrays).replace_schema_metadata({"sc_db.runs": json.dumps(runs), "sc_db.replaces": "[]"})
-    floats = [name for name, kind, _, _, _ in table_columns if kind in ("float32", "float64")]
-    others = [name for name, kind, _, _, _ in table_columns if kind not in ("float32", "float64")]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pq.write_table(table, path, compression="zstd", compression_level=9, use_dictionary=others, use_byte_stream_split=floats,
-                   row_group_size=ROW_GROUP_ROWS)
-    return path.stat().st_size
+    staged = pa.table({name: pa.array(data[name], type=arrow_type(kind)) for name, kind, _, _, _ in TABLES[table]})
+    connection = duckdb.connect()
+    connection.register("staged", staged)
+    return copy_to_parquet(connection, ordered(table, "staged"), path, runs)
 
 
 def column_bytes(path, names):
@@ -818,7 +1121,7 @@ def stored_config(text):
 
 
 def publish(args):
-    store = Store(args.store)
+    store = open_store(args.store).writable()
     manifest_path = find_run_manifest(args.run)
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -874,86 +1177,139 @@ def publish(args):
         "publishedBy": args.by or git("config", "user.name") or "", "publishedAt": utc_now(), "retracted": False,
     }
 
-    # Everything is written to a staging folder in the store first, then shown, then moved in.
-    staging = store.root / f".staging-{run}"
-    if staging.exists():
-        shutil.rmtree(staging)
-    folder = f"squish_cancels/pyramid={setup['pyramid']}/corner={setup['corner']}/edge={setup['edge']}"
-    order = balanced_order([data["probeNormX"], data["probeNormZ"], data["edgeAlong"], data["fSpd"], data["faceYaw"]])
-    written = {"squish_cancels": (f"{folder}/part-{run}.parquet", count),
-               "runs": (f"runs/part-{run}.parquet", 1)}
-    write_table(staging / written["squish_cancels"][0], SQUISH_CANCELS, data, [run], order)
-    write_table(staging / written["runs"][0], RUNS, {k: [v] for k, v in run_row.items()}, [run])
-    if tree is not None:
-        written["inputs"] = (f"inputs/part-{run}.parquet", len(tree["node"]))
-        write_table(staging / written["inputs"][0], INPUTS, tree, [run])
-    extras = {f"configs/{config_sha}.json": config_text.encode("utf-8")}
-    if record:
-        extras[f"handovers/{record['sha256']}.json"] = handovers_file.read_bytes()
-    extras = {name: content for name, content in extras.items() if not (store.root / name).exists()}
-    for name, content in extras.items():
-        (staging / name).parent.mkdir(parents=True, exist_ok=True)
-        (staging / name).write_bytes(content)
+    # Everything is written to a folder of its own first, then shown, then added to the store.
+    staging = Path(tempfile.mkdtemp(prefix=f"sc_db_publish_{run}_"))
+    try:
+        folder = f"squish_cancels/pyramid={setup['pyramid']}/corner={setup['corner']}/edge={setup['edge']}"
+        written = {"squish_cancels": (f"{folder}/part-{run}.parquet", count),
+                   "runs": (f"runs/part-{run}.parquet", 1)}
+        write_table(staging / written["squish_cancels"][0], "squish_cancels", data, [run])
+        write_table(staging / written["runs"][0], "runs", {k: [v] for k, v in run_row.items()}, [run])
+        if tree is not None:
+            written["inputs"] = (f"inputs/part-{run}.parquet", len(tree["node"]))
+            write_table(staging / written["inputs"][0], "inputs", tree, [run])
+        extras = {f"configs/{config_sha}.json": config_text.encode("utf-8")}
+        if record:
+            extras[f"handovers/{record['sha256']}.json"] = handovers_file.read_bytes()
+        extras = {name: content for name, content in extras.items() if not store.exists(name)}
+        for name, content in extras.items():
+            (staging / name).parent.mkdir(parents=True, exist_ok=True)
+            (staging / name).write_bytes(content)
 
-    sizes = {table: (staging / path).stat().st_size for table, (path, _) in written.items()}
-    new_bytes = sum(sizes.values()) + sum(len(c) for c in extras.values())
-    input_bytes = column_bytes(staging / written["squish_cancels"][0], {"inputsParent", "inputsTail"}) + sizes.get("inputs", 0)
-    after = store.size() + new_bytes
-    price = max(0.0, after / 1e9 - R2_FREE_GB) * R2_DOLLARS_PER_GB_MONTH
-    print(f"to add to {store.root}:")
-    print(f"  {count:,} rows in {written['squish_cancels'][0]}: {sizes['squish_cancels']:,} bytes, {sizes['squish_cancels'] / count:.1f} a row")
-    if tree is not None:
-        print(f"  the input tree, {len(tree['node']):,} nodes: {sizes['inputs']:,} bytes; the run's inputs take {input_bytes / count:.1f} bytes a row")
-    print(f"  the run's row, and {len(extras)} file(s) under configs/ and handovers/: {new_bytes:,} bytes in all")
-    print(f"  the store after: {after / 1e9:.3f} GB, ${price:.2f} a month on R2's Standard class")
-    if not args.yes:
-        answer = input("add them? [y/N] ").strip().lower()
-        if answer not in ("y", "yes"):
-            shutil.rmtree(staging)
+        sizes = {table: (staging / path).stat().st_size for table, (path, _) in written.items()}
+        new_bytes = sum(sizes.values()) + sum(len(c) for c in extras.values())
+        input_bytes = column_bytes(staging / written["squish_cancels"][0], {"inputsParent", "inputsTail"}) + sizes.get("inputs", 0)
+        print(f"to add to {store.location}:")
+        print(f"  {count:,} rows in {written['squish_cancels'][0]}: {sizes['squish_cancels']:,} bytes, {sizes['squish_cancels'] / count:.1f} a row")
+        if tree is not None:
+            print(f"  the input tree, {len(tree['node']):,} nodes: {sizes['inputs']:,} bytes; the run's inputs take {input_bytes / count:.1f} bytes a row")
+        print(f"  the run's row, and {len(extras)} file(s) under configs/ and handovers/: {new_bytes:,} bytes in all")
+        if not confirm_upload(store, new_bytes, args.yes, "add them?"):
             print("nothing added")
             return
 
-    for path in list(p for p, _ in written.values()) + list(extras):
-        target = store.root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staging / path, target)
-    shutil.rmtree(staging)
+        for table, (path, _) in written.items():
+            if not store.add(path, staging / path):
+                # A file of this run's name with no run in the manifest: what an upload stopped
+                # half way leaves. It is replaced, unless the run was published meanwhile.
+                if run in store.published_runs():
+                    refuse(f"run {run} was published while this publish ran")
+                store.add(path, staging / path, overwrite=True)
+        for name in extras:
+            store.add(name, staging / name)  # a file named by its SHA-256 that is there already is the same file
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     update_schema(store, data)
-    store_manifest = store.manifest()
-    for table, (path, rows) in written.items():
-        store_manifest["tables"].setdefault(table, []).append({"path": path, "rows": rows, "bytes": sizes[table], "runs": [run]})
-    store.write_json("manifest.json", store_manifest)
-    print(f"published run {run}")
+
+    def add_entries(manifest):
+        manifest = manifest or empty_manifest()
+        if any(run in entry["runs"] for entry in manifest["tables"].get("runs", [])):
+            refuse(f"run {run} was published while this publish ran")
+        for table, (path, rows) in written.items():
+            manifest["tables"].setdefault(table, []).append({"path": path, "rows": rows, "bytes": sizes[table], "runs": [run]})
+        return manifest
+
+    store.change_json("manifest.json", add_entries)
+    print(f"published run {run} to {store.location}")
+
+
+def r2_price(stored_bytes):
+    """R2's Standard class a month for so many bytes, its first 10 GB free."""
+    return max(0.0, stored_bytes / 1e9 - R2_FREE_GB) * R2_DOLLARS_PER_GB_MONTH
+
+
+def ask_above():
+    """The price a month past which an upload is asked about even with --yes: $20, the
+    maintainer's figure (2026-12-04), or the environment variable SC_DB_ASK_ABOVE."""
+    value = os.environ.get("SC_DB_ASK_ABOVE")
+    try:
+        return float(value) if value else ASK_ABOVE
+    except ValueError:
+        raise SystemExit(f"SC_DB_ASK_ABOVE is {value!r}, not a number of dollars")
+
+
+def confirm_upload(store, new_bytes, yes, question):
+    """Shows what an upload leaves stored and its price a month, and asks, unless --yes. On R2
+    an upload that leaves the price over the figure of ask_above() is asked about even with
+    --yes, and refused when there is nobody to answer (docs/solutions-database.md, "No cap on
+    the bill"). The figure is not a ceiling: a yes goes past it."""
+    after = store.size() + new_bytes
+    price = r2_price(after)
+    on_r2 = isinstance(store, R2Store)
+    print(f"  {store.size_label} after: {after / 1e9:.3f} GB, ${price:.2f} a month on R2's Standard class"
+          + ("" if on_r2 else " (a folder costs nothing; this is what it would cost on R2)"))
+    over = on_r2 and price > ask_above()
+    if over:
+        print(f"  that is over ${ask_above():.2f} a month, the figure past which every upload is asked about (SC_DB_ASK_ABOVE)")
+        if not sys.stdin.isatty():
+            refuse(f"the upload leaves R2's price at ${price:.2f} a month, over ${ask_above():.2f}, and there is nobody to ask")
+    if yes and not over:
+        return True
+    return ask(question)
+
+
+def ask(question):
+    """A yes or a no from the console; no when there is nobody to answer."""
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        print()
+        return False
 
 
 def update_schema(store, data):
     """schema.json: every column, with the commit it came with, and the names of the numbered
     kinds the store's rows hold."""
-    schema = store.schema()
     head = git("rev-parse", "HEAD")
-    for table, table_columns in TABLES.items():
-        have = {c["name"] for c in schema["tables"].setdefault(table, [])}
-        for name, kind, unit, meaning, categorical in table_columns:
-            if name not in have:
-                schema["tables"][table].append({"name": name, "type": kind, "unit": unit, "meaning": meaning, "categorical": categorical, "commit": head})
-    names = schema.setdefault("names", {})
     approaches = approach_names()
-    for value in {v for v in data["approach"] if v is not None}:
-        names.setdefault("approach", {})[str(value)] = approaches.get(value, "?")
     actions = action_names()
-    for value in {v for v in data["leaveAction"] if v is not None}:
-        names.setdefault("leaveAction", {})[str(value)] = actions.get(value, "?")
-    store.write_json("schema.json", schema)
+
+    def add(schema):
+        schema = schema or {"tables": {}, "names": {}}
+        for table, table_columns in TABLES.items():
+            have = {c["name"] for c in schema["tables"].setdefault(table, [])}
+            for name, kind, unit, meaning, categorical in table_columns:
+                if name not in have:
+                    schema["tables"][table].append({"name": name, "type": kind, "unit": unit, "meaning": meaning, "categorical": categorical,
+                                                    "commit": head})
+        names = schema.setdefault("names", {})
+        for value in {v for v in data["approach"] if v is not None}:
+            names.setdefault("approach", {})[str(value)] = approaches.get(value, "?")
+        for value in {v for v in data["leaveAction"] if v is not None}:
+            names.setdefault("leaveAction", {})[str(value)] = actions.get(value, "?")
+        return schema
+
+    store.change_json("schema.json", add)
 
 
 # --- sql ------------------------------------------------------------------------------------
 
 def sql(args):
-    store = Store(args.store)
+    store = open_store(args.store)
     if not args.query:
-        statements = store.open_statements()
+        statements = store.open_statements(printable=True)
         if statements is None:
-            raise SystemExit(f"the store at {store.root} has no runs yet")
+            raise SystemExit(f"the store at {store.location} has no runs yet")
         print(statements)
         return
     connection = store.connect()
@@ -995,13 +1351,17 @@ def default_exe():
 
 
 def m64(args):
-    store = Store(args.store)
+    store = open_store(args.store)
+    retracted = next((entry for entry in store.manifest()["retracted"] if entry["run"] == args.run), None)
+    if retracted:
+        raise SystemExit(f"run {args.run} was retracted on {retracted['at']} by {retracted['by']}"
+                         + (f": {retracted['reason']}" if retracted.get("reason") else "") + ". Its rows are left out of the store")
     connection = store.connect()
     found = connection.execute("SELECT * FROM squish_cancels WHERE run = ? AND ordinal = ?", [args.run, args.ordinal])
     names = [d[0] for d in found.description]
     row = found.fetchone()
     if row is None:
-        raise SystemExit(f"no squish cancel {args.ordinal} in run {args.run}")
+        raise SystemExit(f"no squish cancel {args.ordinal} in run {args.run} at {store.location}")
     row = dict(zip(names, row))
     found = connection.execute("SELECT * FROM runs WHERE run = ?", [args.run])
     run = dict(zip([d[0] for d in found.description], found.fetchone()))
@@ -1015,6 +1375,9 @@ def m64(args):
 
     nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
              connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [args.run]).fetchall()}
+    if not nodes:
+        raise SystemExit(f"{store.location} holds no input tree of run {args.run}: a mirror made without the inputs table "
+                         f"(sc_db.py mirror {store.location} --table inputs adds it)")
     data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
     if run["startFrame"] + len(data) // 4 != row["squishFrame"]:
         raise SystemExit(f"the row's inputs are {len(data) // 4} frames from frame {run['startFrame']}; they should end on the frame before its squish, {row['squishFrame']}")
@@ -1072,13 +1435,19 @@ def m64_by_rerun(store, run, row, movie, args, out):
         export_row(exe, config, movie, run, row, solution["frames"], out)
         return
 
-    stored = json.loads(strip_comments((store.root / "configs" / f"{run['configSha256']}.json").read_text(encoding="utf-8")))
+    config_bytes = store.read(f"configs/{run['configSha256']}.json")[0]
+    if config_bytes is None:
+        raise SystemExit(f"{store.location} has no configs/{run['configSha256']}.json, the run's config")
+    stored = json.loads(strip_comments(config_bytes.decode("utf-8")))
     stage = next(stage for stage in stored["stages"] if stage["name"] == run["stage"])
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "solutions").mkdir(parents=True)
     if run["inputSha256"]:
-        shutil.copyfile(store.root / "handovers" / f"{run['inputSha256']}.json", folder / "solutions" / f"{stage['input']}.json")
+        handovers = store.read(f"handovers/{run['inputSha256']}.json")[0]
+        if handovers is None:
+            raise SystemExit(f"{store.location} has no handovers/{run['inputSha256']}.json, the hand-overs the run started from")
+        (folder / "solutions" / f"{stage['input']}.json").write_bytes(handovers)
     config.write_text(json.dumps(rerun_config(stored, run, movie, folder, reader_dlls(args.config)), indent=1) + "\n", encoding="utf-8")
     print(f"run {run['run']} stores no inputs, so it is made again: stage {run['stage']}, {run['shots']:,} shots on {run['threads']} threads "
           f"by the official build of commit {run['commit'][:12]}, which took {run['seconds']:.0f} s when the run was made. "
@@ -1175,10 +1544,269 @@ def compare_with_row(run, row, solution):
         raise SystemExit(f"the rerun did not make run {run['run']} again: its squish cancel {row['ordinal']} is not the row's. " + "; ".join(differ))
 
 
+# --- mirror -------------------------------------------------------------------------------------
+
+def mirror(args):
+    """A copy of the store, or of some of it, in a folder on a disk, read with --store <folder>
+    (docs/solutions-database.md, "Filtering"). Run again, it brings the copy up to date: it
+    fetches the files the copy lacks, writes the store's manifest last, and then removes the
+    files it fetched before that the store no longer lists. The runs table, the schema, and
+    the configs and hand-overs of the runs are always copied; --setup and --table choose what
+    else, and the last run's choice is what the copy holds."""
+    import duckdb
+    source = open_store(args.store)
+    target = FolderStore(args.folder)
+    if isinstance(source, FolderStore) and source.root == target.root:
+        refuse("a store cannot be its own mirror")
+    manifest = source.manifest()
+    if not manifest["tables"].get("runs"):
+        raise SystemExit(f"the store at {source.location} has no runs yet")
+    before = target.manifest()
+    if target.exists("manifest.json") and before.get("mirrorOf") != source.location:
+        refuse(f"{target.location} is " + (f"a mirror of {before['mirrorOf']}" if before.get("mirrorOf") else "a store of its own")
+               + f", not a mirror of {source.location}")
+    folders = []
+    for setup in args.setup or []:
+        match = re.fullmatch(r"(\d+)/([1-4])/([xz])", setup)
+        if not match:
+            raise SystemExit(f"--setup {setup}: a setup is <pyramid>/<corner>/<edge>, such as 84/3/x")
+        folders.append(f"squish_cancels/pyramid={match[1]}/corner={match[2]}/edge={match[3]}/")
+    tables = set(args.table or TABLES) | {"runs"}
+    chosen = {}
+    for table in TABLES:
+        entries = manifest["tables"].get(table, []) if table in tables else []
+        if table == "squish_cancels" and folders:
+            entries = [entry for entry in entries if any(entry["path"].startswith(folder) for folder in folders)]
+        chosen[table] = entries
+
+    counts = {"fetched": 0, "bytes": 0, "had": 0}
+
+    def fetch(name, size=None):
+        # A data file never changes, so one of the same name and size is the same file.
+        path = target.root / name
+        if path.exists() and (size is None or path.stat().st_size == size):
+            counts["had"] += 1
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        source.fetch(name, temporary)
+        os.replace(temporary, path)
+        counts["fetched"] += 1
+        counts["bytes"] += path.stat().st_size
+
+    for entries in chosen.values():
+        for entry in entries:
+            fetch(entry["path"], entry["bytes"])
+    runs_files = ", ".join(sql_text((target.root / entry["path"]).as_posix()) for entry in chosen["runs"])
+    hashes = duckdb.connect().execute(f"SELECT DISTINCT configSha256, inputSha256 FROM read_parquet([{runs_files}], union_by_name = true)").fetchall()
+    for name in sorted({f"configs/{config}.json" for config, _ in hashes if config} | {f"handovers/{handovers}.json" for _, handovers in hashes if handovers}):
+        fetch(name)
+    schema = source.read("schema.json")[0]
+    if schema is not None:
+        target.root.mkdir(parents=True, exist_ok=True)
+        target.replace("schema.json", schema, target.read("schema.json")[1])
+
+    copy = dict(manifest, tables=chosen, replaced=[], mirrorOf=source.location, mirroredAt=utc_now())
+    copy.pop("mirrorSetups", None)
+    if folders:
+        copy["mirrorSetups"] = list(args.setup)
+    target.replace("manifest.json", (json.dumps(copy, indent=1) + "\n").encode("utf-8"), target.read("manifest.json")[1])
+    listed = {entry["path"] for entries in chosen.values() for entry in entries}
+    gone = sorted({entry["path"] for entries in before["tables"].values() for entry in entries} - listed) if before.get("mirrorOf") else []
+    target.delete(gone)
+    rows = sum(entry["rows"] for entry in chosen["squish_cancels"])
+    runs = {run for entry in chosen["runs"] for run in entry["runs"]}
+    print(f"{target.location} is a mirror of {source.location}: {rows:,} squish cancels, {len(runs)} runs; "
+          f"{counts['fetched']} file(s) fetched, {counts['bytes']:,} bytes; {counts['had']} it had already"
+          + (f"; {len(gone)} the store no longer lists removed" if gone else ""))
+    print(f"read it with --store {target.location}")
+
+
+# --- retract ------------------------------------------------------------------------------------
+
+def retract(args):
+    """Withdraws runs: the manifest lists them as retracted, the views leave their rows out from
+    then on and mark them in the runs view, and the next merge drops their rows from the files
+    (docs/solutions-database.md, "A run"). --commit withdraws every run of the official build
+    of a commit."""
+    store = open_store(args.store).writable()
+    runs = set(args.runs)
+    if args.commit:
+        if not re.fullmatch(r"[0-9a-f]{7,40}", args.commit):
+            raise SystemExit(f"--commit {args.commit}: a commit is 7 to 40 hexadecimal digits")
+        found = {run for (run,) in store.connect().execute("SELECT run FROM runs WHERE starts_with(\"commit\", ?)", [args.commit]).fetchall()}
+        if not found:
+            raise SystemExit(f"no run at {store.location} was made by commit {args.commit}")
+        runs |= found
+    if not runs:
+        raise SystemExit("name the runs to retract, or a commit with --commit")
+    unknown = runs - store.published_runs()
+    if unknown:
+        refuse(f"not runs of the store at {store.location}: {', '.join(sorted(unknown))}")
+    already = {entry["run"] for entry in store.manifest()["retracted"]}
+    for run in sorted(runs & already):
+        print(f"run {run} is retracted already")
+    new = sorted(runs - already)
+    if not new:
+        return
+    print(f"to retract at {store.location}, their rows left out from now on and dropped from the files by the next merge:")
+    for run in new:
+        print(f"  {run}")
+    if not args.yes and not ask("retract them?"):
+        print("nothing retracted")
+        return
+    by = args.by or git("config", "user.name") or ""
+    at = utc_now()
+
+    def add(manifest):
+        manifest = manifest or empty_manifest()
+        have = {entry["run"] for entry in manifest.setdefault("retracted", [])}
+        manifest["retracted"] += [{"run": run, "at": at, "by": by, "reason": args.reason or ""} for run in new if run not in have]
+        return manifest
+
+    store.change_json("manifest.json", add)
+    print(f"retracted {len(new)} run(s)")
+
+
+# --- merge --------------------------------------------------------------------------------------
+
+def merge(args):
+    """Merges each folder's small files into large ones, in the store's order, and drops the
+    retracted runs' rows on the way (docs/solutions-database.md, "The store"). A file is small
+    when it is under the size merge writes, 1 GB unless --file-mb says otherwise; a folder's
+    small files are merged when there are two or more, and a file that holds a retracted run's
+    rows is merged in any case. The new files are added, then the manifest swaps them for the
+    old ones in one write. The old files stay in the store for --keep-hours (24): a reader
+    whose session opened the views before, or a mirror that read the manifest before, still
+    finds them. merge deletes them when it runs again after that time."""
+    import duckdb
+    store = open_store(args.store).writable()
+    file_bytes = int(args.file_mb * (1 << 20))
+    delete_replaced(store, args.keep_hours)
+    manifest = store.manifest()
+    retracted = sorted({entry["run"] for entry in manifest["retracted"]})
+    plan = []
+    for table in TABLES:
+        folders = {}
+        for entry in manifest["tables"].get(table, []):
+            folders.setdefault(entry["path"].rsplit("/", 1)[0], []).append(entry)
+        for folder, entries in sorted(folders.items()):
+            small = [entry for entry in entries if entry["bytes"] < file_bytes]
+            chosen = small if len(small) >= 2 else []
+            if table != "runs":  # a run's own row stays, marked retracted; its squish cancels and its tree go
+                chosen += [entry for entry in entries if set(entry["runs"]) & set(retracted) and entry not in chosen]
+            if chosen:
+                plan.append((table, folder, chosen))
+    if not plan:
+        print(f"nothing to merge at {store.location}")
+        return
+
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    work = Path(tempfile.mkdtemp(prefix="sc_db_merge_"))
+    try:
+        done = []
+        for table, folder, entries in plan:
+            # A database file of its own, so a sort larger than memory goes to the disk.
+            connection = duckdb.connect(str(work / f"merge-{len(done)}.duckdb"))
+            connection.execute(f"SET temp_directory = {sql_text((work / 'spill').as_posix())};")
+            connection.execute("\n".join(store.duckdb_settings()))
+            source = (f"read_parquet([{', '.join(sql_text(store.path(entry['path'])) for entry in entries)}], "
+                      "union_by_name = true, hive_partitioning = false)")
+            available = {name for name, *_ in connection.execute(f"DESCRIBE SELECT * FROM {source}").fetchall()}
+            unknown = available - {column[0] for column in TABLES[table]}
+            if unknown:
+                refuse(f"files of {folder} have columns this sc_db.py does not know, {', '.join(sorted(unknown))}: a later version "
+                       "published them. Merge with that version")
+            connection.execute(f"CREATE TABLE merged AS {ordered(table, f'({merge_select(table, available, retracted, source)})')}")
+            total = connection.execute("SELECT count(*) FROM merged").fetchone()[0]
+            pieces = max(1, -(-sum(entry["bytes"] for entry in entries) // file_bytes))
+            per = max(1, -(-total // pieces))
+            new = []
+            for start in range(0, total, per):
+                rows = f"SELECT * FROM merged WHERE rowid >= {start} AND rowid < {start + per} ORDER BY rowid"
+                runs = [run for (run,) in connection.execute(f"SELECT DISTINCT run FROM ({rows})").fetchall()]
+                name = f"{folder}/part-merged-{stamp}-{len(new):03d}.parquet"
+                size = copy_to_parquet(connection, rows, work / name, runs, [entry["path"] for entry in entries])
+                new.append({"path": name, "rows": min(per, total - start), "bytes": size, "runs": sorted(runs)})
+            connection.close()
+            dropped = sum(entry["rows"] for entry in entries) - total
+            print(f"{folder}: {len(entries)} file(s), {sum(entry['bytes'] for entry in entries):,} bytes, "
+                  f"{sum(entry['rows'] for entry in entries):,} rows, into {len(new)} file(s), {sum(entry['bytes'] for entry in new):,} bytes"
+                  + (f"; {dropped:,} rows of retracted runs dropped" if dropped else ""))
+            done.append((table, entries, new))
+
+        added = [entry for _, _, new in done for entry in new]
+        if not confirm_upload(store, sum(entry["bytes"] for entry in added), args.yes, "merge them?"):
+            print("nothing merged")
+            return
+        for entry in added:
+            if not store.add(entry["path"], work / entry["path"]):
+                refuse(f"{entry['path']} is in the store already: another merge ran in the same second")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    at = utc_now()
+
+    def swap(manifest):
+        for table, entries, new in done:
+            live = {entry["path"] for entry in manifest["tables"].get(table, [])}
+            gone = [entry["path"] for entry in entries if entry["path"] not in live]
+            if gone:
+                refuse(f"the store changed while this merge ran: {gone[0]} is no longer live, so nothing was merged")
+            old = {entry["path"] for entry in entries}
+            manifest["tables"][table] = [entry for entry in manifest["tables"][table] if entry["path"] not in old] + new
+            manifest.setdefault("replaced", []).extend({"path": entry["path"], "bytes": entry["bytes"], "at": at} for entry in entries)
+        return manifest
+
+    try:
+        store.change_json("manifest.json", swap)
+    except SystemExit:
+        store.delete(entry["path"] for entry in added)
+        raise
+    print(f"merged at {store.location}; the {sum(len(entries) for _, entries, _ in done)} file(s) it replaced stay for "
+          f"{args.keep_hours:g} hours, until a merge after that deletes them")
+    delete_replaced(store, args.keep_hours)
+
+
+def merge_select(table, available, retracted, source):
+    """The rows of a merged file from its files, with the table's columns in its order and
+    types: a column no file has yet is NULL. The rows of the retracted runs are left out, but
+    for their runs' own rows, which are kept and marked."""
+    listed = ", ".join(sql_text(run) for run in retracted)
+    columns = []
+    for name, kind, _, _, _ in TABLES[table]:
+        if table == "runs" and name == "retracted" and retracted:
+            columns.append(f"coalesce(retracted, false) OR run IN ({listed}) AS retracted")
+        elif name in available:
+            columns.append(f"CAST(\"{name}\" AS {DUCKDB_TYPES[kind]}) AS \"{name}\"")
+        else:
+            columns.append(f"NULL::{DUCKDB_TYPES[kind]} AS \"{name}\"")
+    where = f" WHERE run NOT IN ({listed})" if retracted and table != "runs" else ""
+    return f"SELECT {', '.join(columns)} FROM {source}{where}"
+
+
+def delete_replaced(store, hours):
+    """Deletes the files that merges replaced the given hours or more before, then takes them off
+    the manifest's list. A file already gone is no matter."""
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def due(entry):
+        at = datetime.datetime.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        return now - at >= datetime.timedelta(hours=hours)
+
+    old = [entry for entry in store.manifest()["replaced"] if due(entry)]
+    if not old:
+        return
+    store.delete(entry["path"] for entry in old)
+    paths = {entry["path"] for entry in old}
+    store.change_json("manifest.json", lambda manifest: dict(manifest, replaced=[e for e in manifest.get("replaced", []) if e["path"] not in paths]))
+    print(f"deleted {len(old)} file(s) that merges replaced {hours:g} hours or more before, {sum(entry['bytes'] for entry in old):,} bytes")
+
+
 def main():
     parser = argparse.ArgumentParser(description="The solutions database (docs/solutions-database.md).")
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--store", default=os.environ.get("SC_DB_STORE"), help="the store's folder (default: SC_DB_STORE)")
+    common.add_argument("--store", help=f"the store: r2://<bucket>[/<folder>], or a folder, a mirror among them "
+                                        f"(default: the environment variable SC_DB_STORE, else {DEFAULT_STORE})")
     commands = parser.add_subparsers(dest="command", required=True)
 
     p = commands.add_parser("publish", parents=[common], help="publish an ending run's squish cancels")
@@ -1203,8 +1831,45 @@ def main():
                                     "build/Release/out's bitfs-turn, else the committed one)")
     p.set_defaults(handler=m64)
 
+    p = commands.add_parser("mirror", parents=[common], help="copy the store, or some of it, to a folder, or bring the copy up to date")
+    p.add_argument("folder", help="the mirror's folder; read it with --store <folder>")
+    p.add_argument("--setup", action="append", help="only this setup's squish cancels, <pyramid>/<corner>/<edge> such as 84/3/x; may be given more than once")
+    p.add_argument("--table", action="append", choices=list(TABLES), help="only these tables; the runs are always copied")
+    p.set_defaults(handler=mirror)
+
+    p = commands.add_parser("retract", parents=[common], help="withdraw runs: their rows are left out, and dropped by the next merge")
+    p.add_argument("runs", nargs="*", help="the runs' ids")
+    p.add_argument("--commit", help="every run of the official build of this commit")
+    p.add_argument("--reason", help="why, kept in the manifest beside the run")
+    p.add_argument("--by", help="who retracts (default: git's user.name)")
+    p.add_argument("--yes", action="store_true", help="retract without asking")
+    p.set_defaults(handler=retract)
+
+    p = commands.add_parser("merge", parents=[common], help="merge the small files into large ones, dropping the retracted runs' rows")
+    p.add_argument("--yes", action="store_true", help="add the merged files without asking")
+    p.add_argument("--keep-hours", type=float, default=KEEP_REPLACED_HOURS, help="how long a replaced file stays in the store (default: 24)")
+    p.add_argument("--file-mb", type=float, default=MERGE_FILE_BYTES / (1 << 20), help="the size of the files merge writes, in MB (default: 1024)")
+    p.set_defaults(handler=merge)
+
     args = parser.parse_args()
-    args.handler(args)
+    redacted(args.handler, args)
+
+
+def redacted(function, *args):
+    """Runs a command with every message of its errors redacted: an error of boto3 or DuckDB,
+    or of a bug, is shown with the R2 key's values left out."""
+    try:
+        return function(*args)
+    except SystemExit as stop:
+        if isinstance(stop.code, str):
+            raise SystemExit(redact(stop.code)) from None
+        raise
+    except KeyboardInterrupt:
+        raise SystemExit("stopped") from None
+    except Exception:
+        import traceback
+        sys.stderr.write(redact(traceback.format_exc()))
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":
