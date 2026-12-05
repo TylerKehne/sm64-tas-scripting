@@ -424,17 +424,28 @@ it behaves, write it into the doc that should have said so. Work you identify bu
 later (a missing test, a cleanup, a measurement) becomes a ROADMAP.md item; it is not
 offered in chat as a follow-up.
 
-Claude Code enforces this with a Stop hook in `.claude/settings.json`. At every prompt
-`.claude/hooks/doc-review.py` fingerprints every tracked or untracked non-`.md` file outside
-`docs/`; when the turn ends with that fingerprint changed, the hook blocks the stop once and
-hands the agent the procedure in `.claude/hooks/doc-review-prompt.md`; when the changed files
-include framework headers (`tasfw-core/inc/tasfw/`, `tasfw-scattershot/inc/`) it names them
-and asks where the design discussion hard rule 10 requires took place. Flagged changes whose
-review was interrupted stay pending until a review completes. State lives in the OS temp
-directory under `tasfw-doc-review/`, never in the repo. The hook needs `git` and `python`
-(or `python3`) on PATH and runs under bash (Git Bash on Windows); `TASFW_DOC_REVIEW=0`
-disables it and `python .claude/hooks/doc-review.py check` prints what a review would see.
-Agents without hooks follow the same procedure by hand at the end of every change.
+Claude Code enforces this with a Stop hook in `.claude/settings.json`. At the prompt that
+starts a turn, `.claude/hooks/doc-review.py` fingerprints every tracked or untracked
+non-`.md` file outside `docs/`; when the turn ends with that fingerprint changed, the hook
+blocks the stop once and hands the agent the procedure in
+`.claude/hooks/doc-review-prompt.md`; when the changed files include framework headers
+(`tasfw-core/inc/tasfw/`, `tasfw-scattershot/inc/`) it names them and asks where the design
+discussion hard rule 10 requires took place. Claude Code calls the hook for a prompt that
+arrives during a turn as well: a background task's notification, or a message sent while the
+agent works. Such a prompt keeps the turn's fingerprint, since a new one would hide what the
+turn had changed before it. A turn that ends without the check, because it was interrupted,
+keeps its fingerprint too. Its changes, and a review it cut short, are then reviewed at the
+end of the next turn. The hook is to fire after every turn that changed such a file (the
+maintainer, 2026-12-04): a turn that ends without it is a bug in the hook, to be found and
+fixed. `python .claude/hooks/doc-review-test.py` sends the hook the events Claude Code
+sends, in throwaway git repositories, and checks what it does at each stop; CI runs it on
+its Linux GCC job. State
+lives in the OS temp directory under `tasfw-doc-review/`, never in the repo. The
+hook needs `git` and `python` (or `python3`) on PATH and runs under bash (Git Bash on
+Windows); `TASFW_DOC_REVIEW=0` disables it and `python .claude/hooks/doc-review.py check`
+prints what a review would see. Run by the agent, `check` compares with its own session's
+fingerprint, which it finds through `CLAUDE_CODE_SESSION_ID`. Agents without hooks follow
+the same procedure by hand at the end of every change.
 
 ## Known problems you will run into
 
