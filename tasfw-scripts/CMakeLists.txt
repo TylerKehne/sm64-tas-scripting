@@ -39,6 +39,7 @@ add_library(tasfw-scripts-scattershot-bitfs-dr STATIC
 add_library(tasfw-scripts-scattershot-bitfs-ending STATIC
 	"src/scattershot-bitfs-ending/Scattershot_BitfsScEnding.cpp"
 	"src/scattershot-bitfs-ending/BitfsScEndingMetrics.cpp"
+	"src/scattershot-bitfs-ending/BitfsScEndingPushes.cpp"
 )
 
 target_link_libraries(tasfw-scripts-bitfs-sc-setup PUBLIC tasfw-scripts-general)

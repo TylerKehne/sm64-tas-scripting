@@ -253,7 +253,7 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	for (const json& item : root.at("stages"))
 	{
 		std::string where = "stages[" + std::to_string(pipeline.stages.size()) + "]";
-		RejectUnknownKeys(item, { "name", "type", "startFrame", "m64", "input", "scattershot", "args", "select", "export", "visualize", "resource", "objects", "lead" }, where);
+		RejectUnknownKeys(item, { "name", "type", "startFrame", "m64", "input", "scattershot", "args", "select", "export", "replayOnGame", "visualize", "resource", "objects", "lead" }, where);
 
 		StageConfig stage;
 		stage.name = Require<std::string>(item, "name", where);
@@ -284,8 +284,9 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		stage.select = item.value("select", json());
 		stage.exportM64 = Optional<bool>(item, "export", false, where);
 
-		// The resource the stage runs on, and for the corner the objects it has: the stage's
-		// own list when it names one, the top level's otherwise.
+		// The resource the stage runs on, and for the corner the objects it has (the stage's
+		// own list when it names one, the top level's otherwise), how many frames before the
+		// stage's start it is imported, and whether its solutions are replayed on the game.
 		stage.resource = Optional<std::string>(item, "resource", "game", where);
 		if (stage.resource != "game" && stage.resource != "corner")
 			ConfigError("\"resource\" in " + where + " must be \"game\" or \"corner\"");
@@ -300,9 +301,10 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 			stage.lead = Optional<int>(item, "lead", 16, where);
 			if (stage.lead < 0 || stage.lead > stage.startFrame)
 				ConfigError("\"lead\" in " + where + " must be between 0 and the stage's startFrame");
+			stage.replayOnGame = Optional<bool>(item, "replayOnGame", true, where);
 		}
-		else if (item.contains("objects") || item.contains("lead"))
-			ConfigError("\"objects\" and \"lead\" in " + where + " apply to a stage with \"resource\": \"corner\"");
+		else if (item.contains("objects") || item.contains("lead") || item.contains("replayOnGame"))
+			ConfigError("\"objects\", \"lead\" and \"replayOnGame\" in " + where + " apply to a stage with \"resource\": \"corner\"");
 
 		// The run's viewer (ROADMAP 4.4): the plot's columns, bins, filters and view; the top
 		// level's "visualize" supplies defaults the stage's block overrides key by key, the script

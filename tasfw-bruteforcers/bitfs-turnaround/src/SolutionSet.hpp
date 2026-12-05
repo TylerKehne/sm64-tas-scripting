@@ -18,6 +18,11 @@ struct SolutionRecord
 {
 	M64Diff m64Diff;
 	std::map<std::string, double> metrics;
+	// The bully pushes that cancel the squish, by their numbers in the table of pushes, in
+	// ascending order: an ending's solutions, once the pipeline has worked them out
+	// (WorkOutPushes, Stages.hpp; ROADMAP 4.31). Absent where they were not worked out. The
+	// initializer lets a brace list leave it out (Clang 19's -Wmissing-field-initializers).
+	std::optional<std::vector<int32_t>> pushes {};
 };
 
 // The setup a stage's solutions are on (AGENTS.md's glossary, "uscx / uscz"): the pyramid's
@@ -46,9 +51,10 @@ struct SolutionSet
 	std::optional<SolutionSetup> setup;
 
 	// {"stage", "type", "startFrame", "solutions": [{"frames": [[frame, buttons, x, y], ...],
-	// "metrics": {name: number}}], "passSolutions": [n, ...] when there were passes, "setup":
-	// {"pyramid", "corner", "edge"} when there is one}. Infinite and NaN metrics are written
-	// as null and read back as +infinity (JSON has no representation for them).
+	// "metrics": {name: number}, "pushes": [n, ...] when they were worked out}],
+	// "passSolutions": [n, ...] when there were passes, "setup": {"pyramid", "corner", "edge"}
+	// when there is one}. Infinite and NaN metrics are written as null and read back as
+	// +infinity (JSON has no representation for them).
 	nlohmann::json ToJson() const;
 	static SolutionSet FromJson(const nlohmann::json& json);
 	void Save(const std::filesystem::path& file) const;

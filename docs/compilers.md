@@ -495,6 +495,16 @@ leave the parameter unnamed with the name in a comment, `Type /*name*/`, never
 `BinaryStateBin` checked `bitCursor < 0 || bitCursor >= nBytes * 8` on a `uint8_t`; the
 first half is always false and GCC says so. The check is now only the upper bound.
 
+### Clang 19: `-Wmissing-field-initializers` on a brace list that leaves out a member
+
+`SolutionRecord` gained a member, `pushes`, and every brace list that built one with two
+values (`SolutionRecord { diff, metrics }`) became an error under Clang 19's
+`-Wmissing-field-initializers` with warnings as errors; MSVC says nothing. Clang does not
+warn when the left-out member has a default member initializer, so the member carries
+one, `std::optional<std::vector<int32_t>> pushes {};`, and the brace lists stay as they
+are. Give a new member of an aggregate that is built by brace lists a default member
+initializer.
+
 ### Clang: `-Winconsistent-missing-override`
 
 Classes that mark some overriding functions `override` and not others warn on Clang. The

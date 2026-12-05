@@ -81,7 +81,7 @@ The executable needs files that are not in git (see [docs/libsm64.md](docs/libsm
 
 ```
 bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run]
-bitfs-turn [--config <file>] --export-row <solutions file> --out <out.m64> [--movie <source.m64>]
+bitfs-turn [--config <file>] --export-row <solutions file> --out <out.m64> [--movie <source.m64>] [--stage <name> --push <n>]
 bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <out.m64>
 ```
 
@@ -162,15 +162,32 @@ share a frame and a position, and then both movies reach that squish cancel.
 Scattershot CSVs and the `error.m64` dump go to `<outputDirectory>` as well, and a stage
 with a `visualize` block opens the viewer on its CSV as it is written ("The viewer"). A stage
 on the corner (`"resource": "corner"`) first prints which objects its corners were imported
-with and at which frame, and after the search how many of its solutions the game reproduces
-(`replayed on the game: n of m solution(s) match`; the others are dropped, each with a line
-saying how it differed). The committed config puts every stage on the corner, each with
-every object, since 2026-10-12. The stage
+with and at which frame. The committed config puts every stage on the corner, each with
+every object, since 2026-10-12. After the search a corner stage checks its solutions: it
+replays them on the game, and prints how many the game reproduces and how long that took
+(`replayed on the game: n of m solution(s) match, in t s`). The others are dropped, each
+with a line saying how it differed. The check plays one solution after another on one
+copy of the game, and it takes time: 668.4 s on an ending that kept 100,000 squish
+cancels, where the search took 352 s (ROADMAP 4.23). So a stage can turn it off:
+with `"replayOnGame": false` it prints `not replayed on the game` instead (the
+maintainer, 2026-12-04). The check is on unless a stage turns it off, and the committed
+config leaves it on. Without it nothing in the run plays the solutions on the game. The
+corner is exact against the game (ROADMAP 4.13), and the solutions database records which
+squish cancels were played on the game (`checkedOnGame`, "The solutions database").
+An ending stage then works out the bully pushes that cancel each squish (`bully pushes:
+...`; ROADMAP 4.31). It replays the solutions on the stage's own resources, a thread for
+each: the corners of a stage on the corner, the copies of the game of a stage on the game.
+On the frame before the squish it plays every push the squish's geometry admits, and each
+solution gets the list of those that cancel the squish, `pushes`, and among its metrics
+`pushCount`, `pushShortest` and `pushLongest` (the distances, in units) and
+`placementsPlayed`. Each squish is first checked against the search's record. One that
+plays another way is a desync, and the run stops with an error (AGENTS.md, hard rule 1).
+On the ending above the pushes took 11.3 s on 16 corners. The stage
 summary prints wall time and the frame advances, saves and loads summed over threads, which
 are the fixed-workload numbers a performance change has to report (AGENTS.md, hard rule 8).
 They count the stage's own resources only: for a corner stage, the corners' work (the
-search, the replay check's run on a corner and, with `"export": true`, the export), not the
-replay check's run on the game. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
+search, the replay check's run on a corner, the pushes and, with `"export": true`, the
+export), not the replay check's run on the game. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
 evictions and pool reuses (what the per-thread memory cap is up against; ROADMAP 3.5), and
 where the threads' CPU time went: the resource's own advance, save and load as shares of
 the process CPU time over the stage, with the cost of each, and the share outside the
@@ -185,8 +202,10 @@ text too), the hand-overs the stage read and the solutions it wrote. With them c
 the stage started (UTC) and how long it took, the compiler, the platform and the game's
 version, the stage's name, type, start frame and resource, the search's seed, threads and
 deterministic mode, its `maxShots` and `maxSolutions`, the setup and the config's target
-normal, whether the solutions were replayed on the game and how many the replay dropped,
-and the frame advances, saves and loads. Computing the SHA-256s adds a few seconds to a
+normal, whether the solutions were replayed on the game (`replayedOnGame`, false for a
+stage on the game and for a corner stage with `"replayOnGame": false`) and how many the
+replay dropped, whether the pushes were worked out (`pushesStored`), and the frame
+advances, saves and loads. Computing the SHA-256s adds a few seconds to a
 stage: 6 s for the 2.0 GB solutions file of an 18-minute ending that kept 100,000 squish
 cancels (2026-12-03). The official build writes its commit and branch there too, and a
 local build `null` for both ("The official build"). An ending's
@@ -204,6 +223,16 @@ of them is the same: the source movie up to the solution's end, with the solutio
 in it. Otherwise it names each value that differs, writes nothing and exits 1. `--movie`
 plays another source movie than the config's, on the game version its header names. Like
 `--dry-run` it loads one DLL and runs the layout check first.
+
+With `--stage <name> --push <n>`, `--export-row` then plays the row's bully pushes and
+prints push `n`: its distance and angle of collision, where the bully was written, and
+Mario after the push, which the row does not hold. `n` is the push's number in the table
+of pushes, as the solution's `pushes` lists it. The stage is the ending the row comes from:
+its probe plays the push, with the stage's own settings. Where those name the stage's
+input (`input:<metric>`), the input's solutions have to be in the output directory, as for
+`--stage`. A push that does not cancel the row's squish exits 1, and the message lists the
+pushes that do. `sc_db.py m64 --push` runs it with the run's own config and hand-overs
+("The solutions database").
 
 `--stage <name> --export-solution <n> --out <out.m64>` runs the stage as `--stage` does,
 then makes the movie of its solution `n` and checks it as `--export-row` checks a row.
@@ -231,9 +260,14 @@ files of one setup it says what share of all their cells each run has. It counts
 squish cancels and their lineages by approach, and beside each count those that had a
 frame of tilt to spare and those that ended in a ceiling stop, with no speed at the
 squish (`ceilingStop` in the solution; ROADMAP 4.34). An approach that came after a boost
-has "boosted" before its name (`boosted` in the solution; ROADMAP 4.33). The stage writes
-what the script reads with every solution (`edgeFacing`, `edgeAlong`, `edgeOutside`,
-`heightAboveLava`, `framesToSpare`, `ceilingStop`, and Mario's position, facing and
+has "boosted" before its name (`boosted` in the solution; ROADMAP 4.33). From the bully
+pushes each solution lists (ROADMAP 4.31) it counts how many pushes each squish cancel has,
+how many units lie between its shortest push and its longest, which is the room it leaves
+the bully, the squish cancels whose pushes all lie within a unit, and how wide the angles
+of collision are at the shortest push and at the longest; and by approach, the pushes
+each and the room on average. The stage writes what the script reads with every solution
+(`edgeFacing`, `edgeAlong`, `edgeOutside`, `heightAboveLava`, `framesToSpare`,
+`ceilingStop`, `pushes`, `pushShortest`, `pushLongest`, and Mario's position, facing and
 vertical speed as the game has them); `--help` says how files from before 2026-11-23 are
 read.
 
@@ -345,7 +379,9 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   was imported at), with the top level's `objects`, or with its own list where it names
   one; a corner stage's solutions are
   replayed on the game afterwards, and only those that match are kept, the stage's
-  summary saying how many), and a `visualize` block that opens the viewer on the
+  summary saying how many), `replayOnGame` (a corner stage's, like `objects` and `lead`:
+  `false` skips that replay; `true` unless set), and a `visualize` block that opens the
+  viewer on the
   stage's CSV: `title` (the stage's name unless given), `interpreter` (`pythonw` on Windows,
   `python3` elsewhere), the plot's columns `x`, `y`, `angle` and `speed` (`MarioZ`,
   `MarioX`, `MarioFYaw`, `MarioFSpd`), its bin sizes `binX`, `binY`, `binAngle` and
@@ -927,6 +963,8 @@ Two things to expect on the track movie (ROADMAP 4.28, measured 2026-11-24):
   Before the ending the rule above keeps him out of its reach. In the ending a squish
   cancel that meets the platform on the game is dropped by the replay on the game. In
   the runs of 2026-11-24 every squish cancel replayed on the game, so none had met it.
+  With the replay turned off (`"replayOnGame": false`) nothing drops such a squish
+  cancel: its movie fails the check on the game when it is made.
 
 # The viewer
 
@@ -1126,7 +1164,7 @@ same way, and so is a store of your own in a folder.
 ```
 python scripts/sc_db.py publish <output directory or run manifest> [--inputs stored|none] [--by <name>] [--yes]
 python scripts/sc_db.py sql [<query>] [--rows <n>]
-python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--exe <bitfs-turn>] [--config <file>]
+python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--push <n>] [--exe <bitfs-turn>] [--config <file>]
 python scripts/sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]... [--table <table>]...
 python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--by <name>] [--yes]
 python scripts/sc_db.py merge [--yes] [--keep-hours <hours>] [--file-mb <MB>]
@@ -1169,19 +1207,30 @@ output directory's `solutions/`. It refuses the run unless all of these hold:
   (docs/solutions-database.md, "Which game builds a run may be made on");
 - the source movie is the file committed under its path at the run's commit, which has to
   be in your clone (`git fetch` it when it is not);
-- the solutions were replayed on the game, as a stage on the corner does, or the stage ran
-  on the game;
 - there is a way back to the movies: the inputs are stored (the default), or the run was
   deterministic (`--inputs none`);
 - the run found a squish cancel and is not in the store already;
 - every solution's inputs run without a gap from the start frame to the frame before its
-  squish, every metric has a column, and every float is a 32-bit float.
+  squish, every metric has a column, and every float is a 32-bit float;
+- in a run that worked out its pushes, every solution lists them as `bitfs-turn` writes
+  them: numbers in the table of pushes, in ascending order and each once, as many as its
+  `pushCount`, with its `pushShortest` and `pushLongest` the distances of the first and the
+  last, bit for bit. In a run that did not, no solution lists any.
+
+A run whose squish cancels were not played on the game is published too: a stage on the
+corner with its replay check turned off (`"replayOnGame": false`). Its rows say so, in
+the column `checkedOnGame` (the maintainer, 2026-12-04). It is true where the squish
+cancel was played on the game before it was kept: by a stage on the game, or by a corner
+stage's replay check. It is false where it was not. Rows published before the column
+existed read it as empty; every one of them was checked, since `publish` refused the
+others then. A movie is checked on the game when `m64` makes it, whatever the column says.
 
 Then it builds the run's input tree: the inputs its squish cancels share, each stretch
 stored once (docs/solutions-database.md, "The input tree's table"). It puts every row's
 inputs back together from the tree and compares them with the solutions file. It writes
-the rows, the tree and the run's row as Parquet, in a temporary folder. It shows the rows,
-the bytes and the inputs' bytes a row. It also shows the size after the publish, and the
+the rows, the tree and the run's row as Parquet, in a temporary folder, and the table of
+pushes when the store has none yet. It shows the rows, the bytes, and the bytes a row of
+the inputs and of the pushes. It also shows the size after the publish, and the
 price a month that size costs on R2: the bucket's for the store on R2, and for a folder
 what the folder would cost there. Then it asks before it adds them; `--yes` does not ask.
 A run is named by its start time, UTC, and 8 digits of its manifest's SHA-256:
@@ -1199,7 +1248,11 @@ both get their runs in. A reader goes by the manifest, so no reader sees a run u
 its files are there.
 
 `sql` prints the statements that open the store in DuckDB: a view over each table,
-`squish_cancels`, `runs` and `inputs`. The first adds `approachName` and
+`squish_cancels`, `runs`, `inputs` and `bully_pushes`. The last is the table of every push
+the probe can make, by its number: a row's `pushes` lists the numbers of those that cancel
+its squish, and a join on the list gives each push's distance and angle
+(docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes"). The
+first adds `approachName` and
 `leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
 `pyramid`, `corner` and `edge`, taken from the names of its folders. The views leave out
 the rows of retracted runs (below). For the store on R2 the statements begin with the key
@@ -1234,14 +1287,20 @@ and its squish cancel with the row's number matches the row bit for bit. The rer
 files stay in `analysis/reruns/<run>/`, so the run's other movies take seconds: they come
 from its solutions file through `--export-row`.
 
+`--push <n>` plays one of the row's bully pushes once the movie is made, `n` a number from
+the row's `pushes`. It runs `bitfs-turn --export-row --push` with the run's own config and
+hand-overs, made to run on this machine as for a rerun, and prints what the row does not
+hold: where the bully stands for that push and Mario after it. A run that did not work out
+its pushes, or a push the row does not list, is refused before anything is played.
+
 `mirror <folder>` copies the store into a folder. Run again, it brings the copy up to
 date: it fetches the files the copy lacks, and removes the ones the store no longer lists.
 R2 charges nothing for downloads. The copy is read with `--store <folder>`, by `sql`, `m64`
 and the database viewer, and then nothing is fetched over the network: a filter that the
 rows' order cannot speed up runs at the disk's speed (docs/solutions-database.md,
 "Filtering"). `--setup 84/3/x` copies one setup's squish cancels, and `--table` only the
-tables named. The runs, the schema, and the runs' configs and hand-overs are always
-copied. The copy holds what its last `mirror` asked for. A mirror is only read: `publish`,
+tables named. The runs, the schema, the table of pushes, and the runs' configs and
+hand-overs are always copied. The copy holds what its last `mirror` asked for. A mirror is only read: `publish`,
 `merge` and `retract` refuse it and name the store it copies.
 
 `retract <run>...` withdraws runs found to be wrong, with a `--reason`. `--commit <sha>`

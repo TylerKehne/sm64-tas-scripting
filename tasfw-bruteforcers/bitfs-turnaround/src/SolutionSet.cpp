@@ -32,7 +32,10 @@ json SolutionSet::ToJson() const
 				metrics[name] = nullptr;
 		}
 
-		list.push_back(json { { "frames", std::move(frames) }, { "metrics", std::move(metrics) } });
+		json item { { "frames", std::move(frames) }, { "metrics", std::move(metrics) } };
+		if (solution.pushes)
+			item["pushes"] = *solution.pushes;
+		list.push_back(std::move(item));
 	}
 	root["solutions"] = std::move(list);
 	if (!passSolutions.empty())
@@ -76,6 +79,17 @@ SolutionSet SolutionSet::FromJson(const json& root)
 		{
 			const json& value = metric.value();
 			record.metrics[metric.key()] = value.is_number() ? value.get<double>() : std::numeric_limits<double>::infinity();
+		}
+
+		if (item.contains("pushes"))
+		{
+			const json& pushes = item.at("pushes");
+			if (!pushes.is_array())
+				throw std::runtime_error("solution set: a solution's \"pushes\" must be an array of numbers");
+			record.pushes.emplace();
+			record.pushes->reserve(pushes.size());
+			for (const json& push : pushes)
+				record.pushes->push_back(push.get<int32_t>());
 		}
 		set.solutions.push_back(std::move(record));
 	}

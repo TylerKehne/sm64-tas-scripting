@@ -3,19 +3,22 @@
 // ("Configuration") for the file format and Stages.cpp for what each stage type does.
 //
 //   bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]
-//   bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]
+//   bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>] [--stage <name> --push <n>]
 //   bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <m64>
 //
 // Without --config the file is config.json next to the executable. Every stage writes its
 // solutions to <outputDirectory>/solutions/<stage>.json, and beside them the run's manifest,
 // <stage>.run.json: what the solutions database needs to publish the run (docs/solutions-
-// database.md, "Publishing"). A stage run alone, or the first stage of a run started later
-// ("start" in the config, or --start), reads its input from the file its input stage wrote
-// last time. --test runs the executable's own optional tests on the config's game
-// (Tests.cpp) and hands the arguments after it to doctest. --export-row makes a squish
-// cancel's movie from its row in the database, and --export-solution by a rerun of its
-// stage (scripts/sc_db.py m64). A run says whether this is the official build, which CI
-// makes and which alone publishes, or a local one (README.md, "The official build").
+// database.md, "Publishing"). An ending stage's solutions carry the bully pushes that cancel
+// each squish, worked out after the search on the stage's own resources (WorkOutPushes,
+// Stages.hpp). A stage run alone, or the first stage of a run started later ("start" in the config, or --start),
+// reads its input from the file its input stage wrote last time. --test runs the
+// executable's own optional tests on the config's game (Tests.cpp) and hands the arguments
+// after it to doctest. --export-row makes a squish cancel's movie from its row in the
+// database, and --export-solution by a rerun of its stage (scripts/sc_db.py m64); --push
+// then prints one of the row's pushes, played on the game. A run says whether this is the
+// official build, which CI makes and which alone publishes, or a local one (README.md, "The
+// official build").
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -36,6 +39,7 @@
 #include <BitFsObjects.hpp>
 #include <BitfsCorner.hpp>
 #include <LibSm64.hpp>
+#include <Sm64ActionNames.hpp>
 #include <VerifyLayout.hpp>
 
 #include "PipelineConfig.hpp"
@@ -66,6 +70,7 @@ namespace
 		fs::path out;
 		fs::path movie;
 		std::optional<size_t> exportSolution; // --export-solution: the solution's number in its stage's file, with --stage and --out
+		std::optional<int32_t> push;          // --push: a push's number in the table of pushes, with --export-row and --stage
 	};
 
 	// The commit and the branch CI built this binary from, the official build's; empty in a
@@ -85,7 +90,7 @@ namespace
 	{
 		std::printf(
 			"usage: bitfs-turn [--config <file>] [--stage <name>] [--start <stage[:n]>] [--list] [--dry-run] [--test [doctest args]]\n"
-			"       bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>]\n"
+			"       bitfs-turn [--config <file>] --export-row <file> --out <m64> [--movie <m64>] [--stage <name> --push <n>]\n"
 			"       bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <m64>\n"
 			"  --config <file>  pipeline config (default: config.json next to the executable)\n"
 			"  --stage <name>   run only this stage, reading its input from the solutions file\n"
@@ -103,6 +108,12 @@ namespace
 			"                   end compared bit for bit with the one it records, and the movie\n"
 			"                   written to --out <m64> when they are the same; --movie <m64> is the\n"
 			"                   source movie (default: the config's). scripts/sc_db.py m64 runs it\n"
+			"  --push <n>       with --export-row and --stage, the ending stage the row comes from:\n"
+			"                   once the movie is written, every placement of the bully is played\n"
+			"                   on the row's last frame, as the stage's export does, and the push\n"
+			"                   numbered <n> in the table of pushes is printed: where the bully\n"
+			"                   was and Mario a frame later. An error when push <n> does not\n"
+			"                   cancel the row's squish (scripts/sc_db.py m64 --push runs it)\n"
 			"  --export-solution <n>  with --stage, an ending stage whose search is deterministic:\n"
 			"                   the stage runs as --stage runs it, then its solution <n> (from 0, in\n"
 			"                   the order of its solutions file) is played on the game, checked as\n"
@@ -157,6 +168,13 @@ namespace
 					return false;
 				options.exportSolution = size_t(std::stoull(v));
 			}
+			else if (arg == "--push")
+			{
+				const char* v = value();
+				if (!v || !*v || std::string_view(v).size() > 9 || std::string_view(v).find_first_not_of("0123456789") != std::string_view::npos)
+					return false;
+				options.push = int32_t(std::stol(v));
+			}
 			else if (arg == "--list")
 				options.list = true;
 			else if (arg == "--dry-run")
@@ -172,6 +190,8 @@ namespace
 			else
 				return false;
 		}
+		if (options.push && options.exportRow.empty())
+			return false; // a push is played on a row
 		return !(options.exportSolution && !options.exportRow.empty()); // two ways to a movie, one at a time
 	}
 
@@ -429,14 +449,60 @@ namespace
 		}
 	}
 
+	// --push: every placement played on the row's last frame, as the ending stage's export
+	// plays them (RowPushes, Stages.hpp), and the push numbered `number` printed: where the
+	// bully was written, and Mario after the push. An error when it does not cancel the squish.
+	int PrintPush(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, const SolutionSet* input, const SolutionSet& row, int32_t number)
+	{
+		const std::vector<BitfsScEndingPushes::Push> pushes = RowPushes(game, pipeline, stage, pipeline.m64, row, input);
+		for (const BitfsScEndingPushes::Push& push : pushes)
+		{
+			if (push.number != number)
+				continue;
+			std::printf("push %d: %.3f units (step %d of the 26 distances), the angle of collision %d (HAU %u)\n", int(push.number), double(push.distance), push.step,
+				int(push.angle), unsigned(uint16_t(push.angle) >> 4));
+			std::printf("  the bully written at (%g, %g, %g)\n", double(push.bullyX), double(push.bullyY), double(push.bullyZ));
+			std::printf("  Mario after the push: %s, speed %g, %g above the lava, facing %d\n", Sm64ActionName(push.action), double(push.speed),
+				double(push.height - BitfsScEndingMetrics::LavaHeight), int(push.faceYaw));
+			return 0;
+		}
+		std::string numbers;
+		for (const BitfsScEndingPushes::Push& push : pushes)
+			numbers += (numbers.empty() ? "" : ", ") + std::to_string(push.number);
+		std::fprintf(stderr, "error: push %d does not cancel the row's squish on the game; the %zu push(es) that do: %s\n", int(number), pushes.size(),
+			numbers.empty() ? "none" : numbers.c_str());
+		return 1;
+	}
+
 	// --export-row (docs/solutions-database.md, "Getting a row's movie"): the game is the
 	// config's DLL for the game the movie is for, the movie the config's unless --movie names
-	// one.
+	// one. With --push, one of the row's pushes is then played and printed.
 	int RunExportRow(const Options& options)
 	{
 		if (options.out.empty())
 			ConfigError("--export-row needs --out <m64>, the file the movie is written to");
 		PipelineConfig pipeline = PipelineConfig::Load(options.config);
+		const StageConfig* pushStage = nullptr;
+		if (options.push)
+		{
+			if (options.stage.empty())
+				ConfigError("--push needs --stage <name>, the ending stage the row comes from, whose probe plays the push");
+			pushStage = pipeline.FindStage(options.stage);
+			if (!pushStage)
+				ConfigError("no stage named \"" + options.stage + "\" (see --list)");
+		}
+		// The push is played with the stage's own settings, and those may name its input
+		// (`input:<metric>`, StageArgs.hpp). So the input is read as a run of the stage reads it:
+		// the solutions of the stage it names, in the output directory.
+		std::optional<SolutionSet> pushInput;
+		if (pushStage && pushStage->input)
+		{
+			const fs::path file = pipeline.SolutionsFile(*pushStage->input);
+			if (!fs::exists(file))
+				ConfigError("--push plays the push with stage \"" + pushStage->name + "\"'s own settings, which read the solutions of \"" + *pushStage->input
+					+ "\", and " + file.string() + " does not exist");
+			pushInput = SolutionSet::Load(file);
+		}
 		if (!options.movie.empty())
 		{
 			pipeline.m64 = fs::absolute(options.movie);
@@ -470,7 +536,7 @@ namespace
 		}
 		std::printf("wrote %s: the row's state is the game's at frame %lld\n", options.out.string().c_str(),
 			(long long)row.solutions[0].metrics.at("squishFrame"));
-		return 0;
+		return options.push ? PrintPush(one[0], pipeline, *pushStage, pushInput ? &*pushInput : nullptr, row, *options.push) : 0;
 	}
 
 	// --export-solution reruns a stage to make one of its squish cancels' movies (docs/
@@ -649,12 +715,21 @@ namespace
 			StageContext context { pipeline, stage, resources, games[0], input };
 			SolutionSet output = RunStage(context);
 			size_t dropped = 0;
-			if (stage.OnCorner())
+			const bool replayed = stage.OnCorner() && stage.replayOnGame;
+			if (replayed)
 			{
-				size_t found = output.solutions.size();
+				const size_t found = output.solutions.size();
+				const auto replayStart = std::chrono::steady_clock::now();
 				dropped = VerifyOnGame(context, output);
-				std::printf("    replayed on the game: %zu of %zu solution(s) match%s\n", found - dropped, found, dropped ? "; the rest are dropped" : "");
+				const double replaySeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replayStart).count();
+				std::printf("    replayed on the game: %zu of %zu solution(s) match%s, in %.1f s\n", found - dropped, found, dropped ? "; the rest are dropped" : "", replaySeconds);
 			}
+			else if (stage.OnCorner())
+				std::printf("    not replayed on the game (\"replayOnGame\": false)\n");
+			// An ending's bully pushes, on the stage's own resources (WorkOutPushes, Stages.hpp).
+			const bool pushesStored = stage.type == "sc-ending";
+			if (pushesStored)
+				WorkOutPushes(context, output);
 			output.Select(stage.select, "stages[" + stage.name + "].select");
 			output.Save(pipeline.SolutionsFile(stage.name));
 			if (stage.exportM64)
@@ -740,8 +815,9 @@ namespace
 					{ "targetNz", pipeline.targetNz ? json(*pipeline.targetNz) : json(nullptr) },
 					{ "input", inputRecord },
 					{ "solutions", { { "path", solutionsFile.string() }, { "sha256", Sha256File(solutionsFile) }, { "count", count } } },
-					{ "replayedOnGame", stage.OnCorner() },
+					{ "replayedOnGame", replayed },
 					{ "droppedOnReplay", dropped },
+					{ "pushesStored", pushesStored },
 					{ "frameAdvances", work.frameAdvances },
 					{ "saves", work.saves },
 					{ "loads", work.loads },

@@ -1146,6 +1146,7 @@ int BitfsScEndingMetrics::CatchPlacements(const Face& next, int outX, int outZ, 
             placement.dirZ = (pushZ * along - float(outZ) * in) / push;
             placement.push = push;
             placement.spotHeight = height - LavaHeight;
+            placement.step = step;
         }
     }
     return count;
@@ -1815,9 +1816,7 @@ void BitfsScEndingMetrics::Probe(MarioState* marioState, Object* pyramid)
         ProbeResult result = ProbeOnce(marioState, bully, offsetX, offsetZ, atan2s(placement.dirZ, placement.dirX));
 
         const bool targetMet = !_args.targetGiven || (result.normalX == _args.targetNx && result.normalZ == _args.targetNz);
-        const bool success = targetMet && result.action == ACT_IDLE
-            && std::fabs(result.speed) >= _args.squishMinSpeed
-            && result.height - LavaHeight >= _args.squishMinClearance;
+        const bool success = Cancels(result);
 
         // The record: the placement that succeeded, else the one whose knockback took (the
         // game sets Mario's invincibility timer with it; the knockback's speed is capped
@@ -1887,7 +1886,18 @@ BitfsScEndingMetrics::ProbeResult BitfsScEndingMetrics::ProbeOnce(MarioState* ma
             result.invincTimer = marioState->invincTimer;
             result.normalX = pyramid->oTiltingPyramidNormalX;
             result.normalZ = pyramid->oTiltingPyramidNormalZ;
+            result.faceYaw = marioState->faceAngle[1];
             return false;
         });
     return result;
+}
+
+bool BitfsScEndingMetrics::Cancels(const ProbeResult& result) const
+{
+    // Mario idle with the knockback's speed, well above the lava, on the frame the probe
+    // reads, and the normal there the target's two floats when there is a target.
+    const bool targetMet = !_args.targetGiven || (result.normalX == _args.targetNx && result.normalZ == _args.targetNz);
+    return targetMet && result.action == ACT_IDLE
+        && std::fabs(result.speed) >= _args.squishMinSpeed
+        && result.height - LavaHeight >= _args.squishMinClearance;
 }

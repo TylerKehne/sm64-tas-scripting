@@ -501,3 +501,26 @@ TEST_CASE("A stage names the resource it runs on: the game by default, or the co
 	config["stages"][0]["objects"] = json::parse(R"(["pyramid"])");
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("corner"), std::runtime_error);
 }
+
+// The replay check on the game is optional (the maintainer, 2026-12-04): a corner stage's
+// solutions are replayed on the game before they count unless its "replayOnGame" is false
+// (main.cpp, VerifyOnGame). A stage on the game has no such check, and naming it there is an
+// error, as "objects" and "lead" are.
+TEST_CASE("A corner stage replays its solutions on the game unless its replayOnGame is false")
+{
+	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };
+	json config = BaseConfig();
+	config["stages"][1]["resource"] = "corner";
+	config["stages"][1]["objects"] = json::array();
+	CHECK(parse(config).stages[1].replayOnGame);
+	config["stages"][1]["replayOnGame"] = false;
+	CHECK_FALSE(parse(config).stages[1].replayOnGame);
+	config["stages"][1]["replayOnGame"] = true;
+	CHECK(parse(config).stages[1].replayOnGame);
+	config["stages"][1]["replayOnGame"] = "no";
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("replayOnGame"), std::runtime_error);
+
+	config = BaseConfig();
+	config["stages"][0]["replayOnGame"] = false;
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("corner"), std::runtime_error);
+}

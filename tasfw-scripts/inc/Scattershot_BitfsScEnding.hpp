@@ -465,14 +465,17 @@ public:
         static PushRange Of(float bullyHitboxRadius, float bullyHurtboxRadius, const Object* marioObj);
     };
     // One push of the probe: its unit direction, how far it moves Mario (the bully stands
-    // the rest of the range's longest push behind him, against the direction), and the
-    // top's height above the lava at the spot the push lands him on.
+    // the rest of the range's longest push behind him, against the direction), the top's
+    // height above the lava at the spot the push lands him on, and which of the PushCount
+    // distances the push is, 0 the shortest (the solutions database numbers a push by it;
+    // docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes").
     struct Placement
     {
         float dirX = 0;
         float dirZ = 0;
         float push = 0;
         float spotHeight = 0;
+        int step = 0;
     };
     // The pushes CatchPlacements offers (the maintainer, 2026-11-28 and 29: the shortest
     // push the game allows, and the least and the greatest angle at each distance).
@@ -701,6 +704,31 @@ public:
     bool execution();
     bool assertion();
 
+protected:
+    // The probe's step for one placement, reachable from the export's metric script
+    // (BitfsScEndingPushes), which plays every placement where the probe stops at the first
+    // that cancels the squish (docs/solutions-database.md, "The bully pushes are stored").
+    // ProbeOnce writes the bully offset from Mario and moving along pushYaw, plays
+    // probeFrames neutral frames and reads Mario: the one write into game memory the
+    // framework allows (AGENTS.md, hard rule 1), inside a sandbox that the caller begins with
+    // a save of this frame, followed by written frame advances and reads only, never a load,
+    // a save or a child, so no savestate carries it and the sandbox's revert loads the clean
+    // save. Cancels is the probe's test of the result: the squish cancel.
+    struct ProbeResult
+    {
+        uint32_t action = 0;
+        float speed = 0;
+        float height = 0;
+        int collisions = 0;
+        bool bullyHit = false;
+        int16_t invincTimer = 0;
+        float normalX = 0;
+        float normalZ = 0;
+        int16_t faceYaw = 0; // Mario's facing: the knockback sets it from the line between him and the bully
+    };
+    ProbeResult ProbeOnce(MarioState* marioState, Object* bully, float offsetX, float offsetZ, int16_t pushYaw);
+    bool Cancels(const ProbeResult& result) const;
+
 private:
     BitfsScEndingArgs _args;
     int16_t _roughTargetAngle = 0;
@@ -715,18 +743,6 @@ private:
 
     // The decomp's object_constants.h: the bully's oAction values (bhv_bully_loop).
     static constexpr int32_t BullyActKnockback = 2;
-
-    struct ProbeResult
-    {
-        uint32_t action = 0;
-        float speed = 0;
-        float height = 0;
-        int collisions = 0;
-        bool bullyHit = false;
-        int16_t invincTimer = 0;
-        float normalX = 0;
-        float normalZ = 0;
-    };
 
     Object* Pyramid();
     void SetStateVariables(MarioState* marioState, Object* pyramid);
@@ -744,13 +760,10 @@ private:
 
     // The squish probe: on a frame the next frame's face squishes Mario on, a bully hacked
     // next to him in its knockback action and the game played probeFrames, in a sandbox that
-    // is reverted, for each placement that can cancel it (CatchPlacements). The hack is
-    // the one write into game memory the framework allows (AGENTS.md, hard rule 1): made after
-    // a save of this frame, and followed inside its sandbox by written frame advances and
-    // reads only, never a load, a save or a child, so no savestate carries it and the
-    // sandbox's revert loads the clean save.
+    // is reverted, for each placement that can cancel it (CatchPlacements), until one does.
+    // The hack is the one write into game memory the framework allows (AGENTS.md, hard rule
+    // 1): made after a save of this frame, by ProbeOnce, under its rules.
     void Probe(MarioState* marioState, Object* pyramid);
-    ProbeResult ProbeOnce(MarioState* marioState, Object* bully, float offsetX, float offsetZ, int16_t pushYaw);
 };
 
 class BitfsScEndingSolution
