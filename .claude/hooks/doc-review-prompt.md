@@ -6,7 +6,9 @@ README.md, everything under docs/, and CLAUDE.md when the agent workflow itself 
 Procedure:
 
 1. Look at what actually changed: `git diff -- <paths>` for tracked files; read added files.
-   Changes you did not author this turn (a branch switch, a pull, another session's work)
+   The list also holds what an earlier turn of this session changed if that turn ended
+   without this check, because it was interrupted: review those changes like this turn's.
+   Changes you did not write yourself (a branch switch, a pull, another session's work)
    need no review; say so and skip them.
 2. Find every statement in the documentation that the change touches: build and run steps,
    scripts and their flags, tests and what they pin, perf numbers and baselines, hard rules,

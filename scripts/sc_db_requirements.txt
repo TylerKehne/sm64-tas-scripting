@@ -1,8 +1,12 @@
 # The packages scripts/sc_db.py runs on, installed into its own environment,
 # scripts/.sc_db-venv, on its first start (README.md, "The solutions database").
 # The database viewer, analysis/db_viewer.py, runs in it too, and draws with matplotlib.
-# DuckDB 2 needs Python 3.11 or later.
+# DuckDB 2 needs Python 3.11 or later. boto3 writes to the store on R2 and reads its
+# small files; DuckDB reads its tables. certifi is the certificate bundle DuckDB is
+# pointed at on Windows (docs/solutions-database.md, "Filtering").
 duckdb>=2.0.1,<3
 pyarrow>=18
 numpy>=1.26
 matplotlib>=3.8
+boto3>=1.36
+certifi

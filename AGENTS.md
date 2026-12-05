@@ -111,9 +111,9 @@ its place with numbers, and "it is cleaner" is not a number.
 | `analysis/` | `visualizer.py`, the scattershot viewer (a live plot of a run's CSV, one tab per run; the search launches it, README.md "The viewer") with `requirements.txt`, which it installs into its own `analysis/.venv` on first start; `db_viewer.py`, the database viewer (the solutions database's squish cancels filtered, drawn as arrows as the viewer draws a run, a result of more than 200,000 rows binned by a query it writes into its query box, and made into movies; README.md, "The database viewer"), which runs in `sc_db.py`'s environment; `viewer_shared.py`, what the two share: the filter panel, the arrows, the plot's equal scale and its redraw once a resize has ended, and the filter's text (docs/viewers.md is the spec of all three); also the pipeline's default output directory (CSVs, their `*.visualizer.json`, `solutions/*.json`, `m64/`) and where `sc_db.py m64` keeps its reruns, a folder for each run (`reruns/<run>/`), all gitignored. |
 | `res/` | Gitignored runtime inputs: 24 copies of the libsm64 DLL (made by `scripts/unlock_libsm64.py`), other source .m64 files, and thousands of exported solution .m64 files. |
 | `movies/` | The committed source movies: `bitfs-pyramid-jp.m64` (JP, 3,804 frames; the tests, the perf suite and CI use it), `bitfs-pyramid-track-jp.m64` (JP, 3,833 frames; the same movie with the BitFS track platform started, made by `trackstart`: Mario walks a circle on the platform from frame 3095, it moves from 3117, and from the slide kick at 3165 the movie is the pyramid movie 29 frames later, so its frame 3279 is the pyramid movie's 3250; `config.json` names it since 2026-11-24, its stages at 3279, README.md "On the track movie"), `bitfs-osc-final-jp.m64` (JP, 3,726 frames; the oscillations done by hand to frame 3604, once the source of a final-oscillation experiment, unreferenced now), `1keyU.m64` (US, 7,628 frames; a whole 1-key run, the source of the US way into BitFS) and `bitfs-pyramid-us.m64` (US, 3,871 frames; `1keyU.m64` to its BitFS entry, then the JP movie from its own: its frame 3397 is the JP movie's 3330, the libsm64 tests run on it when `res\` has the US DLL). Also the maintainer's example movies the ending's tests replay (`bitfs-turn --test`): `pyramid_<home x>_<corner>.m64`, eight corners of the two pyramids, `uscx_5.m64`, `uscz_pyramid_-1945_southeast_-p15259_p82917_p41379.m64.m64` (the uscz example), `SingleBullyBlueprint2024.m64` (the third example, its squish cancel by a bully hacked at the level's first frame; ROADMAP 4.11) and `pyramid_-1945_southwest_-p35726_p87575_-p20781.m64` (the fourth example: the uscx example turned half a turn, oscillations in corner 3 and the squish off the +z edge, with a fall that moves sideways up the edge; the ending stage's own search is run on it, ROADMAP 4.11, and the dr stage's from its fifth crossing, ROADMAP 4.12, and from its seventh, ROADMAP 4.26). |
-| `scripts/` | `build.ps1` (the supported build entry point on Windows), `test.ps1`, `perf.ps1` and its compare script, `unlock_libsm64.py` (the game from a ROM or the CI key), `perf_scaling_hang.ps1`, `dll_symbols.py`, `dll_layout.py` (the layout table from a DLL's DWARF), `dll_game_bytes.py` (a build's `LibSm64KnownGameBytes` entry from its COFF symbols: where the game's bytes of `.data` and `.bss` end and the C runtime's begin), `decomp_diff.py` with `decomp_pin.json` (the copied decomp files against their pinned upstream revision; docs/decomp.md), `action_names.py` (`tasfw-scripts/inc/Sm64ActionNames.hpp`, the Mario actions' names from the copied `Sm64.hpp`, which the stages' CSV rows carry beside the action's hex; `--check` in CI), `decode_cache_model.py` (a model of a scattershot run's block tree and what a per-thread savestate cache would save of its decoding; ROADMAP 4.3), `are_cell_model.py` (where Mario must rest on the pyramid for a wanted adjusted remainder error, in the game's float32 arithmetic: the width and spacing of the position bands per axis; ROADMAP 4.8), `ending_coverage.py` (what the squish cancels in an ending's solution files cover: Mario's facing, speed and place on the frame before the squish, the frames of tilt each had to spare, which ended in a ceiling stop, and the share of all the runs' cells each run has; ROADMAP 4.27), `fetch_deps.py` (the dependency tarballs into `build/downloads` with retries, from the CMake files' own names, URLs and hashes; CI runs it after restoring that directory from its cache), `sc_db.py` (the solutions database of ROADMAP 4.7, on a folder for now: `publish` an ending run's squish cancels, made by the official build of its commit, `sql` over them in DuckDB, `m64` a row's movie through `bitfs-turn --export-row`, or by a rerun of a run that stores no inputs; README.md, "The solutions database"), which runs in its own environment, `scripts/.sc_db-venv`, made on its first start from `sc_db_requirements.txt`; the database viewer (`analysis/db_viewer.py`) runs in it too. `determinism_check.py`: the official build's determinism check, two or more runs of `determinism-check.json` made on different machines compared value by value (README.md, "The official build"). |
+| `scripts/` | `build.ps1` (the supported build entry point on Windows), `test.ps1`, `perf.ps1` and its compare script, `unlock_libsm64.py` (the game from a ROM or the CI key), `perf_scaling_hang.ps1`, `dll_symbols.py`, `dll_layout.py` (the layout table from a DLL's DWARF), `dll_game_bytes.py` (a build's `LibSm64KnownGameBytes` entry from its COFF symbols: where the game's bytes of `.data` and `.bss` end and the C runtime's begin), `decomp_diff.py` with `decomp_pin.json` (the copied decomp files against their pinned upstream revision; docs/decomp.md), `action_names.py` (`tasfw-scripts/inc/Sm64ActionNames.hpp`, the Mario actions' names from the copied `Sm64.hpp`, which the stages' CSV rows carry beside the action's hex; `--check` in CI), `decode_cache_model.py` (a model of a scattershot run's block tree and what a per-thread savestate cache would save of its decoding; ROADMAP 4.3), `are_cell_model.py` (where Mario must rest on the pyramid for a wanted adjusted remainder error, in the game's float32 arithmetic: the width and spacing of the position bands per axis; ROADMAP 4.8), `ending_coverage.py` (what the squish cancels in an ending's solution files cover: Mario's facing, speed and place on the frame before the squish, the frames of tilt each had to spare, which ended in a ceiling stop, and the share of all the runs' cells each run has; ROADMAP 4.27), `fetch_deps.py` (the dependency tarballs into `build/downloads` with retries, from the CMake files' own names, URLs and hashes; CI runs it after restoring that directory from its cache), `sc_db.py` (the solutions database of ROADMAP 4.7, on Cloudflare R2 by default or in a folder: `publish` an ending run's squish cancels, made by the official build of its commit, `sql` over them in DuckDB, `m64` a row's movie through `bitfs-turn --export-row`, or by a rerun of a run that stores no inputs, `mirror` the store into a folder, `retract` runs, `merge` small files; the key for R2 in `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, never printed; README.md, "The solutions database"), which runs in its own environment, `scripts/.sc_db-venv`, made on its first start from `sc_db_requirements.txt`; the database viewer (`analysis/db_viewer.py`) runs in it too. `determinism_check.py`: the official build's determinism check, two or more runs of `determinism-check.json` made on different machines compared value by value (README.md, "The official build"). |
 | `cmake/` | `AddOptimizationFlags` (arch flag, detected for the machine unless `TASFW_ARCH_FLAGS` fixes it, as the official build's preset `msvc-official` does at `/arch:AVX2`; FP determinism, LTO unless `TASFW_LTO=OFF`, OpenMP; applied to every first-party target), `Warnings` (`/W3`, `/W4`, `-Wall -Wextra` on every first-party target, and `TASFW_WARNINGS_AS_ERRORS`) and `SystemIncludes` (fetched dependencies as system headers, so their warnings never count). |
-| `docs/` | Provenance of the DLL (libsm64.md), what was copied from the decomp and at which revision (decomp.md), compiler pitfalls, performance, how to TAS with the framework (tasing.md), the spec of the two viewers and of the code they share (viewers.md), and the design of the solutions database (solutions-database.md; ROADMAP 4.7, a design with the maintainer's decisions: Parquet files on Cloudflare R2, read by DuckDB on each reader's machine; built so far, on a folder: the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py`, the first of its five pull requests, the database viewer, the second, and the official build with the rerun, the third). |
+| `docs/` | Provenance of the DLL (libsm64.md), what was copied from the decomp and at which revision (decomp.md), compiler pitfalls, performance, how to TAS with the framework (tasing.md), the spec of the two viewers and of the code they share (viewers.md), and the design of the solutions database (solutions-database.md; ROADMAP 4.7, a design with the maintainer's decisions: Parquet files on Cloudflare R2, read by DuckDB on each reader's machine; built so far: the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py`, the first of its five pull requests, the database viewer, the second, the official build with the rerun, the third, and the store on R2 with `mirror`, `retract` and `merge`, the fourth). |
 
 ## Build and run
 
@@ -165,15 +165,22 @@ its place with numbers, and "it is cleaner" is not a number.
   the config, or `--start <stage[:n]>`, begins a full run at a stage, or at an
   oscillation pass of the `dr` stage from the pass files every pass writes
   (README.md, "Running the pipeline").
-- The solutions database: `python scripts/sc_db.py publish|sql|m64 ... --store <folder>`
-  (README.md, "The solutions database"). Its first start makes its environment and needs
-  Python 3.11 or later (`py -3.12` on Windows). `publish` takes only a run made by the
+- The solutions database: `python scripts/sc_db.py publish|sql|m64|mirror|retract|merge
+  ... [--store <store>]` (README.md, "The solutions database"). The store is on Cloudflare
+  R2, `r2://sm64-bitfs-squish-cancels`, unless `--store` or `SC_DB_STORE` names another:
+  `r2://<bucket>[/<folder>]`, or a folder, a mirror among them. R2 takes the key from the
+  user environment variables `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and
+  `R2_SECRET_ACCESS_KEY`, whose values never go into the repository, a config file or a
+  chat (docs/solutions-database.md, "Setting up the store on R2"). An upload that leaves
+  R2's price over $20 a month (`SC_DB_ASK_ABOVE`) is asked about even with `--yes`. Its
+  first start makes its environment and needs Python 3.11 or later (`py -3.12` on
+  Windows). `publish` takes only a run made by the
   official build of its commit, checked against the commit's release by SHA-256, and made
   on either of two DLL builds: bitfs-sbb's, which `scripts/unlock_libsm64.py` unlocks, or
   wafel v0.8.1, the build docs/libsm64.md calls pinned (the maintainer, 2026-12-04). `m64`
   of a run that stores no inputs makes the run again with that build, as long as the run
   took, in `analysis/reruns/<run>/`. Its window is
-  `python analysis/db_viewer.py --store <folder>` (README.md, "The database viewer"), in
+  `python analysis/db_viewer.py [--store <store>]` (README.md, "The database viewer"), in
   the same environment; its movies need `bitfs-turn` and the DLL, as `m64` does.
 - Tests: `powershell -ExecutionPolicy Bypass -File scripts\test.ps1` (add `-Config Release`,
   `-Compiler clang`, `-Filter '*Script*'`). Under a second without the DLL, a few seconds with it.
@@ -417,17 +424,28 @@ it behaves, write it into the doc that should have said so. Work you identify bu
 later (a missing test, a cleanup, a measurement) becomes a ROADMAP.md item; it is not
 offered in chat as a follow-up.
 
-Claude Code enforces this with a Stop hook in `.claude/settings.json`. At every prompt
-`.claude/hooks/doc-review.py` fingerprints every tracked or untracked non-`.md` file outside
-`docs/`; when the turn ends with that fingerprint changed, the hook blocks the stop once and
-hands the agent the procedure in `.claude/hooks/doc-review-prompt.md`; when the changed files
-include framework headers (`tasfw-core/inc/tasfw/`, `tasfw-scattershot/inc/`) it names them
-and asks where the design discussion hard rule 10 requires took place. Flagged changes whose
-review was interrupted stay pending until a review completes. State lives in the OS temp
-directory under `tasfw-doc-review/`, never in the repo. The hook needs `git` and `python`
-(or `python3`) on PATH and runs under bash (Git Bash on Windows); `TASFW_DOC_REVIEW=0`
-disables it and `python .claude/hooks/doc-review.py check` prints what a review would see.
-Agents without hooks follow the same procedure by hand at the end of every change.
+Claude Code enforces this with a Stop hook in `.claude/settings.json`. At the prompt that
+starts a turn, `.claude/hooks/doc-review.py` fingerprints every tracked or untracked
+non-`.md` file outside `docs/`; when the turn ends with that fingerprint changed, the hook
+blocks the stop once and hands the agent the procedure in
+`.claude/hooks/doc-review-prompt.md`; when the changed files include framework headers
+(`tasfw-core/inc/tasfw/`, `tasfw-scattershot/inc/`) it names them and asks where the design
+discussion hard rule 10 requires took place. Claude Code calls the hook for a prompt that
+arrives during a turn as well: a background task's notification, or a message sent while the
+agent works. Such a prompt keeps the turn's fingerprint, since a new one would hide what the
+turn had changed before it. A turn that ends without the check, because it was interrupted,
+keeps its fingerprint too. Its changes, and a review it cut short, are then reviewed at the
+end of the next turn. The hook is to fire after every turn that changed such a file (the
+maintainer, 2026-12-04): a turn that ends without it is a bug in the hook, to be found and
+fixed. `python .claude/hooks/doc-review-test.py` sends the hook the events Claude Code
+sends, in throwaway git repositories, and checks what it does at each stop; CI runs it on
+its Linux GCC job. State
+lives in the OS temp directory under `tasfw-doc-review/`, never in the repo. The
+hook needs `git` and `python` (or `python3`) on PATH and runs under bash (Git Bash on
+Windows); `TASFW_DOC_REVIEW=0` disables it and `python .claude/hooks/doc-review.py check`
+prints what a review would see. Run by the agent, `check` compares with its own session's
+fingerprint, which it finds through `CLAUDE_CODE_SESSION_ID`. Agents without hooks follow
+the same procedure by hand at the end of every change.
 
 ## Known problems you will run into
 

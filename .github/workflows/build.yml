@@ -4,8 +4,9 @@
 # DLL-free correctness tests (among them the copied sm64 headers against the pinned DLL's
 # DWARF table), checks the copied decomp files against their pinned upstream revision on
 # one Linux job (scripts/decomp_diff.py, docs/decomp.md) and the action-name header generated
-# from them (scripts/action_names.py --check), and runs every Tier A benchmark briefly to
-# prove the perf binary executes. Benchmark timings from CI runners are not
+# from them (scripts/action_names.py --check), checks on that job that the documentation
+# review hook fires when it should (.claude/hooks/doc-review-test.py), and runs every Tier A
+# benchmark briefly to prove the perf binary executes. Benchmark timings from CI runners are not
 # gated; the gate is the local
 # perf.ps1 comparison against a committed baseline.
 #
@@ -183,6 +184,11 @@ jobs:
         if: matrix.name == 'ubuntu-24.04-gcc'
         shell: bash
         run: python3 scripts/action_names.py --check
+
+      - name: The documentation review hook fires when it should (.claude/hooks/doc-review-test.py)
+        if: matrix.name == 'ubuntu-24.04-gcc'
+        shell: bash
+        run: python3 .claude/hooks/doc-review-test.py
 
       - name: Tier A benchmarks (every family once, not gated)
         shell: bash

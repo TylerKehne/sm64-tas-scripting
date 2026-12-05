@@ -5,15 +5,22 @@ Keeps AGENTS.md, ARCHITECTURE.md, ROADMAP.md, README.md and docs/ describing the
 as it currently is (see AGENTS.md, "Documentation must match the repository").
 
 Modes (first argument; defaults from hook_event_name in the stdin JSON):
-  baseline   record a fingerprint of every non-documentation file in the working tree for
-             this session (wired to UserPromptSubmit, i.e. the start of every turn)
-  stop       compare the tree with the baseline; when non-documentation files changed during
-             the turn, block the stop once and hand Claude the review instructions (Stop)
+  baseline   at the start of a turn, record a fingerprint of every non-documentation file in
+             the working tree for this session (wired to UserPromptSubmit)
+  stop       compare the tree with the baseline; when non-documentation files changed, block
+             the stop once and hand Claude the review instructions (Stop)
   check      print what `stop` would report, without blocking (manual use)
 
+A turn is open from its baseline until a stop that the hook lets through. Claude Code also
+runs UserPromptSubmit for prompts that arrive during a turn: a background task's
+notification, or a message sent while Claude works. Such a prompt keeps the open turn's
+baseline; a new one would hide what the turn had already changed. A turn that ended without
+a stop (an interrupted one) stays open too, so its changes are reviewed at the end of the
+next turn.
+
 State lives outside the repository in <tempdir>/tasfw-doc-review/<session_id>.json so that
-concurrent sessions do not interfere. Changes that were flagged but whose review was
-interrupted stay "pending" until a review completes, so nothing is lost.
+concurrent sessions do not interfere. Run by hand, `check` takes the session from
+CLAUDE_CODE_SESSION_ID, which Claude Code sets for the commands it runs.
 Set TASFW_DOC_REVIEW=0 to disable the hook. The hook never fails a turn: any internal error
 is reported on stderr and the stop is allowed.
 """
@@ -83,10 +90,10 @@ def load_state(path: str) -> dict | None:
         return None
 
 
-def save_state(path: str, files: dict[str, str], pending: dict[str, str]) -> None:
+def save_state(path: str, files: dict[str, str], open_turn: bool) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"time": time.time(), "files": files, "pending": pending}, f)
+        json.dump({"time": time.time(), "files": files, "open": open_turn}, f)
     os.replace(tmp, path)
 
 
@@ -104,21 +111,19 @@ def changes(base: dict[str, str], now: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def build_reason(current: dict[str, str], pending: dict[str, str]) -> str:
+def build_reason(current: dict[str, str]) -> str:
     lines = [
         "Documentation review required before this turn ends "
         "(Stop hook: .claude/hooks/doc-review.py).",
         "",
-        "Non-documentation files changed since the turn started (paths relative to the repo root):",
+        "Non-documentation files changed in this turn, and in any earlier turn that ended "
+        "without this check (paths relative to the repo root):",
     ]
     for kind in ("modified", "added", "deleted"):
         paths = sorted(p for p, k in current.items() if k == kind)
         if paths:
             lines.append(f"  {kind}: " + ", ".join(paths))
-    earlier = sorted(p for p in pending if p not in current)
-    if earlier:
-        lines.append("  still unreviewed from an earlier, interrupted turn: " + ", ".join(earlier))
-    framework = sorted(p for p in set(current) | set(pending) if p.startswith(FRAMEWORK_PREFIXES))
+    framework = sorted(p for p in current if p.startswith(FRAMEWORK_PREFIXES))
     if framework:
         lines.append("")
         lines.append("Framework surface changed: " + ", ".join(framework))
@@ -146,53 +151,53 @@ def run(argv: list[str], data: dict) -> int:
     event = str(data.get("hook_event_name") or "")
     mode = argv[1] if len(argv) > 1 else ("stop" if event == "Stop" else "baseline")
     root = repo_root(str(data.get("cwd") or os.getcwd()))
-    path = state_path(str(data.get("session_id") or "manual"))
+    session = str(data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "manual")
+    path = state_path(session)
     now = fingerprint(root)
     state = load_state(path)
-    pending: dict[str, str] = dict(state.get("pending") or {}) if state else {}
 
     if mode == "baseline":
-        save_state(path, now, pending)
+        # Only a prompt that starts a turn takes a baseline. A state written before the turn
+        # flag existed counts as open, so its baseline is kept as well.
+        if state is None or not state.get("open", True):
+            save_state(path, now, True)
         return 0
 
     if state is None:
-        save_state(path, now, {})
         if mode == "stop":
+            save_state(path, now, False)
             emit({"systemMessage": "doc-review: no baseline for this session (hook installed "
                   "mid-session?). Baseline recorded; changes from the next turn on are reviewed."})
         else:
+            save_state(path, now, True)
             print("doc-review: no baseline for this session; recorded one now.")
         return 0
 
     current = changes(state["files"], now)
 
     if mode == "check":
-        if not current and not pending:
-            print("doc-review: no non-documentation changes since the baseline.")
-        else:
-            print(build_reason(current, pending))
+        taken = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(state.get("time", 0)))
+        print(f"doc-review: session {session}, baseline taken {taken}.")
+        print(build_reason(current) if current else
+              "doc-review: no non-documentation changes since the baseline.")
         return 0
 
     if mode != "stop":
         sys.stderr.write(f"doc-review hook: unknown mode {mode!r}\n")
         return 0
 
-    if data.get("stop_hook_active"):
-        # This stop follows the review we asked for. Everything is reviewed; start clean.
-        save_state(path, now, {})
+    if data.get("stop_hook_active") or not current:
+        # The turn ends here: it changed nothing, or this stop follows the review we asked for.
+        save_state(path, now, False)
         return 0
 
-    if not current and not pending:
-        return 0
-
-    # Remember what is unreviewed in case the review is interrupted before it completes.
-    pending.update(current)
-    save_state(path, state["files"], pending)
-    total = len(current) + len([p for p in pending if p not in current])
+    # Keep the baseline, and the turn open, until the review has run: a review that is
+    # interrupted is asked for again at the end of the next turn.
+    save_state(path, state["files"], True)
     emit({
         "decision": "block",
-        "reason": build_reason(current, pending),
-        "systemMessage": f"doc-review: {total} changed non-documentation file(s); "
+        "reason": build_reason(current),
+        "systemMessage": f"doc-review: {len(current)} changed non-documentation file(s); "
                          "reviewing the documentation before finishing.",
     })
     return 0
