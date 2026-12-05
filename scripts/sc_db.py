@@ -25,15 +25,25 @@ has bitfs-turn play them on the game, compare the state with the row's and write
 build (--export-solution), checks the row's squish cancel against the row, and keeps the
 rerun's solutions in analysis/reruns/<run>/ for the run's other movies. mirror copies the
 store, or one setup's squish cancels, or some tables, to a folder, and brings the copy up to
-date when run again. retract withdraws runs: their rows are left out from then on. merge
-merges small files into large ones and drops the retracted runs' rows.
+date when run again. It puts the folder on this machine's list of mirrors, and publish then
+brings every mirror on the list of the store it publishes to up to date. retract withdraws
+runs: their rows are left out from then on. merge merges small files into large ones and
+drops the retracted runs' rows. Neither brings a mirror up to date: the next publish does,
+or mirror run again.
 
 The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
 SC_DB_STORE; else the store on R2. R2 takes a key from the environment variables
 R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, which the tool never prints: a
 reader's key reads, a publisher's also writes. An upload to R2 that leaves the price over $20
 a month, or the environment variable SC_DB_ASK_ABOVE's figure, is asked about even with
---yes (docs/solutions-database.md, "No cap on the bill"). The tool runs in its own
+--yes (docs/solutions-database.md, "No cap on the bill").
+
+This machine's settings of the tool and of the database viewer are a file of the user's:
+tasfw/sc_db.json in %APPDATA% on Windows, in ~/Library/Application Support on macOS, and in
+$XDG_CONFIG_HOME or else ~/.config elsewhere; the environment variable SC_DB_SETTINGS names
+another. It holds the list of mirrors and the store last chosen in the database viewer.
+
+The tool runs in its own
 environment, scripts/.sc_db-venv, which it makes on first start from
 scripts/sc_db_requirements.txt with the Python it was started with (3.11 or later); later
 starts go into it from any Python. SC_DB_NO_BOOTSTRAP=1 uses the current Python's packages.
@@ -262,11 +272,17 @@ def bootstrap(script=None, modules=()):
         raise SystemExit(f"{script.name} needs duckdb 2, pyarrow, numpy, boto3 and certifi{''.join(', ' + m for m in modules)} "
                          "(SC_DB_NO_BOOTSTRAP is set, so nothing is installed)")
     python = VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    # Started by pythonw, with no console, as the database viewer's launcher starts it.
+    windowed = os.name == "nt" and Path(sys.executable).stem.lower() == "pythonw"
     requirements = REQUIREMENTS.read_text(encoding="utf-8")
     installed = VENV / "requirements.installed"  # what pip last installed; a start with the same file skips pip
     current = python.exists() and installed.exists() and installed.read_text(encoding="utf-8") == requirements
     if current and Path(sys.prefix).resolve() == VENV.resolve():
         raise SystemExit(f"{VENV} lacks its packages; delete it and start {script.name} again")
+    if not current and windowed:
+        # The install is shown: the script starts again in a console, which this start lacks.
+        console = python if python.exists() else Path(sys.executable).with_name("python.exe")
+        raise SystemExit(subprocess.call([str(console), str(script)] + sys.argv[1:]))
     if not current:
         if not python.exists():
             if sys.version_info < (3, 11):
@@ -276,7 +292,8 @@ def bootstrap(script=None, modules=()):
             subprocess.run([sys.executable, "-m", "venv", str(VENV)], check=True)
         subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(REQUIREMENTS)], check=True)
         installed.write_text(requirements, encoding="utf-8")
-    raise SystemExit(subprocess.call([str(python), str(script)] + sys.argv[1:]))
+    runner = VENV / "Scripts" / "pythonw.exe" if windowed else python  # with no console, the environment's pythonw
+    raise SystemExit(subprocess.call([str(runner), str(script)] + sys.argv[1:]))
 
 
 # --- small helpers ------------------------------------------------------------------------
@@ -540,6 +557,59 @@ def rebuild_inputs(nodes, parent, tail):
     return bytes(data + tail)
 
 
+# --- this machine's settings ----------------------------------------------------------------
+
+def settings_path():
+    """The file of this machine's settings of the tool and of the database viewer, the user's
+    own: SC_DB_SETTINGS, else tasfw/sc_db.json in the place each system keeps such files."""
+    if os.environ.get("SC_DB_SETTINGS"):
+        return Path(os.environ["SC_DB_SETTINGS"])
+    if os.name == "nt":
+        folder = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
+    elif sys.platform == "darwin":
+        folder = Path.home() / "Library" / "Application Support"
+    else:
+        folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return folder / "tasfw" / "sc_db.json"
+
+
+def read_settings():
+    """This machine's settings: "mirrors", the folders mirror made, and "viewerStore", the
+    store last chosen in the database viewer. Empty before the first is kept."""
+    path = settings_path()
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except ValueError as error:
+        raise SystemExit(f"{path}, this machine's settings of the solutions database, is not JSON ({error}): mend it or delete it")
+    if not isinstance(settings, dict):
+        raise SystemExit(f"{path}, this machine's settings of the solutions database, is not a JSON object: mend it or delete it")
+    return settings
+
+
+def change_settings(change):
+    """Replaces the settings with change(the settings), written whole and at once."""
+    path = settings_path()
+    settings = change(read_settings())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(settings, indent=1) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def listed_once(folders):
+    """The folders in their order, each once: two names of one folder are one."""
+    seen = set()
+    kept = []
+    for folder in folders:
+        name = os.path.normcase(os.path.normpath(folder))
+        if name not in seen:
+            seen.add(name)
+            kept.append(folder)
+    return kept
+
+
 # --- the store ------------------------------------------------------------------------------
 
 DEFAULT_STORE = "r2://sm64-bitfs-squish-cancels"  # the bucket of "Setting up the store on R2" (docs/solutions-database.md)
@@ -629,11 +699,15 @@ class Store:
     def published_runs(self):
         return {run for entry in self.manifest()["tables"].get("runs", []) for run in entry["runs"]}
 
-    def open_statements(self, printable=False):
+    def open_statements(self, printable=False, missing=None):
         """What opens the store in DuckDB: the key and the settings for R2 (printable puts
         placeholders where the key goes), and a view over each table's live files. The views
-        leave out the rows of the retracted runs, and the runs view marks those runs."""
-        manifest = self.manifest()
+        leave out the rows of the retracted runs, and the runs view marks those runs. missing
+        gives, for each table, the columns that none of its files has, as connect finds them.
+        They are added to the view, NULL in every row, and the views are made from the
+        manifest that connect made them from."""
+        manifest = self.manifest() if missing is None else self.opened
+        missing = missing or {}
         if not manifest["tables"].get("runs"):
             return None
         self.opened = manifest  # what the views name, for view_files
@@ -643,12 +717,14 @@ class Store:
 
         def source(table, options=""):
             # The table's live files; with none, as when no run stores its inputs, no rows
-            # but the table's columns.
+            # but the table's columns. The columns that none of the files has are added, NULL.
             paths = [self.path(entry["path"]) for entry in manifest["tables"].get(table, [])]
             if not paths:
                 columns = ", ".join(f"NULL::{DUCKDB_TYPES[kind]} AS {name}" for name, kind, _, _, _ in TABLES[table])
                 return f"(SELECT {columns} WHERE false)"
-            return f"read_parquet([{', '.join(sql_text(path) for path in paths)}], union_by_name = true{options})"
+            files = f"read_parquet([{', '.join(sql_text(path) for path in paths)}], union_by_name = true{options})"
+            added = "".join(f", NULL::{DUCKDB_TYPES[kind]} AS {name}" for name, kind in missing.get(table, []))
+            return f"(SELECT *{added} FROM {files})" if added else files
 
         def case(column, table):
             if not table:
@@ -684,12 +760,25 @@ class Store:
         return [self.path(entry["path"]) for entry in entries], not any(set(entry["runs"]) & retracted for entry in entries)
 
     def connect(self):
+        """A DuckDB connection with the store's views. DuckDB gives a view the columns its
+        files have. A column of the table that none of them has, as one added to this script
+        since the store's last publish, is then added to the view as NULL: the views are made
+        again with it. The files' footers are cached by then, so that fetches nothing."""
         import duckdb
         statements = self.open_statements()
         if statements is None:
-            raise SystemExit(f"the store at {self.location} has no runs yet")
+            raise SystemExit(f"the store at {self.location} has no runs yet" if self.exists("manifest.json")
+                             else f"there is no store at {self.location}: it has no manifest.json")
         connection = duckdb.connect()
         connection.execute(statements)
+        self.missing = {}
+        for table, columns in TABLES.items():
+            have = {name for name, *_ in connection.execute(f"DESCRIBE {table}").fetchall()}
+            lacking = [(name, kind) for name, kind, _, _, _ in columns if name not in have]
+            if lacking:
+                self.missing[table] = lacking
+        if self.missing:
+            connection.execute(self.open_statements(missing=self.missing))
         return connection
 
 
@@ -776,9 +865,9 @@ class R2Store(Store):
         self.location = f"r2://{rest}"
         missing = [name for name in R2_KEYS if not os.environ.get(name)]
         if missing:
+            unset = "none of them is set" if len(missing) == len(R2_KEYS) else f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set"
             raise SystemExit(f"the store at {self.location} needs a key for R2 in the environment variables {', '.join(R2_KEYS)}, "
-                             f"and {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set (README.md, \"The solutions database\"). "
-                             "A mirror is read with --store <its folder>")
+                             f"and {unset} (README.md, \"The solutions database\"). A mirror needs no key: give its folder as the store")
         self.account, self.key_id, self.secret = (os.environ[name] for name in R2_KEYS)
         self._client = None
 
@@ -1338,6 +1427,7 @@ def publish(args):
 
     store.change_json("manifest.json", add_entries)
     print(f"published run {run} to {store.location}")
+    update_mirrors(store)
 
 
 def r2_price(stored_bytes):
@@ -1414,10 +1504,8 @@ def update_schema(store, data):
 def sql(args):
     store = open_store(args.store)
     if not args.query:
-        statements = store.open_statements(printable=True)
-        if statements is None:
-            raise SystemExit(f"the store at {store.location} has no runs yet")
-        print(statements)
+        store.connect()  # for the columns that no file has yet, which the views add
+        print(store.open_statements(printable=True, missing=store.missing))
         return
     connection = store.connect()
     cursor = connection.execute(args.query)
@@ -1697,16 +1785,30 @@ def compare_with_row(run, row, solution):
 
 def mirror(args):
     """A copy of the store, or of some of it, in a folder on a disk, read with --store <folder>
-    (docs/solutions-database.md, "Filtering"). Run again, it brings the copy up to date: it
-    fetches the files the copy lacks, writes the store's manifest last, and then removes the
-    files it fetched before that the store no longer lists. The runs table, the table of
-    pushes, the schema, and the configs and hand-overs of the runs are always copied; --setup
-    and --table choose what else, and the last run's choice is what the copy holds."""
-    import duckdb
+    (docs/solutions-database.md, "Filtering"), made or brought up to date by update_mirror.
+    The folder goes on this machine's list of mirrors: a publish brings every mirror on it of
+    the store it publishes to up to date (update_mirrors)."""
     source = open_store(args.store)
     target = FolderStore(args.folder)
     if isinstance(source, FolderStore) and source.root == target.root:
         refuse("a store cannot be its own mirror")
+    for setup in args.setup or []:
+        if not re.fullmatch(r"\d+/[1-4]/[xz]", setup):
+            raise SystemExit(f"--setup {setup}: a setup is <pyramid>/<corner>/<edge>, such as 84/3/x")
+    update_mirror(source, target, args.setup, args.table)
+    change_settings(lambda settings: dict(settings, mirrors=listed_once(settings.get("mirrors", []) + [target.location])))
+    print(f"read it with --store {quoted_folder(target.location)}. It is on this machine's list of mirrors, so a publish "
+          f"to {source.location} from this machine brings it up to date")
+
+
+def update_mirror(source, target, setups=None, tables=None):
+    """Makes a mirror of the store, or brings one up to date: it fetches the files the copy
+    lacks, writes the store's manifest last, and then removes the files it fetched before that
+    the store no longer lists. The runs table, the table of pushes, the schema, and the configs
+    and hand-overs of the runs are always copied. setups and tables choose what else, and the
+    copy holds what its last update asked for. Its manifest keeps the choice (mirrorSetups,
+    mirrorTables), for the update after a publish (update_mirrors)."""
+    import duckdb
     manifest = source.manifest()
     if not manifest["tables"].get("runs"):
         raise SystemExit(f"the store at {source.location} has no runs yet")
@@ -1714,16 +1816,12 @@ def mirror(args):
     if target.exists("manifest.json") and before.get("mirrorOf") != source.location:
         refuse(f"{target.location} is " + (f"a mirror of {before['mirrorOf']}" if before.get("mirrorOf") else "a store of its own")
                + f", not a mirror of {source.location}")
-    folders = []
-    for setup in args.setup or []:
-        match = re.fullmatch(r"(\d+)/([1-4])/([xz])", setup)
-        if not match:
-            raise SystemExit(f"--setup {setup}: a setup is <pyramid>/<corner>/<edge>, such as 84/3/x")
-        folders.append(f"squish_cancels/pyramid={match[1]}/corner={match[2]}/edge={match[3]}/")
-    tables = set(args.table or TABLES) | {"runs", "bully_pushes"}
+    folders = [f"squish_cancels/pyramid={pyramid}/corner={corner}/edge={edge}/"
+               for pyramid, corner, edge in (setup.split("/") for setup in setups or [])]
+    wanted = set(tables or TABLES) | {"runs", "bully_pushes"}
     chosen = {}
     for table in TABLES:
-        entries = manifest["tables"].get(table, []) if table in tables else []
+        entries = manifest["tables"].get(table, []) if table in wanted else []
         if table == "squish_cancels" and folders:
             entries = [entry for entry in entries if any(entry["path"].startswith(folder) for folder in folders)]
         chosen[table] = entries
@@ -1757,8 +1855,11 @@ def mirror(args):
 
     copy = dict(manifest, tables=chosen, replaced=[], mirrorOf=source.location, mirroredAt=utc_now())
     copy.pop("mirrorSetups", None)
-    if folders:
-        copy["mirrorSetups"] = list(args.setup)
+    copy.pop("mirrorTables", None)
+    if setups:
+        copy["mirrorSetups"] = list(setups)
+    if tables:
+        copy["mirrorTables"] = sorted(set(tables))
     target.replace("manifest.json", (json.dumps(copy, indent=1) + "\n").encode("utf-8"), target.read("manifest.json")[1])
     listed = {entry["path"] for entries in chosen.values() for entry in entries}
     gone = sorted({entry["path"] for entries in before["tables"].values() for entry in entries} - listed) if before.get("mirrorOf") else []
@@ -1768,7 +1869,53 @@ def mirror(args):
     print(f"{target.location} is a mirror of {source.location}: {rows:,} squish cancels, {len(runs)} runs; "
           f"{counts['fetched']} file(s) fetched, {counts['bytes']:,} bytes; {counts['had']} it had already"
           + (f"; {len(gone)} the store no longer lists removed" if gone else ""))
-    print(f"read it with --store {target.location}")
+
+
+def update_mirrors(store):
+    """After a publish: brings every mirror of the store on this machine's list up to date,
+    each with the setups and tables it was made with, so that a publish goes to the store and
+    to its mirrors (the maintainer, 2026-12-05). A mirror that is not there, as when its disk
+    is not connected, stays on the list, and the next publish that finds it brings it up to
+    date. A folder that holds a store of its own is taken off the list. A mirror that cannot
+    be brought up to date is named, with how to bring it up to date; the publish is not undone."""
+    listed = read_settings().get("mirrors", [])
+    dropped = []
+    for folder in listed:
+        target = FolderStore(folder)
+        try:
+            copy = target.read_json("manifest.json")[0] if target.root.is_dir() else None
+        except (OSError, ValueError) as error:
+            print(f"the mirror at {folder} is not up to date: its manifest.json cannot be read ({error}). "
+                  "Delete the folder and make the mirror again")
+            continue
+        if copy is None:
+            # An empty folder too: it can be where a disk that is not connected is mounted.
+            print(f"there is no mirror at {folder} now (no manifest.json), as when its disk is not connected, so it is not "
+                  "brought up to date. It stays on this machine's list, and the next publish that finds it there brings it "
+                  f"up to date; if it is gone for good, take it off the list in {settings_path()}")
+            continue
+        if not copy.get("mirrorOf"):
+            dropped.append(folder)
+            print(f"{folder} holds a store of its own, not a mirror, so it is taken off this machine's list of mirrors")
+            continue
+        if copy["mirrorOf"] != store.location:
+            continue
+        command = " ".join(["sc_db.py mirror", quoted_folder(folder), "--store", store.location]
+                           + [f"--setup {setup}" for setup in copy.get("mirrorSetups") or []]
+                           + [f"--table {table}" for table in copy.get("mirrorTables") or []])
+        print(f"bringing the mirror at {folder} up to date")
+        try:
+            update_mirror(store, target, copy.get("mirrorSetups"), copy.get("mirrorTables"))
+        except (SystemExit, Exception) as error:
+            text = error.code if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
+            print(f"the mirror at {folder} is not up to date: {redact(text)}. `{command}` brings it up to date")
+    if dropped:
+        change_settings(lambda settings: dict(settings, mirrors=[folder for folder in settings.get("mirrors", []) if folder not in dropped]))
+
+
+def quoted_folder(folder):
+    """A folder as a command line takes it."""
+    return f'"{folder}"' if " " in folder else folder
 
 
 # --- retract ------------------------------------------------------------------------------------
@@ -1984,7 +2131,8 @@ def main():
                                             "the push is played on the row's last frame, and the bully's place and Mario after it are printed")
     p.set_defaults(handler=m64)
 
-    p = commands.add_parser("mirror", parents=[common], help="copy the store, or some of it, to a folder, or bring the copy up to date")
+    p = commands.add_parser("mirror", parents=[common], help="copy the store, or some of it, to a folder, or bring the copy up to date; "
+                                                              "a publish from this machine then brings it up to date")
     p.add_argument("folder", help="the mirror's folder; read it with --store <folder>")
     p.add_argument("--setup", action="append", help="only this setup's squish cancels, <pyramid>/<corner>/<edge> such as 84/3/x; may be given more than once")
     p.add_argument("--table", action="append", choices=list(TABLES), help="only these tables; the runs and the table of pushes are always copied")
@@ -2021,8 +2169,7 @@ def redacted(function, *args):
         raise SystemExit("stopped") from None
     except Exception:
         import traceback
-        sys.stderr.write(redact(traceback.format_exc()))
-        raise SystemExit(1) from None
+        raise SystemExit(redact(traceback.format_exc().rstrip())) from None  # printed as a message is, and a window can show it
 
 
 if __name__ == "__main__":

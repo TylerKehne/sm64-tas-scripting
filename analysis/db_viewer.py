@@ -5,12 +5,23 @@ database, filtered, drawn as arrows and made into movies.
 
     python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 
-The store is taken as scripts/sc_db.py takes it: --store, r2://<bucket>[/<folder>] or a
-folder, a mirror among them; else the environment variable SC_DB_STORE; else the store on
-R2, with the key in the environment variables R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and
-R2_SECRET_ACCESS_KEY. The viewer runs in sc_db.py's environment, scripts/.sc_db-venv, and
-makes it on its first start as sc_db.py does, from a Python of 3.11 or later. It opens the
-store as `sc_db.py sql` does.
+No argument is needed, and a double click starts it: on analysis/db_viewer.cmd on Windows,
+which starts it with no console window once its environment is made, and on
+analysis/db_viewer.sh elsewhere. The store is a folder, a mirror among them, or
+r2://<bucket>[/<folder>]. The first window is the store window, and it waits for the
+reader (the maintainer, 2026-12-05). Its box starts with the store last chosen in it, kept
+in this machine's settings (sc_db.py, settings_path()); before any, the one the environment
+variable SC_DB_STORE names, else the store on R2, with the key in the environment
+variables R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Open or Enter opens it,
+or another; a store that cannot be opened is refused there, with the reason. --store opens
+a store at once, for one start, and is not kept. The viewer runs in sc_db.py's environment,
+scripts/.sc_db-venv, and makes it on its first start as sc_db.py does, from a Python of
+3.11 or later. It opens the store as `sc_db.py sql` does.
+
+The store line at the top names the store, and for a mirror the store it copies and when it
+was last brought up to date. Change... opens the store window: this machine's mirrors, the
+store on R2 and a box for any store, Folder... to pick a folder, and Open, which opens the
+chosen store in a new window of the viewer and keeps it for the next start.
 
 The window has the filter panel on the left (viewer_shared.py, the viewer's), the plot, the
 query box under it and a table of the result's rows. The panel lists the columns of
@@ -359,9 +370,15 @@ class Queries:
     def submit(self, job, *args):
         self.jobs.put((job, args))
 
+    def stop(self):
+        """Ends the thread once its job is done: its window is closing."""
+        self.jobs.put((None, ()))
+
     def _loop(self):
         while True:
             job, args = self.jobs.get()
+            if job is None:
+                return
             try:
                 job(*args)
             except Exception as e:  # a query that fails, or a bug: the window says which
@@ -541,7 +558,7 @@ class Queries:
 # ------------------------------------------------------------------------------ the window
 
 class DbViewer:
-    def __init__(self, store, connection, columns, names, exe, config):
+    def __init__(self, store, connection, columns, names, exe, config, note=None):
         import tkinter as tk
         from tkinter import ttk
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -565,13 +582,20 @@ class DbViewer:
         self.exporting = False
         self.stopping = False
         self.folder = None
+        self.next_store = None  # what the store window opened, for the window that follows this one, and its note
 
         self.root = tk.Tk()
+        self.root.report_callback_exception = self.callback_failed
         self.root.title(f"TASFW solutions database: {store.location}")
         self.root.geometry("1400x950")
         self.status = tk.Label(self.root, text="", anchor="w", justify=tk.LEFT, wraplength=1350)
         self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=6, pady=(0, 4))
         self.status.bind("<Configure>", lambda event: self.status.config(wraplength=max(200, event.width - 8)))  # wrapped at the window's width
+        line = tk.Frame(self.root)  # the store, and Change... for another (the maintainer, 2026-12-05)
+        line.pack(side=tk.TOP, fill=tk.X, padx=6, pady=(4, 2))
+        tk.Label(line, text="Store", font=("TkDefaultFont", 9, "bold")).pack(side=tk.LEFT, padx=(0, 8))
+        tk.Button(line, text="Change\u2026", command=self.change_store).pack(side=tk.LEFT, padx=(0, 10))  # before the text, which may run off
+        tk.Label(line, text=describe_store(store), anchor="w").pack(side=tk.LEFT)
         outer = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
         outer.pack(fill=tk.BOTH, expand=True)
         self.panel = FilterPanel(outer, self.data, self.panel_changed)
@@ -656,7 +680,8 @@ class DbViewer:
             self.root.bind_all(wheel, self.wheel)
         self.set_box(self.panel_query)
         self.panel.refresh()
-        self.say("Nothing is queried before Run. A Run of the panel's query also counts the panel's values and ranges.")
+        self.say(note or "Nothing is queried before Run. A Run of the panel's query also counts the panel's values and ranges.",
+                 error=note is not None)
         self.root.after(100, self.drain)
 
     def run_window(self):
@@ -940,7 +965,7 @@ class DbViewer:
                 runs[run] = dict(zip([d[0] for d in found.description], values)) if values else None
             rerun_seconds = runs[run]["seconds"] if runs[run] and sc_db.rerun_pending(runs[run]) else None
             self.results.put(("export progress", i, len(pairs), out.name, rerun_seconds))
-            done = subprocess.run([sys.executable, str(SC_DB), "m64", str(run), str(ordinal), "-o", str(out)] + command,
+            done = subprocess.run([str(console_python()), str(SC_DB), "m64", str(run), str(ordinal), "-o", str(out)] + command,
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", **flags)
             if done.returncode != 0:
                 self.results.put(("export failed", i, len(pairs), out.name, (done.stderr.strip() or done.stdout.strip())))
@@ -971,7 +996,35 @@ class DbViewer:
         self.stop_button.config(state=self.tk.DISABLED)
         self.say(f"{name} was not made, so the movies stopped at {made:,} of {total:,}:\n{message}", error=True)
 
+    # --- the store
+
+    def change_store(self):
+        """Change...: the store window, and on the store it opens a new window of the viewer in
+        this one's place. Not while a query runs or movies are made, which would be left
+        running unseen."""
+        if self.exporting:
+            self.say("Movies are being made: Stop ends them, and then the store can be changed.", error=True)
+            return
+        if self.busy:
+            self.say("A query is running: the store can be changed once it has finished.", error=True)
+            return
+        chosen = StoreDialog(self.root, self.store.location)
+        if chosen.opened is None:
+            return
+        self.next_store = (chosen.opened, chosen.note)
+        self.queries.stop()
+        for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):  # the timers, which would fire in the next window
+            self.root.after_cancel(job)
+        self.root.destroy()
+
     # --- the rest
+
+    def callback_failed(self, kind, error, trace):
+        """An error of the window's own code, a bug: on the status line, which a start with no
+        console shows, and on the console when there is one."""
+        import traceback
+        print(sc_db.redact("".join(traceback.format_exception(kind, error, trace))), file=sys.stderr)
+        self.say(sc_db.redact(f"An error in the viewer: {kind.__name__}: {error}"), error=True)
 
     def say(self, text, error=False):
         self.status.config(text=text, fg="firebrick" if error else "black")
@@ -984,9 +1037,13 @@ class DbViewer:
 def view_columns(store, connection):
     """The view's columns a filter can name, in its order, (name, DuckDB type, categorical),
     and schema.json's names of the numbered kinds. A numbered kind's names are shown beside
-    its numbers, so the view's <column>Name columns are left out, and so are lists and bytes."""
+    its numbers, so the view's <column>Name columns are left out, and so are lists and bytes.
+    A column is categorical when the store's schema.json or sc_db.py's says so: a column
+    added to sc_db.py since the store's last publish is in the view, empty, but not yet in
+    the store's schema.json."""
     schema = store.schema()
-    categorical = {c["name"] for c in schema["tables"].get("squish_cancels", []) if c.get("categorical")} | set(sc_db.SETUP_COLUMNS)
+    categorical = ({c["name"] for c in schema["tables"].get("squish_cancels", []) if c.get("categorical")}
+                   | {name for name, _, _, _, flag in sc_db.TABLES["squish_cancels"] if flag} | set(sc_db.SETUP_COLUMNS))
     named = {f"{column}Name" for column in sc_db.NAMED_COLUMNS}
     columns = []
     for name, kind, *_ in connection.execute("DESCRIBE squish_cancels").fetchall():
@@ -996,21 +1053,235 @@ def view_columns(store, connection):
     return columns, schema.get("names", {})
 
 
+# ------------------------------------------------------------------------- the store window
+
+STORE_HELP = ("The store the viewer reads: a folder, a mirror made by sc_db.py mirror or a store of your own, "
+              "or the store on R2, which needs your key. The store opened here is the one in this box at the "
+              "viewer's next start.")
+
+
+class StoreDialog:
+    """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
+    whose box takes a location typed in too, Folder... to pick a folder, and Open. Open opens
+    the store on a thread of its own, so that the window answers meanwhile, and says why when
+    the store cannot be opened. The store Open opened is kept in this machine's settings, for
+    the next start. With no master the window is the viewer's first, and it waits for the
+    reader like the others, with the store it is given in its box (the maintainer, 2026-12-05:
+    a first window that opened its store at once closed before he could choose). open_now
+    opens that store at once, for --store, and the window then stays only when that fails.
+    opened is what open_viewed gave, or None when the window was closed."""
+
+    def __init__(self, master, location, open_now=False):
+        import tkinter as tk
+        from tkinter import ttk
+        self.tk = tk
+        self.opened = None
+        self.note = None  # what the viewer says first: that the choice could not be kept
+        self.closed = False
+        self.opening = False
+        self.found = queue.Queue()
+        self.window = tk.Tk() if master is None else tk.Toplevel(master)
+        self.window.title("TASFW solutions database: the store")
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        frame = tk.Frame(self.window, padx=12, pady=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(frame, text=STORE_HELP, justify=tk.LEFT, anchor="w", wraplength=640).pack(fill=tk.X)
+        line = tk.Frame(frame)
+        line.pack(fill=tk.X, pady=(10, 0))
+        self.location = tk.StringVar(value=location)
+        box = ttk.Combobox(line, textvariable=self.location, values=known_stores(location), width=80)
+        box.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Button(line, text="Folder\u2026", command=self.browse).pack(side=tk.LEFT, padx=(6, 0))
+        self.message = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=640)
+        self.message.pack(fill=tk.X, pady=(10, 0))
+        buttons = tk.Frame(frame)
+        buttons.pack(fill=tk.X, pady=(10, 0))
+        tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
+        self.open_button = tk.Button(buttons, text="Open", width=10, command=self.open)
+        self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.window.bind("<Return>", lambda event: self.open())
+        self.window.bind("<Escape>", lambda event: self.close())
+        self.place(master)
+        if open_now:
+            self.start(location, chosen=False)
+        if master is None:
+            box.focus_set()
+            self.window.mainloop()
+            return
+        self.window.transient(master)
+        try:
+            self.window.wait_visibility()  # X11 refuses a grab of a window not yet shown
+            self.window.grab_set()
+        except tk.TclError:
+            pass
+        box.focus_set()
+        master.wait_window(self.window)
+
+    def place(self, master):
+        """In the middle of the viewer's window, or of the screen for the first window."""
+        self.window.update_idletasks()
+        width, height = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
+        if master is None:
+            x = (self.window.winfo_screenwidth() - width) // 2
+            y = (self.window.winfo_screenheight() - height) // 3
+        else:
+            x = master.winfo_rootx() + (master.winfo_width() - width) // 2
+            y = master.winfo_rooty() + (master.winfo_height() - height) // 3
+        self.window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    def browse(self):
+        from tkinter import filedialog
+        current = self.location.get().strip()
+        start = current if current and "://" not in current and Path(current).is_dir() else str(ROOT)
+        folder = filedialog.askdirectory(parent=self.window, title="The store's folder", initialdir=start, mustexist=True)
+        if folder:
+            self.location.set(str(Path(folder)))
+
+    def open(self):
+        location = self.location.get().strip()
+        if not location:
+            self.show("Name a store: a folder, or r2://<bucket>[/<folder>].", error=True)
+            return
+        self.start(location, chosen=True)
+
+    def start(self, location, chosen):
+        if self.opening:
+            return
+        self.opening = True
+        self.open_button.config(state=self.tk.DISABLED)
+        self.show(f"Opening {location}...")
+        threading.Thread(target=lambda: self.found.put(open_viewed(location)), daemon=True).start()
+        self.window.after(50, self.poll, chosen)
+
+    def poll(self, chosen):
+        """What the thread found: the store opened, or why it was not."""
+        if self.closed:
+            return
+        try:
+            found = self.found.get_nowait()
+        except queue.Empty:
+            self.window.after(50, self.poll, chosen)
+            return
+        self.opening = False
+        self.open_button.config(state=self.tk.NORMAL)
+        if isinstance(found, str):
+            self.show(found, error=True)
+            return
+        if chosen:
+            try:
+                sc_db.change_settings(lambda settings: dict(settings, viewerStore=found[0].location))
+            except (OSError, SystemExit) as error:
+                self.note = f"The store is open, but it is not kept for the next start: {error}"
+        self.opened = found
+        self.close()
+
+    def show(self, text, error=False):
+        self.message.config(text=text, fg="firebrick" if error else "black")
+
+    def close(self):
+        self.closed = True
+        self.window.destroy()
+
+
+def open_viewed(location):
+    """A store opened for the viewer: the store, its connection, the columns a filter can
+    name and the names of the numbered kinds; or why it cannot be opened, as text."""
+    try:
+        store = sc_db.open_store(location)
+        connection = store.connect()
+        columns, names = view_columns(store, connection)
+        return store, connection, columns, names
+    except SystemExit as stop:
+        return sc_db.redact(stop.code if isinstance(stop.code, str) else f"the store at {location} could not be opened")
+    except Exception as error:
+        return sc_db.redact(str(error) if "duckdb" in type(error).__module__ else f"{type(error).__name__}: {error}")
+
+
+def known_stores(current):
+    """The stores the store window lists: the one open or asked for, the one the viewer
+    opened last, this machine's mirrors that are there, the one SC_DB_STORE names and the
+    store on R2."""
+    try:
+        settings = sc_db.read_settings()
+    except SystemExit:
+        settings = {}
+    mirrors = [folder for folder in settings.get("mirrors", []) if Path(folder).is_dir()]
+    found = [current, settings.get("viewerStore")] + mirrors + [os.environ.get("SC_DB_STORE"), sc_db.DEFAULT_STORE]
+    return sc_db.listed_once([location for location in found if location])
+
+
+def describe_store(store):
+    """The store line's text: where the store is, and for a mirror the store it copies, what
+    of it when not all, and when it was last brought up to date."""
+    manifest = getattr(store, "opened", None) or store.manifest()
+    source = manifest.get("mirrorOf")
+    if not source:
+        return store.location
+    parts = []
+    setups = manifest.get("mirrorSetups") or []
+    if setups:
+        parts.append(("setups " if len(setups) > 1 else "setup ") + ", ".join(setups))
+    if manifest.get("mirrorTables"):
+        parts.append("tables " + ", ".join(manifest["mirrorTables"]))
+    only = f" ({'; '.join(parts)} only)" if parts else ""
+    at = manifest.get("mirroredAt") or ""
+    when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ""
+    return f"{store.location}: a mirror of {source}{only}{when}"
+
+
+def console_python():
+    """The Python that runs sc_db.py for a movie, whose output the viewer reads: this one, or
+    the python.exe beside it under pythonw, as the launcher starts the viewer."""
+    python = Path(sys.executable)
+    return python.with_name("python.exe") if python.stem.lower() == "pythonw" else python
+
+
+def show_error(text):
+    """An error that ends the viewer, in a message box too: a start with no console shows
+    nothing else."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror("TASFW solutions database", "\n".join(str(text).splitlines()[-40:]), parent=root)
+        root.destroy()
+    except Exception:
+        pass  # no screen to show it on: the console has it
+
+
 def main():
     parser = argparse.ArgumentParser(description="The database viewer: the squish cancels of the solutions database, "
                                                  "filtered, drawn and made into movies (docs/solutions-database.md).")
-    parser.add_argument("--store", help=f"the store: r2://<bucket>[/<folder>], or a folder, a mirror among them "
-                                        f"(default: the environment variable SC_DB_STORE, else {sc_db.DEFAULT_STORE})")
+    parser.add_argument("--store", help="a store to open at once, for this start: a folder, a mirror among them, or "
+                                        "r2://<bucket>[/<folder>]. Without it the store window waits for a choice, with the "
+                                        "store chosen last in its box, else the one the environment variable SC_DB_STORE "
+                                        f"names, else {sc_db.DEFAULT_STORE}")
     parser.add_argument("--exe", help="bitfs-turn, for the movies (default: build/Release/out's)")
     parser.add_argument("--config", help="bitfs-turn's config, for its game DLL (default: the one beside the executable)")
     args = parser.parse_args()
-    store = sc_db.open_store(args.store)
-    connection = store.connect()
-    columns, names = view_columns(store, connection)
-    DbViewer(store, connection, columns, names, Path(args.exe).resolve() if args.exe else None,
-             Path(args.config).resolve() if args.config else None).run_window()
+    exe = Path(args.exe).resolve() if args.exe else None
+    config = Path(args.config).resolve() if args.config else None
+    location = args.store or sc_db.read_settings().get("viewerStore") or os.environ.get("SC_DB_STORE") or sc_db.DEFAULT_STORE
+    first = StoreDialog(None, location, open_now=bool(args.store))
+    opened, note = first.opened, first.note
+    while opened is not None:
+        viewer = DbViewer(*opened, exe, config, note=note)
+        viewer.run_window()
+        opened, note = viewer.next_store or (None, None)
 
 
 if __name__ == "__main__":
-    sc_db.bootstrap(script=__file__, modules=("matplotlib",))
-    sc_db.redacted(main)
+    if sys.stdout is None or sys.stderr is None:  # started by pythonw, as the launcher starts it: no console
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
+    try:
+        sc_db.bootstrap(script=__file__, modules=("matplotlib",))
+        sc_db.redacted(main)
+    except SystemExit as stop:
+        if isinstance(stop.code, str) and stop.code != "stopped":
+            show_error(stop.code)
+        raise
+    except Exception:
+        import traceback
+        show_error(sc_db.redact(traceback.format_exc()))
+        raise

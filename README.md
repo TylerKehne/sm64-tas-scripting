@@ -1190,6 +1190,12 @@ with, and DuckDB 2 needs 3.11 or later, so start it once with such a Python (on 
 `py -3.12 scripts/sc_db.py ...`). After that it runs in its environment whichever Python
 starts it.
 
+`sc_db.py` and the database viewer keep this machine's settings in a file of yours:
+`tasfw\sc_db.json` in `%APPDATA%` on Windows, `~/.config/tasfw/sc_db.json` on Linux (in
+`$XDG_CONFIG_HOME` when that is set) and `~/Library/Application Support/tasfw/sc_db.json`
+on macOS. The environment variable `SC_DB_SETTINGS` names another file. It holds the list
+of the mirrors made on this machine (below) and the store last chosen in the database viewer.
+
 `publish` reads an ending stage's run manifest: the one it is given, or the one in the
 output directory's `solutions/`. It refuses the run unless all of these hold:
 
@@ -1255,8 +1261,11 @@ its squish, and a join on the list gives each push's distance and angle
 first adds `approachName` and
 `leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
 `pyramid`, `corner` and `edge`, taken from the names of its folders. The views leave out
-the rows of retracted runs (below). For the store on R2 the statements begin with the key
-and the settings of docs/solutions-database.md, "Filtering". The key is printed as three
+the rows of retracted runs (below). A view has every column of its table, even one that
+none of the store's files has yet, such as a column added to `sc_db.py` since the
+store's last publish: that column is empty in every row. For the store on R2 the
+statements begin with the key and the settings of docs/solutions-database.md,
+"Filtering". The key is printed as three
 placeholders, `'<R2_ACCESS_KEY_ID>'` and the like: put your key's values in their place to
 paste the statements into DuckDB yourself. Given a query, `sql` runs it after them, with
 your key, and prints the first rows of the result:
@@ -1295,13 +1304,25 @@ its pushes, or a push the row does not list, is refused before anything is playe
 
 `mirror <folder>` copies the store into a folder. Run again, it brings the copy up to
 date: it fetches the files the copy lacks, and removes the ones the store no longer lists.
-R2 charges nothing for downloads. The copy is read with `--store <folder>`, by `sql`, `m64`
-and the database viewer, and then nothing is fetched over the network: a filter that the
-rows' order cannot speed up runs at the disk's speed (docs/solutions-database.md,
-"Filtering"). `--setup 84/3/x` copies one setup's squish cancels, and `--table` only the
-tables named. The runs, the schema, the table of pushes, and the runs' configs and
-hand-overs are always copied. The copy holds what its last `mirror` asked for. A mirror is only read: `publish`,
+R2 charges nothing for downloads. The copy is read with `--store <folder>`, by `sql`,
+`m64` and the database viewer, and then nothing is fetched over the network: a filter that
+the rows' order cannot speed up runs at the disk's speed (docs/solutions-database.md,
+"Filtering"). Keep it on an SSD: from a hard disk, a query that reads a few columns took
+22 to 35 times as long as from an SSD, about as long as over a home connection.
+`--setup 84/3/x` copies one setup's squish cancels, and `--table` only the tables named.
+The runs, the schema, the table of pushes, and the runs' configs and hand-overs are always
+copied. The copy holds what its last `mirror` asked for. A mirror is only read: `publish`,
 `merge` and `retract` refuse it and name the store it copies.
+
+`mirror` also puts the folder on this machine's list of mirrors. From then on a publish
+from this machine goes to the store and to its mirrors: after a `publish`, every mirror on
+the list of the store it published to is brought up to date, each with the setups and
+tables it was made with. A mirror that is not there, as when its disk is not connected,
+is skipped and stays on the list: the next publish that finds it brings it up to date. One
+that is gone for good is taken off the list by hand, in the settings file. A mirror that
+cannot be brought up to date is named, with how to bring it up to date, and the publish is
+not undone. A `retract` or a `merge` does not bring the mirrors up to date: the next
+`publish` does, or `mirror` run again.
 
 `retract <run>...` withdraws runs found to be wrong, with a `--reason`. `--commit <sha>`
 withdraws every run of that commit's official build. The store's manifest lists the
@@ -1328,19 +1349,41 @@ It also makes movies of the squish cancels you pick (ROADMAP 4.7; the design is
 docs/solutions-database.md, "The database viewer", and the spec
 [docs/viewers.md](docs/viewers.md)).
 
+On Windows, double-click `analysis\db_viewer.cmd`. On Linux, run `analysis/db_viewer.sh`,
+or double-click it where your file manager runs scripts. Both start it with no argument,
+as does
+
 ```
 python analysis/db_viewer.py [--store <store>] [--exe <bitfs-turn>] [--config <file>]
 ```
 
-The store is taken as `sc_db.py` takes it: `--store`, else `SC_DB_STORE`, else the store
-on R2, with your key ("The solutions database"). A mirror is opened with
-`--store <folder>`. The database viewer runs in `sc_db.py`'s environment,
-`scripts/.sc_db-venv`, and makes it on its first start as `sc_db.py` does, so that start
-needs Python 3.11 or later (on Windows, `py -3.12 analysis/db_viewer.py ...`). The environment's requirements include matplotlib
-for the database viewer. An environment made before that gets it on its first start.
+The viewer starts with the store window. It lists this machine's mirrors and the store on
+R2, and its box takes any store: a folder, or `r2://<bucket>[/<folder>]`. Folder… picks a
+folder. The box starts with the store you chose last; until you have chosen one, with the
+store `SC_DB_STORE` names, else the store on R2 with your key ("The solutions database").
+Press Enter or Open to open it, or choose another first. When the store opens, the main
+window takes the store window's place. When it cannot be opened, the store window stays,
+with the reason in red: choose another store, or Cancel to quit. `--store` opens a store at
+once, for one start; the store window then shows only if that store cannot be opened.
 
-The window has the filter panel on the left, the plot, the query box under the plot and a
-table of rows at the bottom. Nothing is queried until Run.
+The store line at the top of the main window names the store it reads, and for a mirror
+the store it copies and when it was last brought up to date. Change… beside it opens the
+store window again, and a store opened there replaces the main window with one on that
+store.
+
+A store open in the viewer shows the rows it had when it was opened. To see what was
+published since, open it again: Change…, then Open.
+
+The database viewer runs in `sc_db.py`'s environment, `scripts/.sc_db-venv`, and makes it
+on its first start as `sc_db.py` does, so that start needs Python 3.11 or later. The
+Windows launcher makes that start with the newest Python you have, in a console that shows
+the environment being made; after that it opens no console window. From a console, start
+it once with such a Python (on Windows, `py -3.12 analysis/db_viewer.py`). The
+environment's requirements include matplotlib for the database viewer. An environment made
+before that gets it on its first start.
+
+The window has the store line at the top, the filter panel on the left, the plot, the
+query box under the plot and a table of rows at the bottom. Nothing is queried until Run.
 
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
 `squish_cancels` but four. Two are `pushes`, the list of bully pushes that cancel the

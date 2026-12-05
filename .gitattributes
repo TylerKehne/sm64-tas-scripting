@@ -1,0 +1,4 @@
+# The line endings the launchers need in every checkout: a shell script with CR line endings
+# does not run on Linux, and cmd.exe expects CR LF.
+*.sh text eol=lf
+*.cmd text eol=crlf
