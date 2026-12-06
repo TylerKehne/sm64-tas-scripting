@@ -473,16 +473,19 @@ namespace
 
 	// A fall played in the air model on sticks given a frame at a time, by the search's own
 	// rules: where it ends in a catch, the frames it took. A landing, a fourth hover frame
-	// or a squish no push cancels ends it with nothing: 0.
+	// or a squish no push cancels ends it with nothing: 0. With a dive frame, B is pressed
+	// on that frame of the fall, the dive in the air, and the fall is a dive from there; a
+	// dive still fast enough at the squish to attack the bully is no catch.
 	template <typename TStick>
-	int PlayFall(AirStep::Mario& mario, AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int frames, TStick stickOf)
+	int PlayFall(AirStep::Mario& mario, AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int frames, TStick stickOf, int diveFrame = 0)
 	{
 		std::array<Placement, BitfsScEndingMetrics::MaxPlacements> placements;
 		int hovers = 0;
 		for (int frame = 1; frame <= frames; frame++)
 		{
 			const FallSearch::Stick stick = stickOf(frame);
-			if (!AirStep::Frame(mario, pyramid, stick.yaw, stick.mag, false) || mario.landed || mario.action != ACT_FREEFALL)
+			const uint32_t action = diveFrame != 0 && frame >= diveFrame ? uint32_t(ACT_DIVE) : uint32_t(ACT_FREEFALL);
+			if (!AirStep::Frame(mario, pyramid, stick.yaw, stick.mag, frame == diveFrame) || mario.landed || mario.action != action)
 				return 0;
 			if (mario.onPlatform)
 			{
@@ -495,6 +498,8 @@ namespace
 			next.Tilt(x, y, z, false);
 			if (!next.Squishes(mario.x, mario.y, mario.z))
 				continue;
+			if (BitfsScEndingMetrics::Attacks(mario.action, mario.forwardVel))
+				return 0;
 			return BitfsScEndingMetrics::CatchPlacements(next.ToFace(), 0, 1, mario.x, mario.y, mario.z, pushes, placements) > 0 ? frame : 0;
 		}
 		return 0;
@@ -628,6 +633,546 @@ TEST_CASE("sc-ending: the searched fall reports falls the air model plays, and m
 		std::snprintf(line, sizeof(line), "the leave at the low end: %s, %zu states played", searched ? "searched" : "refused before any stick", search.StatesPlayed());
 		MESSAGE(line);
 	}
+}
+
+// The dive in the air, searched with the fall (ROADMAP 4.27, 2026-12-05), without the game.
+// B on a fall is a dive: 15 more speed along Mario's facing. The search plays every stick
+// with B as well, on each frame where a catch can still come of a dive, so the dive's frame
+// and the sticks around it are found together. The leaves are a run's own departures off
+// the +z edge (the ending on the corner resource, 2026-12-06):
+// - A dive recover's slow leave up the edge, the quickturn and a walk off at 2 of speed
+//   facing 62 degrees from straight off. No fall without a dive has a catch. Dives have
+//   thousands: the dive carries Mario up the rising edge to where the top is far enough
+//   above him. Which dives the search finds depends on the turn its sticks are given,
+//   through the fall's first frame: every one of these falls has two hover frames, and
+//   at one turn all of them begin with the same one or two of the 33 sticks. On the
+//   sticks with no turn the dives are on the fall's third frame, over 30 units of the
+//   edge. Turned by 1024 they are on the third to the seventh frame, over 67 units.
+// - The same leave down the edge, at 3 of speed facing 50 degrees from straight off. The
+//   falls without a dive have catches, and so do dives on the fall's last two frames.
+// - A run off up the edge at 16 of speed. No fall without a dive has a catch; dives on the
+//   third and fourth frames do, at just under the speed a dive attacks the bully from.
+// - Every catch the search reports is a fall the model plays to that very state with B on
+//   the frame it names. Falls that change one stick or the dive's frame of such a fall are
+//   played in the model alone, and each that ends in a catch has a dive's catch of the
+//   search after as many frames within 2 units of it along the edge.
+// - With no dive asked for, no catch has one. A fall that faces straight off the edge has
+//   no frame a dive's catch can come of, and its search is the one made without the dive.
+TEST_CASE("sc-ending: the fall's search finds the dives in the air that the air model catches")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	FallSearch search;
+
+	// A leave: Mario in the air beside the edge, and the pyramid under him.
+	struct Leave
+	{
+		AirStep::Mario mario;
+		AirStep::Pyramid pyramid;
+		std::vector<FallSearch::Stick> sticks;
+	};
+	auto leaveOf = [](float x, float y, float z, float speed, int16_t yaw, float nx, float ny, float nz, int turn = 0)
+	{
+		Leave leave{ AirStep::Mario(), AirStep::Pyramid::Of(nx, ny, nz, HomeX, HomeY, HomeZ), FallSticks(int16_t(yaw + turn)) };
+		leave.mario.x = x; leave.mario.y = y; leave.mario.z = z;
+		leave.mario.vy = 0.0f;
+		leave.mario.forwardVel = speed;
+		leave.mario.yaw = yaw;
+		leave.mario.action = ACT_FREEFALL;
+		return leave;
+	};
+	// A leave's catches with the dive searched from a frame on: how many of each kind, the
+	// dive's frames, and where along the edge and how fast the dives' catches are.
+	struct Found
+	{
+		std::vector<FallSearch::Catch> catches;
+		size_t plain = 0, dives = 0, played = 0, replayed = 0;
+		int firstDive = 99, lastDive = 0;
+		float low = INFINITY, high = -INFINITY;
+		float slowest = INFINITY, fastest = -INFINITY;
+	};
+	auto searchOf = [&](const Leave& leave, int diveFrom)
+	{
+		Found found;
+		if (!search.Start(leave.mario, leave.pyramid, 0, 1, pushes, 10, 3, diveFrom))
+			return found;
+		search.Search(leave.sticks.data(), int(leave.sticks.size()));
+		found.played = search.StatesPlayed();
+		found.catches = search.Catches();
+		for (const FallSearch::Catch& caught : found.catches)
+		{
+			// The model's fall on the catch's own sticks, B on its dive frame.
+			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			search.Sticks(caught, path);
+			AirStep::Mario fallen = leave.mario;
+			AirStep::Pyramid tilted = leave.pyramid;
+			const int frames = PlayFall(fallen, tilted, pushes, caught.frames, [&](int frame) { return leave.sticks[path[size_t(frame) - 1]]; }, caught.diveFrame);
+			found.replayed += frames == caught.frames && fallen.x == caught.x && fallen.y == caught.y && fallen.z == caught.z && fallen.forwardVel == caught.speed ? 1 : 0;
+			if (caught.diveFrame == 0)
+			{
+				found.plain++;
+				continue;
+			}
+			found.dives++;
+			found.firstDive = std::min(found.firstDive, caught.diveFrame);
+			found.lastDive = std::max(found.lastDive, caught.diveFrame);
+			found.low = std::min(found.low, caught.x);
+			found.high = std::max(found.high, caught.x);
+			found.slowest = std::min(found.slowest, caught.speed);
+			found.fastest = std::max(found.fastest, caught.speed);
+		}
+		return found;
+	};
+	// Falls that change one thing of a dive catch's own fall, a stick or the dive's frame,
+	// played in the model alone: how many end in a catch, and how many of those the search
+	// has no dive's catch for.
+	uint32_t seed = 20261205u;
+	auto draw = [&](uint32_t bound)
+	{
+		seed = seed * 1664525u + 1013904223u;
+		return (seed >> 8) % bound;
+	};
+	struct Changed
+	{
+		int caught = 0;
+		int missed = 0;
+	};
+	auto changedFalls = [&](const Leave& leave, const Found& found)
+	{
+		std::vector<FallSearch::Catch> dives;
+		for (const FallSearch::Catch& caught : found.catches)
+		{
+			if (caught.diveFrame != 0)
+				dives.push_back(caught);
+		}
+		Changed changed;
+		for (int fall = 0; fall < 20000 && !dives.empty(); fall++)
+		{
+			const FallSearch::Catch& caught = dives[draw(uint32_t(dives.size()))];
+			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			search.Sticks(caught, path);
+			int diveFrame = caught.diveFrame;
+			if (draw(2) == 0)
+				path[draw(uint32_t(caught.frames))] = uint8_t(draw(uint32_t(leave.sticks.size())));
+			else
+				diveFrame = 1 + int(draw(uint32_t(caught.frames)));
+			AirStep::Mario fallen = leave.mario;
+			AirStep::Pyramid tilted = leave.pyramid;
+			const int frames = PlayFall(fallen, tilted, pushes, 10, [&](int frame) { return leave.sticks[frame <= caught.frames ? path[size_t(frame) - 1] : 0]; }, diveFrame);
+			if (frames == 0)
+				continue;
+			changed.caught++;
+			bool known = false;
+			for (const FallSearch::Catch& other : dives)
+				known = known || (other.frames == frames && std::fabs(other.x - fallen.x) <= 2.0f);
+			changed.missed += known ? 0 : 1;
+		}
+		return changed;
+	};
+	char line[400];
+
+	// The slow leave up the edge.
+	{
+		auto turned = [&](int turn) { return leaveOf(-2290.706787f, -2928.177246f, -526.971313f, 1.790877f, 11275, -0.264964f, 0.789530f, -0.293210f, turn); };
+		const Leave leave = turned(0);
+		const Found without = searchOf(leave, 0);
+		CHECK(without.catches.empty());
+		const Found with = searchOf(leave, 1);
+		CHECK(with.plain == 0);
+		CHECK(with.dives >= 1500); // 1,651 when this was written
+		CHECK(with.replayed == with.catches.size());
+		CHECK(with.firstDive == 3);
+		CHECK(with.lastDive == 3);
+		CHECK(with.high - with.low > 30.0f);
+		CHECK(with.fastest < BitfsScEndingMetrics::DiveAttackSpeed);
+		const Changed changed = changedFalls(leave, with);
+		CHECK(changed.caught > 1000);
+		CHECK(changed.missed == 0);
+		std::snprintf(line, sizeof(line), "the slow leave up the edge: no catch without a dive; %zu with, the dive on frames %d to %d, x %.1f to %.1f, speeds %.1f to %.1f, %zu states played; %d changed falls caught, %d not among the search's",
+			with.dives, with.firstDive, with.lastDive, double(with.low), double(with.high), double(with.slowest), double(with.fastest), with.played, changed.caught, changed.missed);
+		MESSAGE(line);
+
+		// The same leave on the sticks turned by 1024, a quarter of the way to the next stick.
+		// A dive is still needed, and now the dive's frames run from the third to the seventh:
+		// a late dive ends nearer the leave, so the dives' catches cover twice the stretch.
+		const Leave other = turned(1024);
+		CHECK(searchOf(other, 0).catches.empty());
+		const Found late = searchOf(other, 1);
+		CHECK(late.plain == 0);
+		CHECK(late.dives >= 8000); // 10,310 when this was written
+		CHECK(late.replayed == late.catches.size());
+		CHECK(late.firstDive == 3);
+		CHECK(late.lastDive == 7);
+		CHECK(late.high - late.low > 60.0f);
+		CHECK(late.fastest < BitfsScEndingMetrics::DiveAttackSpeed);
+		std::snprintf(line, sizeof(line), "the same leave on the sticks turned by 1024: %zu dives on frames %d to %d, x %.1f to %.1f, %zu states played",
+			late.dives, late.firstDive, late.lastDive, double(late.low), double(late.high), late.played);
+		MESSAGE(line);
+	}
+
+	// The slow leave down the edge.
+	{
+		const Leave leave = leaveOf(-2266.517822f, -2908.600830f, -526.644958f, 2.598137f, -9062, -0.234964f, 0.830710f, -0.303210f);
+		const Found without = searchOf(leave, 0);
+		CHECK(without.plain >= 500); // 594 to 733 over 16 turns of the sticks
+		CHECK(without.dives == 0);
+		CHECK(without.replayed == without.catches.size());
+		const Found with = searchOf(leave, 1);
+		CHECK(with.plain >= 500);
+		CHECK(with.dives >= 40); // 55 to 72
+		CHECK(with.replayed == with.catches.size());
+		CHECK(with.firstDive >= 6);
+		CHECK(with.lastDive == 7);
+		CHECK(with.fastest < BitfsScEndingMetrics::DiveAttackSpeed);
+		// A dive asked for from the fall's fourth frame on finds dives too; from a frame after
+		// the fall's last, none.
+		CHECK(searchOf(leave, 4).dives >= 40);
+		CHECK(searchOf(leave, 9).dives == 0);
+		const Changed changed = changedFalls(leave, with);
+		CHECK(changed.missed == 0);
+		std::snprintf(line, sizeof(line), "the slow leave down the edge: %zu catches without a dive from %zu states played; with the dive %zu and %zu dives on frames %d to %d, x %.1f to %.1f, speeds %.1f to %.1f, %zu states played; %d changed falls caught, %d not among the search's",
+			without.plain, without.played, with.plain, with.dives, with.firstDive, with.lastDive, double(with.low), double(with.high), double(with.slowest), double(with.fastest), with.played, changed.caught, changed.missed);
+		MESSAGE(line);
+	}
+
+	// The run off up the edge: 16 of speed, facing 69 degrees from straight off.
+	{
+		const Leave leave = leaveOf(-2276.332764f, -2960.396240f, -508.687592f, 16.183840f, 12553, -0.374964f, 0.787023f, -0.263210f);
+		CHECK(searchOf(leave, 0).catches.empty());
+		const Found with = searchOf(leave, 1);
+		CHECK(with.plain == 0);
+		CHECK(with.dives >= 8); // 10 to 29 over 16 turns of the sticks
+		CHECK(with.replayed == with.catches.size());
+		CHECK(with.firstDive >= 3);
+		CHECK(with.lastDive <= 4);
+		CHECK(with.low > leave.mario.x + 80.0f); // over 80 units up the edge from the leave
+		CHECK(with.fastest < BitfsScEndingMetrics::DiveAttackSpeed);
+		const Changed changed = changedFalls(leave, with);
+		CHECK(changed.missed == 0);
+		std::snprintf(line, sizeof(line), "the run off up the edge: no catch without a dive; %zu with, the dive on frames %d to %d, x %.1f to %.1f, speeds %.1f to %.1f, %zu states played; %d changed falls caught, %d not among the search's",
+			with.dives, with.firstDive, with.lastDive, double(with.low), double(with.high), double(with.slowest), double(with.fastest), with.played, changed.caught, changed.missed);
+		MESSAGE(line);
+	}
+
+	// A slow leave that faces straight off the edge: a dive there carries Mario out of the
+	// sweep's reach, so no frame is a dive's, and the search is the one of a fall alone.
+	{
+		const Leave leave = leaveOf(-2289.770996f, -2921.241211f, -528.434937f, 3.404780f, 0, -0.254964f, 0.806291f, -0.303210f);
+		const Found without = searchOf(leave, 0);
+		const Found with = searchOf(leave, 1);
+		CHECK(without.plain >= 1200); // 1,406 when this was written
+		CHECK(with.dives == 0);
+		CHECK(with.plain == without.plain);
+		CHECK(with.played == without.played);
+		std::snprintf(line, sizeof(line), "the leave straight off the edge: %zu catches from %zu states played, with the dive asked for and without", with.plain, with.played);
+		MESSAGE(line);
+	}
+}
+
+// The fall's search keeps nothing from one fall to the next (ROADMAP 4.27, 2026-12-06),
+// without the game. The stage's moves must give the same inputs from the same state whatever
+// ran before them (AGENTS.md, hard rule 3), and a frame's falls are searched by whoever asks
+// for them: the metric script on a departure the fall is the next move from, the stage's
+// fall move on any other frame. So a search's answer has to depend on what the search is
+// given and on nothing else. One search object is asked for fall after fall here, as the
+// cases of this file use one, and each answer is that of a search that never ran before:
+// - The same fall again: the same states played, the same catches in the same order, each
+//   with the same sticks.
+// - The same fall on other sticks, with fewer frames, with no dive, from another place.
+// - A fall refused before any stick is played is refused again, and the fall asked for after
+//   it has its own answer.
+TEST_CASE("sc-ending: a fall's search answers the same whatever it searched before")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	auto pyramid = AirStep::Pyramid::Of(-0.257264316f, 0.801365376f, -0.297810376f, HomeX, HomeY, HomeZ);
+	AirStep::Mario mario;
+	mario.x = -2273.86084f; mario.y = -2919.07349f; mario.z = -526.627319f;
+	mario.vy = 0.0f;
+	mario.forwardVel = 7.42166948f;
+	mario.yaw = -5021;
+	mario.action = ACT_FREEFALL;
+	const std::vector<FallSearch::Stick> sticks = FallSticks(mario.yaw);
+	const std::vector<FallSearch::Stick> turned = FallSticks(int16_t(mario.yaw + 1000));
+
+	// A search's answer: whether it began, its catches, and the sticks of each.
+	struct Answer
+	{
+		bool began = false;
+		size_t played = 0;
+		std::vector<FallSearch::Catch> catches;
+		std::vector<std::array<uint8_t, FallSearch::MaxFrames>> paths;
+	};
+	auto ask = [&](FallSearch& search, const AirStep::Mario& from, const std::vector<FallSearch::Stick>& with, int frames, int diveFrom)
+	{
+		Answer answer;
+		answer.began = search.Start(from, pyramid, 0, 1, pushes, frames, 3, diveFrom);
+		if (!answer.began)
+			return answer;
+		search.Search(with.data(), int(with.size()));
+		answer.played = search.StatesPlayed();
+		answer.catches = search.Catches();
+		for (const FallSearch::Catch& found : answer.catches)
+		{
+			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			search.Sticks(found, path);
+			answer.paths.push_back(path);
+		}
+		return answer;
+	};
+	auto same = [](const Answer& a, const Answer& b)
+	{
+		if (a.began != b.began || a.catches.size() != b.catches.size())
+			return false;
+		for (size_t i = 0; i < a.catches.size(); i++)
+		{
+			const FallSearch::Catch& x = a.catches[i];
+			const FallSearch::Catch& y = b.catches[i];
+			if (x.frames != y.frames || x.parent != y.parent || x.stick != y.stick || x.x != y.x || x.y != y.y || x.z != y.z
+				|| x.speed != y.speed || x.stopped != y.stopped || x.diveFrame != y.diveFrame || a.paths[i] != b.paths[i])
+				return false;
+		}
+		return true;
+	};
+	// A search that never ran before.
+	auto anew = [&](const AirStep::Mario& from, const std::vector<FallSearch::Stick>& with, int frames, int diveFrom)
+	{
+		FallSearch search;
+		return ask(search, from, with, frames, diveFrom);
+	};
+
+	FallSearch search;
+	const Answer first = ask(search, mario, sticks, 10, 1);
+	REQUIRE(first.began);
+	REQUIRE(first.catches.size() >= 2500);
+	CHECK(first.played > 10000);
+	const Answer fresh = anew(mario, sticks, 10, 1);
+	CHECK(fresh.played == first.played);
+	CHECK(same(first, fresh));
+
+	// The same fall again, three times: searched each time, with the first answer.
+	for (int again = 0; again < 3; again++)
+	{
+		const Answer repeated = ask(search, mario, sticks, 10, 1);
+		CHECK(repeated.played == first.played);
+		CHECK(same(repeated, first));
+	}
+
+	// Other sticks: another answer, that of a search that never ran before.
+	const Answer other = ask(search, mario, turned, 10, 1);
+	CHECK(other.played > 10000);
+	CHECK(same(other, anew(mario, turned, 10, 1)));
+	CHECK(!same(other, first));
+
+	// Back on the first sticks, with fewer frames, with no dive, from another place.
+	const Answer back = ask(search, mario, sticks, 10, 1);
+	CHECK(back.played == first.played);
+	CHECK(same(back, first));
+	const Answer shorter = ask(search, mario, sticks, 6, 1);
+	CHECK(shorter.played > 0);
+	CHECK(same(shorter, anew(mario, sticks, 6, 1)));
+	CHECK(shorter.catches.size() < first.catches.size());
+	const Answer noDive = ask(search, mario, sticks, 10, 0);
+	CHECK(noDive.played > 0);
+	CHECK(same(noDive, anew(mario, sticks, 10, 0)));
+	AirStep::Mario moved = mario;
+	moved.x = std::nextafter(mario.x, 0.0f); // the next number: a fall is the same only bit for bit
+	const Answer beside = ask(search, moved, sticks, 10, 0);
+	CHECK(beside.played > 0);
+	CHECK(same(beside, anew(moved, sticks, 10, 0)));
+	CHECK(same(ask(search, mario, sticks, 10, 1), first));
+
+	// A fall refused before any stick is refused again, and the fall asked for after it has
+	// its own answer.
+	AirStep::Mario outside = mario;
+	outside.z += 200.0f;
+	CHECK(!ask(search, outside, sticks, 10, 1).began);
+	CHECK(!ask(search, outside, sticks, 10, 1).began);
+	const Answer after = ask(search, mario, sticks, 10, 1);
+	CHECK(after.played == first.played);
+	CHECK(same(after, first));
+
+	char line[200];
+	std::snprintf(line, sizeof(line), "%zu catches from %zu states played, the same each of six times; %zu catches on the other sticks",
+		first.catches.size(), first.played, other.catches.size());
+	MESSAGE(line);
+}
+
+// A frame's falls as the stage and the metric script ask for them (SearchFall), without the
+// game. The metric script searches a departure's falls once, and every pellet that begins
+// there draws from what it found; on any other frame the stage's fall move searches for
+// itself. Both ask the same function, and it has to give the same falls from the same
+// frame however often it is asked: the same catches, in the draw's order, with the same
+// sticks. Mario and the pyramid are made by hand: the slow leave down the edge of the case
+// above, whose falls end with a dive and without. The bully is the small bully the probe
+// places.
+TEST_CASE("sc-ending: a frame's falls are the same however often they are asked for")
+{
+	using Fall = BitfsScEndingMetrics::Fall;
+	BitfsScEndingArgs args;
+	args.squishEdgeX = 0;
+	args.squishEdgeZ = 1;
+	args.probeWindow = 10;
+	BitfsScEndingMetrics::CustomScriptStatus state;
+	state.frame = 4000;
+	state.departureFrame = 4000;
+
+	Object pyramid = {};
+	pyramid.oPosX = HomeX;
+	pyramid.oPosY = HomeY;
+	pyramid.oPosZ = HomeZ;
+	pyramid.oTiltingPyramidNormalX = -0.234964f;
+	pyramid.oTiltingPyramidNormalY = 0.830710f;
+	pyramid.oTiltingPyramidNormalZ = -0.303210f;
+	Object marioObject = {};
+	MarioState marioState = {};
+	marioState.marioObj = &marioObject;
+	marioState.pos[0] = -2266.517822f;
+	marioState.pos[1] = -2908.600830f;
+	marioState.pos[2] = -526.644958f;
+	marioState.forwardVel = 2.598137f;
+	marioState.faceAngle[1] = -9062;
+	marioState.action = ACT_FREEFALL;
+	marioState.floorHeight = Lava;
+	const BitfsScEndingMetrics::PushRange pushes;
+
+	auto same = [](const std::shared_ptr<const Fall>& a, const std::shared_ptr<const Fall>& b)
+	{
+		if ((a == nullptr) != (b == nullptr))
+			return false;
+		if (a == nullptr)
+			return true;
+		if (a->inputs != b->inputs || a->catches.size() != b->catches.size())
+			return false;
+		for (size_t i = 0; i < a->catches.size(); i++)
+		{
+			const Fall::Catch& x = a->catches[i];
+			const Fall::Catch& y = b->catches[i];
+			if (x.frames != y.frames || x.diveFrame != y.diveFrame || x.place != y.place || x.speed != y.speed || x.sticks != y.sticks)
+				return false;
+		}
+		return true;
+	};
+
+	const auto first = BitfsScEndingMetrics::SearchFall(args, state, &marioState, &pyramid, pushes, 0, false);
+	REQUIRE(first != nullptr);
+	REQUIRE(first->catches.size() >= 500);
+
+	// The draw's order: by the frame of the dive, the falls with no dive first, then by the
+	// place along the edge, then by the speed.
+	bool ordered = true;
+	size_t dives = 0;
+	for (size_t i = 0; i < first->catches.size(); i++)
+	{
+		const Fall::Catch& found = first->catches[i];
+		dives += found.diveFrame > 0 ? 1 : 0;
+		if (i == 0)
+			continue;
+		const Fall::Catch& before = first->catches[i - 1];
+		if (before.diveFrame != found.diveFrame)
+			ordered = ordered && before.diveFrame < found.diveFrame;
+		else if (before.place != found.place)
+			ordered = ordered && before.place < found.place;
+		else
+			ordered = ordered && before.speed <= found.speed;
+	}
+	CHECK(ordered);
+	CHECK(dives > 0);
+	CHECK(dives < first->catches.size());
+
+	// Asked again, and again after another frame's falls were asked for: the same falls.
+	CHECK(same(first, BitfsScEndingMetrics::SearchFall(args, state, &marioState, &pyramid, pushes, 0, false)));
+	MarioState elsewhere = marioState;
+	elsewhere.pos[0] += 20.0f;
+	const auto other = BitfsScEndingMetrics::SearchFall(args, state, &elsewhere, &pyramid, pushes, 0, false);
+	CHECK(!same(first, other));
+	CHECK(same(first, BitfsScEndingMetrics::SearchFall(args, state, &marioState, &pyramid, pushes, 0, false)));
+
+	// B is a press only when it was up on the frame before. So with B down on the frame
+	// before, no fall dives on its first frame. That takes a frame whose falls do dive on
+	// their first frame: one of the falls above, played in the air model up to the frame
+	// before its dive.
+	auto divesOnFirst = [](const std::shared_ptr<const Fall>& fall)
+	{
+		size_t count = 0;
+		for (size_t i = 0; fall != nullptr && i < fall->catches.size(); i++)
+			count += fall->catches[i].diveFrame == 1 ? 1 : 0;
+		return count;
+	};
+	size_t onFirst = 0;
+	size_t onFirstHeld = 0;
+	size_t heldCatches = 0;
+	int framesOn = 0;
+	for (size_t i = 0; i < first->catches.size() && onFirst == 0; i++)
+	{
+		const Fall::Catch& found = first->catches[i];
+		if (found.diveFrame < 2)
+			continue;
+		AirStep::Mario mario = AirStep::Mario::Of(&marioState, &pyramid);
+		AirStep::Pyramid tilted = AirStep::Pyramid::Of(&pyramid);
+		bool played = true;
+		for (int frame = 1; frame < found.diveFrame && played; frame++)
+		{
+			const auto input = first->inputs[found.sticks[size_t(frame) - 1]];
+			const auto intended = Inputs::GetIntendedYawMagFromInput(input.first, input.second, 0);
+			played = AirStep::Frame(mario, tilted, intended.first, intended.second, false) && !mario.landed && mario.action == ACT_FREEFALL;
+		}
+		if (!played)
+			continue;
+
+		// That frame as the game's structs have it. A slow leave's falls hover, so the frame
+		// may be one with the pyramid Mario's platform again.
+		Object later = pyramid;
+		later.oTiltingPyramidNormalX = tilted.nx;
+		later.oTiltingPyramidNormalY = tilted.ny;
+		later.oTiltingPyramidNormalZ = tilted.nz;
+		later.oTiltingPyramidMarioOnPlatform = tilted.marioOnPlatform ? 1 : 0;
+		Surface top = {};
+		top.object = &later;
+		Object fallenObject = {};
+		fallenObject.platform = mario.onPlatform ? &later : nullptr;
+		MarioState fallen = marioState;
+		fallen.marioObj = &fallenObject;
+		fallen.pos[0] = mario.x;
+		fallen.pos[1] = mario.y;
+		fallen.pos[2] = mario.z;
+		fallen.vel[0] = mario.vx;
+		fallen.vel[1] = mario.vy;
+		fallen.vel[2] = mario.vz;
+		fallen.forwardVel = mario.forwardVel;
+		fallen.floorHeight = mario.floorHeight;
+		fallen.floor = mario.floorIsTop ? &top : nullptr;
+		BitfsScEndingMetrics::CustomScriptStatus then = state;
+		then.frame = state.departureFrame + found.diveFrame - 1;
+
+		onFirst = divesOnFirst(BitfsScEndingMetrics::SearchFall(args, then, &fallen, &later, pushes, 0, false));
+		if (onFirst == 0)
+			continue;
+		const auto held = BitfsScEndingMetrics::SearchFall(args, then, &fallen, &later, pushes, 0, true);
+		onFirstHeld = divesOnFirst(held);
+		heldCatches = held != nullptr ? held->catches.size() : 0;
+		framesOn = found.diveFrame - 1;
+	}
+	CHECK(onFirst > 0);
+	CHECK(onFirstHeld == 0);
+
+	// With the dive's weight at 0 no fall dives, and a frame past the probe's window has no
+	// fall at all.
+	BitfsScEndingArgs noDive = args;
+	noDive.weightAirDive = 0;
+	const auto plain = BitfsScEndingMetrics::SearchFall(noDive, state, &marioState, &pyramid, pushes, 0, false);
+	REQUIRE(plain != nullptr);
+	size_t plainDives = 0;
+	for (const Fall::Catch& found : plain->catches)
+		plainDives += found.diveFrame != 0 ? 1 : 0;
+	CHECK(plainDives == 0);
+	CHECK(plain->catches.size() == first->catches.size() - dives);
+	BitfsScEndingMetrics::CustomScriptStatus late = state;
+	late.frame = state.departureFrame + args.probeWindow;
+	CHECK(BitfsScEndingMetrics::SearchFall(args, late, &marioState, &pyramid, pushes, 0, false) == nullptr);
+
+	char line[320];
+	std::snprintf(line, sizeof(line), "%zu falls end in a catch, %zu of them with a dive, %zu with the dive's weight at 0; %d frames on, dives on the first frame: %zu, and with B down on the frame before: %zu of %zu falls",
+		first->catches.size(), dives, plain->catches.size(), framesOn, onFirst, onFirstHeld, heldCatches);
+	MESSAGE(line);
 }
 
 // The run off along the squish edge (ROADMAP 4.34), without the game. A run that has braked
@@ -882,6 +1427,23 @@ TEST_CASE("sc-ending: a run off's fall ends in a ceiling stop once the air has s
 		REQUIRE(AirStep::Frame(quick, quickPyramid, quick.yaw, 0.0f, false));
 		CHECK(quick.hitWall);
 		CHECK(quick.action == ACT_SOFT_BONK);
+		// The soft bonk leaves him 8 of speed backward (common_air_action_step).
+		CHECK(quick.forwardVel == -8.0f);
+
+		// A dive is a bonk at any speed, into the backward knockback, and the bonk turns its
+		// speed round (act_dive, mario_bonk_reflection): at 15 the frame's own 14.65,
+		// backward. Until 2026-12-06 the model kept the speed's sign. The game's frames are
+		// in the dive's case of `bitfs-turn --test`.
+		AirStep::Mario dive = beside;
+		dive.action = ACT_DIVE;
+		dive.forwardVel = 15.0f;
+		AirStep::Pyramid divePyramid = pyramid;
+		divePyramid.marioOnPlatform = false;
+		REQUIRE(AirStep::Frame(dive, divePyramid, dive.yaw, 0.0f, false));
+		CHECK(dive.hitWall);
+		CHECK(dive.action == ACT_BACKWARD_AIR_KB);
+		CHECK(dive.forwardVel == -(15.0f - 0.35f));
+		CHECK(dive.x == beside.x);
 	}
 
 	char line[300];

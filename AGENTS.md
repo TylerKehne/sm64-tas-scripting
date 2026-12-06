@@ -527,17 +527,26 @@ the same procedure by hand at the end of every change.
   cancel on the committed hand-overs because of it: no dive recover lineage in a run
   before the fix, 55 to 86 after. It also had no ceiling until that day: it let a
   falling Mario move in under the pyramid's edge, where the game stops him, so 71 of
-  246 falls it predicted from one departure ended somewhere else in the game. When a
-  move steered by the model finds nothing, or finds something else than the model
-  said, play the model beside the game on that move's own frames before looking
-  anywhere else (ROADMAP 4.27, "The air model's carry" and "The searched fall, built").
+  246 falls it predicted from one departure ended somewhere else in the game. Until
+  2026-12-06 it had the speed after a bonk wrong: the game turns a dive's speed round
+  where a side face stops it, and leaves a fall under 38 of speed at 8 backward. No
+  search read that speed, so no result was wrong. The tests on the game found it once
+  they played the model under the sticks a search plays, 32 on every frame of a fall,
+  and not only under the sticks of the falls a search chose. When a move steered by
+  the model finds nothing, or finds something else than the model said, play the model
+  beside the game on that move's own frames, under every stick the move's search
+  plays, before looking anywhere else (ROADMAP 4.27, "The air model's carry", "The
+  searched fall, built" and "The dive in the fall, built").
 - An ending that stops with exactly as many squish cancels as its `maxSolutions`
   (100,000 in the committed config, since 2026-12-01) has hit that cap, not fired its
   shots. Since the run off is searched (2026-12-01) a run of 500,000 shots finds 61,000
   to 76,000 on that day's hand-overs. From the 64 hand-overs of a `dr-final` run of
-  2026-12-02, an ending reached the cap at shot 497,345 (ROADMAP 4.7). Whether to raise
-  it further is the maintainer's (ROADMAP 4.27, the open points under "Built"; ROADMAP
-  4.34).
+  2026-12-02, an ending reached the cap at shot 497,345 (ROADMAP 4.7). With the dive in
+  the fall searched (2026-12-06), two runs of 500,000 shots from 35 hand-overs found
+  93,461 and, with the cap raised for the run, 100,377: that run passed 100,000 at shot
+  497,380, where the committed cap ends a run. A third, also with the cap raised, found
+  82,053. Whether to raise it further is the maintainer's (ROADMAP 4.27, the open
+  points under "Built"; ROADMAP 4.34).
 - A dive recover that lands and is never caught is most likely given hand-overs with
   too little tilt along the squish edge. The edge then stands too high where the
   recover lands: over the 150 above the lava that a squish cancel allows. The `dr`
@@ -613,8 +622,57 @@ the same procedure by hand at the end of every change.
   ahead, which few states near the edge have: the run has to be low on the squish edge
   early. A failed move ends the pellet, so the move is drawn only as often as the
   random frame, and only from the run. Drawn from the brake as well, it took one of
-  the brake's draws in six. A run with it takes 18% longer for the same shots, most of
-  that the fall searched after every run off (ROADMAP 4.34).
+  the brake's draws in six. When it was built (2026-12-01) a run with it took 18%
+  longer for the same shots, most of that the fall searched after every run off. Since
+  2026-12-06 the metric script searches the fall of every leave the move tries, and
+  the fall's move after the kept leave searches nothing. Counted in one run of 100,000
+  shots, those searches took 95 s of the run's 1,665 s of CPU time (ROADMAP 4.34 and
+  4.27).
+- Few of a run's squish cancels end in a dive, 1 to 6 in 100, and that is known, not a
+  broken move. A run of 100,000 shots has 180 to 1,030 of them, from 47 to 101
+  lineages. A run of 500,000 shots has 1,500 to 2,400, from 210 to 430 lineages. They
+  are the rows with `SquishCancel` true and `MarioAction` `ACT_DIVE`. Most come off a
+  dive recover and a leave along the edge (see the glossary), both ways along the
+  edge. The rest come off a brake's walk or a run off. Facing down the edge, the dive
+  is on the fall's last frame, nearly always the seventh. An earlier dive that way
+  moves Mario 15 units and more a frame toward the edge's low end, which is 25 to 65
+  units from where the dive recover lands, and past it no push fits. Facing up the
+  edge, the dive is on any frame of the fall, three to five in ten of the dive
+  recover's on the fifth or later. None is at 26 of speed or more, where the bully
+  does not knock a diving Mario back. A run with no such row has `moves.airDive` at
+  0, or no leave that faces along the edge: look for `LEAVE_ALONG` rows in its CSV,
+  which `moves.walkOff` at 0 leaves out (ROADMAP 4.27).
+- The fall's search plays one set of sticks from a departure, so a test or a
+  measurement from one departure can find no catch where another set of sticks has
+  some. That is known, not a broken search. The sticks are 16 directions at a full and
+  a half magnitude, and no stick. All are turned by one angle, taken from the place
+  the fall begins at (`FallTurn`), so one departure's fall is the same search every
+  time, and the metric script makes it once for the pellets that begin there. Which
+  catches a fall has depends on that turn, most of all after a slow leave, whose fall
+  is decided by its first stick. From the fourth example's slowest leave the search
+  has 1 to 22 catches at 15 of 32 turns and none at the other 17, the turn that
+  departure's place gives it among them. In a run the departures are many, and what
+  one loses another has.
+  Before concluding that a kind of fall is never caught, search it from several
+  departures, or at several turns in a scratch build (ROADMAP 4.27, "What a turn that
+  never changes leaves out" and "One departure in numbers").
+- The fall's search takes over half of an ending's CPU time, and the metric script
+  makes most of it. That is known, and it is the price of hard rule 3. A stage's
+  script keeps nothing from one pellet to the next. So the metric script holds the
+  falls of a departure: it searches them on the departure's frame (`fallNext`,
+  `fall`), and the pellets that begin there read one search. The first form kept the
+  search's last result in the stage's script. It cost about what the build before
+  the dive in the fall costs, and the maintainer ruled it out (2026-12-06): no rule
+  3 violations. The built form takes 24% more CPU time than that form, for the same
+  shots and the same squish cancels. Against the build before the dive in the fall
+  it takes 23% more CPU time at 100,000 shots, and 38% more search time at 500,000.
+  What is left is the same departure made again by pellet after pellet of one shot.
+  Each is a new frame of its own pellet, and the framework shares a frame among
+  pellets only when the frame is the block's or one before it. Do not bring the
+  kept result back, and do not search on more frames. The framework runs the metric
+  script on every frame a script advances, a move's trial frames among them, so the
+  condition the search is made under is what keeps it affordable (ROADMAP 4.27,
+  "The condition the metric script searches under" and "Still open").
 - The DLL's `.data` and `.bss` are not all game: their edges hold the mingw-w64 runtime's
   own state, and the Windows loader runs the DLL's TLS callback on **every** thread of the
   process at its exit (a Windows thread-pool worker retiring counts), which takes a
@@ -1030,6 +1088,30 @@ the same procedure by hand at the end of every change.
   no bully knocks him back, so the squish is not cancelled. A run off therefore has to
   slow down in the air first. `CeilingStop` in a run's CSV, `ceilingStop` in a
   solution, and `scripts/ending_coverage.py` counts them by approach (ROADMAP 4.34).
+- **Dive in the fall**: B on a frame of the fall after the departure (the maintainer's
+  third example, 2026-10-21; also "the dive in the air"). It adds 15 to Mario's speed
+  along his facing, 48 at the most, and keeps his vertical speed. The strain still moves
+  him. A dive up the rising edge brings him under the top sooner. A late dive keeps him
+  near where he left the edge and makes him fast only on the last frame or two. Two of
+  the game's rules bound it. At 26 of speed or more a dive is an attack: the bully does
+  not knock Mario back, so the squish is not cancelled. And a side face that stops a
+  dive makes it a bonk, so a diving Mario is never under the edge and has no ceiling
+  stop. The fall's move, `FALL_TO_CATCH`, searches the frame of the dive together with
+  the fall's sticks, from the fall's first frame to its last (since 2026-12-06). The
+  config's `moves.airDive` is how often a fall that can end either way dives: at 1, one
+  call in two. A squish cancel that dived has `ACT_DIVE` in the `MarioAction` of its CSV
+  row, where the others have `ACT_FREEFALL` (ROADMAP 4.27).
+- **Leave along the edge**: a leave of the ending, the one a dive in the fall needs (the
+  maintainer, 2026-12-05). From a stop at the squish edge: the quickturn, then a slow
+  walk off the edge that faces 45 degrees or more from straight off it, toward either
+  end of the edge. The facing is what counts. A dive straight off the edge carries Mario
+  out of the sweep's reach in a frame. Along the edge, the sideways strain of 10 a frame
+  can hold him beside it. A walk from idle starts at the stick's magnitude, 8 at the
+  most, and the dive adds 15, so a slow leave keeps the dive under 26: nine in ten of
+  the dive recover's lineages that end in a dive left at 5 of speed or under. The
+  ending's `LEAVE_ALONG` move, kept where the fall after it has a catch.
+  `FALL_TO_CATCH` is the only move offered on such a departure, whichever move made it
+  (ROADMAP 4.27).
 - **uscx / uscz**: the squish cancel off the x-aligned or the z-aligned edge of the pyramid's
   top, the edge running along that axis (the maintainer's naming, 2026-10-06); the edge's
   height above the lava is set by the other axis's tilt component. Both are served by

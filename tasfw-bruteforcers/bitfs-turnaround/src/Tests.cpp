@@ -2582,6 +2582,23 @@ namespace
 		int modelFrames = 0; // the fall's frames the air model played beside the game
 		int afterHover = 0;  // those that began with the pyramid his platform: the frames after a hover
 		int modelDiffer = 0; // those the model and the game ended apart on
+		int airFrames = 0;   // the fall's frames, from the departure to the path's end
+		int diveFrame = 0;   // the frame of the fall, counted from 1, on which B is pressed for the dive in the air; 0 for a fall with none
+		int diveFrames = 0;  // the frames the model played that pressed that B or began in the dive
+		int stickFrames = 0;     // the fall's frames again under other sticks, each played in the game beside the model
+		int stickAfterHover = 0; // those of them that began with the pyramid his platform
+		int stickDiveFrames = 0; // those of them that pressed the dive's B or began in the dive
+		int stickBonks = 0;      // those of them the game ended in a bonk: a side face stopped a dive, or a fall at over 16
+		int stickDiffer = 0;     // those of them the model and the game ended apart on
+		bool up = false;     // at the departure Mario faces toward +x, which is up the fourth example's squish edge
+		bool endsInDive = false; // his action on the path's last frame is the dive
+		float diveSpeed = 0; // his speed on that frame
+		int fallNextFrames = 0;  // the path's frames the fall is the next move from, whose falls the metric script holds
+		int fallNextCaught = 0;  // those of them that have a fall that ends in a catch
+		int fallNextDiffer = 0;  // those of them whose falls, searched again from the game's state, are not the ones it holds
+		int slowLeaveFrames = 0; // the path's frames the metric script holds the slow leave from idle for
+		int slowLeaveLeft = 0;   // those of them that have a walk that leaves the platform
+		int slowLeaveDiffer = 0; // those of them where the slowest such walk, each tried again in the game, is not the one it holds
 	};
 
 	// Each fall's path replayed (Apply) under the stage's metric script, which reads the
@@ -2596,7 +2613,7 @@ namespace
 		};
 		CustomScriptStatus CustomStatus = CustomScriptStatus();
 
-		HoverTrace(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+		HoverTrace(int64_t startFrame, const std::vector<M64Diff>& diffs, const BitfsScEndingArgs& args) : _startFrame(startFrame), _diffs(diffs), _args(args) {}
 
 		bool validation() override { return true; }
 		bool execution() override
@@ -2611,7 +2628,7 @@ namespace
 						const int64_t end = int64_t(GetCurrentFrame());
 						bool departed = false;
 						int64_t departure = end;
-						for (int64_t frame = SouthwestLanding + 1; frame <= end; frame++)
+						for (int64_t frame = _startFrame + 1; frame <= end; frame++)
 						{
 							const auto& state = GetMetrics(frame);
 							if (!departed && state.departed)
@@ -2621,10 +2638,14 @@ namespace
 								flown.leaveFrames = int(frame - SouthwestLanding);
 								// The squish edge is the +z one: the speed off it is the speed's part along +z.
 								flown.speedOff = state.fSpd * float(std::cos(double(state.faceYaw) * 3.14159265358979323846 / 32768.0));
+								flown.up = state.faceYaw > 0;
 							}
 							else if (departed && state.onPlatform && (state.marioAction & ACT_FLAG_AIR))
 								flown.hovers++;
 						}
+						flown.airFrames = int(end - departure);
+						flown.endsInDive = GetMetrics(end).marioAction == ACT_DIVE;
+						flown.diveSpeed = GetMetrics(end).fSpd;
 
 						// The air model on the fall's own frames: from the state before each of its
 						// inputs, the model's frame against the game's. The frame after a hover is
@@ -2643,18 +2664,36 @@ namespace
 							auto predictedPyramid = AirStep::Pyramid::Of(pyramid);
 							const bool hovering = predicted.onPlatform;
 							const Inputs inputs = GetInputs(frame);
+							// The dive in the air: B on a fall's frame, and the dive's frames after it.
+							const bool diving = marioState->action == ACT_DIVE || ((inputs.buttons & Buttons::B) != 0 && marioState->action == ACT_FREEFALL);
+							if (diving && flown.diveFrame == 0)
+								flown.diveFrame = int(frame - departure) + 1;
+							PlayOtherSticks(flown, hovering, diving, (inputs.buttons & Buttons::B) != 0);
 							const auto intended = inputs.stick_x == 0 && inputs.stick_y == 0
 								? std::pair<int16_t, float>(marioState->faceAngle[1], 0.0f)
 								: Inputs::GetIntendedYawMagFromInput(inputs.stick_x, inputs.stick_y, camera->yaw);
 							if (!AirStep::Frame(predicted, predictedPyramid, intended.first, intended.second, (inputs.buttons & Buttons::B) != 0))
 								continue;
 							AdvanceFrameRead();
-							const bool same = marioState->action == predicted.action && marioState->pos[0] == predicted.x && marioState->pos[1] == predicted.y
-								&& marioState->pos[2] == predicted.z && marioState->forwardVel == predicted.forwardVel && marioState->vel[1] == predicted.vy
-								&& (marioState->marioObj->platform == pyramid) == predicted.onPlatform;
 							flown.modelFrames++;
 							flown.afterHover += hovering ? 1 : 0;
-							flown.modelDiffer += same ? 0 : 1;
+							flown.diveFrames += diving ? 1 : 0;
+							flown.modelDiffer += SameAsGame(marioState, pyramid, predicted) ? 0 : 1;
+						}
+
+						// What the metric script holds for the stage's moves, against the same thing
+						// worked out here from the game's state on that frame (2026-12-06). The
+						// stage plays what the script holds, so it has to be what the frame gives.
+						for (int64_t frame = _startFrame + 1; frame <= end; frame++)
+						{
+							const auto state = GetMetrics(frame);
+							if (!state.fallNext && !state.slowLeaveTried)
+								continue;
+							Load(uint64_t(frame));
+							if (state.fallNext)
+								CheckFalls(flown, state, frame);
+							if (state.slowLeaveTried)
+								CheckSlowLeave(flown, state);
 						}
 						return true;
 					});
@@ -2667,14 +2706,132 @@ namespace
 	private:
 		int64_t _startFrame;
 		const std::vector<M64Diff>& _diffs;
+		BitfsScEndingArgs _args; // the metric script's own (ConfigureMetricScript)
+
+		// The falls the metric script holds for a departure the fall is the next move from,
+		// against the same search made here from the game's state at the cursor: the same
+		// catches in the same order, each with the same sticks.
+		void CheckFalls(HoverFlown& flown, const BitfsScEndingMetrics::CustomScriptStatus& state, int64_t frame)
+		{
+			using Fall = BitfsScEndingMetrics::Fall;
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Object* objectPool = (Object*)(ReadState("gObjectPool"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			const auto pushes = BitfsScEndingMetrics::PushRange::Of(objectPool, _args.bully, marioState->marioObj);
+			const bool bDown = (GetInputs(frame - 1).buttons & Buttons::B) != 0;
+			const std::shared_ptr<const Fall> again = BitfsScEndingMetrics::SearchFall(_args, state, marioState, &objectPool[_args.platform], pushes, camera->yaw, bDown);
+			bool same = (again == nullptr) == (state.fall == nullptr);
+			if (same && again != nullptr)
+			{
+				same = again->inputs == state.fall->inputs && again->catches.size() == state.fall->catches.size();
+				for (size_t i = 0; same && i < again->catches.size(); i++)
+				{
+					const Fall::Catch& x = again->catches[i];
+					const Fall::Catch& y = state.fall->catches[i];
+					same = x.frames == y.frames && x.diveFrame == y.diveFrame && x.place == y.place && x.speed == y.speed && x.sticks == y.sticks;
+				}
+			}
+			flown.fallNextFrames++;
+			flown.fallNextCaught += state.fall != nullptr ? 1 : 0;
+			flown.fallNextDiffer += same ? 0 : 1;
+		}
+
+		// The slow leave the metric script holds for an idle frame, against the leave's
+		// sticks tried here from the game's state at the cursor, a frame each: the slowest
+		// walk that leaves the platform, by its speed off the squish edge, and of two as
+		// slow the one tried first.
+		void CheckSlowLeave(HoverFlown& flown, const BitfsScEndingMetrics::CustomScriptStatus& state)
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			const float outX = float(_args.squishEdgeX);
+			const float outZ = float(_args.squishEdgeZ);
+			bool found = false;
+			float slowest = 0.0f;
+			std::pair<int8_t, int8_t> slowestStick(int8_t(0), int8_t(0));
+			for (int index = 0; index < BitfsScEndingMetrics::LeaveSlowSticks; index++)
+			{
+				const auto stick = BitfsScEndingMetrics::LeaveSlowStick(index, atan2s(outZ, outX), camera->yaw);
+				ExecuteAdhoc([&]()
+					{
+						AdvanceFrameWrite(Inputs(0, stick.first, stick.second));
+						if (MarioDeath::IsDying(*marioState) || !(marioState->action & ACT_FLAG_AIR))
+							return true;
+						const float speed = outX * marioState->vel[0] + outZ * marioState->vel[2];
+						if (!found || speed < slowest)
+						{
+							found = true;
+							slowest = speed;
+							slowestStick = stick;
+						}
+						return true;
+					});
+			}
+			const bool same = found == state.slowLeaveFound
+				&& (!found || (slowestStick.first == state.slowLeaveX && slowestStick.second == state.slowLeaveY));
+			flown.slowLeaveFrames++;
+			flown.slowLeaveLeft += found ? 1 : 0;
+			flown.slowLeaveDiffer += same ? 0 : 1;
+		}
+
+		// The air model beside the game.
+		static constexpr int OtherYaws = 16;
+		static constexpr float OtherMagnitudes[2] = { 32.0f, 16.0f };
+
+		// Whether the game's Mario after a frame is the model's.
+		static bool SameAsGame(const MarioState* marioState, const Object* pyramid, const BitfsScEndingMetrics::AirStep::Mario& predicted)
+		{
+			return marioState->action == predicted.action && marioState->pos[0] == predicted.x && marioState->pos[1] == predicted.y
+				&& marioState->pos[2] == predicted.z && marioState->forwardVel == predicted.forwardVel && marioState->vel[1] == predicted.vy
+				&& (marioState->marioObj->platform == pyramid) == predicted.onPlatform;
+		}
+
+		// The frame at the cursor under other sticks than the fall's own (2026-12-06): sixteen
+		// directions from Mario's facing at a full and a half magnitude, as many as the fall's
+		// search plays, with the fall's own B. Each is played in the game beside the model and
+		// reverted. The search plays a fall on sticks all round, on a hover's frames and a
+		// dive's alike, so the model has to be the game's on them too, not only on the sticks
+		// of the falls it chose.
+		void PlayOtherSticks(HoverFlown& flown, bool hovering, bool diving, bool pressB)
+		{
+			using AirStep = BitfsScEndingMetrics::AirStep;
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Object* objectPool = (Object*)(ReadState("gObjectPool"));
+			Object* pyramid = &objectPool[84];
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			for (int direction = 0; direction < OtherYaws; direction++)
+			{
+				for (float magnitude : OtherMagnitudes)
+				{
+					ExecuteAdhoc([&]()
+						{
+							auto predicted = AirStep::Mario::Of(marioState, pyramid);
+							auto predictedPyramid = AirStep::Pyramid::Of(pyramid);
+							const auto stick = Inputs::GetClosestInputByYawHau(int16_t(marioState->faceAngle[1] + direction * (65536 / OtherYaws)), magnitude, camera->yaw);
+							const auto intended = Inputs::GetIntendedYawMagFromInput(stick.first, stick.second, camera->yaw);
+							if (!AirStep::Frame(predicted, predictedPyramid, intended.first, intended.second, pressB))
+								return true;
+							AdvanceFrameWrite(Inputs(pressB ? Buttons::B : 0, stick.first, stick.second));
+							flown.stickFrames++;
+							flown.stickAfterHover += hovering ? 1 : 0;
+							flown.stickDiveFrames += diving ? 1 : 0;
+							flown.stickBonks += marioState->action == ACT_SOFT_BONK || marioState->action == ACT_BACKWARD_AIR_KB ? 1 : 0;
+							flown.stickDiffer += SameAsGame(marioState, pyramid, predicted) ? 0 : 1;
+							return true;
+						});
+				}
+			}
+		}
 	};
 
 	// The search from the example's landing stop, the movie's inputs up to it, with the slow
-	// leave and the fall to the catch as its moves, then the path of every fall that hovered.
+	// leave, the walk off and the fall to the catch as its moves, then the path of every fall
+	// that hovered. The walk off's small sticks are there for more departures than the slow
+	// leave's one (2026-12-06): the fall's search plays one set of sticks from a departure,
+	// turned by an angle taken from its place, so one departure is one sample of it.
 	std::vector<HoverFlown> RunHoveringFalls(LibSm64& resource, int maxShots)
 	{
 		BitfsScEndingArgs args = SouthwestArgs();
-		args.weightWalkOff = 0;
 		args.weightParallel = 0;
 		args.weightQuickturn = 0;
 		args.weightCUp = 0;
@@ -2698,7 +2855,7 @@ namespace
 		auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
 			.ImportResource(&resource)
 			.ConfigureMetricScript(args)
-			.Run(SouthwestCrossing, diffs);
+			.Run(SouthwestCrossing, diffs, args);
 		return trace.falls;
 	}
 }
@@ -2708,7 +2865,7 @@ namespace
 // to the edge has that departure in time). A hover is a frame after the departure on which
 // Mario is in the air with the pyramid his platform again: the pyramid tilts toward him on
 // the next frame and not toward flat, and his fall goes on. From the fourth example's landing
-// stop, the stage's slow leave (LEAVE_SLOW) and its fall to the catch (FALL_TO_CATCH) are
+// stop, the stage's slow leave (LEAVE_SLOW), its walk off (WALK_OFF) and the air's moves are
 // drawn, and every fall that hovered twice is replayed and read from the game: the pyramid
 // was his platform on two air frames after the departure, and some such fall left within
 // two frames of the landing at 8 a frame or less off the edge. The air model is played beside
@@ -2716,6 +2873,15 @@ namespace
 // hover the game does not carry Mario with the tilt, since he was not the pyramid's platform
 // at the tilt before, and the model has to leave him where he is too. One thread,
 // deterministic.
+//
+// The falls here are those of the air's one-frame moves, two or three frames each. The fall
+// to the catch (FALL_TO_CATCH) is drawn too and adds none (2026-12-06). From this landing a
+// fall that is caught is rare: from the slow leave's departure the search has 1 to 22
+// catches at 15 of 32 turns of its sticks and none at the others, the turn that
+// departure's place gives it among them. Until that day the turn was drawn for each call,
+// and the case had 72 falls of 307 frames. So every frame of these falls is also played
+// under the sticks the search plays, 32 of them, beside the model
+// (HoverTrace::PlayOtherSticks).
 TEST_CASE("sc-ending: the slow leave from a landing stop is over in two frames and the fall after it hovers")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -2745,19 +2911,163 @@ TEST_CASE("sc-ending: the slow leave from a landing stop is over in two frames a
 	int modelFrames = 0;
 	int afterHover = 0;
 	int modelDiffer = 0;
+	int stickFrames = 0;
+	int stickAfterHover = 0;
+	int stickDiffer = 0;
+	int heldDiffer = 0;
 	for (const HoverFlown& flown : falls)
 	{
 		modelFrames += flown.modelFrames;
 		afterHover += flown.afterHover;
 		modelDiffer += flown.modelDiffer;
+		stickFrames += flown.stickFrames;
+		stickAfterHover += flown.stickAfterHover;
+		stickDiffer += flown.stickDiffer;
+		heldDiffer += flown.fallNextDiffer + flown.slowLeaveDiffer;
 	}
 	CHECK(afterHover > 0);
 	CHECK(modelDiffer == 0);
+	CHECK(stickAfterHover > 0);
+	CHECK(stickDiffer == 0);
+	// What the metric script holds for the stage on these paths, where it holds any, is what
+	// the frame gives (HoverTrace::CheckFalls, CheckSlowLeave).
+	CHECK(heldDiffer == 0);
 
-	char line[320];
+	char line[480];
 	std::snprintf(line, sizeof(line), "%zu falls in %d shots hovered twice; %zu of them left within two frames of the landing at 8 a frame or less, the slowest at %.2f; "
-		"the air model played %d of their frames, %d of them after a hover, and differed from the game on %d",
-		falls.size(), shots, prompt, double(slowest), modelFrames, afterHover, modelDiffer);
+		"the air model played %d of their frames, %d of them after a hover, and differed from the game on %d; "
+		"under the search's other sticks it played %d frames more, %d of them after a hover, and differed on %d",
+		falls.size(), shots, prompt, double(slowest), modelFrames, afterHover, modelDiffer, stickFrames, stickAfterHover, stickDiffer);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The ending's search on the fourth example with a squish cancel that ends in a dive as
+	// its solution: Mario is in the dive on the frame before the squish.
+	class DiveCancels : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		bool IsSolution() override
+		{
+			const auto state = GetMetrics(GetCurrentFrame());
+			return state.squishCancel && state.marioAction == ACT_DIVE;
+		}
+	};
+}
+
+// The dive in the air, searched with the fall (ROADMAP 4.27, 2026-12-06; the maintainer: a
+// dive recover to the edge, a quickturn, a leave somewhat along the edge and a dive at some
+// point in the air, both ways along the edge). From the fourth example's landing stop, the
+// movie's inputs up to it and the stage's moves after, the search finds squish cancels that
+// end in a dive. Each is replayed and read from the game: Mario left the platform walking,
+// facing 45 degrees or more from straight off the squish edge, B was pressed on a frame of
+// the fall, and he is in the dive on the frame before the squish, slower than a dive attacks
+// the bully from. The air model is played beside the game on every frame of these falls, the
+// frame of the B press and the dive's frames after it among them, and on each of those frames
+// again under the 32 sticks the fall's search plays: the strain in a dive, and the bonk where
+// a stick takes the dive in under the side face. From this landing the tilt
+// leaves a fall five frames, so every one of these dives is up the edge and on the fall's
+// first frame. The dives down the edge and the late ones are checked in the air model
+// (test_bitfs_ending_geometry.cpp), and a pipeline run's are replayed on the game as every
+// squish cancel of a corner stage is. One thread, deterministic.
+//
+// The stage's moves play two things the metric script holds for a frame: the falls of a
+// departure the fall is the next move from, and from idle the slow leave's stick. On every
+// such frame of these paths the same thing is worked out again from the game's state, the
+// falls by a search made again and the slow leave by its walks tried a frame each, and it
+// is what the script holds.
+TEST_CASE("sc-ending: a leave along the edge and a dive in the fall end in a squish cancel in the game")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	const BitfsScEndingArgs args = SouthwestArgs();
+	const int shots = 300;
+	auto cancels = RunSouthwestAs<DiveCancels>(resources[0], args, SouthwestLanding, shots, 100000);
+	REQUIRE(!cancels.empty());
+
+	std::vector<M64Diff> diffs;
+	for (const auto& cancel : cancels)
+	{
+		const BitfsScEndingSolution& solution = cancel.data;
+		CHECK(std::fabs(solution.fSpd) < BitfsScEndingMetrics::DiveAttackSpeed);
+		CHECK((solution.leaveAction == ACT_WALKING || solution.leaveAction == ACT_IDLE));
+		CHECK(std::abs(int(solution.edgeFacing)) >= 8192);
+		if (!cancel.m64Diff.frames.empty())
+			diffs.push_back(cancel.m64Diff);
+	}
+	REQUIRE(diffs.size() == cancels.size());
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+	auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
+		.ImportResource(&resources[0])
+		.ConfigureMetricScript(args)
+		.Run(SouthwestCrossing, diffs, args);
+	REQUIRE(trace.falls.size() == cancels.size());
+
+	int up = 0, down = 0;
+	int firstDive = 99, lastDive = 0;
+	int modelFrames = 0, diveFrames = 0, modelDiffer = 0;
+	int stickFrames = 0, stickDiveFrames = 0, stickBonks = 0, stickDiffer = 0;
+	int fallNextFrames = 0, fallNextCaught = 0, fallNextDiffer = 0;
+	int slowLeaveFrames = 0, slowLeaveLeft = 0, slowLeaveDiffer = 0;
+	float slowest = 1000.0f, fastest = 0.0f;
+	for (const HoverFlown& flown : trace.falls)
+	{
+		CHECK(flown.endsInDive);
+		CHECK(flown.diveFrame >= 1);
+		CHECK(flown.diveFrame <= flown.airFrames);
+		// The leave along the edge's departure has the fall next, and the fall played from
+		// it is one the metric script found there.
+		CHECK(flown.fallNextCaught >= 1);
+		(flown.up ? up : down)++;
+		firstDive = std::min(firstDive, flown.diveFrame);
+		lastDive = std::max(lastDive, flown.diveFrame);
+		modelFrames += flown.modelFrames;
+		diveFrames += flown.diveFrames;
+		modelDiffer += flown.modelDiffer;
+		stickFrames += flown.stickFrames;
+		stickDiveFrames += flown.stickDiveFrames;
+		stickBonks += flown.stickBonks;
+		stickDiffer += flown.stickDiffer;
+		fallNextFrames += flown.fallNextFrames;
+		fallNextCaught += flown.fallNextCaught;
+		fallNextDiffer += flown.fallNextDiffer;
+		slowLeaveFrames += flown.slowLeaveFrames;
+		slowLeaveLeft += flown.slowLeaveLeft;
+		slowLeaveDiffer += flown.slowLeaveDiffer;
+		slowest = std::min(slowest, flown.diveSpeed);
+		fastest = std::max(fastest, flown.diveSpeed);
+	}
+	CHECK(diveFrames > 0);
+	CHECK(modelDiffer == 0);
+	// The dive under the search's other sticks: the strain in a dive is the model's too, and
+	// so is the bonk where a stick takes the dive in under the side face. The game negates a
+	// dive's speed there, and until 2026-12-06 the model kept its sign: 41 frames apart.
+	CHECK(stickDiveFrames > 0);
+	CHECK(stickBonks > 0);
+	CHECK(stickDiffer == 0);
+	// What the metric script holds for the stage is what the frame gives (2026-12-06): the
+	// falls of each departure the fall is the next move from, searched again from the game's
+	// state, and the slow leave of each idle frame at the edge, its walks tried again.
+	CHECK(fallNextDiffer == 0);
+	CHECK(slowLeaveFrames > 0);
+	CHECK(slowLeaveLeft > 0);
+	CHECK(slowLeaveDiffer == 0);
+
+	char line[760];
+	std::snprintf(line, sizeof(line), "%zu squish cancels in %d shots end in a dive: %d face up the edge at the departure and %d down it, the dive on the fall's frames %d to %d, the speed at the squish %.1f to %.1f; "
+		"the air model played %d of their frames, %d of them the dive's, and differed from the game on %d; "
+		"under the search's other sticks it played %d frames more, %d of them the dive's and %d of them a bonk, and differed on %d; "
+		"the metric script's falls on %d departures, %d with a catch, differed from a search made again on %d; "
+		"its slow leave on %d idle frames, %d with a walk that leaves, differed from the walks tried again on %d",
+		cancels.size(), shots, up, down, firstDive, lastDive, double(slowest), double(fastest), modelFrames, diveFrames, modelDiffer, stickFrames, stickDiveFrames, stickBonks, stickDiffer,
+		fallNextFrames, fallNextCaught, fallNextDiffer, slowLeaveFrames, slowLeaveLeft, slowLeaveDiffer);
 	MESSAGE(line);
 }
 
@@ -2854,7 +3164,8 @@ namespace
 // takes six air frames here, and from this run the tilt does not last them: none of 203
 // squish cancels in 300 shots had one. The stop itself is checked without the game
 // (test_bitfs_ending_geometry.cpp) and frame by frame against it (the case on the example's
-// fall above). One thread, deterministic.
+// fall above). The air model is played beside the game on every frame of these falls, and on
+// each again under the 32 sticks the fall's search plays. One thread, deterministic.
 TEST_CASE("sc-ending: the searched run off leaves at over 16 and is caught after five air frames")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -2902,9 +3213,54 @@ TEST_CASE("sc-ending: the searched run off leaves at over 16 and is caught after
 	CHECK(moving > 0);
 	CHECK(sooner == int(cancels.size()));
 
-	char line[320];
-	std::snprintf(line, sizeof(line), "%zu squish cancels off a run in %d shots, the leaves at %.2f to %.2f of speed: %d kept their speed to the squish, the fastest at %.2f, and %d ended in a ceiling stop; %d were squished after five air frames or fewer",
-		cancels.size(), shots, double(slowestLeave), double(fastestLeave), moving, double(fastestSquish), stopped, sooner);
+	// The air model beside the game on these falls, and on each of their frames under the
+	// sticks the fall's search plays (2026-12-06): the strain on a fall at 18 to 27 of speed.
+	// No stick takes such a fall in under the side face within one frame here, so none of
+	// these frames is a bonk. A fall's bonk is checked without the game
+	// (test_bitfs_ending_geometry.cpp), and a dive's on the game in the dive's case above.
+	std::vector<M64Diff> diffs;
+	for (const auto& cancel : cancels)
+	{
+		if (!cancel.m64Diff.frames.empty())
+			diffs.push_back(cancel.m64Diff);
+	}
+	REQUIRE(diffs.size() == cancels.size());
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+	auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
+		.ImportResource(&resources[0])
+		.ConfigureMetricScript(args)
+		.Run(SouthwestCrossing, diffs, args);
+	REQUIRE(trace.falls.size() == cancels.size());
+	int modelFrames = 0, modelDiffer = 0;
+	int stickFrames = 0, stickDiffer = 0;
+	int fallNextFrames = 0, fallNextDiffer = 0;
+	for (const HoverFlown& flown : trace.falls)
+	{
+		// A run off's departure has the fall next, and the fall played from it is one the
+		// metric script found there.
+		CHECK(flown.fallNextCaught >= 1);
+		modelFrames += flown.modelFrames;
+		modelDiffer += flown.modelDiffer;
+		stickFrames += flown.stickFrames;
+		stickDiffer += flown.stickDiffer;
+		fallNextFrames += flown.fallNextFrames;
+		fallNextDiffer += flown.fallNextDiffer;
+	}
+	CHECK(modelFrames > 0);
+	CHECK(modelDiffer == 0);
+	CHECK(stickFrames > 0);
+	CHECK(stickDiffer == 0);
+	// The falls the metric script holds on those departures are the ones a search made
+	// again from the game's state finds (2026-12-06).
+	CHECK(fallNextDiffer == 0);
+
+	char line[640];
+	std::snprintf(line, sizeof(line), "%zu squish cancels off a run in %d shots, the leaves at %.2f to %.2f of speed: %d kept their speed to the squish, the fastest at %.2f, and %d ended in a ceiling stop; %d were squished after five air frames or fewer; "
+		"the air model played %d of their frames and differed from the game on %d; under the search's other sticks it played %d frames more and differed on %d; "
+		"the metric script's falls on %d departures differed from a search made again on %d",
+		cancels.size(), shots, double(slowestLeave), double(fastestLeave), moving, double(fastestSquish), stopped, sooner, modelFrames, modelDiffer, stickFrames, stickDiffer,
+		fallNextFrames, fallNextDiffer);
 	MESSAGE(line);
 }
 

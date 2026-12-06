@@ -1,7 +1,10 @@
 #pragma once
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cmath>
+#include <memory>
+#include <utility>
 #include <vector>
 #include <Scattershot.hpp>
 #include <ScriptMath.hpp>
@@ -101,7 +104,7 @@ public:
     double weightCUp = 1;        // C-up with a small stick: a deceleration under one unit of speed
     double weightWait = 1;       // a neutral frame standing: the displacement alone (a NUT spot)
     double weightStrainBack = 1; // in the air after the departure, the stick back over the platform
-    double weightAirDive = 1;    // in the air after the departure, falling: B, a dive that adds 15 to the forward speed along the facing (the maintainer's third example leaves at 8 and dives in the air to 22, 2026-10-21)
+    double weightAirDive = 1;    // in the air after the departure, falling: B, a dive that adds 15 to the forward speed along the facing (the maintainer's third example leaves at 8 and dives in the air to 22, 2026-10-21). The weight of the one-frame move, and of the dive in the fall's search: where a fall has catches with a dive and without, the dive is drawn weight / (1 + weight) of the time, and at 0 the search plays no dive
     double weightNutStop = 1;    // from a stop at the squish edge: a stop searched onto a NUT spot, where the next frame's carry takes him off with no step of his own, and the strain on the fall's first frame
     double weightNutLand = 1;    // in the air beside the squish edge: a frame over the platform within the band, or a touch down on a NUT spot, for the tilt those frames give
     double weightPunchCancel = 1; // from a landing stop or idle: the standing punch's first frame, then a stick at the facing, a walk that keeps the punch's 10 and runs off the edge (the maintainer, 2026-10-21)
@@ -173,6 +176,8 @@ public:
     // squish cancels can be told apart by it there (the maintainer, 2026-12-01).
     static const char* ApproachName(Approach approach, bool boosted);
 
+    struct Fall; // what a search of a fall found: defined below, after FallSearch
+
     class CustomScriptStatus
     {
     public:
@@ -218,6 +223,39 @@ public:
         // and none on either axis, which a stick leaves him with only when the frame
         // before already had under the air's drag of speed (CalculatePhase).
         bool ceilingStop = false;
+
+        // The departure the fall is the next move from, and the only one (the glossary,
+        // "Run off along the edge" and "Leave along the edge"): a run off's, or a walk off
+        // that faces LeaveAlongFirst or more from straight off the squish edge, with the
+        // fall's move on (weightFallToCatch). It is a leave the stage keeps: off the squish
+        // edge, and no faster off it than a leave may be (maxLeaveSpeed). Every pellet that
+        // begins on such a frame asks for the falls it has, and so do the moves that keep
+        // a leave only where its fall has a catch. So the script searches them on that
+        // frame, once (SearchFall), and `fall` is what it found: the falls that end in a
+        // catch, null where there is none. The framework keeps the status of a block's
+        // frames for every pellet of a shot. So for the pellets that begin on such a frame
+        // the search is made once a shot and not once a pellet. A departure a pellet makes
+        // itself is a frame of that pellet alone, and is searched in it. On every other
+        // frame `fall` is null and says nothing: the stage's fall move searches those
+        // frames for itself, where it is drawn on one.
+        bool fallNext = false;
+        std::shared_ptr<const Fall> fall;
+
+        // The slow leave from idle (the stage's LeaveSlow): on a frame that move is drawn
+        // on from idle, the stick of the slowest one-frame walk off the squish edge, of
+        // the sticks the move tries (SlowLeave). `slowLeaveTried` says the walks were
+        // played on this frame, `slowLeaveFound` that one of them left the platform.
+        //
+        // Why this script plays them, not the move: from idle a walk faces where its
+        // stick points, so the widest of these walks leave facing along the edge, and
+        // such a departure has the fall next. This script would search the falls of every
+        // one of them as the move tried it, and nobody asks for those falls: only the
+        // slowest walk is kept. A frame this script plays itself is not read by it again,
+        // so here a walk costs its one frame.
+        bool slowLeaveTried = false;
+        bool slowLeaveFound = false;
+        int8_t slowLeaveX = 0; // the stick, as the controller's
+        int8_t slowLeaveY = 0;
 
         // The catch (AIR, within the window): CatchPlacements on this frame, -2 where it was not
         // looked at (on the platform, past the window), -1 no squish next frame, 0 a pancake,
@@ -275,6 +313,37 @@ public:
     // (update_air_without_turn).
     static constexpr float RunOffSpeed = 16.0f;
     static constexpr float AirDrag = 0.35f;
+    // How far from straight off the squish edge a walk off faces, at the least, for its
+    // departure to have the fall as its next move (CustomScriptStatus::fallNext): 45
+    // degrees. A dive in the air needs a facing far from straight off: the dive adds 15 to
+    // Mario's speed, and he then moves out of the sweep's reach in a frame unless most of
+    // that speed goes along the edge, where the sideways strain of 10 can hold him beside
+    // it. The stage's leave along the edge draws its stick from here on.
+    static constexpr int LeaveAlongFirst = 8192;
+    // The slow leave (the stage's LeaveSlow, and SlowLeave here). How far inside the squish
+    // edge it is tried: a walk from a stop or from idle starts at the stick's magnitude, 8
+    // at most, so its first frame reaches no further. And its sticks, in the order they are
+    // tried: from straight off the squish edge to 60 degrees either side, at each magnitude
+    // a walk can start at.
+    static constexpr float LeaveSlowReach = 8.0f;
+    static constexpr float LeaveSlowMagnitudes[7] = { 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
+    static constexpr int LeaveSlowTurns[5] = { 0, 0x1555, -0x1555, 0x2AAA, -0x2AAA };
+    static constexpr int LeaveSlowSticks = 35;
+    static std::pair<int8_t, int8_t> LeaveSlowStick(int index, int16_t offEdgeYaw, int16_t cameraYaw)
+    {
+        return Inputs::GetClosestInputByYawHau(int16_t(offEdgeYaw + LeaveSlowTurns[index / 7]), LeaveSlowMagnitudes[index % 7], cameraYaw);
+    }
+    // The dive in the air: what B on a fall adds to Mario's speed along his facing, and the
+    // most the dive may have (set_mario_action_airborne).
+    static constexpr float AirDiveSpeed = 15.0f;
+    static constexpr float AirDiveMaxSpeed = 48.0f;
+    // The speed, either way, from which a dive is an attack on a bully Mario touches
+    // (determine_interaction). The bully still pushes him out of itself, but his speed is
+    // then set to 16 backward (interact_bully), not to the knockback's, and a squish he
+    // leaves with that is no squish cancel. Under this speed the bully knocks a diving
+    // Mario back as it does a falling one.
+    static constexpr float DiveAttackSpeed = 26.0f;
+    static bool Attacks(uint32_t action, float forwardVel) { return action == ACT_DIVE && !(std::fabs(forwardVel) < DiveAttackSpeed); }
 
     // The pyramid's top face as the game places it (bhv_tilting_inverted_pyramid_loop,
     // mtxf_align_terrain_normal with yaw 0; measured against the DLL's own find_floor and
@@ -463,6 +532,9 @@ public:
         float shortest = 52.0f;
         float longest = 115.0f;
         static PushRange Of(float bullyHitboxRadius, float bullyHurtboxRadius, const Object* marioObj);
+        // The same from the game's objects: the bully's radii from its slot in the object
+        // pool, `bully`, when there is one; a small bully's 73 and 63 with no slot (-1).
+        static PushRange Of(const Object* objectPool, int bully, const Object* marioObj);
     };
     // One push of the probe: its unit direction, how far it moves Mario (the bully stands
     // the rest of the range's longest push behind him, against the direction), the top's
@@ -538,6 +610,20 @@ public:
     //   100 above the lava. Without that a squish is a pancake, which most are.
     // Each bound lets a little more through than the game does (BoundSlack, HoverSlack).
     // A state the next frame squishes is an end: a catch, or nothing.
+    //
+    // The dive in the air (ROADMAP 4.27, 2026-12-05). B on a frame of a fall is a dive: 15
+    // more speed along Mario's facing, the fall's vertical speed kept, and the air's
+    // controls as before. A search that is asked to plays every stick with B as well, on
+    // every frame of a fall that has not dived, and the dive's frames after it. So the
+    // dive's frame is searched as the sticks are, from the fall's first frame to its last,
+    // and the sticks before and after the dive with it. Two of the game's rules bound a
+    // dive's catches. A side face that stops a dive makes it a bonk, where it only takes a
+    // fall's speed, so a diving Mario is never under the edge: he is beside it when the
+    // sweep comes over him. And at DiveAttackSpeed or more the bully does not knock him
+    // back, so a catch at that speed is no squish cancel and is not kept.
+    //
+    // A search is set anew by every Start and keeps nothing of the one before. The catches
+    // depend on what Start and Search are given and on nothing else.
     class FallSearch
     {
     public:
@@ -553,7 +639,8 @@ public:
         // the frame before the squish. `stopped`: the fall ends in a ceiling stop. A side
         // face stopped him at the squish edge and set his speed to 0, on the last frame or
         // on one before it, and his speed is still that 0 (AirStep has the rule; the
-        // glossary, "Ceiling stop").
+        // glossary, "Ceiling stop"). `diveFrame`: the frame of the fall, counted from 1, on
+        // which B is pressed for the dive in the air; 0 for a fall that presses no B.
         struct Catch
         {
             int frames = 0;
@@ -562,17 +649,22 @@ public:
             float x = 0, y = 0, z = 0;
             float speed = 0;
             bool stopped = false;
+            int diveFrame = 0;
         };
 
         // Sets the state the falls begin from: Mario, the pyramid, the squish edge's outward
         // side, the bully's pushes, the frames a fall may still take and the hover frames it
-        // may still have. False when no catch can come of that state, which most states are
-        // refused by before any stick is played.
-        bool Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft);
-        // Plays the sticks from the state set and collects the catches. With `untilFirst` it
-        // ends at the first catch it finds, for a caller that asks only whether there is one.
-        void Search(const Stick* sticks, int stickCount, bool untilFirst = false);
-        std::vector<Catch>& Catches() { return _catches; }
+        // may still have. `diveFrom`: the first frame of the fall, counted from 1, on which
+        // the search may press B for the dive in the air; 0 for a search with no dive. The
+        // game reads a press, so after a frame with B down it is the second. Only a fall
+        // dives (act_freefall), so from any other action the search has no dive. False when
+        // no catch can come of that state, which most states are refused by before any
+        // stick is played.
+        bool Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom = 0);
+        // Plays the sticks from the state set and collects the catches.
+        void Search(const Stick* sticks, int stickCount);
+        // The catches, in the order the search found them.
+        const std::vector<Catch>& Catches() const { return _catches; }
         // The sticks of a catch's fall, a frame each, as indices into the sticks searched.
         void Sticks(const Catch& found, std::array<uint8_t, MaxFrames>& sticks) const;
         // The states played on, for the cost, and whether a frame had more states than are
@@ -612,8 +704,9 @@ public:
             uint16_t pyramid;
             uint8_t stick;
             uint8_t hoversLeft;
-            bool onPlatform; // in the air with the pyramid his platform: a hover
-            bool stopped;    // a side face stopped him and his speed is still the 0 it left him
+            bool onPlatform;   // in the air with the pyramid his platform: a hover
+            bool stopped;      // a side face stopped him and his speed is still the 0 it left him
+            uint8_t diveFrame; // the frame of the fall on which he dived, counted from 1; 0 while he has not
         };
         // A height or a distance that is a plane over Mario's place: c + out * Out + along *
         // Along, his place taken from the pyramid's home across the squish edge and along
@@ -668,7 +761,17 @@ public:
         int NextOf(int pyramid);
         const Chain& ChainOf(int pyramid, int hovers);
         static float Spread(float forward, float sideways, int frames);
-        bool CanCatch(const State& state, int framesLeft);
+        // Whether a catch can still come of a state in the frames left. For a state that has
+        // not dived, a dive ahead may be asked about as well: `diveFrames` has a bit for each
+        // of the frames left on which a dive may begin, the bit of the next frame the
+        // second, and with `mayNot` false the fall with no dive is not asked about. With no
+        // bit set he does not dive.
+        bool CanCatch(const State& state, int framesLeft, uint32_t diveFrames = 0, bool mayNot = true);
+        // Whether a catch can come of a dive that begins on the frame `diveAt` of the frames
+        // left, counted from 1, from a state that has not dived: only where the stick can
+        // bring the dive's speed under DiveAttackSpeed by the last frame. For a dive on the
+        // next frame the bounds are those of the same state at the dive's speed.
+        bool DiveCanCatch(const State& state, int framesLeft, int diveAt = 1);
         // Whether some push may fit a Mario squished here: the bounds' rule on the edge's
         // height, at his own place. It spares the pushes' full test where none can.
         bool MayPlace(const Ahead& next, float x, float y, float z) const;
@@ -682,6 +785,11 @@ public:
         PushRange _pushes;
         int _outX = 0, _outZ = 1;
         int _frames = 0;
+        // The frames of the fall on which the search presses B for the dive, a bit for each,
+        // the bit of frame 1 the second: those on which a dive can still end in a catch, as
+        // the bounds judge it from the state the falls begin from. 0: no dive is played,
+        // and the search is the one of a fall alone.
+        uint32_t _diveFrames = 0;
         uint32_t _action = 0;
         int16_t _yaw = 0;
         float _rootX = 0, _rootY = 0, _rootZ = 0; // where the falls begin: the Mario a hover's tilt is taken toward
@@ -689,6 +797,67 @@ public:
         float _alongX = 0, _alongZ = 0;
         float _facingOut = 0, _facingAlong = 0, _sideOut = 0, _sideAlong = 0;
     };
+
+    // The fall's sticks (SearchFall): this many directions from Mario's facing, evenly
+    // spaced and turned together by an angle taken from where the fall begins (FallTurn),
+    // at each of the magnitudes, and neutral; each is played in the air model on every
+    // frame of the search. On these the fall's move found a squish cancel from each of 67
+    // departures that have one by a full enumeration, over the stretch of the edge the
+    // enumeration has; a scratch build on 8 directions and cells of 2 units missed 6 of 38
+    // (ROADMAP 4.27).
+    static constexpr int FallYaws = 16;
+    static constexpr float FallMagnitudes[2] = { 32.0f, 16.0f };
+    static constexpr int FallStickCount = 1 + FallYaws * 2;
+    // The cells a fall's catch is drawn over, evenly: this many units along the squish edge
+    // and this much of speed, the two things the falls of one departure differ in most.
+    static constexpr float FallDrawAlong = 2.0f;
+    static constexpr float FallDrawSpeed = 1.0f;
+    // The most hover frames a fall has: frames in the air with the pyramid Mario's platform
+    // again, on which the tilt along the edge steps away from flat instead of toward it and
+    // the side under the squish edge stays steep for about 0.4 of a frame longer. A fall's
+    // search allows this many, less those the fall has had, and so does the stage's rule
+    // for falls that cannot be squished in time (Scattershot_BitfsScEnding::FallInTime).
+    // Measured 2026-11-24 with the fall's move seeking up to four: 22,415 and 19,241 states
+    // of two runs had three and none had four; of 28,674 squish cancels none had more than
+    // two (ROADMAP 4.27).
+    static constexpr int MaxHoverFrames = 3;
+
+    // The falls one frame has, as a search of them found them (FallSearch) and as the
+    // stage's fall move draws from them (Scattershot_BitfsScEnding::FallToCatch): those
+    // that end in a catch, each with the controller's stick for every frame of it. They
+    // are in the draw's order: by the frame the fall dives on, the falls with no dive
+    // first, then by where along the squish edge the fall ends, then by Mario's speed
+    // there, so that each of these is a run of catches within the one before.
+    struct Fall
+    {
+        struct Catch
+        {
+            int frames = 0;    // how many frames the fall is
+            int diveFrame = 0; // the frame of it, counted from 1, on which B is pressed for the dive in the air; 0 for a fall that presses no B
+            int place = 0;     // where along the squish edge it ends, in steps of FallDrawAlong
+            int speed = 0;     // Mario's speed there, in steps of FallDrawSpeed
+            std::array<uint8_t, FallSearch::MaxFrames> sticks = {}; // each frame's stick, an index into `inputs`
+        };
+        std::vector<Catch> catches;
+        std::array<std::pair<int8_t, int8_t>, FallStickCount> inputs = {}; // the sticks searched, as the controller's
+    };
+    // The falls from the frame the game is on that end in a catch, searched in the air
+    // model on the fall's sticks; null where there is none, which for most frames is known
+    // before any stick is played (FallSearch::Start). `state` is that frame's status,
+    // `pushes` the bully's (PushRange::Of), `cameraYaw` the camera's yaw, which the
+    // controller's sticks are read under, and `bDown` whether B was down on the frame
+    // before: the game reads a press, so the dive in the air then begins a frame later.
+    // The fall may take what is left of the probe's window, and have the hover frames it
+    // has not had yet; after a landing on a NUT spot the fall began again, and that count
+    // with it. It dives only from a fall, and only with the dive's weight above 0.
+    //
+    // The answer depends on the frame's state and on nothing else. The sticks' turn comes
+    // from Mario's place there (FallTurn), not from a draw, so every search of one frame is
+    // the same search: the metric script can make it once for every pellet that begins on
+    // that frame (execution), and the stage's fall move finds the same falls where it
+    // searches a frame for itself.
+    static std::shared_ptr<const Fall> SearchFall(const BitfsScEndingArgs& args, const CustomScriptStatus& state, const MarioState* marioState,
+        const Object* pyramid, const PushRange& pushes, int16_t cameraYaw, bool bDown);
 
     // The corner a quadrant names, as the signs of the normal's x and z there (the
     // convention of BitfsDrMetrics), and the direction of the run from the oscillation
@@ -757,6 +926,10 @@ private:
     // At a departure: whether the outer edge nearest Mario is the squish edge and he is on
     // it or past it, by the face.
     bool OverSquishEdge(const MarioState* marioState, const Object* pyramid);
+    // The slow leave from idle: where the stage's LeaveSlow is drawn from idle, each of
+    // its sticks played for a frame and reverted, and the slowest walk that leaves the
+    // platform kept in the status (slowLeaveTried has why it is done here).
+    void SlowLeave(MarioState* marioState, const Object* pyramid);
 
     // The squish probe: on a frame the next frame's face squishes Mario on, a bully hacked
     // next to him in its knockback action and the game played probeFrames, in a sandbox that
@@ -764,6 +937,18 @@ private:
     // The hack is the one write into game memory the framework allows (AGENTS.md, hard rule
     // 1): made after a save of this frame, by ProbeOnce, under its rules.
     void Probe(MarioState* marioState, Object* pyramid);
+
+    // The angle a fall's sticks are turned by, taken from where the fall begins: the bits
+    // of Mario's place, mixed. Two departures seldom play the same sticks, so that no
+    // place is left out for lying between two sticks, and every search of one frame's
+    // fall plays the same ones (SearchFall). Until 2026-12-06 the angle was drawn for each
+    // fall, and a shot's pellets searched the fall of their one departure again for each.
+    static int FallTurn(const AirStep::Mario& mario);
+    // The fall's sticks from a facing, as the game reads them under a camera's yaw and as
+    // the inputs that give them: neutral, and FallYaws directions at each of
+    // FallMagnitudes, turned together by `turn`. Two directions that come to the same
+    // input count once. Their count.
+    static int FallSticks(int16_t facing, int turn, int16_t cameraYaw, std::array<FallSearch::Stick, FallStickCount>& sticks, std::array<std::pair<int8_t, int8_t>, FallStickCount>& inputs);
 };
 
 class BitfsScEndingSolution
@@ -837,7 +1022,7 @@ public:
         HOLD_BACK,        // the stick against the facing: the turnaround, then braking
         RELEASE,          // a neutral stick: braking, decelerating
         WALK_OFF,         // a small stick off the edge, from straight off to the edge's own line
-        LEAVE_ALONG,      // from a stop: the quickturn to idle, then a walk off along the edge toward the catch window, within 45 degrees of the edge's line; three frames
+        LEAVE_ALONG,      // from a stop or idle near the squish edge: the quickturn to idle, then a walk off that faces 45 degrees or more from straight off the edge, toward either end of it, at a drawn magnitude, held until Mario is in the air; kept where its fall has a catch ahead, with a dive in the air or without; up to seven frames; it ends on the departure, where FALL_TO_CATCH is the next move
         LEAVE_SLOW,       // from a stop within a walk's first frame of the squish edge: the stop's own frame where it still carries the landing's speed, then one frame of a walk off, the slowest that leaves the platform; one or two frames
         PUNCH_CANCEL,     // from a landing stop (its first frame too) or idle: B, the standing punch's first frame, a step of 10 in the facing, then a full stick at the facing, which cancels the punch into a walk that keeps the 10 and gains about 0.9 a frame, until the walk steps off the edge; four frames at most
         PARALLEL,         // a full stick along the edge, either way, held for one to six frames or until Mario is in the air: the run off along the edge. After one frame of braking it leaves at about 21 of speed facing far up the edge, and the fall after it moves 90 units and more up the edge
@@ -850,7 +1035,7 @@ public:
         AIR_DIVE,         // in the air, falling: B with that stick, a dive that adds 15 to the forward speed and keeps the fall's vertical speed (the maintainer's third example, 2026-10-21)
         NUT_STOP,         // from a stop: a walk and stop onto a NUT spot, the next frame's carry taking him off with no step of his own, then StrainBack's stick on that frame; two to twelve frames
         NUT_LAND,         // in the air: the stick that gives a platform frame, a hover within the band over the top or a touch down on a NUT spot, which the next frame drops him from; one or two frames
-        FALL_TO_CATCH     // in the air: the whole fall to a catch, one of the falls from here that end in one, as a search of them in the air model finds them, hover frames among them, drawn evenly over where along the squish edge it ends and how fast; up to the probe's window of frames; it fails where no fall from here is caught
+        FALL_TO_CATCH     // in the air: the whole fall to a catch, one of the falls from here that end in one, as a search of them in the air model finds them, hover frames among them and B, the dive in the air, on any one frame; drawn by whether it dives and on which frame, then evenly over where along the squish edge it ends and how fast; up to the probe's window of frames; it fails where no fall from here is caught
     };
 
     // How far from the pyramid's home the search lets Mario be, on each axis.
@@ -1001,20 +1186,17 @@ public:
     // The shortest fall a leave can have: a step leaves the ground only over a drop of more
     // than 100 units, and a fall from rest covers 84 in six frames and 112 in seven.
     static constexpr int MinFallFrames = 7;
-    // The most hover frames a fall has: frames in the air with the pyramid Mario's platform
-    // again, on which the tilt along the edge steps away from flat instead of toward it and
-    // the side under the squish edge stays steep for about 0.4 of a frame longer. The rule
-    // for falls that cannot be squished in time (FallInTime) allows every state this many,
-    // less those its fall has had. Measured 2026-11-24 with the fall's move seeking up to
-    // four: 22,415 and 19,241 states of two runs had three and none had four; of 28,674
-    // squish cancels none had more than two (ROADMAP 4.27).
-    static constexpr int MaxHoverFrames = 3;
+    // The most hover frames a fall has (BitfsScEndingMetrics::MaxHoverFrames has what they
+    // are and how the number was measured). The rule for falls that cannot be squished in
+    // time (FallInTime) allows every state this many, less those its fall has had.
+    static constexpr int MaxHoverFrames = BitfsScEndingMetrics::MaxHoverFrames;
     // How far inside the squish edge a stop may be for NutStop to be offered: one frame of a
     // walk at up to 8 and the deceleration after it cover 36 units at most.
     static constexpr float NutStopReach = 40.0f;
-    // How far inside the squish edge a stop may be for LeaveSlow to be offered: a walk from a
-    // stop starts at the stick's magnitude, 8 at most, so its first frame reaches no further.
-    static constexpr float LeaveSlowReach = 8.0f;
+    // How far inside the squish edge a stop may be for LeaveSlow to be offered
+    // (BitfsScEndingMetrics::LeaveSlowReach has why). The metric script plays the move's
+    // walks from idle within the same reach.
+    static constexpr float LeaveSlowReach = BitfsScEndingMetrics::LeaveSlowReach;
     // What a full stick across Mario's facing moves him sideways in a frame of air
     // (update_air_without_turn: 10 times the stick's magnitude), the strain that gets a fall
     // clear of the sweep or back over the platform; along the facing a full stick is 1.5.
@@ -1024,19 +1206,10 @@ public:
     // off it, and what B on a fall, the dive in the air, adds to it at once.
     static constexpr float ForwardStrain = 1.5f;
     static constexpr float AirDrag = 0.35f;
-    static constexpr float AirDiveSpeed = 15.0f;
-    // The fall's sticks (FallToCatch): this many directions from Mario's facing, evenly
-    // spaced and turned together by an angle drawn for the fall, at each of the magnitudes,
-    // and neutral; each is played in the air model on every frame of the search. On these
-    // the move found a squish cancel from each of 67 departures that have one by a full
-    // enumeration, over the stretch of the edge the enumeration has; a scratch build on 8
-    // directions and cells of 2 units missed 6 of 38 (ROADMAP 4.27).
-    static constexpr int FallYaws = 16;
-    static constexpr float FallMagnitudes[2] = { 32.0f, 16.0f };
-    // The cells a fall's catch is drawn over, evenly: this many units along the squish edge
-    // and this much of speed, the two things the falls of one departure differ in most.
-    static constexpr float FallDrawAlong = 2.0f;
-    static constexpr float FallDrawSpeed = 1.0f;
+    static constexpr float AirDiveSpeed = BitfsScEndingMetrics::AirDiveSpeed;
+    // The fall's sticks and the cells its catch is drawn over are the search's, in the
+    // metric script (BitfsScEndingMetrics::FallYaws, FallMagnitudes, FallDrawAlong and
+    // FallDrawSpeed).
     // The catches played in the game before the move gives up, should the game not squish
     // him on one. The search's squish is the game's own test, so the first is the catch
     // as a rule: one a call, on every call measured.
@@ -1059,6 +1232,21 @@ public:
     // The most frames the stick up the edge is held for: a run that has not left by then
     // is running along the edge, not off it.
     static constexpr int RunOffFrames = 10;
+    // The leave along the edge (LeaveAlong). Its stick from idle is drawn from this far off
+    // straight off the squish edge to the edge's own line, toward either end of the edge.
+    // A departure that faces this far from straight off or more has the fall as its next
+    // move, which the metric script says of a frame (BitfsScEndingMetrics::LeaveAlongFirst
+    // has why a dive needs such a facing).
+    static constexpr int LeaveAlongFirst = BitfsScEndingMetrics::LeaveAlongFirst;
+    // The stick's magnitudes, one drawn: those a walk from idle starts at, which is the
+    // stick's magnitude up to 8, and a full stick, which gains speed where the walk takes
+    // more than a frame to leave.
+    static constexpr float LeaveAlongMagnitudes[8] = { 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f, 32.0f };
+    // The most frames the stick is held for, and how far inside the squish edge the move is
+    // offered: a walk from idle begins at 8 at the most, and at the stick nearest straight
+    // off, 45 degrees from it, it then moves about 6 a frame toward the edge.
+    static constexpr int LeaveAlongFrames = 4;
+    static constexpr float LeaveAlongReach = 24.0f;
 
     Scattershot_BitfsScEnding(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args)
         : Alias_ScattershotThread_BitfsScEnding(scattershot), _args(args),
@@ -1131,11 +1319,10 @@ private:
     // the walk after a quickturn.
     static constexpr float LandingZones[3] = { 10.0f, 21.0f, DrLandingReach };
 
+    // What the stage was configured with. The script has no other data: it keeps nothing
+    // from one move to the next, and nothing from one pellet to the next (hard rule 3).
     BitfsScEndingArgs _args;
     int16_t _roughTargetAngle = 0;
-    // The fall's search (FallToCatch). It is set anew for every fall; it is a member so that
-    // its memory is kept from one fall to the next.
-    BitfsScEndingMetrics::FallSearch _fallSearch;
 
     Object* Pyramid();
     // The name of the move this step applied, for the CSV: the one of this step's options
@@ -1383,14 +1570,38 @@ private:
     bool PunchCancel();
     bool HoldBack();
     bool WalkOff();
-    // The leave the squish cancels of 2026-10-11 and 2026-10-13 have, as one move from a stop: the
-    // quickturn to idle, so that the walk starts the way the stick points, then the stick
-    // along the edge toward the catch window, turned outward by up to 45 degrees; the walk
-    // then drifts little outward while it falls, within what the sideways strain in the air
-    // cancels and the sweep catches (a leave straight off, the dive recover's landings' way,
-    // drifts out of the sweep's reach before the fall is deep enough). False, the frames
-    // written, when the quickturn does not reach idle.
+    // The leave along the edge (the maintainer, 2026-12-05; ROADMAP 4.27). From a stop at
+    // the squish edge: the quickturn to idle, so that a walk starts the way the stick
+    // points, then a walk off the edge that faces far from straight off it. It is the
+    // leave the dive in the air needs (the maintainer's third example: a dive recover to
+    // the edge, the quickturn, a walk off along the edge, the dive). A landing stop keeps
+    // the rollout's facing, which is toward the corner the run heads for, the edge's low
+    // end. A dive that way runs past that end, where no push fits. Facing up the edge, a
+    // dive brings Mario under the rising top sooner, which pays for the quickturn's two
+    // frames. Facing down it, a dive from further up the edge reaches the stretch where
+    // the edge is the right height.
+    //
+    // One leave is drawn and played: a stick from LeaveAlongFirst off straight off the
+    // edge to the edge's own line, toward either end of the edge, each end as likely as
+    // the other, at a magnitude drawn from LeaveAlongMagnitudes, held until Mario is in
+    // the air. The magnitude matters: a walk from idle starts at it, and the dive adds 15.
+    // In the runs of 2026-12-06 every leave up the edge that was kept left at 1 to 4 of
+    // speed, and those down the edge at 1 to 9. The leave is kept where its fall has a
+    // catch ahead, with a dive in the air or without (FallFrom): a leave with none
+    // would be a block with nothing to find from it. No kind of fall is asked for. The
+    // fall's move is the only move offered on such a departure (SelectMovementOptions),
+    // and it plays one of the falls the metric script found there. From idle the
+    // quickturn is left out. False, nothing kept, when the quickturn does not reach idle,
+    // the walk does not leave the platform off the squish edge, or its fall has no catch.
+    //
+    // Until 2026-12-06 the move was the quickturn and one frame of a full or a half stick
+    // within 45 degrees of the edge's line, toward the catch window. No squish cancel of
+    // a run ended in a dive then (ROADMAP 4.27).
     bool LeaveAlong();
+    // The leave's frames, written: the stick held from idle until Mario is in the air,
+    // LeaveAlongFrames at the most. True when that is a fall off the squish edge, no
+    // faster off it than a leave may be, the pyramid stepping fully on every frame.
+    bool PlayLeaveAlong(std::pair<int8_t, int8_t> stick);
     // The low-speed departure (the maintainer, 2026-11-22): from a stop at the squish edge,
     // the stop's own frame where it still carries the landing's speed, then one frame of a
     // walk off. A walk from a stop starts at the stick's magnitude, so of small sticks from
@@ -1424,24 +1635,23 @@ private:
     // one where he falls off the squish edge from a run at over 16, no faster off the edge
     // than a leave may be, the pyramid stepping fully on every frame. Two sticks that end
     // in the same leave count once. The leaves are then taken in a drawn order, and the
-    // first whose fall has a catch ahead is kept, by the fall's own search (FallHasCatch):
+    // first whose fall has a catch ahead is kept, by the fall's own search (FallFrom):
     // each leave that has one is as likely as another. No kind of fall is asked for. A
     // leave's falls are whatever the game allows from it, and the fall's move draws among
     // them afterwards: it is the only move offered on a run off's departure
-    // (SelectMovementOptions). False, nothing written, when no leave has a catch, which
-    // is 99 calls in 100.
+    // (SelectMovementOptions), and it plays one of the falls the metric script found
+    // there. False, nothing written, when no leave has a catch, which is 99 calls in 100.
     bool RunOff();
     // One leave of the run off, its frames written: the frames of the stick held back, then
     // the stick up the edge until Mario is in the air. True when that is a run off the
     // squish edge as RunOff asks it. The caller reverts the frames or keeps them.
     bool PlayRunOff(int brakeFrames, std::pair<int8_t, int8_t> stick);
-    // Whether a fall has a catch ahead: the fall's search from a Mario and a pyramid at a
-    // departure, on the fall's sticks.
-    bool FallHasCatch(const BitfsScEndingMetrics::AirStep::Mario& mario, const BitfsScEndingMetrics::AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int turn);
-    // The fall's sticks from a facing, as the game reads them and as the inputs that give
-    // them: neutral, and FallYaws directions at each of FallMagnitudes, turned together by
-    // `turn`. Two directions that come to the same input count once. Their count.
-    int FallSticks(int16_t facing, int turn, std::array<BitfsScEndingMetrics::FallSearch::Stick, 1 + FallYaws * 2>& sticks, std::array<std::pair<int8_t, int8_t>, 1 + FallYaws * 2>& inputs);
+    // The falls from the current frame that end in a catch, `state` being this frame's
+    // metrics: null where there is none. On a frame the fall is the next move from, they
+    // are the ones the metric script found (CustomScriptStatus::fall). On any other frame
+    // they are searched here, for this call (BitfsScEndingMetrics::SearchFall), and
+    // nothing of that search outlasts the call.
+    std::shared_ptr<const BitfsScEndingMetrics::Fall> FallFrom(const BitfsScEndingMetrics::CustomScriptStatus& state);
     bool Quickturn();
     bool CUpDecel();
     // The strain's frame, with the buttons given: B on a freefall frame is the dive in the air
@@ -1479,11 +1689,16 @@ private:
     // searched since 2026-11-30, ROADMAP 4.27). Every fall from here is played in the air
     // model on a grid of sticks (BitfsScEndingMetrics::FallSearch), hover frames among
     // them, and the falls that end in a catch are collected: a frame after which the
-    // pyramid squishes Mario where a push can cancel it. One is drawn, evenly over where
-    // along the squish edge the catches are and how fast he is at them, and its sticks are
-    // played in the game. The game is asked whether the next frame squishes him; a catch
-    // it refuses is dropped and another drawn. The move ends on the catch, where the probe
-    // tries the bully. It looks for no place and no speed of its own: what one departure
-    // has is what it draws from. False, nothing written, when this fall has no catch.
+    // pyramid squishes Mario where a push can cancel it. A fall may also dive: the search
+    // plays B, the dive in the air, on any one of its frames (2026-12-05). The falls are
+    // the metric script's on a frame the fall is the next move from, and searched for this
+    // call on any other (FallFrom). One catch is drawn. First whether the fall dives, by the dive's weight (weightAirDive)
+    // where it has catches both ways, and the frame it dives on, each frame as likely as
+    // another. Then evenly over where along the squish edge the catches are and how fast
+    // he is at them. Its sticks are played in the game, with B on the dive's frame. The
+    // game is asked whether the next frame squishes him; a catch it refuses is dropped and
+    // another drawn. The move ends on the catch, where the probe tries the bully. It looks
+    // for no place and no speed of its own: what one departure has is what it draws from.
+    // False, nothing written, when this fall has no catch.
     bool FallToCatch();
 };
