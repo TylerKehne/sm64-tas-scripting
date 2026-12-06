@@ -180,7 +180,7 @@ static BitfsCornerObjects ParseObjects(const json& parent, const std::string& wh
 
 PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDirectory)
 {
-	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "stages", "start" }, "the top level");
+	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "publish", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "stages", "start" }, "the top level");
 
 	PipelineConfig pipeline;
 	pipeline.baseDirectory = root.contains("baseDirectory")
@@ -208,6 +208,8 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	pipeline.outputDirectory = pipeline.Resolve(Optional<std::string>(root, "outputDirectory", ".", "the top level"));
 	if (root.contains("visualizer"))
 		pipeline.visualizer = pipeline.Resolve(Require<std::string>(root, "visualizer", "the top level"));
+	if (root.contains("publish"))
+		pipeline.publish = pipeline.Resolve(Require<std::string>(root, "publish", "the top level"));
 	pipeline.visualizeDefaults = root.value("visualize", json::object());
 	if (root.contains("visualize"))
 		CheckVisualizeKeys(pipeline.visualizeDefaults, "visualize");

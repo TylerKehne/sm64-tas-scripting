@@ -46,6 +46,8 @@ What the maintainer asked for (2026-12-03):
   are the squish cancels. A published run says where its rows came from: the commit, the
   seed, the config.
 - **Row**: one squish cancel.
+- **Duplicate**: a squish cancel with the same setup and the same state as another,
+  whatever its inputs and its run. The store keeps one copy of each ("Duplicates").
 - **Store**: the folder the database's files are in. It can be a folder on a disk or a
   bucket on Cloudflare R2, the host. The files are the same either way.
 - **Parquet**: a file format that holds a table column by column, compressed. A reader
@@ -930,8 +932,21 @@ What would change this: several people publishing at the same time, which needs 
 with a server (DuckLake on PostgreSQL, or Basin Catalog); or a need to see the store as it
 was at an earlier date, which snapshots give. The first no longer applies since the store
 went on R2 (2026-12-04): R2 writes a file on a condition, so the manifest is written only
-if nobody changed it since it was read, and publishes at the same time each add their run
-in turn ("The store").
+if nobody changed it since it was read. Publishes at the same time to different setups
+each add their run in turn. Of two to the same setup, the second is refused and has to be
+run again, since its check for duplicates did not see the other run's rows (the
+maintainer, 2026-12-05; "The store", "Duplicates").
+
+### One copy of each squish cancel
+
+The maintainer's decisions (2026-12-05): `publish` must not add duplicates. Two squish
+cancels are duplicates when their state is the same, while their inputs and their run's
+details, such as its seed, may differ. The copy already in the store stays, unless the new
+one has more information, as when a column was added after the stored row was published:
+then the new copy replaces it. Retracting a run removes all its squish cancels from the
+store, also those that another run found too, whose copies were left out. Of two publishes
+to one setup at the same time, the second is refused and has to be run again: `publish`
+does not check again and retry by itself. "Duplicates" under "The design" has how.
 
 ## The design
 
@@ -967,7 +982,9 @@ slow, and R2 bills it at the price of a write. The manifest can be made again fr
 files, since each file records which runs it holds and which files it replaced.
 
 Besides the live files, the manifest lists the retracted runs, each with who withdrew it,
-when and why ("A run"), and the files a merge replaced, each with when. A replaced file
+when and why ("A run"); the rows that a copy with values in more columns replaced, each with the run
+of that copy and when (`replacedRows`, "Duplicates"); and the files a merge replaced, each
+with when. A replaced file
 stays in the store for 24 hours, so that a reader whose session opened the store before
 the merge, or a mirror that read the manifest before it, still finds it. A merge run after
 that time deletes it.
@@ -975,7 +992,11 @@ that time deletes it.
 The manifest and `schema.json` are written only if nobody changed them since they were
 read: R2 takes a condition on a write, the file's version as it was read. A publish whose
 condition fails reads the manifest again and adds its run to that. So two publishes at
-once both get in, without a catalog server. A data file is written only where there is no
+once both get in without a catalog server, when they go to different setups. When both go
+to the same setup, the one that writes the manifest second is refused instead and has to
+be run again, since its check for duplicates did not see the other run's rows
+("Duplicates"). A data
+file is written only where there is no
 file of its name, so no upload replaces a file a reader may be reading.
 
 A mirror is a store in a folder whose manifest names the store it copies (`mirrorOf`).
@@ -1031,7 +1052,7 @@ vocabulary. Each number has the game's own type.
 
 | columns | what they are |
 |---|---|
-| `run`, `ordinal` | the run, and the squish cancel's number in it: together the row's name |
+| `run`, `ordinal` | the run, and the squish cancel's number in the run's solutions file: together the row's name. A squish cancel left out as a duplicate leaves a gap in the numbers ("Duplicates") |
 | `marioX`, `marioY`, `marioZ`, `fSpd`, `ySpeed`, `faceYaw` | Mario on the frame before the squish, where the row's inputs end |
 | `pyraNormX`, `pyraNormY`, `pyraNormZ`, `xzSum` | the pyramid's normal on that frame |
 | `edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing` | the same Mario in the squish edge's own terms, which mean the same on every setup |
@@ -1166,6 +1187,9 @@ leave out their squish cancels and input trees, and the `runs` view says `retrac
 them. The next merge drops those rows from the files and writes `retracted` into the
 run's own row, which stays.
 
+`solutions` is the run's own count of squish cancels. The store can hold fewer of its
+rows, since `publish` leaves out duplicates ("Duplicates").
+
 ### Publishing
 
 1. `bitfs-turn` runs as it does today and writes `solutions/<stage>.json`. New: beside it
@@ -1177,7 +1201,8 @@ run's own row, which stays.
      pins, or wafel v0.8.1's ("Which game builds a run may be made on");
    - the movie is the file committed under that path at that commit;
    - the run has a way back to its movies: it is deterministic, or its inputs are being
-     stored.
+     stored;
+   - at least one of its squish cancels is not a duplicate ("Duplicates").
 
    A run whose squish cancels were not played on the game is published too: a stage on
    the corner with its replay check turned off (`"replayOnGame": false`). The maintainer
@@ -1185,8 +1210,9 @@ run's own row, which stays.
    that kept 100,000 squish cancels, where its search took 352 s. The rows say
    whether their squish cancels were played on the game (`checkedOnGame`), and a row's
    movie is checked on the game when it is made ("Getting a row's movie").
-3. With stored inputs it builds the input tree, rebuilds every row's inputs from it and
-   compares them. It sorts the rows and writes the Parquet files.
+3. It leaves out the run's duplicates ("Duplicates"). With stored inputs it builds the
+   input tree from the rows it keeps, rebuilds every row's inputs from it and compares
+   them. It sorts the rows and writes the Parquet files.
 4. It shows what it is about to upload: the rows, the bytes, this run's input bytes a
    row, and the store's size and price a month after. It asks, unless told not to, and
    always when the price after is over the maintainer's figure ("No cap on the bill").
@@ -1196,8 +1222,82 @@ run's own row, which stays.
 Inputs are stored unless the publisher says `--inputs none`, which is allowed for a
 deterministic run only.
 
+The pipeline publishes an ending stage's run itself, as soon as the stage ends, when it
+is the official build and its config names `scripts/sc_db.py` as `publish` (the
+maintainer, 2026-12-05; the committed config does). It runs steps 2 to 4 as `sc_db.py
+publish <run manifest> --yes`, with nothing sent to its input, so it never waits for an
+answer: an upload that takes the price over the maintainer's figure is not added.
+`publish` exits 0 only when the run is in the store. When it does not, the run prints
+the command that publishes the run by hand, and goes on.
+
 The tool is a Python script with its own environment, like the viewer's. The pipeline
-gets no Parquet or network code.
+gets no Parquet or network code: to publish, it starts the script, as it starts the
+viewer.
+
+### Duplicates
+
+The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two squish
+cancels of one setup are duplicates when their state is the same: the ten values that
+`--export-row` checks against the game, which are the squish frame, Mario's x, y and z,
+his forward and vertical speed, his facing, and the pyramid's normal's x, y and z
+(`EXPORT_STATE` in `sc_db.py`). They are compared as numbers, so 0 and -0 count as the
+same. Everything else may differ: the inputs, how Mario left the platform, the run and its
+seed. The row's other state columns follow from those ten.
+
+Which copy the store keeps:
+
+- Of a run's own copies, the first in its solutions file. A later copy is kept in its
+  place only if it has a value in every column where the first has one, and in at least
+  one more.
+- Against the store, the row already there. The run's copy replaces that row only if it
+  has a value in every column where the row has one, and in at least one where the row
+  has none. That happens when a column was added after the row was published, or when the
+  run worked out its pushes or stored its inputs and the row's run did not. The views
+  leave a replaced row out at once. The manifest lists it under `replacedRows`, with the
+  run whose copy replaced it, and the next merge deletes it.
+- The rows of retracted runs do not count, nor rows replaced before.
+
+What `publish` does about them:
+
+- Before it asks whether to go ahead, it says how many of the run's squish cancels are
+  duplicates and which runs hold their copies, and how many rows of the store their copies
+  replace.
+- The rows it adds keep their numbers from the solutions file, with gaps where copies were
+  left out. A rerun makes a row's movie by that number, so the number cannot change. `m64` of a number
+  that was left out or replaced says so.
+- A run whose squish cancels are all duplicates is refused, since there is nothing to add.
+- If another publish adds a run to the same setup while this one runs, this one is refused
+  and has to be run again, since it was not checked against that run's rows. Otherwise
+  two runs could each keep a squish cancel the other has. `publish` does not check again
+  and retry by itself (the maintainer, 2026-12-05).
+
+A retract takes a run's squish cancels with it, also those that another run found too,
+since that run's copy is not in the store (the maintainer, 2026-12-05). `merge` drops
+replaced rows from the files. It also drops repeats published before `publish` looked for
+them, among the files it merges together, and keeps the earliest run's row. A file that
+`merge` leaves as it is keeps any repeats in it. Only files published before the check can
+hold repeats. On the store on R2 those are its two runs' files, which are small and in one
+folder, so the first merge takes both.
+
+What the check costs. It reads the ten columns for every row of the setup, about 10 bytes a
+row in the store's files, and the other columns only for the states the run shares with
+the store. On the store on R2 with its two runs (168,226 rows), a run of 6,602 new squish
+cancels was checked in 1.3 to 1.5 s. Opening the store took about 1 s of that, which every
+command pays. A run of 81,907 squish cancels that were all in the store took 2.7 to 3.1 s,
+since every row's other columns were read too. At the planning size, 625 million rows for
+a setup, the ten columns are about 6 GB. That is about 3 minutes from R2 at the 37 MB/s
+of "The test's first evening", and seconds from a mirror on an SSD.
+
+Measured on 2026-12-05, before the check was built. The store on R2 had 5 states twice in
+168,226 rows, each pair inside one run. In four of the pairs the only difference was
+whether C-up was held on the departure frame, which turns the camera and not Mario. Four
+runs in the normal mode from the same hand-overs had 10,083 squish cancels and shared 3
+states. One deterministic run made on both game builds gave the same 46 states twice. So
+duplicates come mostly from a deterministic run published twice.
+
+The two runs on R2 were published before the column `checkedOnGame` existed. A copy of
+one of their squish cancels published now, with its inputs, has a value in that column
+where their row has none, so it replaces their row.
 
 ### Getting a row's movie
 
@@ -1402,7 +1502,8 @@ size.
 ### What changes in the repository
 
 - `tasfw-bruteforcers/bitfs-turnaround/`: the run manifest, `--export-row` and
-  `--export-solution`. A test in `bitfs-turn --test` exports a row both ways and checks
+  `--export-solution`, and the publish after each ending stage that the config's
+  `publish` turns on ("Publishing"). A test in `bitfs-turn --test` exports a row both ways and checks
   the replay. Its `CMakeLists.txt` builds the commit and the branch into the binary when
   CI passes them (`TASFW_COMMIT`, `TASFW_BRANCH`), and `determinism-check.json` is the run
   the determinism check makes.
@@ -1434,9 +1535,13 @@ stage's movie export (`"export": false`), which writes a file for every solution
 
 - It stores squish cancels and their pushes only. The CSV's sampled states are not rows.
   Hand-overs are kept as files, not as a table to filter.
-- It does not remove a squish cancel that two runs both found. Each is a find of its run.
+- It does not keep a second copy of a squish cancel, whether two runs found it or one run
+  found it twice (the maintainer, 2026-12-05; "Duplicates").
 - The viewer does not read it. The database viewer does ("The database viewer").
-- It does not run the sweep. A sweep driver (ROADMAP 4.6) calls `publish` after each run.
+- It does not run the sweep. The pipeline publishes each ending stage's run itself
+  ("Publishing"), so a sweep driver (ROADMAP 4.6) only runs the pipeline. When another
+  publish to the same setup ran at the same time and the run's publish was refused, the
+  driver runs that publish again ("Duplicates").
 
 ### Build order
 
@@ -1987,3 +2092,64 @@ and with `--store`, which opened its store at once and did not keep it (16 check
 Started by its Windows launcher, it opened no console window, and its first window was
 still waiting 7 seconds later; with a broken settings file it showed the error in a
 message box. Nothing of it ran on Linux: the `.sh` was checked under Git Bash only.
+
+**One copy of each squish cancel** (2026-12-05):
+
+- `publish` leaves out duplicates and lets a copy with values in more columns replace a stored
+  row, as "Duplicates" says (the maintainer, 2026-12-05). The views leave replaced rows
+  out, `merge` deletes them and removes repeats published before among the files it
+  merges, and `m64` and `retract`
+  say what became of a squish cancel's other copies.
+
+It was checked with a script that is not in the repository, on stores in folders, with
+the two runs that the release of commit 7fa4d3f made (the same deterministic run on both
+game builds) and copies of them changed for each case (43 checks):
+
+- the second run refused, every squish cancel a duplicate, and the first run's rows kept;
+- a copy with 8 new states, 2 repeats inside the run and 36 states in the store: the 8
+  added under their own numbers, each with its own inputs back from the input tree, and
+  of two copies inside the run the later one kept, since it had a value the first lacked;
+- a copy with its pushes worked out: it replaced the 46 stored rows. The views and a
+  mirror left them out, and while the files still held them the database viewer would not
+  take a column's range from the files' statistics. `merge` then deleted them. In the
+  other order, the copy without pushes came second and was refused;
+- a copy with stored inputs replacing rows published without them, and the other order
+  refused;
+- a column added since the stored rows were published, `checkedOnGame`, left out of the
+  first run's file by a version without it: the second run's copies replaced those rows;
+- a retracted run, whose squish cancels were then published from the other run, and
+  `merge` dropping the retracted rows;
+- 46 repeats published by the version committed before this one, which `merge` removed,
+  keeping the earlier run's rows;
+- a publish that another publish to the setup overtook, refused, and published again.
+
+Read only, on the store on R2: the check found the 81,907 squish cancels of the store's
+first run among its rows, and one repeat inside that run. All of them would have replaced
+their rows, since that run's files have no `checkedOnGame`. Nothing of it ran on Linux.
+Not measured: how much a long list of replaced rows slows a query, and what a merge costs
+when a few replaced rows make it rewrite many files of 1 GB (ROADMAP 4.7).
+
+**Publishing from the pipeline** (2026-12-05):
+
+- The official build publishes each ending stage's run as the stage ends, when the config
+  names `publish`, as the committed one does ("Publishing"; the maintainer, 2026-12-05).
+  `publish` exits 1 when it adds nothing, so the pipeline can tell.
+
+It was checked on the determinism check's ending (5,000 shots, 46 squish cancels, 24 s),
+in folders whose names hold a space:
+
+- a local build ran the stage and said it does not publish;
+- a build made as the official build is, with a made-up commit built in. With a stand-in
+  for `sc_db.py` that exits 0, the run said the stage's run is in the database; with one
+  that exits 1, it said it was not, and printed the command to publish it by hand. The
+  stand-in got the run manifest's path whole, and nothing on its input. The run exited 0
+  both times;
+- the same build with the real `sc_db.py`, publishing to an empty folder: `publish`
+  refused the made-up commit, which has no release, and the folder stayed empty;
+- `--export-solution` on that build: the stage ran again and wrote the movie, and nothing
+  was published;
+- `publish` with nobody to answer its question: it printed "nothing added" and exited 1.
+
+A case in `tasfw-tests` (`test_pipeline.cpp`) checks that the config's `publish` is read and
+resolved as every path is. Not run: a real official build, which comes with the first
+release that has this change, and Linux.

@@ -350,8 +350,9 @@ skipping matters most there (below, "What it costs").
   columns. DuckDB has those footers already, so nothing more is fetched. A text column
   such as `run` is read by a query, since a file's statistics may hold text cut short.
   So are the setup's three columns, which come from the folders' names, not from the
-  files. While rows of a retracted run are still in the files, the statistics would count
-  them, so the query reads every column instead, until a `merge` drops those rows.
+  files. While rows of a retracted run, or rows that a copy with values in more columns replaced,
+  are still in the files, the statistics would count them, so the query reads every column
+  instead, until a `merge` drops those rows.
 
 Two other ways were slower. One query with a `FILTER (WHERE ...)` clause on each of its
 aggregates was 25 times slower in DuckDB on a disk, even with every clause

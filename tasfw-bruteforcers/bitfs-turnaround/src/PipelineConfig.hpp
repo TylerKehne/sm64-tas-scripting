@@ -62,6 +62,7 @@ struct PipelineConfig
 	std::filesystem::path m64;
 	std::filesystem::path outputDirectory;
 	std::optional<std::filesystem::path> visualizer; // "visualizer": the viewer's path (analysis/visualizer.py), required by a stage's "visualize"
+	std::optional<std::filesystem::path> publish;    // "publish": scripts/sc_db.py, with which the official build publishes each ending stage's run when the stage ends (README.md, "Publishing from the pipeline"); absent: no run is published
 	nlohmann::json visualizeDefaults;                // "visualize" at the top level: defaults a stage's own block overrides key by key
 	nlohmann::json scattershotDefaults;
 	std::optional<BitfsCornerObjects> objects; // "objects" at the top level: the corner's objects for every corner stage that names none of its own; absent when the config has none

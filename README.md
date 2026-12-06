@@ -212,6 +212,27 @@ local build `null` for both ("The official build"). An ending's
 solutions file names its setup too: `setup`, the pyramid's slot, the corner and the squish
 edge (`x` or `z`).
 
+**Publishing from the pipeline.** When the config names `scripts/sc_db.py` as `publish`,
+as the committed one does, the official build publishes each ending stage's run as soon
+as the stage ends (the maintainer, 2026-12-05). It runs `sc_db.py publish <the stage's
+run manifest> --yes` and waits for it, so what `publish` prints is in the run's output.
+Nothing is sent to that command's input, so it never waits for an answer. `publish` asks
+before an upload that would take R2's price over $20 a month, even with `--yes` ("The
+solutions database"). From the pipeline nobody answers, so such an upload is not added.
+`publish` exits 0 only when the run is in the store, and the run then says so. Otherwise
+the run says the stage was not published, and prints the command that publishes it by
+hand. When `publish` refused because another publish to the same setup ran at the same
+time, running that command is all it takes. The stage's solutions and run manifest are
+kept either way, and the run goes on. A local build
+skips the step and says why: `publish` takes only the official build's runs ("The
+official build"). A stage run again only to make a movie (`--export-solution`, as
+`sc_db.py m64` runs it) publishes nothing, nor do `--test`, `--dry-run` and
+`--export-row`. On Windows the step starts the first `python` on the `PATH`, on Linux the
+first `python3`. `sc_db.py` then runs in its own environment. Where that environment does
+not exist yet, the first publish makes it, and that needs Python 3.11 or later ("The
+solutions database"). It publishes to the store `SC_DB_STORE` names, else to the store on
+R2, with the key from the environment.
+
 `--export-row <file> --out <out.m64>` makes one squish cancel's movie and checks it. The
 file is a solutions file with one solution, which `sc_db.py m64` writes from a row of the
 database. It plays the source movie to the file's start frame on the config's game,
@@ -299,6 +320,7 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 	"m64": "../../res/source.m64",
 	"outputDirectory": "../../analysis",
 	"visualizer": "../../analysis/visualizer.py",
+	"publish": "../../scripts/sc_db.py",
 	"visualize": { "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
 	"scattershot": { "maxShots": 3000, "maxSolutions": 100, "seed": 6, "deterministic": false, "...": "any Configuration field" },
 	"targetNx": -0.1792, "targetNz": 0.3929998875,
@@ -370,6 +392,9 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   block, overridden key by key by the stage's own; it enables nothing on its own. The
   committed one fixes a 900-by-900 window on the pyramid and names `MarioAction`
   categorical; the `dr` stage's own list adds `Oscillation`, `Crossing` and `Phase`.
+- `publish`: optional, the path of `scripts/sc_db.py`. With it, the official build
+  publishes each ending stage's run to the solutions database as soon as the stage ends
+  ("Publishing from the pipeline"). The committed config has it; a local build skips it.
 - A stage has a unique `name`, a `type` (`bitfs-turn --list`), a `startFrame`, optionally its
   own `m64`, an `input` (the name of an earlier stage), `args` for the stage type, a `select`
   applied to its output, `export`, a `resource` (`game`, the default: the DLL, one copy per
@@ -1084,8 +1109,12 @@ The official build is `bitfs-turn.exe` as CI builds it from a pushed commit. Onl
 can be published to the solutions database, and a reader who makes a published run again
 needs the very file that made it ("The solutions database"). A build made on your own
 machine cannot be that file. The build picks its instruction set from the machine, and
-MSVC writes the time of the build into the binary. So the official build is made once for
-each commit, by CI, and kept.
+MSVC writes the time of the build into the binary. Two more things differ even with the
+official build's preset (`-Config Official`). A different version of the compiler
+generates different code; each release's notes name the version CI used. And the binary
+holds the paths of its source files, which begin with the folder it was built in: the
+test cases built in for `--test` record their file names. So the official build is made
+once for each commit, by CI, and kept.
 
 `.github/workflows/official-build.yml` makes it on every push to `master`, and by hand for
 any branch (on GitHub: Actions, "official build", "Run workflow"). It builds with the
@@ -1104,6 +1133,10 @@ build: the official build of commit <40 hex digits> on master
 build: a local build; scripts/sc_db.py publish refuses its runs and takes the official build's (README.md, "The official build")
 ```
 
+When its config names `publish`, as the committed one does, the official build says on
+the next line that it will publish each ending stage's run as the stage ends ("Publishing
+from the pipeline").
+
 The official build runs on 64-bit Windows, on a processor with AVX2. It needs the latest
 Visual C++ v14 Redistributable (x64), from https://aka.ms/vc14/vc_redist.x64.exe. A
 program needs a Visual C++ runtime at least as new as the Visual Studio that built it. The
@@ -1113,7 +1146,10 @@ Visual Studio 2022 needs the update.
 Run it in a clone of this repository at its commit, with the copies of the game that
 "Runtime inputs" describes, and name the config, since none comes with it: `bitfs-turn.exe
 --config tasfw-bruteforcers/bitfs-turnaround/config.json`. A config's relative paths are
-read from the config's own folder, unless it sets `baseDirectory`.
+read from the config's own folder, unless it sets `baseDirectory`. What counts is the
+file, not the machine: the runs it makes on your machine are the official build's, and
+`publish` takes them. `sc_db.py` keeps each release it downloads in
+`build/releases/<commit>/`.
 
 **The determinism check.** A run that stores no inputs is made again on the reader's
 machine to get a row's movie. That works only if a deterministic run finds the same squish
@@ -1122,7 +1158,8 @@ deterministic run on two machines and compares the two. On two runners of differ
 Windows images, `windows-2022` and `windows-2025`, the release's binary runs
 `tasfw-bruteforcers/bitfs-turnaround/determinism-check.json`: the ending from the
 southwest example's last crossing, 5,000 shots on 4 threads, deterministic, with the cost
-model off so that the work counts are exact. It then writes the movie of the run's first
+model off so that the work counts are exact. That config names no `publish`, so the check
+publishes nothing ("Publishing from the pipeline"). It then writes the movie of the run's first
 squish cancel (`--export-solution 0`). `scripts/determinism_check.py` compares the two runs:
 the solutions file by its SHA-256 and its count; the frame advances, saves and loads; the
 binary, the game and the source movie; and the movie written. Any difference fails the
@@ -1197,7 +1234,10 @@ on macOS. The environment variable `SC_DB_SETTINGS` names another file. It holds
 of the mirrors made on this machine (below) and the store last chosen in the database viewer.
 
 `publish` reads an ending stage's run manifest: the one it is given, or the one in the
-output directory's `solutions/`. It refuses the run unless all of these hold:
+output directory's `solutions/`. The pipeline runs it after each ending stage of the
+official build when its config names `publish` ("Publishing from the pipeline"). It exits
+0 only when the run is in the store. It exits 1 when it refuses the run, or when its
+question is answered no. It refuses the run unless all of these hold:
 
 - the stage is an ending, and its manifest names its setup;
 - the run was made by the official build of a commit ("The official build"). `publish`
@@ -1215,7 +1255,8 @@ output directory's `solutions/`. It refuses the run unless all of these hold:
   be in your clone (`git fetch` it when it is not);
 - there is a way back to the movies: the inputs are stored (the default), or the run was
   deterministic (`--inputs none`);
-- the run found a squish cancel and is not in the store already;
+- the run found a squish cancel and is not in the store already, and at least one of its
+  squish cancels is not a duplicate (below);
 - every solution's inputs run without a gap from the start frame to the frame before its
   squish, every metric has a column, and every float is a 32-bit float;
 - in a run that worked out its pushes, every solution lists them as `bitfs-turn` writes
@@ -1230,6 +1271,25 @@ cancel was played on the game before it was kept: by a stage on the game, or by 
 stage's replay check. It is false where it was not. Rows published before the column
 existed read it as empty; every one of them was checked, since `publish` refused the
 others then. A movie is checked on the game when `m64` makes it, whatever the column says.
+
+The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two squish
+cancels of one setup are duplicates when their state is the same: the squish frame,
+Mario's x, y and z, his forward and vertical speed, his facing, and the pyramid's normal,
+the values `--export-row` checks against the game. Their inputs, how Mario left the
+platform, and the run and its seed may differ. `publish` leaves out a squish cancel whose
+state comes earlier in the run or is in a row of the store, and before it asks whether to go ahead it says how
+many it leaves out and which runs hold their copies. The rows it adds keep their numbers
+from the solutions file, so the numbers have gaps, and `m64` of a number left out says so.
+The run's row keeps the run's own count in `solutions`. A copy that has a value in every
+column where the stored row has one, and in at least one more, replaces that row instead:
+as when a column was added after the row was published, or when the run worked out its
+pushes or stored its inputs and the row's run did not. The views leave a replaced row out
+at once, the manifest lists it (`replacedRows`), and the next `merge` deletes it. The rows
+of retracted runs do not count. A publish that another publish to the same setup
+overtakes is refused, and has to be run again. The check reads the state's columns for
+every row of the setup, about 10 bytes a row. On the store on R2 as it was on 2026-12-05,
+a run of 6,602 squish cancels was checked in 1.3 to 1.5 s, about 1 s of it opening the
+store (docs/solutions-database.md, "Duplicates").
 
 Then it builds the run's input tree: the inputs its squish cancels share, each stretch
 stored once (docs/solutions-database.md, "The input tree's table"). It puts every row's
@@ -1250,7 +1310,9 @@ answer. $20 is the maintainer's figure (2026-12-04); the environment variable
 The files go in first, each written only where the store has no file of its name. Then
 `schema.json` and `manifest.json` are written, each only if nobody changed it since it was
 read; if somebody did, `publish` reads it again and adds to that. So two publishes at once
-both get their runs in. A reader goes by the manifest, so no reader sees a run until all
+both get their runs in when they go to different setups. Of two to the same setup, the
+second is refused and has to be run again, since its check for duplicates did not see the
+other run's rows (above). A reader goes by the manifest, so no reader sees a run until all
 its files are there.
 
 `sql` prints the statements that open the store in DuckDB: a view over each table,
@@ -1261,7 +1323,8 @@ its squish, and a join on the list gives each push's distance and angle
 first adds `approachName` and
 `leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
 `pyramid`, `corner` and `edge`, taken from the names of its folders. The views leave out
-the rows of retracted runs (below). A view has every column of its table, even one that
+the rows of retracted runs (below), and the rows that a copy with values in more columns replaced
+(above). A view has every column of its table, even one that
 none of the store's files has yet, such as a column added to `sc_db.py` since the
 store's last publish: that column is empty in every row. For the store on R2 the
 statements begin with the key and the settings of docs/solutions-database.md,
@@ -1328,13 +1391,17 @@ not undone. A `retract` or a `merge` does not bring the mirrors up to date: the 
 withdraws every run of that commit's official build. The store's manifest lists the
 retracted runs, with who withdrew them and when. From then on the views leave their rows
 out, the `runs` view says `retracted` for them, and `m64` gives the reason. The rows stay
-in the files until the next `merge` drops them; a run's own row stays, marked.
+in the files until the next `merge` drops them; a run's own row stays, marked. A squish
+cancel that another run found too goes with the retracted run, since the store has no
+other copy of it (the maintainer, 2026-12-05).
 
 `merge` merges the store's small files into large ones. In each folder of a table, the
 files under 1 GB (`--file-mb`) are merged when there are two or more, into files of about
 1 GB. The squish cancels are written in the order filters skip by
 (docs/solutions-database.md, "Filtering 102 million rows"). A file that holds rows of a
-retracted run is rewritten without them, whatever its size. `merge` shows what it made
+retracted run, or replaced rows, is rewritten without them, whatever its size. `merge`
+also drops repeats of a squish cancel published before `publish` looked for them, among
+the files it merges together, and keeps the earliest run's row. It shows what it made
 and the price after, and asks as `publish` does. The new files go in first; then one write
 of the manifest puts them in the old ones' place. The old files stay in the store for 24
 hours (`--keep-hours`). A reader whose session opened the store before, or a mirror that

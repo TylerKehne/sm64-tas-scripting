@@ -18,10 +18,13 @@
 // database, and --export-solution by a rerun of its stage (scripts/sc_db.py m64); --push
 // then prints one of the row's pushes, played on the game. A run says whether this is the
 // official build, which CI makes and which alone publishes, or a local one (README.md, "The
-// official build").
+// official build"). When the config names scripts/sc_db.py as "publish", the official build
+// publishes each ending stage's run as soon as the stage ends (README.md, "Publishing from
+// the pipeline").
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -433,6 +436,48 @@ namespace
 		return pipeline.SolutionsFile(stageName).replace_extension(".run.json");
 	}
 
+	// An ending stage's run to the solutions database, when the stage has ended and the config
+	// names scripts/sc_db.py as "publish" (README.md, "Publishing from the pipeline"). Only the
+	// official build's runs are published, so a local build says why it skips. sc_db.py
+	// publish runs as a person would run it, with --yes, and with nothing on its input, so it
+	// never waits for an answer; it exits 0 only when the run is in the store. The stage's
+	// solutions and run manifest are kept whatever sc_db.py says, and a run it did not
+	// publish can be published by hand.
+	void PublishRun(const PipelineConfig& pipeline, const fs::path& manifest, size_t count)
+	{
+		if constexpr (BuildCommit.empty())
+			std::printf("    publish: not published, since scripts/sc_db.py publish takes only the official build's runs (README.md, \"The official build\")\n");
+		else
+		{
+			const fs::path& script = *pipeline.publish;
+			if (count == 0)
+			{
+				std::printf("    publish: nothing to publish, the stage kept no squish cancel\n");
+				return;
+			}
+			if (!fs::exists(script))
+			{
+				std::printf("    publish: not published: %s, the config's \"publish\", does not exist\n", script.string().c_str());
+				return;
+			}
+			// The Python's name, the shell's quotes and its null device are the one platform
+			// difference here.
+#if defined(_WIN32)
+			const std::string python = "python", quote = "\"", noInput = "<NUL";
+#else
+			const std::string python = "python3", quote = "'", noInput = "</dev/null";
+#endif
+			const std::string byHand = python + " " + quote + script.string() + quote + " publish " + quote + manifest.string() + quote;
+			const std::string command = byHand + " --yes " + noInput;
+			std::printf("    publish: %s\n", command.c_str());
+			std::fflush(stdout); // sc_db.py writes to the same console or file
+			if (std::system(command.c_str()) == 0)
+				std::printf("    publish: the run is in the solutions database\n");
+			else
+				std::printf("    publish: not published; sc_db.py says why above. To publish it by hand: %s\n", byHand.c_str());
+		}
+	}
+
 	void ListStages(const PipelineConfig& pipeline)
 	{
 		std::printf("stage types:\n");
@@ -582,6 +627,11 @@ namespace
 		if (!options.start.empty())
 			pipeline.SetStart(options.start);
 		PrintBuild();
+		if constexpr (!BuildCommit.empty())
+		{
+			if (pipeline.publish && !options.exportSolution)
+				std::printf("publish: each ending stage's run goes to the solutions database when the stage ends (\"publish\" in the config)\n");
+		}
 		if (options.list)
 		{
 			ListStages(pipeline);
@@ -829,6 +879,11 @@ namespace
 					throw std::runtime_error("cannot write " + file.string());
 				std::printf("    manifest: %s\n", file.string().c_str());
 			}
+
+			// The run to the solutions database, unless the stage runs again only to make a
+			// movie (--export-solution, as scripts/sc_db.py m64 runs it).
+			if (stage.type == "sc-ending" && pipeline.publish && !options.exportSolution)
+				PublishRun(pipeline, fs::absolute(ManifestFile(pipeline, stage.name)).lexically_normal(), count);
 
 			produced[stage.name] = std::move(output);
 			return count;

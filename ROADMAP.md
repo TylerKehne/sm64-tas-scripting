@@ -2221,7 +2221,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       The fourth is built (2026-12-04; the design, "Built"): the store on R2. `sc_db.py`
       works on the bucket by default, `r2://sm64-bitfs-squish-cancels`, with a reader's or
       the publisher's key from the environment, which it never prints. Its writes are
-      conditional, so two publishes at once both get their runs in. DuckDB writes the
+      conditional, so two publishes at once both get their runs in when they go to
+      different setups. Of two to the same setup, the second is refused and has to be run
+      again, since its check for duplicates did not see the other run's rows (below). DuckDB writes the
       store's files now, 12% smaller than pyarrow's. `mirror`, `retract` and `merge` are
       built. The maintainer's decisions that day: an upload that leaves R2's price over $20
       a month is asked about even with `--yes`, and a mirror is opened with `--store`, by
@@ -2341,6 +2343,70 @@ goals are (status as stated by the maintainer, 2026-09-08):
         where the store keeps them 24 hours for a reader that opened it before. A database
         viewer open on that mirror then fails on its next query until the store is opened
         again (Change…, Open).
+
+      The store keeps one copy of each squish cancel (the maintainer, 2026-12-05; the
+      design, "Duplicates"). Two squish cancels of one setup are duplicates when their
+      state is the same, the ten values `--export-row` checks: the squish frame, Mario's
+      position, speeds and facing, and the normal. Their inputs, how Mario left the
+      platform, and the run with its seed may differ. `publish` leaves out a squish cancel
+      whose state is in the store or earlier in the run, and refuses a run with nothing
+      new. The maintainer's decisions the same day: the stored row stays, unless the new
+      copy has a value in every column where the row has one and in at least one more, as
+      when a column was added after the row was published. Then the new copy replaces it:
+      the views leave the old row out, and the next `merge` deletes it. Retracting a run
+      removes all its squish cancels from the store, also those another run found too,
+      since that run's copy is not in the store. Of two publishes to one setup at the same
+      time, the second is refused and has to be run again: `publish` does not check again
+      and retry by itself, so a sweep (4.6) that runs several pipelines at once has to run
+      a refused publish again. `merge` also removes repeats published before
+      the check existed, among the files it merges together, and keeps the earliest run's
+      copy; on R2 the first merge takes both runs' files. Measured before it was built:
+      the store on R2 had 5 states twice in 168,226 rows, each pair inside one run; four
+      runs in the normal mode from the same hand-overs shared 3 states in 10,083; one
+      deterministic run made on both game builds gave the same 46 twice. A script outside
+      the repository checked it on stores in folders (43 checks). On the store on R2 the
+      check of a run of 6,602 new squish cancels took 1.3 to 1.5 s, about 1 s of it
+      opening the store. Open:
+      - At the planning size, 625 million rows for a setup, the check reads about 6 GB of
+        the store's state columns for every publish: about 3 minutes from R2 on the
+        maintainer's internet connection, seconds from a mirror on an SSD. Reading the check from an
+        up-to-date mirror on the publishing machine is not built. Done when a publish from
+        a machine with a current mirror of the setup reads the check from the mirror, and
+        says when it cannot.
+      - The view `squish_cancels` leaves replaced rows out by a list of their numbers,
+        written into its SQL until the next merge. A run that replaces many rows makes that list
+        long, and how much a long list slows a query is not measured. Done when a query
+        on a store whose `replacedRows` lists 100,000 rows is timed against the same
+        store without them, and the design has the result.
+      - `merge` rewrites every file that holds a replaced row, whatever its size, as it
+        does for a retracted run's rows. Merged files are about 1 GB, so a run that
+        replaces a few rows spread over many files makes the next merge rewrite all of
+        them. Not measured. Done when such a merge is timed at the planning size, and the
+        design says whether a replaced row waits for its file's own merge instead.
+      - Both runs on R2 were published before `checkedOnGame` existed. So a copy of one
+        of their squish cancels published now, with its inputs, replaces their row. That
+        follows from the maintainer's rule, and is noted here because it applies to every
+        row on R2 today.
+      - Neither `sc_db.py` nor the viewer has a test in CI, as above; this change too was
+        checked only with a script outside the repository.
+
+      The pipeline publishes each ending stage's run itself (the maintainer, 2026-12-05;
+      README.md, "Publishing from the pipeline"). With `"publish"` in the config, the
+      official build runs `sc_db.py publish <run manifest> --yes` as soon as an ending
+      stage ends, with nothing sent to its input, and says whether the run is in the
+      store. A local build skips it and says why. The maintainer's choice that day: the
+      entry is on in the committed config, so every ending run of the official build
+      publishes. `publish` now exits 1 when it adds nothing, so the pipeline can tell. A
+      publish refused because another publish to the same setup ran at the same time is
+      not tried again: the run prints the command that publishes it by hand. The step starts
+      `python` on Windows and `python3` on Linux; the config cannot name another. It was
+      checked on the determinism check's ending, with a build made as the official build
+      is and a made-up commit built in (the design, "Built"). Nothing of it has run on
+      Linux. Open:
+      - No official build has published from the pipeline yet: the first release with this
+        change is the first that can. Done when an official build's run of the committed
+        config publishes its ending to the store on R2 as the stage ends, and the run's
+        output says so.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
