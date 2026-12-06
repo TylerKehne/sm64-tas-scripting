@@ -4,6 +4,34 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-05: publish leaves out duplicates (ROADMAP 4.7)
+
+Not a framework change; `scripts/sc_db.py` (`duplicates`, `publish`, the views and
+`merge`). Before it adds a run, `publish` now looks for each of the run's squish cancels in
+the store and in the run itself (docs/solutions-database.md, "Duplicates"). To do that it
+opens the store's views, which a publish did not do before. It reads the setup's ten state
+columns, about 10 bytes a row in the store's files, and the other columns only for the
+states the run shares with the store. All of this is new work for a publish, so the
+check's own time is what a publish gains. A store with no replaced rows gets the same view
+statements as before, byte for byte.
+
+| The check of a run against the store on R2 (two runs, 168,226 rows), three tries each | Time |
+|---|---|
+| A run of 6,602 squish cancels, none of them in the store | 1.50, 1.32 and 1.27 s |
+| A run of 81,907 squish cancels, all in the store (the store's own first run, checked as if published again) | 3.09, 2.76 and 2.70 s |
+
+About 1 s of each is opening the store, as in the entry below (0.95 and 1.01 s). The
+second run takes longer because every column of the 81,907 matched rows is read, to see
+which copy has values in more columns. At the planning size, 625 million rows for a setup, the ten
+columns are about 6 GB: about 3 minutes from R2 at the 37 MB/s measured for the design,
+seconds from a mirror on an SSD. Reading the check from a mirror is not built (ROADMAP
+4.7).
+
+Not measured: a query on a store with many replaced rows, whose numbers the view
+`squish_cancels` lists in its filter until the next merge; and `merge` at scale. It now
+groups the rows of the files it merges together by their ten state values to drop repeats, and rewrites every file
+that holds a replaced row, whatever its size. Both are open in ROADMAP 4.7.
+
 ## 2026-12-05: a store's views get the columns that none of its files has (ROADMAP 4.7)
 
 Not a framework change; `scripts/sc_db.py` (`Store.connect`) and the database viewer's

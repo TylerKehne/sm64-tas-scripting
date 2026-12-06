@@ -385,6 +385,25 @@ TEST_CASE("start names the stage a run begins at, or an oscillation pass of the 
 	CHECK_THROWS_WITH_AS(p.SetStart("first:1"), doctest::Contains("oscillation"), std::runtime_error);
 }
 
+// The publish after each ending stage (README.md, "Publishing from the pipeline"): the top
+// level's "publish" names scripts/sc_db.py, resolved as every path is; without it nothing is
+// published. Whether a run publishes is the official build's alone, which main.cpp decides.
+TEST_CASE("The top level's publish names the script that publishes an ending's run, resolved against the file")
+{
+	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };
+	json config = BaseConfig();
+	CHECK_FALSE(parse(config).publish.has_value());
+	config["publish"] = "../scripts/sc_db.py";
+	PipelineConfig p = parse(config);
+	REQUIRE(p.publish.has_value());
+	CHECK(p.publish->generic_string() == "base/scripts/sc_db.py");
+	config["publish"] = true; // a path, not a switch
+	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("publish"), std::runtime_error);
+	json misspelt = BaseConfig();
+	misspelt["publsh"] = "../scripts/sc_db.py";
+	CHECK_THROWS_WITH_AS(parse(misspelt), doctest::Contains("publsh"), std::runtime_error);
+}
+
 // The squish edge the setup targets is stated once, at the top level (the maintainer,
 // 2026-11-24): "x" or "z", the axis the edge runs along (uscx, uscz). The oscillation stages
 // and the ending read it from the pipeline (Stages.cpp), so the same stages serve either.

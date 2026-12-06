@@ -15,9 +15,14 @@ folder on a disk, a mirror of the store on R2 among them.
 
 publish reads the run manifest bitfs-turn writes beside a stage's solutions
 (solutions/<stage>.run.json), checks the run, the binary that made it among the checks: it
-has to be the official build of its commit, CI's, from the commit's release. It builds the
-run's input tree, writes the run's rows, tree and run row as Parquet, shows what it is
-about to add and asks, then adds the files to the store's manifest. sql prints the
+has to be the official build of its commit, CI's, from the commit's release. It leaves out
+the run's duplicates: a squish cancel with the same state as a row of the setup's in the
+store, or as an earlier one of the run. A copy that has values in columns where the stored
+row has none replaces that row instead. It builds the run's input tree, writes the run's
+rows, tree and run row as Parquet, shows what it is about to add and asks, then adds the
+files to the store's manifest. It exits 0 only when the run is in the store; the pipeline,
+which runs publish itself after each ending stage of the official build when its config
+names it, goes by that. sql prints the
 statements that open the store in DuckDB, or runs a query after them. m64 makes a row's
 movie: from a run that stores its inputs it joins the row's inputs from the run's tree and
 has bitfs-turn play them on the game, compare the state with the row's and write the movie
@@ -28,8 +33,9 @@ store, or one setup's squish cancels, or some tables, to a folder, and brings th
 date when run again. It puts the folder on this machine's list of mirrors, and publish then
 brings every mirror on the list of the store it publishes to up to date. retract withdraws
 runs: their rows are left out from then on. merge merges small files into large ones and
-drops the retracted runs' rows. Neither brings a mirror up to date: the next publish does,
-or mirror run again.
+drops the retracted runs' rows, the replaced rows, and any repeats of a squish cancel among
+the files it merges.
+Neither brings a mirror up to date: the next publish does, or mirror run again.
 
 The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
 SC_DB_STORE; else the store on R2. R2 takes a key from the environment variables
@@ -217,7 +223,9 @@ DUCKDB_TYPES = {"string": "VARCHAR", "binary": "BLOB", "bool": "BOOLEAN", "int8"
                 "int64": "BIGINT", "uint16": "USMALLINT", "uint32": "UINTEGER", "float32": "FLOAT", "float64": "DOUBLE",
                 "list<uint32>": "UINTEGER[]"}
 
-# The row's state that bitfs-turn --export-row compares with the game's, bit for bit.
+# The row's state: what bitfs-turn --export-row compares with the game's, bit for bit. Two
+# squish cancels of one setup with the same state are duplicates, and the store keeps one of
+# them (publish; docs/solutions-database.md, "Duplicates").
 EXPORT_STATE = ["squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "faceYaw", "pyraNormX", "pyraNormY", "pyraNormZ"]
 
 
@@ -637,8 +645,21 @@ def sql_text(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def kept_rows(retracted, replaced_rows):
+    """The condition the squish cancels' rows are kept on, in the views and in a merge: not a
+    retracted run's, and not a row the manifest lists as replaced (replacedRows; publish).
+    None when it keeps every row."""
+    conditions = [f"run NOT IN ({', '.join(sql_text(run) for run in retracted)})"] if retracted else []
+    replaced = {}
+    for entry in replaced_rows:
+        replaced.setdefault(entry["run"], set()).update(entry["ordinals"])
+    conditions += [f"NOT (run = {sql_text(run)} AND ordinal IN ({', '.join(str(o) for o in sorted(ordinals))}))"
+                   for run, ordinals in sorted(replaced.items())]
+    return " AND ".join(conditions) or None
+
+
 def empty_manifest():
-    return {"store": 1, "tables": {name: [] for name in TABLES}, "retracted": [], "replaced": []}
+    return {"store": 1, "tables": {name: [] for name in TABLES}, "retracted": [], "replaced": [], "replacedRows": []}
 
 
 def open_store(location=None):
@@ -664,6 +685,7 @@ class Store:
         manifest = self.read_json("manifest.json")[0] or empty_manifest()
         manifest.setdefault("retracted", [])
         manifest.setdefault("replaced", [])
+        manifest.setdefault("replacedRows", [])
         return manifest
 
     def schema(self):
@@ -678,7 +700,10 @@ class Store:
     def change_json(self, name, change):
         """Replaces a JSON file of the store with change(its value), which may refuse. The file is
         replaced only if nobody replaced it after it was read; else it is read and changed
-        again, so two publishes at once both get their runs in."""
+        again. So two publishes at once both get their runs in, unless change refuses.
+        publish's change refuses when the other publish added a run to the same setup,
+        since its check for duplicates did not see that run's rows
+        (docs/solutions-database.md, "Duplicates")."""
         while True:
             value, version = self.read_json(name)
             new = change(value)
@@ -702,7 +727,9 @@ class Store:
     def open_statements(self, printable=False, missing=None):
         """What opens the store in DuckDB: the key and the settings for R2 (printable puts
         placeholders where the key goes), and a view over each table's live files. The views
-        leave out the rows of the retracted runs, and the runs view marks those runs. missing
+        leave out the rows of the retracted runs, and the runs view marks those runs. The
+        squish cancels' view also leaves out the rows the manifest lists as replaced
+        (replacedRows; publish). missing
         gives, for each table, the columns that none of its files has, as connect finds them.
         They are added to the view, NULL in every row, and the views are made from the
         manifest that connect made them from."""
@@ -714,6 +741,7 @@ class Store:
         names = self.schema().get("names", {})
         retracted = sorted({entry["run"] for entry in manifest["retracted"]})
         listed = ", ".join(sql_text(run) for run in retracted)
+        rows_kept = kept_rows(retracted, manifest["replacedRows"])
 
         def source(table, options=""):
             # The table's live files; with none, as when no run stores its inputs, no rows
@@ -733,6 +761,7 @@ class Store:
             return f"CASE {column} {whens} END AS {column}Name"
 
         keep = f" WHERE run NOT IN ({listed})" if retracted else ""
+        keep_rows = f" WHERE {rows_kept}" if rows_kept else ""
         runs = f"SELECT * REPLACE (coalesce(retracted, false) OR run IN ({listed}) AS retracted)" if retracted else "SELECT *"
         hive_types = ", ".join(f"'{column}': {kind}" for column, kind in SETUP_COLUMNS.items())
         statements = [f"-- The solutions database at {self.location} (docs/solutions-database.md, \"Filtering\")."]
@@ -744,7 +773,7 @@ class Store:
             "CREATE OR REPLACE VIEW squish_cancels AS SELECT *, "
             + ", ".join(case(column, names.get(column)) for column in NAMED_COLUMNS)
             + " FROM " + source("squish_cancels", f", hive_partitioning = true, hive_types = {{{hive_types}}}")
-            + keep + ";",
+            + keep_rows + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')}{keep};",
             f"CREATE OR REPLACE VIEW bully_pushes AS SELECT * FROM {source('bully_pushes')};",
         ]
@@ -753,11 +782,13 @@ class Store:
     def view_files(self, table):
         """The files a table's view reads, as DuckDB names them, from the manifest the views were
         made from, and whether the view's rows are all of the files' rows: not when rows of
-        retracted runs are in them, which the view leaves out."""
+        retracted runs are in them, or replaced rows, which the view leaves out."""
         manifest = getattr(self, "opened", None) or self.manifest()
-        retracted = {entry["run"] for entry in manifest["retracted"]}
+        left_out = {entry["run"] for entry in manifest["retracted"]}
+        if table == "squish_cancels":
+            left_out |= {entry["run"] for entry in manifest.get("replacedRows", [])}
         entries = manifest["tables"].get(table, [])
-        return [self.path(entry["path"]) for entry in entries], not any(set(entry["runs"]) & retracted for entry in entries)
+        return [self.path(entry["path"]) for entry in entries], not any(set(entry["runs"]) & left_out for entry in entries)
 
     def connect(self):
         """A DuckDB connection with the store's views. DuckDB gives a view the columns its
@@ -1290,6 +1321,117 @@ def stored_config(text):
     return re.sub(r'^(\s*\{)\s*"baseDirectory"\s*:\s*"(?:[^"\\]|\\.)*"\s*,', r"\1", text, count=1)
 
 
+def setup_folder(setup):
+    """The folder of a setup's squish cancels in the store."""
+    return f"squish_cancels/pyramid={setup['pyramid']}/corner={setup['corner']}/edge={setup['edge']}"
+
+
+def duplicates(store, setup, data, count, inputs_stored):
+    """Which of a run's squish cancels publish adds (docs/solutions-database.md, "Duplicates").
+    Two squish cancels of one setup with the same state (EXPORT_STATE) are duplicates, and the
+    store keeps one of them. Of the run's own, it keeps the first in the solutions file.
+    Against the store, it keeps the row already there, unless the run's copy has a value in
+    every column where that row has one, and in at least one where it has none, as when a
+    column was added after that row was published. Then the run's copy replaces the row (the
+    maintainer, 2026-12-05). The rows of retracted runs, and rows replaced before, do not
+    count. data holds the run's columns but the two of the inputs, which have values when
+    inputs_stored.
+
+    The store's state columns are read for the whole setup, and its other columns only for
+    the states the run has too. Returns the ordinals to add; the stored rows they replace,
+    {run: [ordinal, ...]}; the ordinals left out as repeats of an earlier one of the run;
+    those left out as in the store, {ordinal: a run that has it}; and the runs of the setup
+    that were looked through, for the check that no publish added one meanwhile."""
+    import duckdb
+    import pyarrow as pa
+    kinds = {name: kind for name, kind, *_ in SQUISH_CANCELS}
+    names = [name for name in kinds if name not in ("run", "ordinal")]
+
+    def filled(i):
+        return tuple(inputs_stored if name in ("inputsParent", "inputsTail") else data[name][i] is not None for name in names)
+
+    def more(a, b):
+        # a has a value wherever b has one, and b has none somewhere a has one
+        return a != b and all(x or not y for x, y in zip(a, b))
+
+    def states(ordinals):
+        return pa.table({"ordinal": pa.array(ordinals, type=pa.uint32()),
+                         **{name: pa.array([data[name][i] for i in ordinals], type=arrow_type(kinds[name])) for name in EXPORT_STATE}})
+
+    state = ", ".join(f'"{name}"' for name in EXPORT_STATE)
+    whole = " AND ".join(f'"{name}" IS NOT NULL' for name in EXPORT_STATE)  # a row that lacks part of its state has no duplicate
+
+    # The run's own: of each state the first, or a later one that has more information (more).
+    connection = duckdb.connect()
+    connection.register("incoming", states(list(range(count))))
+    repeats = set()
+    for (ordinals,) in connection.execute(f"SELECT list(ordinal ORDER BY ordinal) FROM incoming WHERE {whole} "
+                                          f"GROUP BY {state} HAVING count(*) > 1").fetchall():
+        keep = ordinals[0]
+        for other in ordinals[1:]:
+            if more(filled(other), filled(keep)):
+                keep = other
+        repeats |= set(ordinals) - {keep}
+    connection.close()
+    candidates = [i for i in range(count) if i not in repeats]
+
+    # Against the store: the setup's rows with the same state.
+    if not store.manifest()["tables"].get("runs"):
+        return candidates, {}, repeats, {}, set()
+    connection = store.connect()
+    folder = setup_folder(setup) + "/"
+    looked = {run for entry in store.opened["tables"].get("squish_cancels", []) if entry["path"].startswith(folder) for run in entry["runs"]}
+    if not looked:
+        return candidates, {}, repeats, {}, looked
+    in_setup = f"s.pyramid = {int(setup['pyramid'])} AND s.corner = {int(setup['corner'])} AND s.edge = {sql_text(setup['edge'])}"
+    connection.register("incoming", states(candidates))
+    copies = {}
+    for ordinal, run, stored_ordinal in connection.execute(
+            f"SELECT i.ordinal, s.run, s.ordinal FROM incoming i JOIN squish_cancels s USING ({state}) WHERE {in_setup}").fetchall():
+        copies.setdefault(ordinal, []).append((run, stored_ordinal))
+    if not copies:
+        return candidates, {}, repeats, {}, looked
+    connection.register("found", states(sorted(copies)))
+    has = ", ".join(f's."{name}" IS NOT NULL' for name in names)
+    stored = {(run, ordinal): tuple(mask) for run, ordinal, mask in connection.execute(
+        f"SELECT s.run, s.ordinal, [{has}] FROM found f JOIN squish_cancels s USING ({state}) WHERE {in_setup}").fetchall()}
+    replaced, in_store = {}, {}
+    for ordinal, found in copies.items():
+        if all(more(filled(ordinal), stored[copy]) for copy in found):
+            for run, stored_ordinal in found:
+                replaced.setdefault(run, set()).add(stored_ordinal)
+        else:
+            in_store[ordinal] = min(run for run, _ in found)
+    kept = [i for i in candidates if i not in in_store]
+    return kept, {run: sorted(ordinals) for run, ordinals in replaced.items()}, repeats, in_store, looked
+
+
+def report_duplicates(run, count, kept, replaced, repeats, in_store):
+    """What publish says of the run's duplicates before it asks whether to go ahead, and its refusal when every
+    squish cancel of the run is one."""
+    def by_run(counts):
+        return ", ".join(f"{n:,} of run {r}" for r, n in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+    parts = []
+    if repeats:
+        parts.append(f"{len(repeats):,} have the state of another squish cancel of the run")
+    if in_store:
+        held = {}
+        for holder in in_store.values():
+            held[holder] = held.get(holder, 0) + 1
+        parts.append(f"{len(in_store):,} have the state of a row in the store ({by_run(held)})")
+    left_out = len(repeats) + len(in_store)
+    if left_out:
+        text = f"{left_out:,} of its {count:,} squish cancels are duplicates (docs/solutions-database.md, \"Duplicates\"): {'; '.join(parts)}"
+        if not kept:
+            refuse(f"every squish cancel of run {run} is a duplicate, so there is nothing to publish. {text}")
+        print(f"{text}. They are not added")
+    if replaced:
+        print(f"{sum(len(o) for o in replaced.values()):,} rows of the store are replaced by this run's copies of the same squish "
+              f"cancels, which have values in columns those rows have empty ({by_run({r: len(o) for r, o in replaced.items()})}). "
+              "The views leave the replaced rows out from now on, and the next merge deletes them")
+
+
 def publish(args):
     store = open_store(args.store).writable()
     manifest_path = find_run_manifest(args.run)
@@ -1320,13 +1462,20 @@ def publish(args):
     data["deterministic"] = [bool(manifest["deterministic"])] * count
     data["checkedOnGame"] = [checked] * count
     data["inputsStored"] = [stored] * count
+    setup = manifest["setup"]
+    kept, replaced, repeats, in_store, looked = duplicates(store, setup, data, count, stored)
+    report_duplicates(run, count, kept, replaced, repeats, in_store)
+    # The rows keep their numbers in the solutions file, which a rerun's movie goes by.
+    data = {name: [values[i] for i in kept] for name, values in data.items()}
+    inputs = [inputs[i] for i in kept]
+    count = len(kept)
     tree = None
     if stored:
         nodes, parents, tails = build_tree(inputs)
         by_number = {i + 1: node for i, node in enumerate(nodes)}
         for i in range(count):
             if rebuild_inputs(by_number, parents[i], tails[i]) != inputs[i]:
-                refuse(f"the input tree does not give back solution {i}'s inputs")
+                refuse(f"the input tree does not give back solution {data['ordinal'][i]}'s inputs")
         data["inputsParent"] = parents
         data["inputsTail"] = tails
         tree = {"run": [run] * len(nodes), "node": list(range(1, len(nodes) + 1)), "parent": [n[0] for n in nodes],
@@ -1336,7 +1485,6 @@ def publish(args):
         data["inputsParent"] = [None] * count
         data["inputsTail"] = [None] * count
 
-    setup = manifest["setup"]
     config_text = stored_config(manifest["config"]["text"])
     config_sha = hashlib.sha256(config_text.encode("utf-8")).hexdigest()
     record = manifest.get("input")
@@ -1348,7 +1496,8 @@ def publish(args):
         "shots": manifest["maxShots"], "maxSolutions": manifest["maxSolutions"], "inputsStored": stored, "pushesStored": pushes_stored,
         "pyramid": setup["pyramid"], "corner": setup["corner"], "edge": setup["edge"], "targetNx": manifest.get("targetNx"),
         "targetNz": manifest.get("targetNz"), "configSha256": config_sha, "inputSha256": record["sha256"] if record else None,
-        "inputRun": None, "handOvers": record["count"] if record else None, "solutions": count, "replayedOnGame": manifest["replayedOnGame"],
+        "inputRun": None, "handOvers": record["count"] if record else None, "solutions": manifest["solutions"]["count"],
+        "replayedOnGame": manifest["replayedOnGame"],
         "checkedOnGame": checked, "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"], "sweep": None, "mode": None,
         "publishedBy": args.by or git("config", "user.name") or "", "publishedAt": utc_now(), "retracted": False,
     }
@@ -1356,7 +1505,7 @@ def publish(args):
     # Everything is written to a folder of its own first, then shown, then added to the store.
     staging = Path(tempfile.mkdtemp(prefix=f"sc_db_publish_{run}_"))
     try:
-        folder = f"squish_cancels/pyramid={setup['pyramid']}/corner={setup['corner']}/edge={setup['edge']}"
+        folder = setup_folder(setup)
         written = {"squish_cancels": (f"{folder}/part-{run}.parquet", count),
                    "runs": (f"runs/part-{run}.parquet", 1)}
         write_table(staging / written["squish_cancels"][0], "squish_cancels", data, [run])
@@ -1392,8 +1541,9 @@ def publish(args):
             print(f"  the table of pushes, which the store has not got yet, {BULLY_PUSHES_FILE}: {sizes['bully_pushes']:,} bytes")
         print(f"  the run's row, and {len(extras)} file(s) under configs/ and handovers/: {new_bytes:,} bytes in all")
         if not confirm_upload(store, new_bytes, args.yes, "add them?"):
-            print("nothing added")
-            return
+            # An error's exit status: publish exits 0 only when the run is in the store, which the
+            # pipeline goes by when it publishes (README.md, "Publishing from the pipeline").
+            raise SystemExit("nothing added")
 
         for table, (path, _) in written.items():
             if not store.add(path, staging / path):
@@ -1413,16 +1563,27 @@ def publish(args):
         shutil.rmtree(staging, ignore_errors=True)
     update_schema(store, data)
 
+    at = utc_now()
+
     def add_entries(manifest):
         manifest = manifest or empty_manifest()
         if any(run in entry["runs"] for entry in manifest["tables"].get("runs", [])):
             refuse(f"run {run} was published while this publish ran")
+        # The duplicates were looked for among the setup's runs as they were then.
+        added = {other for entry in manifest["tables"].get("squish_cancels", []) if entry["path"].startswith(folder + "/")
+                 for other in entry["runs"]} - looked - {run}
+        if added:
+            refuse(f"another publish added {'runs' if len(added) > 1 else 'run'} {', '.join(sorted(added))} to this setup while this one ran, so "
+                   f"this run was not checked for duplicates against {'their' if len(added) > 1 else 'its'} rows. Nothing was published: this "
+                   "run's files are in the store but in no list, so no reader sees them. Publish it again, which replaces them")
         for table, (path, rows) in written.items():
             if table == "bully_pushes":
                 if not manifest["tables"].get(table):  # else a publish beside this one listed it
                     manifest["tables"][table] = [{"path": path, "rows": rows, "bytes": sizes[table], "runs": []}]
                 continue
             manifest["tables"].setdefault(table, []).append({"path": path, "rows": rows, "bytes": sizes[table], "runs": [run]})
+        manifest["replacedRows"] = manifest.get("replacedRows", []) + [
+            {"run": other, "ordinals": ordinals, "by": run, "at": at} for other, ordinals in sorted(replaced.items())]
         return manifest
 
     store.change_json("manifest.json", add_entries)
@@ -1556,6 +1717,14 @@ def m64(args):
     names = [d[0] for d in found.description]
     row = found.fetchone()
     if row is None:
+        replaced = next((entry for entry in store.opened["replacedRows"] if entry["run"] == args.run and args.ordinal in entry["ordinals"]), None)
+        if replaced:
+            raise SystemExit(f"squish cancel {args.ordinal} of run {args.run} was replaced on {replaced['at']} by run {replaced['by']}'s copy of "
+                             "the same squish cancel, which has values in columns where this row has none. Its row is the one in the store")
+        solutions = connection.execute("SELECT solutions FROM runs WHERE run = ?", [args.run]).fetchone()
+        if solutions and solutions[0] is not None and args.ordinal < solutions[0]:
+            raise SystemExit(f"squish cancel {args.ordinal} of run {args.run} is not in the store at {store.location}: it was left out as a "
+                             "duplicate, since the store keeps one copy of each squish cancel (docs/solutions-database.md, \"Duplicates\")")
         raise SystemExit(f"no squish cancel {args.ordinal} in run {args.run} at {store.location}")
     row = dict(zip(names, row))
     found = connection.execute("SELECT * FROM runs WHERE run = ?", [args.run])
@@ -1948,6 +2117,8 @@ def retract(args):
     print(f"to retract at {store.location}, their rows left out from now on and dropped from the files by the next merge:")
     for run in new:
         print(f"  {run}")
+    print("Their squish cancels leave the store with them, also any that another run found too: the store keeps one copy of each "
+          "squish cancel, so the other run's copy is not in it (docs/solutions-database.md, \"Duplicates\")")
     if not args.yes and not ask("retract them?"):
         print("nothing retracted")
         return
@@ -1967,20 +2138,25 @@ def retract(args):
 # --- merge --------------------------------------------------------------------------------------
 
 def merge(args):
-    """Merges each folder's small files into large ones, in the store's order, and drops the
-    retracted runs' rows on the way (docs/solutions-database.md, "The store"). A file is small
-    when it is under the size merge writes, 1 GB unless --file-mb says otherwise; a folder's
-    small files are merged when there are two or more, and a file that holds a retracted run's
-    rows is merged in any case. The new files are added, then the manifest swaps them for the
-    old ones in one write. The old files stay in the store for --keep-hours (24): a reader
-    whose session opened the views before, or a mirror that read the manifest before, still
-    finds them. merge deletes them when it runs again after that time."""
+    """Merges each folder's small files into large ones, in the store's order. It leaves out
+    the retracted runs' rows, the rows the manifest lists as replaced (replacedRows), and
+    repeats of a squish cancel among the files it merges, of which it keeps the earliest run's
+    row (docs/solutions-database.md,
+    "The store" and "Duplicates"). A file is small when it is under the size merge writes, 1
+    GB unless --file-mb says otherwise; a folder's small files are merged when there are two or
+    more, and a file that holds a retracted run's rows, or replaced rows, is merged in any
+    case. The new files are added, then the manifest swaps them for the old ones in one write.
+    The old files stay in the store for --keep-hours (24): a reader whose session opened the
+    views before, or a mirror that read the manifest before, still finds them. merge deletes
+    them when it runs again after that time."""
     import duckdb
     store = open_store(args.store).writable()
     file_bytes = int(args.file_mb * (1 << 20))
     delete_replaced(store, args.keep_hours)
     manifest = store.manifest()
     retracted = sorted({entry["run"] for entry in manifest["retracted"]})
+    replaced_rows = list(manifest["replacedRows"])
+    replaced_runs = {entry["run"] for entry in replaced_rows}
     plan = []
     for table in TABLES:
         if table == "bully_pushes":
@@ -1992,7 +2168,8 @@ def merge(args):
             small = [entry for entry in entries if entry["bytes"] < file_bytes]
             chosen = small if len(small) >= 2 else []
             if table != "runs":  # a run's own row stays, marked retracted; its squish cancels and its tree go
-                chosen += [entry for entry in entries if set(entry["runs"]) & set(retracted) and entry not in chosen]
+                left_out = set(retracted) | (replaced_runs if table == "squish_cancels" else set())
+                chosen += [entry for entry in entries if set(entry["runs"]) & left_out and entry not in chosen]
             if chosen:
                 plan.append((table, folder, chosen))
     if not plan:
@@ -2015,8 +2192,20 @@ def merge(args):
             if unknown:
                 refuse(f"files of {folder} have columns this sc_db.py does not know, {', '.join(sorted(unknown))}: a later version "
                        "published them. Merge with that version")
-            connection.execute(f"CREATE TABLE merged AS {ordered(table, f'({merge_select(table, available, retracted, source)})')}")
+            selected = merge_select(table, available, retracted, source, replaced_rows)
+            connection.execute(f"CREATE TABLE merged AS {ordered(table, f'({selected})')}")
             total = connection.execute("SELECT count(*) FROM merged").fetchone()[0]
+            before = sum(entry["rows"] for entry in entries)
+            causes = []
+            if before > total and table != "runs":
+                listed = ", ".join(sql_text(run) for run in retracted)
+                live = connection.execute(f"SELECT count(*) FROM {source} WHERE run NOT IN ({listed})").fetchone()[0] if retracted else before
+                kept = kept_rows(retracted, replaced_rows) if table == "squish_cancels" else None
+                not_replaced = connection.execute(f"SELECT count(*) FROM {source} WHERE {kept}").fetchone()[0] if kept else live
+                for number, what in ((before - live, "rows of retracted runs"), (live - not_replaced, "replaced rows"),
+                                     (not_replaced - total, "repeats of a squish cancel")):
+                    if number:
+                        causes.append(f"{number:,} {what}")
             pieces = max(1, -(-sum(entry["bytes"] for entry in entries) // file_bytes))
             per = max(1, -(-total // pieces))
             new = []
@@ -2027,10 +2216,9 @@ def merge(args):
                 size = copy_to_parquet(connection, rows, work / name, runs, [entry["path"] for entry in entries])
                 new.append({"path": name, "rows": min(per, total - start), "bytes": size, "runs": sorted(runs)})
             connection.close()
-            dropped = sum(entry["rows"] for entry in entries) - total
             print(f"{folder}: {len(entries)} file(s), {sum(entry['bytes'] for entry in entries):,} bytes, "
-                  f"{sum(entry['rows'] for entry in entries):,} rows, into {len(new)} file(s), {sum(entry['bytes'] for entry in new):,} bytes"
-                  + (f"; {dropped:,} rows of retracted runs dropped" if dropped else ""))
+                  f"{before:,} rows, into {len(new)} file(s), {sum(entry['bytes'] for entry in new):,} bytes"
+                  + (f"; dropped {', '.join(causes)}" if causes else ""))
             done.append((table, entries, new))
 
         added = [entry for _, _, new in done for entry in new]
@@ -2043,6 +2231,9 @@ def merge(args):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     at = utc_now()
+    # Every file that held a replaced row was merged without it, so those rows are gone.
+    merged_runs = {run for table, entries, _ in done if table == "squish_cancels" for entry in entries for run in entry["runs"]}
+    deleted_rows = [entry for entry in replaced_rows if entry["run"] in merged_runs]
 
     def swap(manifest):
         for table, entries, new in done:
@@ -2053,6 +2244,7 @@ def merge(args):
             old = {entry["path"] for entry in entries}
             manifest["tables"][table] = [entry for entry in manifest["tables"][table] if entry["path"] not in old] + new
             manifest.setdefault("replaced", []).extend({"path": entry["path"], "bytes": entry["bytes"], "at": at} for entry in entries)
+        manifest["replacedRows"] = [entry for entry in manifest.get("replacedRows", []) if entry not in deleted_rows]
         return manifest
 
     try:
@@ -2065,10 +2257,12 @@ def merge(args):
     delete_replaced(store, args.keep_hours)
 
 
-def merge_select(table, available, retracted, source):
+def merge_select(table, available, retracted, source, replaced_rows=()):
     """The rows of a merged file from its files, with the table's columns in its order and
     types: a column no file has yet is NULL. The rows of the retracted runs are left out, but
-    for their runs' own rows, which are kept and marked."""
+    for their runs' own rows, which are kept and marked. Of the squish cancels, the replaced
+    rows are left out too, and of the copies of one squish cancel, all but the earliest run's:
+    repeats published before publish looked for duplicates."""
     listed = ", ".join(sql_text(run) for run in retracted)
     columns = []
     for name, kind, _, _, _ in TABLES[table]:
@@ -2078,6 +2272,12 @@ def merge_select(table, available, retracted, source):
             columns.append(f"CAST(\"{name}\" AS {DUCKDB_TYPES[kind]}) AS \"{name}\"")
         else:
             columns.append(f"NULL::{DUCKDB_TYPES[kind]} AS \"{name}\"")
+    if table == "squish_cancels":
+        kept = kept_rows(retracted, replaced_rows)
+        state = ", ".join(f'"{name}"' for name in EXPORT_STATE)
+        partial = " OR ".join(f'"{name}" IS NULL' for name in EXPORT_STATE)  # a row that lacks part of its state has no duplicate
+        return (f"SELECT {', '.join(columns)} FROM {source}{f' WHERE {kept}' if kept else ''} "
+                f"QUALIFY row_number() OVER (PARTITION BY {state} ORDER BY run, ordinal) = 1 OR {partial}")
     where = f" WHERE run NOT IN ({listed})" if retracted and table != "runs" else ""
     return f"SELECT {', '.join(columns)} FROM {source}{where}"
 

@@ -499,8 +499,9 @@ class Queries:
     def file_bounds(self):
         """Each number and flag column's least and greatest values over every row, from the
         statistics in the files' footers, which DuckDB has fetched already: column -> (least,
-        greatest). Nothing when the view leaves out rows of the files (retracted runs not yet
-        merged away), and nothing for a column a row group has no statistics for."""
+        greatest). Nothing when the view leaves out rows of the files (retracted runs' rows or
+        replaced rows not yet merged away), and nothing for a column a row group has no
+        statistics for."""
         if self.statistics is not None:
             return self.statistics
         self.statistics = {}
