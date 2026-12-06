@@ -193,7 +193,9 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
             {
                 {CustomMoves::NO_SCRIPT, 1},
                 {CustomMoves::WALK_OFF, 2 * _args.weightWalkOff},
-                {CustomMoves::LEAVE_ALONG, stopped ? 3 * _args.weightWalkOff : 0},
+                // The leave along the edge, from a stop or from idle, where a walk from idle
+                // can reach the edge in the frames the move holds its stick for.
+                {CustomMoves::LEAVE_ALONG, (stopped || action == ACT_IDLE) && edgeDistance <= LeaveAlongReach ? 3 * _args.weightWalkOff : 0},
                 // The low-speed departure on the first frame it can be had, drawn about as often
                 // as the other leaves from a stop together: every squish cancel a dive recover
                 // made left one to three frames after its landing, and the other leaves take
@@ -237,8 +239,21 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
         // the fall next, runs have 449 to 481 from 108 to 128 such leaves. The one-frame
         // moves had made 1 in 20 of the run offs' squish cancels, and 1 of their 271
         // ceiling stops (ROADMAP 4.34).
-        if (falling && state.approach == BitfsScEndingMetrics::Approach::RUN_OFF && int64_t(GetCurrentFrame()) == state.departureFrame
-            && _args.weightFallToCatch > 0)
+        //
+        // A leave along the edge's departure has the fall next too (2026-12-05). The dive
+        // in the air needs it: a dive's frame and the sticks around it are found together
+        // by the fall's search alone, and a one-frame move drawn first takes the fall's
+        // first frame from it. With this rule a run of 100,000 shots had 165 dive recover
+        // squish cancels that end in a dive, 81 down the edge and 84 up it. Without it two
+        // runs had 20 and 3. The leave is told by the game's state, as the run off is: a walk off
+        // the squish edge, from idle or from a slower walk than a run off's, that faces
+        // LeaveAlongFirst or more from straight off the edge, either way. The leave's own
+        // move makes such a leave (LeaveAlong), and so do the other walks off the edge now
+        // and then.
+        //
+        // The metric script names both departures (fallNext), and on such a frame it has
+        // searched the falls already: every pellet that begins there plays one of them.
+        if (state.fallNext)
         {
             AddMovementOption(CustomMoves::FALL_TO_CATCH);
             break;
@@ -689,6 +704,20 @@ bool Scattershot_BitfsScEnding::ValidateState()
         if (std::fabs(across) + 0.0005f < std::fabs(CatchAcross(BitfsScEndingMetrics::Face::Of(pyramid))) + 0.01f)
             return false;
 
+        // When the next frame's face squishes him here, this is the catch, and the squish
+        // must be one a push can cancel. A pancake is the end of the lineage, and so is a
+        // dive fast enough to attack the bully, which leaves the squish with next to no
+        // speed (BitfsScEndingMetrics::Attacks). A catch that can be cancelled is kept
+        // here: the rule below asks where the rest of a fall can come to, and this fall
+        // has no rest. Until 2026-12-05 that rule judged catches too, as if the fall still
+        // had what is left of FallFrames ahead. For a catch that comes sooner, as a dive
+        // up the edge's does, it then looked further along the edge than the catch is.
+        const BitfsScEndingMetrics::PushRange pushes = Pushes(marioState);
+        std::array<BitfsScEndingMetrics::Placement, BitfsScEndingMetrics::MaxPlacements> placements;
+        const int catchCount = BitfsScEndingMetrics::CatchPlacements(next, _args.squishEdgeX, _args.squishEdgeZ, x, marioState->pos[1], z, pushes, placements);
+        if (catchCount >= 0)
+            return catchCount > 0 && !BitfsScEndingMetrics::Attacks(marioState->action, marioState->forwardVel);
+
         // And able to reach the catch's window along the edge: somewhere in what he can still
         // reach along it in the frames the fall has left (ReachAlongEdge: his forward speed's
         // drift, the strain across and along his facing, a dive in the air), the edge on the
@@ -706,7 +735,6 @@ bool Scattershot_BitfsScEnding::ValidateState()
         // so for it the two are the same, but a dive recover's landing leaves with 0.06 more
         // across, where the latest face put the edge 20 lower than it stands at the catch
         // and refused every one of its leaves (194 of 243, 2026-10-13).
-        const BitfsScEndingMetrics::PushRange pushes = Pushes(marioState);
         const float fallLeft = std::max(0.0f, float(FallFrames) - float(int64_t(GetCurrentFrame()) - state.departureFrame));
         float alongLow, alongHigh;
         ReachAlongEdge(marioState, pyramid, fallLeft, alongLow, alongHigh);
@@ -718,10 +746,6 @@ bool Scattershot_BitfsScEnding::ValidateState()
         const float heightHigh = catchFace.TopHeight(edgeX, edgeZ) - BitfsScEndingMetrics::LavaHeight;
         if (std::max(heightLow, heightHigh) < LeastEdgeHeight(catchFace, pushes) - CornerSlack
             || std::min(heightLow, heightHigh) > BitfsScEndingMetrics::SquishSpace + SweepDepthSlack)
-            return false;
-
-        std::array<BitfsScEndingMetrics::Placement, BitfsScEndingMetrics::MaxPlacements> placements;
-        if (BitfsScEndingMetrics::CatchPlacements(next, _args.squishEdgeX, _args.squishEdgeZ, x, marioState->pos[1], z, pushes, placements) == 0)
             return false;
     }
 
@@ -979,15 +1003,7 @@ float Scattershot_BitfsScEnding::SquishEdgeDistance(const MarioState* marioState
 BitfsScEndingMetrics::PushRange Scattershot_BitfsScEnding::Pushes(const MarioState* marioState) const
 {
     // The bully's radii from the object when there is one; a small bully's 73 and 63 else.
-    float hitboxRadius = 73.0f;
-    float hurtboxRadius = 63.0f;
-    if (_args.bully >= 0)
-    {
-        Object* objectPool = (Object*)(ReadState("gObjectPool"));
-        hitboxRadius = objectPool[_args.bully].hitboxRadius;
-        hurtboxRadius = objectPool[_args.bully].hurtboxRadius;
-    }
-    return BitfsScEndingMetrics::PushRange::Of(hitboxRadius, hurtboxRadius, marioState->marioObj);
+    return BitfsScEndingMetrics::PushRange::Of((Object*)(ReadState("gObjectPool")), _args.bully, marioState->marioObj);
 }
 
 float Scattershot_BitfsScEnding::LeastEdgeHeight(const BitfsScEndingMetrics::Face& face, const BitfsScEndingMetrics::PushRange& pushes) const
@@ -2197,26 +2213,64 @@ bool Scattershot_BitfsScEnding::LeaveAlong()
 {
     MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
     Camera* camera = *(Camera**)(ReadState("gCamera"));
-    Object* pyramid = Pyramid();
-    if (!Quickturn())
+
+    // From a stop the quickturn first: a walk from idle starts the way the stick points.
+    if (marioState->action != ACT_IDLE && !Quickturn())
         return false;
 
-    // The edge's line toward the catch window (the aim's side of Mario), turned outward by
-    // up to an eighth of a turn; a full or half stick, since the walk from idle starts at
-    // the stick's magnitude up to 8 and the squish cancels left at 12 to 15.
+    // One leave: a stick drawn from LeaveAlongFirst off straight off the squish edge to the
+    // edge's own line, toward either end of the edge, each end as likely as the other (the
+    // maintainer, 2026-12-05: dives both ways along the edge), held until Mario is in the
+    // air. Its magnitude is drawn too. A walk from idle starts at the stick's magnitude, 8
+    // at the most, and the dive adds 15 to that. Of the dive recover's lineages that ended
+    // in a dive in three runs (2026-12-06), 72 of 74 left at 5 of speed or under, either
+    // way along the edge, and none off a full stick up the edge.
+    const int fromStraight = LeaveAlongFirst + int(GetTempRng() % uint64_t(0x4000 - LeaveAlongFirst + 1));
+    const int end = GetTempRng() % 2 == 0 ? 1 : -1;
+    const float magnitude = LeaveAlongMagnitudes[GetTempRng() % std::size(LeaveAlongMagnitudes)];
+    const auto stick = Inputs::GetClosestInputByYawHau(int16_t(SquishEdgeYaw() + end * fromStraight), magnitude, camera->yaw);
+    if (!PlayLeaveAlong(stick))
+        return false;
+
+    // Kept where its fall has a catch ahead. The fall may dive from its first frame: no
+    // frame of the leave has B down. The fall's move comes next, and plays one of the falls
+    // the metric script found on this frame.
+    return FallFrom(GetMetrics(GetCurrentFrame())) != nullptr;
+}
+
+bool Scattershot_BitfsScEnding::PlayLeaveAlong(std::pair<int8_t, int8_t> stick)
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Object* pyramid = Pyramid();
     float outX, outZ, alongX, alongZ;
     SquishDirections(outX, outZ, alongX, alongZ);
-    float aimX, aimZ;
-    AimPoint(ExpectedCatchFace(marioState, pyramid), Pushes(marioState), aimX, aimZ);
-    const float toward = alongX * (aimX - marioState->pos[0]) + alongZ * (aimZ - marioState->pos[2]);
-    const float sign = toward < 0.0f ? -1.0f : 1.0f;
-    const int16_t lineYaw = atan2s(sign * alongZ, sign * alongX);
-    const int rotation = int16_t(atan2s(outZ, outX) - lineYaw) > 0 ? 1 : -1;
-    const int16_t intendedYaw = int16_t(lineYaw + rotation * int(GetTempRng() % 8193));
-    const float magnitude = GetTempRng() % 2 == 0 ? 32.0f : 16.0f;
-    auto stick = Inputs::GetClosestInputByYawHau(intendedYaw, magnitude, camera->yaw);
-    AdvanceFrameWrite(Inputs(0, stick.first, stick.second));
-    return marioState->action == ACT_WALKING || (marioState->action & ACT_FLAG_AIR) != 0;
+
+    for (int frame = 0; frame < LeaveAlongFrames; frame++)
+    {
+        // On the top still, and the pyramid's next tilt a full step on both axes, as on the
+        // run off (PlayRunOff).
+        if (MarioDeath::IsDying(*marioState) || !Steps(marioState, pyramid))
+            return false;
+        if (marioState->floor == nullptr || marioState->floor->object != pyramid)
+            return false;
+        AdvanceFrameWrite(Inputs(0, stick.first, stick.second));
+        if (!(marioState->action & ACT_FLAG_AIR))
+        {
+            if (marioState->action != ACT_WALKING)
+                return false;
+            continue;
+        }
+
+        // In the air: a fall off the squish edge, no faster off the edge than a leave may
+        // be, as the validation reads a leave's speed.
+        if (marioState->action != ACT_FREEFALL || MarioDeath::IsDying(*marioState))
+            return false;
+        if (marioState->marioObj->platform == pyramid || SquishEdgeDistance(marioState, pyramid) >= 1.0f)
+            return false;
+        const float offEdge = outX * marioState->vel[0] + outZ * marioState->vel[2];
+        return _args.maxLeaveSpeed <= 0.0f || offEdge <= _args.maxLeaveSpeed;
+    }
+    return false;
 }
 
 bool Scattershot_BitfsScEnding::LeaveSlow()
@@ -2246,10 +2300,26 @@ bool Scattershot_BitfsScEnding::LeaveSlow()
             }
 
             // One frame of a walk off: the sticks from straight off the edge to 60 degrees
-            // either side, at each magnitude a walk can start at, played in the game. The
-            // slowest that leaves the platform is kept, by its speed off the edge.
-            static constexpr float Magnitudes[7] = { 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f, 8.0f };
-            static constexpr int Turns[5] = { 0, 0x1555, -0x1555, 0x2AAA, -0x2AAA };
+            // either side, at each magnitude a walk can start at
+            // (BitfsScEndingMetrics::LeaveSlowStick), played in the game. The slowest that
+            // leaves the platform is kept, by its speed off the edge.
+            //
+            // From idle the metric script has played them on this frame already, and has
+            // the stick of the slowest: that one walk is played here. Tried here, each
+            // would be a frame the metric script reads, and from idle the widest of them
+            // leave facing along the edge, where it searches the falls: 14 of the 35
+            // sticks, 22 ms a search, for falls nobody asks for (slowLeaveTried).
+            const auto state = GetMetrics(GetCurrentFrame());
+            if (state.slowLeaveTried)
+            {
+                if (!state.slowLeaveFound)
+                    return false;
+                AdvanceFrameWrite(Inputs(0, state.slowLeaveX, state.slowLeaveY));
+                return true;
+            }
+
+            // From a stop they are tried here: a leave straight from a stop does not have
+            // the fall next, whichever way it faces, so no fall is searched for a trial.
             struct Leave
             {
                 float speed = 0; // off the squish edge, after the frame
@@ -2258,9 +2328,9 @@ bool Scattershot_BitfsScEnding::LeaveSlow()
             auto step = ModifyCompareAdhoc<Leave, std::tuple<int8_t, int8_t>>(
                 [&](auto iteration, auto& params) //paramsGenerator
                 {
-                    if (iteration >= 35)
+                    if (iteration >= BitfsScEndingMetrics::LeaveSlowSticks)
                         return false;
-                    params = std::tuple(Inputs::GetClosestInputByYawHau(int16_t(outYaw + Turns[iteration / 7]), Magnitudes[iteration % 7], camera->yaw));
+                    params = std::tuple(BitfsScEndingMetrics::LeaveSlowStick(int(iteration), outYaw, camera->yaw));
                     return true;
                 },
                 [&](auto status, int8_t stickX, int8_t stickY) //script
@@ -2337,7 +2407,6 @@ bool Scattershot_BitfsScEnding::Parallel()
 
 bool Scattershot_BitfsScEnding::RunOff()
 {
-    using AirStep = BitfsScEndingMetrics::AirStep;
     MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
     Camera* camera = *(Camera**)(ReadState("gCamera"));
     Object* pyramid = Pyramid();
@@ -2359,15 +2428,19 @@ bool Scattershot_BitfsScEnding::RunOff()
     const int turn = int16_t(atan2s(alongZ, alongX) - offYaw) > 0 ? 1 : -1;
 
     // The leaves: each number of braking frames with each stick up the edge, played in the
-    // game and reverted. Mario and the pyramid at the departure are kept for the fall's
-    // search. A run turns 2048 a frame, so the sticks further round than it can turn in
-    // the frames it has all end in one leave: that leave is kept once.
+    // game and reverted. A leave's departure is a frame the fall is the next move from, so
+    // the metric script has searched its falls there (fallNext), and whether it found one
+    // is kept with the leave. A run turns 2048 a frame, so the sticks further round than it
+    // can turn in the frames it has all end in one leave: that leave is kept once, told by
+    // Mario and the pyramid's normal at the departure.
     struct Leave
     {
         int brakeFrames = 0;
         std::pair<int8_t, int8_t> stick;
-        AirStep::Mario mario;
-        AirStep::Pyramid pyramid;
+        float x = 0, y = 0, z = 0, speed = 0;
+        int16_t yaw = 0;
+        float normalX = 0, normalY = 0, normalZ = 0;
+        bool hasCatch = false;
     };
     std::array<Leave, (1 + RunOffBrakes) * RunOffSticks> leaves;
     int count = 0;
@@ -2384,8 +2457,15 @@ bool Scattershot_BitfsScEnding::RunOff()
                     left = PlayRunOff(brakeFrames, leave.stick);
                     if (left)
                     {
-                        leave.mario = AirStep::Mario::Of(marioState, pyramid);
-                        leave.pyramid = AirStep::Pyramid::Of(pyramid);
+                        leave.x = marioState->pos[0];
+                        leave.y = marioState->pos[1];
+                        leave.z = marioState->pos[2];
+                        leave.speed = marioState->forwardVel;
+                        leave.yaw = marioState->faceAngle[1];
+                        leave.normalX = pyramid->oTiltingPyramidNormalX;
+                        leave.normalY = pyramid->oTiltingPyramidNormalY;
+                        leave.normalZ = pyramid->oTiltingPyramidNormalZ;
+                        leave.hasCatch = FallFrom(GetMetrics(GetCurrentFrame())) != nullptr;
                     }
                     return true;
                 });
@@ -2395,9 +2475,9 @@ bool Scattershot_BitfsScEnding::RunOff()
             for (int i = 0; i < count; i++)
             {
                 const Leave& other = leaves[size_t(i)];
-                known = known || (other.mario.x == leave.mario.x && other.mario.y == leave.mario.y && other.mario.z == leave.mario.z
-                    && other.mario.forwardVel == leave.mario.forwardVel && other.mario.yaw == leave.mario.yaw
-                    && other.pyramid.nx == leave.pyramid.nx && other.pyramid.ny == leave.pyramid.ny && other.pyramid.nz == leave.pyramid.nz);
+                known = known || (other.x == leave.x && other.y == leave.y && other.z == leave.z
+                    && other.speed == leave.speed && other.yaw == leave.yaw
+                    && other.normalX == leave.normalX && other.normalY == leave.normalY && other.normalZ == leave.normalZ);
             }
             if (!known)
                 leaves[size_t(count++)] = leave;
@@ -2405,18 +2485,16 @@ bool Scattershot_BitfsScEnding::RunOff()
     }
 
     // One of the leaves whose fall has a catch ahead, each as likely as another: they are
-    // taken in a drawn order, and the first that has one is kept. A leave's fall is
-    // searched only when its turn comes, since the search is most of the move's cost. The
-    // fall's sticks are turned by an angle drawn for this move, as the fall's own move
-    // turns them.
-    const BitfsScEndingMetrics::PushRange pushes = Pushes(marioState);
-    const int fallTurn = int(GetTempRng() % uint64_t(65536 / FallYaws));
+    // taken in a drawn order, and the first that has one is kept. The fall may dive from
+    // its first frame, as the fall's move lets it: no frame of a leave has B down. The
+    // leave is played again to keep it, and the fall's move, which comes next, plays one
+    // of the falls the metric script finds on its departure then.
     for (int left = count; left > 0; left--)
     {
         const size_t pick = size_t(GetTempRng() % uint64_t(left));
         std::swap(leaves[pick], leaves[size_t(left) - 1]);
         const Leave& leave = leaves[size_t(left) - 1];
-        if (!FallHasCatch(leave.mario, leave.pyramid, pushes, fallTurn))
+        if (!leave.hasCatch)
             continue;
         return ModifyAdhoc([&]()
             {
@@ -2474,18 +2552,20 @@ bool Scattershot_BitfsScEnding::PlayRunOff(int brakeFrames, std::pair<int8_t, in
     return false;
 }
 
-bool Scattershot_BitfsScEnding::FallHasCatch(const BitfsScEndingMetrics::AirStep::Mario& mario, const BitfsScEndingMetrics::AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int turn)
+std::shared_ptr<const BitfsScEndingMetrics::Fall> Scattershot_BitfsScEnding::FallFrom(const BitfsScEndingMetrics::CustomScriptStatus& state)
 {
-    using FallSearch = BitfsScEndingMetrics::FallSearch;
-    // The fall from a departure has the probe's whole window and every hover frame ahead.
-    // Most leaves are refused before any stick is played (FallSearch::Start).
-    if (!_fallSearch.Start(mario, pyramid, _args.squishEdgeX, _args.squishEdgeZ, pushes, _args.probeWindow, MaxHoverFrames))
-        return false;
-    std::array<FallSearch::Stick, 1 + FallYaws * 2> sticks;
-    std::array<std::pair<int8_t, int8_t>, 1 + FallYaws * 2> inputs;
-    const int stickCount = FallSticks(mario.yaw, turn, sticks, inputs);
-    _fallSearch.Search(sticks.data(), stickCount, true);
-    return !_fallSearch.Catches().empty();
+    // A frame the fall is the next move from: the metric script searched it, and the
+    // framework keeps what it found with the frame.
+    if (state.fallNext)
+        return state.fall;
+
+    // Any other frame is searched here, for this one call. Nothing of the search is kept:
+    // it is the same search every time, since it depends on the frame's state alone.
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Camera* camera = *(Camera**)(ReadState("gCamera"));
+    // B is a press only when it was up on the frame before (the game compares the two).
+    const bool bDown = (GetInputs(GetCurrentFrame() - 1).buttons & Buttons::B) != 0;
+    return BitfsScEndingMetrics::SearchFall(_args, state, marioState, Pyramid(), Pushes(marioState), camera->yaw, bDown);
 }
 
 bool Scattershot_BitfsScEnding::Quickturn()
@@ -2804,43 +2884,14 @@ bool Scattershot_BitfsScEnding::OnNutSpot()
         }).executed;
 }
 
-int Scattershot_BitfsScEnding::FallSticks(int16_t facing, int turn, std::array<BitfsScEndingMetrics::FallSearch::Stick, 1 + FallYaws * 2>& sticks, std::array<std::pair<int8_t, int8_t>, 1 + FallYaws * 2>& inputs)
-{
-    using FallSearch = BitfsScEndingMetrics::FallSearch;
-    Camera* camera = *(Camera**)(ReadState("gCamera"));
-    int stickCount = 1;
-    sticks[0] = FallSearch::Stick{ facing, 0.0f };
-    inputs[0] = std::pair<int8_t, int8_t>(int8_t(0), int8_t(0));
-    for (int direction = 0; direction < FallYaws; direction++)
-    {
-        for (float magnitude : FallMagnitudes)
-        {
-            const auto input = Inputs::GetClosestInputByYawHau(int16_t(facing + turn + direction * (65536 / FallYaws)), magnitude, camera->yaw);
-            bool known = false;
-            for (int i = 0; i < stickCount; i++)
-                known = known || inputs[size_t(i)] == input;
-            if (known)
-                continue;
-            const auto intended = Inputs::GetIntendedYawMagFromInput(input.first, input.second, camera->yaw);
-            sticks[size_t(stickCount)] = FallSearch::Stick{ intended.first, intended.second };
-            inputs[size_t(stickCount)] = input;
-            stickCount++;
-        }
-    }
-    return stickCount;
-}
-
 bool Scattershot_BitfsScEnding::FallToCatch()
 {
-    using AirStep = BitfsScEndingMetrics::AirStep;
-    using FallSearch = BitfsScEndingMetrics::FallSearch;
+    using Fall = BitfsScEndingMetrics::Fall;
     MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
     Object* pyramid = Pyramid();
     const auto state = GetMetrics(GetCurrentFrame());
     if (!state.departed || !(marioState->action & ACT_FLAG_AIR) || marioState->marioObj->platform == pyramid)
         return false;
-    float outX, outZ, alongX, alongZ;
-    SquishDirections(outX, outZ, alongX, alongZ);
 
     // The squish comes on the frame whose face covers Mario with the top more than FloorReach
     // above him. A fall from the edge drops 60 in six air frames and 84 in seven, and the tilt
@@ -2852,55 +2903,63 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     // first.
     //
     // So the fall is one move, and it is searched (ROADMAP 4.27, 2026-11-30). Every fall from
-    // here is played in the air model on the sticks below, and those that end in a catch are
+    // here is played in the air model on the fall's sticks, and those that end in a catch are
     // collected (BitfsScEndingMetrics::FallSearch has what it keeps and what it drops). Most
     // states have no catch ahead of them, and most of those are refused before any stick is
     // played: seven calls in ten on a run's own calls.
-    const int framesLeft = int(int64_t(_args.probeWindow) - (int64_t(GetCurrentFrame()) - state.departureFrame));
-    // The hover frames still to be had: MaxHoverFrames less those this fall has had. After a
-    // landing on a NUT spot the fall began again, and the count with it (FallInTime).
-    const int hoversLeft = state.nutLandings > 0 ? MaxHoverFrames : std::max(0, MaxHoverFrames - state.strainBackFrames);
-    if (!_fallSearch.Start(AirStep::Mario::Of(marioState, pyramid), AirStep::Pyramid::Of(pyramid), _args.squishEdgeX, _args.squishEdgeZ,
-        Pushes(marioState), framesLeft, hoversLeft))
+    //
+    // The dive in the air is searched with it (ROADMAP 4.27, 2026-12-05). B on a fall is a
+    // dive: 15 more speed along his facing, the fall's vertical speed kept. A dive up the
+    // rising edge brings Mario under the top sooner, and one down the edge takes him toward
+    // the low end, where the edge is the right height sooner. Until that day only a move of
+    // one frame pressed B, with a stick on the line in and out of the platform, and a catch
+    // after it needed the right stick on every later frame from moves of one frame each: no
+    // squish cancel of a run ended in a dive. Now the search plays every stick with B as
+    // well, on every frame of a fall, the first and the last alike, so a dive's frame and
+    // the sticks before and after it are found together.
+    //
+    // The falls from this frame that end in a catch (BitfsScEndingMetrics::SearchFall has
+    // what the search is given). Its sticks are neutral and FallYaws directions from his
+    // facing at each of FallMagnitudes, as the game reads them, turned together by an angle
+    // taken from where the fall begins, so that two departures do not play the same sticks
+    // and no place is left out for lying between two of them. Every search of one frame is
+    // then the same search.
+    //
+    // A shot fires its pellets from one block, so the fall of a departure is asked for
+    // again by pellet after pellet. On a departure the fall is the next move from, every
+    // pellet asks. There the falls are the metric script's: it searched the frame once,
+    // when the shot came to it, and the framework keeps a frame's status for all the
+    // shot's pellets (fallNext). On any other frame they are searched here, for this call
+    // alone (FallFrom). This script keeps nothing from one call to the next.
+    const std::shared_ptr<const Fall> fall = FallFrom(state);
+    if (fall == nullptr)
         return false;
 
-    // The sticks: neutral, and FallYaws directions from his facing at each of FallMagnitudes,
-    // as the game reads them. The directions are turned together by an angle drawn for this
-    // fall, so that two falls from one state do not play the same sticks and no place is left
-    // out for lying between two of them.
-    const int turn = int(GetTempRng() % uint64_t(65536 / FallYaws));
-    std::array<FallSearch::Stick, 1 + FallYaws * 2> sticks;
-    std::array<std::pair<int8_t, int8_t>, 1 + FallYaws * 2> inputs;
-    const int stickCount = FallSticks(marioState->faceAngle[1], turn, sticks, inputs);
-    _fallSearch.Search(sticks.data(), stickCount);
-
-    // One of the catches is played, drawn with no place preferred. First a place along the
-    // squish edge: every stretch of FallDrawAlong that has a catch is as likely as any other,
-    // the ends of what this fall reaches as likely as its middle. Then a speed among those the
-    // catches at that place have, in steps of FallDrawSpeed. Then one of the catches left. The
-    // catches are put in that order first, so that a place is a run of them and a speed a run
-    // within it.
-    std::vector<FallSearch::Catch>& catches = _fallSearch.Catches();
-    auto place = [&](const FallSearch::Catch& found)
+    // One of the catches is played, drawn with no place preferred. First whether the fall
+    // dives, where it has catches of both kinds: a dive as often as the dive's weight says,
+    // one fall in two at a weight of 1. Then the frame the dive begins on: every frame that
+    // has a catch is as likely as any other, the last as likely as the first (the maintainer,
+    // 2026-11-24 and 2026-12-05: a late dive keeps Mario within the squish cancel's stretch
+    // of the edge for longer). Then a place along the squish edge: every stretch of
+    // FallDrawAlong that has a catch is as likely as any other, the ends of what this fall
+    // reaches as likely as its middle, and a dive's catches up the edge as likely as those
+    // down it. Then a speed among those the catches at that place have, in steps of
+    // FallDrawSpeed. Then one of the catches left. The catches come in that order (Fall),
+    // so that each of these is a run of them within the one before.
+    const std::vector<Fall::Catch>* catches = &fall->catches;
+    // The catches less those the game has refused: a copy, made at the first refusal.
+    std::vector<Fall::Catch> left;
+    // What a catch is drawn by, level by level: the dive's frame, the place, the speed.
+    enum Level { DIVE_FRAME, PLACE, SPEED, LEVELS };
+    auto part = [](const Fall::Catch& found, int level)
     {
-        return int(std::floor((alongX * (found.x - pyramid->oPosX) + alongZ * (found.z - pyramid->oPosZ)) / FallDrawAlong));
+        return level == DIVE_FRAME ? found.diveFrame : level == PLACE ? found.place : found.speed;
     };
-    auto band = [&](const FallSearch::Catch& found) { return int(std::floor(found.speed / FallDrawSpeed)); };
-    std::sort(catches.begin(), catches.end(), [&](const FallSearch::Catch& a, const FallSearch::Catch& b) //comparator
-        {
-            if (place(a) != place(b))
-                return place(a) < place(b);
-            if (band(a) != band(b))
-                return band(a) < band(b);
-            if (a.frames != b.frames)
-                return a.frames < b.frames;
-            return a.parent != b.parent ? a.parent < b.parent : a.stick < b.stick;
-        });
-    // Of the catches from first to last, one of the runs of equal place, or of equal speed:
-    // each run as likely as another.
-    auto drawRun = [&](size_t& first, size_t& last, bool bySpeed)
+    // Of the catches from first to last, one of the runs that are equal at a level: each run
+    // as likely as another.
+    auto drawRun = [&](size_t& first, size_t& last, int level)
     {
-        auto same = [&](size_t i, size_t j) { return bySpeed ? band(catches[i]) == band(catches[j]) : place(catches[i]) == place(catches[j]); };
+        auto same = [&](size_t i, size_t j) { return part((*catches)[i], level) == part((*catches)[j], level); };
         int runs = 0;
         for (size_t i = first; i < last; i++)
             runs += i == first || !same(i, i - 1) ? 1 : 0;
@@ -2924,20 +2983,22 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     // neutral frame played and reverted. The search's squish is the game's own test on the
     // model's pyramid, and the game agreed on every catch of the runs measured (ROADMAP
     // 4.27). Should it refuse one, that one is dropped and the next is drawn at the same
-    // place while that place has one, so that a place with few catches, as the ends of the
-    // stretch are, is not passed over for it.
+    // place while that place has one, of the falls that dive on the same frame, so that a
+    // place with few catches, as the ends of the stretch are, is not passed over for it.
     bool refused = false;
+    int refusedDive = 0;
     int refusedPlace = 0;
-    for (int attempt = 0; attempt < FallAttempts && !catches.empty(); attempt++)
+    for (int attempt = 0; attempt < FallAttempts && !catches->empty(); attempt++)
     {
         size_t first = 0;
-        size_t last = catches.size();
+        size_t last = catches->size();
         if (refused)
         {
-            while (first < last && place(catches[first]) != refusedPlace)
+            auto there = [&](size_t i) { return (*catches)[i].diveFrame == refusedDive && (*catches)[i].place == refusedPlace; };
+            while (first < last && !there(first))
                 first++;
             size_t end = first;
-            while (end < last && place(catches[end]) == refusedPlace)
+            while (end < last && there(end))
                 end++;
             if (first < end)
                 last = end;
@@ -2948,21 +3009,40 @@ bool Scattershot_BitfsScEnding::FallToCatch()
             }
         }
         if (!refused)
-            drawRun(first, last, false);
-        drawRun(first, last, true);
+        {
+            // The falls that do not dive come first in the order. Where both kinds have a
+            // catch, the dive's weight says how often the dive is drawn.
+            size_t dives = 0;
+            while (dives < last && (*catches)[dives].diveFrame == 0)
+                dives++;
+            if (dives > 0 && dives < last)
+            {
+                const double share = _args.weightAirDive / (1.0 + _args.weightAirDive);
+                if (double(GetTempRng() % 1000000) < share * 1000000.0)
+                    first = dives;
+                else
+                    last = dives;
+            }
+            drawRun(first, last, DIVE_FRAME);
+            drawRun(first, last, PLACE);
+        }
+        drawRun(first, last, SPEED);
         const size_t index = first + size_t(GetTempRng() % uint64_t(last - first));
-        const FallSearch::Catch found = catches[index];
-        std::array<uint8_t, FallSearch::MaxFrames> path = {};
-        _fallSearch.Sticks(found, path);
+        const Fall::Catch found = (*catches)[index];
         const bool caught = ModifyAdhoc([&]()
             {
                 for (int frame = 0; frame < found.frames; frame++)
                 {
-                    const std::pair<int8_t, int8_t>& input = inputs[path[size_t(frame)]];
-                    AdvanceFrameWrite(Inputs(0, input.first, input.second));
+                    // B on the dive's frame and on no other: a dive reads no button.
+                    const std::pair<int8_t, int8_t>& input = fall->inputs[found.sticks[size_t(frame)]];
+                    const uint16_t buttons = frame + 1 == found.diveFrame ? Buttons::B : 0;
+                    AdvanceFrameWrite(Inputs(buttons, input.first, input.second));
                     if (!(marioState->action & ACT_FLAG_AIR) || MarioDeath::IsDying(*marioState))
                         return false;
                 }
+                // The catch's Mario is one the bully knocks back, as the search asked of it.
+                if (BitfsScEndingMetrics::Attacks(marioState->action, marioState->forwardVel))
+                    return false;
                 return ExecuteAdhoc([&]()
                     {
                         AdvanceFrameWrite(Inputs(0, 0, 0));
@@ -2972,8 +3052,14 @@ bool Scattershot_BitfsScEnding::FallToCatch()
         if (caught)
             return true;
         refused = true;
-        refusedPlace = place(found);
-        catches.erase(catches.begin() + std::ptrdiff_t(index));
+        refusedDive = found.diveFrame;
+        refusedPlace = found.place;
+        if (catches != &left)
+        {
+            left = fall->catches;
+            catches = &left;
+        }
+        left.erase(left.begin() + std::ptrdiff_t(index));
     }
     return false;
 }

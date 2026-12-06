@@ -60,7 +60,10 @@ Places where the code pays (or paid) for an abstraction it should not, gated by 
   per-axis values in `std::array`s since the same day; as `std::vector`s they were
   thirteen allocations per construction and per copy in the tilt-target metric script, 7% of
   the throughput Tier D run (ROADMAP 3.8, performance-changelog.md). What remains per
-  recorded frame is the node per metrics.
+  recorded frame is the node per metrics. The ending's status also has a shared pointer
+  to a departure's falls (`fall`, ROADMAP 4.27). It is null on every frame but a departure
+  whose falls the metric script searched and found, so a frame allocates nothing for it,
+  and a copy of the status copies the pointer, not the falls.
 
 ## What costs what
 

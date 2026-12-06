@@ -1,6 +1,8 @@
 #include <Scattershot_BitfsScEnding.hpp>
+#include <MarioDeath.hpp>
 #include <ScriptMath.hpp>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <stdexcept>
 
@@ -125,6 +127,19 @@ bool BitfsScEndingMetrics::execution()
 
     if ((CustomStatus.phase == Phase::BRAKE || CustomStatus.phase == Phase::EDGE) && CustomStatus.onPlatform)
         CustomStatus.edgeDistance = EdgeDistance(marioState, pyramid);
+
+    SlowLeave(marioState, pyramid);
+
+    // The falls from a departure the fall is the next move from, searched on this frame,
+    // once: for the move that made the leave, which keeps it only where its fall has a
+    // catch, and for every pellet that begins here and plays one of them (fallNext).
+    if (CustomStatus.fallNext)
+    {
+        const Camera* camera = *(Camera**)(ReadState("gCamera"));
+        const PushRange pushes = PushRange::Of((Object*)(ReadState("gObjectPool")), _args.bully, marioState->marioObj);
+        const bool bDown = (GetInputs(currentFrame - 1).buttons & Buttons::B) != 0;
+        CustomStatus.fall = SearchFall(_args, CustomStatus, marioState, pyramid, pushes, camera->yaw, bDown);
+    }
 
     Probe(marioState, pyramid);
 
@@ -271,6 +286,22 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
         CustomStatus.leaveCUp = (GetInputs(GetCurrentFrame() - 1).buttons & Buttons::C_UP) != 0;
         CustomStatus.leaveEdgeDistance = last.edgeDistance;
         CustomStatus.leaveAtSquishEdge = OverSquishEdge(marioState, pyramid);
+        // The fall next: a run off's departure, or a walk off the edge, from idle or from a
+        // slower walk than a run off's, that faces LeaveAlongFirst or more from straight
+        // off the squish edge, either way. It is told by the game's state, whichever move
+        // made the leave: the stage's leave along the edge makes such a leave, and so do
+        // its other walks off the edge now and then.
+        const bool walkedOff = action == ACT_FREEFALL && (last.marioAction == ACT_IDLE || last.marioAction == ACT_WALKING)
+            && std::abs(int(int16_t(marioState->faceAngle[1] - atan2s(_squishOutZ, _squishOutX)))) >= LeaveAlongFirst;
+        // And only a leave the stage keeps: off the squish edge, and no faster off it than
+        // a leave may be. The stage refuses any other departure (its ValidateState has the
+        // same two rules), so no move ever follows one and no one asks for its falls. A
+        // move's trial leaves end on such frames by the thousand, and a search there would
+        // be made for nothing.
+        const float offEdge = _squishOutX * marioState->vel[0] + _squishOutZ * marioState->vel[2];
+        const bool kept = CustomStatus.leaveAtSquishEdge && (_args.maxLeaveSpeed <= 0.0f || offEdge <= _args.maxLeaveSpeed);
+        CustomStatus.fallNext = _args.weightFallToCatch > 0 && (action & ACT_FLAG_AIR) != 0
+            && (CustomStatus.approach == Approach::RUN_OFF || walkedOff) && kept;
         return;
     }
 
@@ -892,6 +923,10 @@ bool BitfsScEndingMetrics::AirStep::FrameOnTilted(Mario& mario, const Pyramid& p
         // What the action does with the wall's result. A rollout, and a fall at 16 of speed
         // or under, lose their speed (mario_set_forward_vel with 0). A faster fall and a
         // dive bonk: an action the model does not play, so the frame is the last it has.
+        // The bonk leaves Mario's facing as it was, since the side face is a ceiling and no
+        // wall is referenced, and sets his speed (mario_set_forward_vel): a dive's is negated
+        // (act_dive, mario_bonk_reflection), a fall's under 38 is 8 backward
+        // (common_air_action_step), and a fall's from 38 is kept.
         if (action == ACT_FORWARD_ROLLOUT || (action == ACT_FREEFALL && !(mario.forwardVel > 16.0f)))
         {
             mario.forwardVel = 0.0f;
@@ -899,7 +934,16 @@ bool BitfsScEndingMetrics::AirStep::FrameOnTilted(Mario& mario, const Pyramid& p
             mario.vz = 0.0f;
         }
         else
-            action = action == ACT_FREEFALL && mario.forwardVel < 38.0f ? ACT_SOFT_BONK : ACT_BACKWARD_AIR_KB;
+        {
+            const bool softBonk = action == ACT_FREEFALL && mario.forwardVel < 38.0f;
+            if (action == ACT_DIVE || softBonk)
+            {
+                mario.forwardVel = softBonk ? -8.0f : -mario.forwardVel;
+                mario.vx = gSineTable[uint16_t(mario.yaw) >> 4] * mario.forwardVel;
+                mario.vz = gCosineTable[uint16_t(mario.yaw) >> 4] * mario.forwardVel;
+            }
+            action = softBonk ? ACT_SOFT_BONK : ACT_BACKWARD_AIR_KB;
+        }
     }
     mario.action = mario.landed ? (action == ACT_DIVE ? ACT_DIVE_SLIDE : action == ACT_FREEFALL ? ACT_FREEFALL_LAND : ACT_FREEFALL_LAND_STOP) : action;
     // update_mario_platform, at the end of the frame.
@@ -1160,12 +1204,17 @@ BitfsScEndingMetrics::PushRange BitfsScEndingMetrics::PushRange::Of(float bullyH
     return range;
 }
 
-bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft)
+BitfsScEndingMetrics::PushRange BitfsScEndingMetrics::PushRange::Of(const Object* objectPool, int bully, const Object* marioObj)
+{
+    if (bully < 0)
+        return Of(73.0f, 63.0f, marioObj);
+    return Of(objectPool[bully].hitboxRadius, objectPool[bully].hurtboxRadius, marioObj);
+}
+
+bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom)
 {
     _catches.clear();
     _pyramids.clear();
-    if (_pyramids.capacity() < MaxPyramids)
-        _pyramids.reserve(MaxPyramids); // no pyramid moves once it is kept: the search holds references to them
     for (std::vector<State>& level : _levels)
         level.clear();
     _played = 0;
@@ -1175,6 +1224,7 @@ bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const 
     _outZ = outZ;
     _frames = std::clamp(frames, 0, MaxFrames);
     _action = mario.action;
+    _diveFrames = 0;
     _yaw = mario.yaw;
     _rootX = mario.x;
     _rootY = mario.y;
@@ -1196,9 +1246,28 @@ bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const 
     if (_frames <= 0)
         return false;
     const State root{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, -1, uint16_t(IndexOf(pyramid)), uint8_t(0),
-        uint8_t(std::clamp(hoversLeft, 0, MaxHovers)), mario.onPlatform, false };
+        uint8_t(std::clamp(hoversLeft, 0, MaxHovers)), mario.onPlatform, false, uint8_t(0) };
     _levels[0].push_back(root);
-    return root.onPlatform || CanCatch(root, _frames);
+
+    // The frames a dive is played on: for a fall, each frame from diveFrom on where a catch
+    // can still come of a dive that begins on it. Most falls have none: a Mario who faces
+    // off the edge is carried out of the sweep's reach by a dive. Their search is then the
+    // one of a fall alone, and costs what it did without the dive.
+    if (mario.action == ACT_FREEFALL && diveFrom > 0)
+    {
+        for (int frame = diveFrom; frame <= _frames; frame++)
+        {
+            if (DiveCanCatch(root, _frames, frame))
+                _diveFrames |= uint32_t(1) << frame;
+        }
+    }
+    if (!root.onPlatform && _diveFrames == 0 && !CanCatch(root, _frames))
+        return false;
+    // The search holds references to the pyramids it makes, so none may move once it has
+    // begun: the room for all of them is taken here. Most calls end above, at the bounds,
+    // which need the first pyramid alone, so they do not pay for that room.
+    _pyramids.reserve(MaxPyramids);
+    return true;
 }
 
 int BitfsScEndingMetrics::FallSearch::IndexOf(const AirStep::Pyramid& pyramid)
@@ -1345,10 +1414,46 @@ const BitfsScEndingMetrics::FallSearch::Chain& BitfsScEndingMetrics::FallSearch:
     return chain;
 }
 
-bool BitfsScEndingMetrics::FallSearch::CanCatch(const State& state, int framesLeft)
+bool BitfsScEndingMetrics::FallSearch::DiveCanCatch(const State& state, int framesLeft, int diveAt)
+{
+    // The least speed the dive can have by the last frame: a full stick back on every frame,
+    // before the dive and after it, with the air's drag and its rule over 32
+    // (update_air_without_turn), and the dive's 15 on its own frame
+    // (set_mario_action_airborne). A dive that is still an attack then has no catch that
+    // counts.
+    float least = state.speed;
+    for (int n = 1; n <= framesLeft; n++)
+    {
+        if (n == diveAt)
+            least = std::min(least + AirDiveSpeed, AirDiveMaxSpeed);
+        least = least - std::clamp(least, -AirDrag, AirDrag) - ForwardStrain;
+        if (least > 32.0f)
+            least -= 1.0f;
+    }
+    if (!(least < DiveAttackSpeed))
+        return false;
+    // A hover's next tilt is toward him, which the bounds do not take a state's first tilt
+    // for: such a state is played, as it is without a dive.
+    if (state.onPlatform)
+        return true;
+    if (diveAt > 1)
+        return CanCatch(state, framesLeft, uint32_t(1) << diveAt, false);
+    // A dive on the next frame: the same state at the dive's speed, which the air's rules
+    // then change as they change a fall's.
+    State dive = state;
+    dive.speed = std::min(state.speed + AirDiveSpeed, AirDiveMaxSpeed);
+    dive.diveFrame = 1;
+    return CanCatch(dive, framesLeft);
+}
+
+bool BitfsScEndingMetrics::FallSearch::CanCatch(const State& state, int framesLeft, uint32_t diveFrames, bool mayNot)
 {
     const int frames = std::min(framesLeft, MaxFrames);
     if (frames < 1)
+        return false;
+    // The dive frames within the frames left.
+    diveFrames &= (uint32_t(2) << frames) - 2;
+    if (diveFrames == 0 && !mayNot)
         return false;
 
     // What the frames ahead have whatever the stick. His height. What his speed now moves
@@ -1393,24 +1498,101 @@ bool BitfsScEndingMetrics::FallSearch::CanCatch(const State& state, int framesLe
         }
     }
 
+    // What a dive ahead adds to that along his facing. On the same sticks a dive is the fall
+    // with more speed: 15 more on the dive's own frame, and on each frame after it as much
+    // as the frame before but for three things. The drag is toward no speed, so while the
+    // fall can be under the drag's 0.35 it pulls the two speeds together by up to twice
+    // that a frame. The air takes 1 a frame off a speed over 32, which the dive can be
+    // where the fall is not. And it adds 2 a frame to a speed under -16, which the fall can
+    // be where the dive is not. Where the last two can happen the dive can come to be the
+    // slower of the two, by 2 at the most. So after a number of its frames a dive has moved
+    // him 15 for each at the most, and at the least what is left of the 15 a frame after
+    // those three (`moved`).
+    //
+    // Each way the fall can go on is asked about by itself: with no dive, and with the dive
+    // on each of the frames given. A dive moves him about 15 a frame along his facing, both
+    // along the edge and across it. Asked together, as one fall that may be anywhere
+    // between no dive and the soonest one, the bounds lost that: nearly every fall that
+    // could be caught at all then looked as if a dive could be caught too. A dive's catch
+    // comes on the dive's frame or after it, and only at a speed the bully knocks back
+    // (Attacks): the least speed he can have by a frame is the stick full back on every
+    // frame.
+    std::array<float, MaxFrames + 1> moved = {};
+    if (diveFrames != 0)
+    {
+        const float strained = ForwardStrain * float(frames);
+        const bool dragged = state.speed - strained - AirDrag * float(frames) < AirDrag;
+        const bool over = state.speed + AirDiveSpeed + strained > 32.0f;
+        const bool under = state.speed - strained < -16.0f;
+        const bool capped = state.speed + strained + AirDiveSpeed > AirDiveMaxSpeed;
+        const float loss = (dragged ? 2.0f * AirDrag : 0.0f) + (over ? 1.0f : 0.0f) + (under ? 2.0f : 0.0f);
+        const float slowest = over || under ? -2.0f : 0.0f;
+        for (int n = 1; n <= frames; n++)
+            moved[size_t(n)] = moved[size_t(n) - 1] + (capped ? slowest : std::max(slowest, AirDiveSpeed - loss * float(n)));
+    }
+    // The least and the most the dive asked about has moved him after a number of frames,
+    // nothing before its own frame, and the least speed he can have then.
+    std::array<float, MaxFrames + 1> diveLess = {}, diveMore = {}, slowAt = {};
+    auto diveOn = [&](int dive) // 0: no dive ahead
+    {
+        float slow = state.speed;
+        for (int n = 1; n <= frames; n++)
+        {
+            const int its = dive > 0 ? std::max(0, n - dive + 1) : 0;
+            diveLess[size_t(n)] = moved[size_t(its)];
+            diveMore[size_t(n)] = AirDiveSpeed * float(its);
+            if (n == dive)
+                slow = std::min(slow + AirDiveSpeed, AirDiveMaxSpeed);
+            slow = slow - std::clamp(slow, -AirDrag, AirDrag) - ForwardStrain;
+            if (slow > 32.0f)
+                slow -= 1.0f;
+            slowAt[size_t(n)] = slow;
+        }
+    };
+
     // The least and the most a line can be after a number of frames of free air.
     const float out0 = float(_outX) * (state.x - _homeX) + float(_outZ) * (state.z - _homeZ);
     const float along0 = _alongX * (state.x - _homeX) + _alongZ * (state.z - _homeZ);
     auto least = [&](const Line& line, int n)
     {
-        return line.At(out0, along0) + line.forward * drift[size_t(n)] + std::min(-line.forward * dragLow[size_t(n)], -line.forward * dragHigh[size_t(n)]) - line.reach;
+        return line.At(out0, along0) + line.forward * drift[size_t(n)] + std::min(-line.forward * dragLow[size_t(n)], -line.forward * dragHigh[size_t(n)])
+            + std::min(line.forward * diveLess[size_t(n)], line.forward * diveMore[size_t(n)]) - line.reach;
     };
     auto most = [&](const Line& line, int n)
     {
-        return line.At(out0, along0) + line.forward * drift[size_t(n)] + std::max(-line.forward * dragLow[size_t(n)], -line.forward * dragHigh[size_t(n)]) + line.reach;
+        return line.At(out0, along0) + line.forward * drift[size_t(n)] + std::max(-line.forward * dragLow[size_t(n)], -line.forward * dragHigh[size_t(n)])
+            + std::max(line.forward * diveLess[size_t(n)], line.forward * diveMore[size_t(n)]) + line.reach;
     };
     // Where along the edge he can be after a number of frames, stopped on the way or not.
     auto alongAfter = [&](int n, float& low, float& high)
     {
         const float strained = SidewaysStrain * float(n) * std::fabs(_sideAlong);
-        low = along0 + std::min(_facingAlong * back[size_t(n)], _facingAlong * on[size_t(n)]) - strained;
-        high = along0 + std::max(_facingAlong * back[size_t(n)], _facingAlong * on[size_t(n)]) + strained;
+        const float backward = _facingAlong * (back[size_t(n)] + diveLess[size_t(n)]);
+        const float onward = _facingAlong * (on[size_t(n)] + diveMore[size_t(n)]);
+        low = along0 + std::min(backward, onward) - strained;
+        high = along0 + std::max(backward, onward) + strained;
     };
+
+    // The hover frames are looked for once, with the widest of what is asked about: every
+    // dive frame given and, with mayNot, no dive.
+    if (diveFrames != 0)
+    {
+        for (int n = 1; n <= frames; n++)
+        {
+            float less = mayNot ? 0.0f : INFINITY;
+            float more = 0.0f;
+            for (int dive = 1; dive <= frames; dive++)
+            {
+                if (((diveFrames >> dive) & 1) == 0)
+                    continue;
+                const int its = std::max(0, n - dive + 1);
+                less = std::min(less, moved[size_t(its)]);
+                more = std::max(more, AirDiveSpeed * float(its));
+            }
+            diveLess[size_t(n)] = less;
+            diveMore[size_t(n)] = more;
+        }
+    }
 
     // The hover frames still to come: none unless a first one can come, which is a frame
     // on which he can be over the top within the band of 4 above it (update_mario_platform).
@@ -1432,123 +1614,149 @@ bool BitfsScEndingMetrics::FallSearch::CanCatch(const State& state, int framesLe
 
     const float shortest = _pushes.shortest + ReachMargin;
     const float longest = _pushes.longest - ReachMargin;
-    for (int hovers = 0; hovers <= hoversAhead; hovers++)
+    // Whether a catch can come by the way asked about: from the frame `firstCatch` on, and
+    // with `dives` only at a speed the bully knocks back, with no stop under the edge.
+    auto catches = [&](int firstCatch, bool dives)
     {
-        const Chain& chain = ChainOf(state.pyramid, hovers);
-        // What the bounds allow: on a height, and on a place.
-        const float room = BoundSlack + HoverSlack * float(hovers);
-        const float shift = BoundSlack + float(hovers);
-        const float carriedLow = std::min(0.0f, chain.carryUp);
-        const float carriedHigh = std::max(0.0f, chain.carryUp);
-
-        // The frames on which he can be at the edge: inside it as it stands a frame on.
-        // By free air, which is a Mario the sweep comes over then or one who comes up to
-        // it. Or after a frame on which a side face could stop him there: he can stay.
-        // A side face stops only a Mario under the top, more than the floor's reach
-        // below it, so that frame is late in the fall; before it he lands on the top.
-        std::array<bool, MaxFrames + 1> atEdge = {};
-        int firstStop = 0;
-        for (int n = 1; n <= frames; n++)
+        for (int hovers = 0; hovers <= hoversAhead; hovers++)
         {
-            const Ahead& ahead = chain.ahead[size_t(n) + 1];
-            const float carried = ahead.edge.out * chain.carryOut + ahead.edge.along * chain.carryAlong;
-            atEdge[size_t(n)] = least(ahead.edge, n) + std::min(0.0f, carried) <= DepthSlack + shift;
-            if (firstStop == 0 && atEdge[size_t(n)])
+            const Chain& chain = ChainOf(state.pyramid, hovers);
+            // What the bounds allow: on a height, and on a place.
+            const float room = BoundSlack + HoverSlack * float(hovers);
+            const float shift = BoundSlack + float(hovers);
+            const float carriedLow = std::min(0.0f, chain.carryUp);
+            const float carriedHigh = std::max(0.0f, chain.carryUp);
+
+            // The frames on which he can be at the edge: inside it as it stands a frame on.
+            // By free air, which is a Mario the sweep comes over then or one who comes up to
+            // it. Or after a frame on which a side face could stop him there: he can stay.
+            // A side face stops only a Mario under the top, more than the floor's reach
+            // below it, so that frame is late in the fall; before it he lands on the top.
+            std::array<bool, MaxFrames + 1> atEdge = {};
+            int firstStop = 0;
+            for (int n = 1; n <= frames; n++)
             {
-                float low, high;
-                alongAfter(n, low, high);
-                low += std::min(0.0f, chain.carryAlong) - shift;
-                high += std::max(0.0f, chain.carryAlong) + shift;
-                const float rim = std::max(ahead.rim0 + ahead.rimSlope * low, ahead.rim0 + ahead.rimSlope * high);
-                if (rim + ahead.across * DepthSlack > height[size_t(n)] + carriedLow + FloorReach - CatchSlack - room)
-                    firstStop = n;
-            }
-        }
-
-        // A catch after a number of frames more is on the pyramid a frame further on. It
-        // is asked for each frame he may have last moved on: from then to the catch he is
-        // stopped under the edge, so he has moved along it only until then, and he is as
-        // deep under it as it has swept since. What a catch needs is then all a matter of
-        // where along the edge he is, and each need leaves a stretch of the edge: the
-        // catch can come where they leave one together.
-        for (int n = hovers > 0 ? firstHover + hovers : 1; n <= frames && n < chain.lastSteep; n++)
-        {
-            const Ahead& next = chain.ahead[size_t(n) + 1];
-            if (!next.steep)
-                continue;
-            const float low = height[size_t(n)] + carriedLow;
-            const float high = height[size_t(n)] + carriedHigh;
-            // A pushed spot is over LeaveGroundHeight above the lava and within FloorReach
-            // above him, so he is not too low; and he only falls.
-            if (high - LavaHeight <= LeaveGroundHeight - FloorReach - 2.0f * CatchSlack - room)
-                break;
-            // No spot is lower than the edge's low end.
-            const float spot = next.across * SpotDepth;
-            if (next.fall > 0.0f && next.lowEnd - next.fall * DepthSlack - spot > high + FloorReach + CatchSlack + room)
-                continue;
-
-            for (int moved = 1; moved <= n; moved++)
-            {
-                if (!atEdge[size_t(moved)] && !(firstStop > 0 && moved > firstStop))
-                    continue;
-                float from, to;
-                alongAfter(moved, from, to);
-                from += std::min(0.0f, chain.carryAlong) - shift;
-                to += std::max(0.0f, chain.carryAlong) + shift;
-                // A need that a line's height at his place is at the most a height, or at
-                // the least: what it leaves of the stretch.
-                auto atMost = [&](float c, float slope, float limit)
+                const Ahead& ahead = chain.ahead[size_t(n) + 1];
+                const float carried = ahead.edge.out * chain.carryOut + ahead.edge.along * chain.carryAlong;
+                atEdge[size_t(n)] = least(ahead.edge, n) + std::min(0.0f, carried) <= DepthSlack + shift;
+                if (firstStop == 0 && atEdge[size_t(n)])
                 {
-                    if (slope > 0.0f)
-                        to = std::min(to, (limit - c) / slope);
-                    else if (slope < 0.0f)
-                        from = std::max(from, (limit - c) / slope);
-                    else if (c > limit)
-                        to = from - 1.0f;
-                };
-                auto atLeast = [&](float c, float slope, float limit) { atMost(-c, -slope, -limit); };
-
-                const Ahead& then = chain.ahead[size_t(moved)];
-                // The top over him by more than the floor's reach: its edge that high.
-                atLeast(next.rim0 + next.across * DepthSlack, next.rimSlope, low + FloorReach - CatchSlack - room);
-                // The side within the squish's space at the deepest he can be under the
-                // edge: what it has swept since he last moved, outside it then.
-                const float deepest0 = next.edge0 - then.edge0 + DepthSlack + shift;
-                const float deepest1 = next.edgeSlope - then.edgeSlope;
-                atMost(next.rim0 - next.sideSlope * deepest0, next.rimSlope - next.sideSlope * deepest1, LavaHeight + SquishSpace + CatchSlack + room);
-                if (moved < n)
-                {
-                    // Stopped under the edge since: the top was over him by more than
-                    // the floor's reach on the frame after his last move already, and
-                    // on the frame before the catch the side had not squished him, at
-                    // the least he can be under the edge by then.
-                    const Ahead& after = chain.ahead[size_t(moved) + 1];
-                    const Ahead& before = chain.ahead[size_t(n)];
-                    atLeast(after.rim0 + after.across * DepthSlack, after.rimSlope, height[size_t(moved)] + carriedLow + FloorReach - CatchSlack - room);
-                    const float shallow0 = before.edge0 - after.edge0 - DepthSlack - shift;
-                    const float shallow1 = before.edgeSlope - after.edgeSlope;
-                    atLeast(before.rim0 - before.sideSlope * shallow0, before.rimSlope - before.sideSlope * shallow1, LavaHeight + SquishSpace - CatchSlack - room);
+                    float low, high;
+                    alongAfter(n, low, high);
+                    low += std::min(0.0f, chain.carryAlong) - shift;
+                    high += std::max(0.0f, chain.carryAlong) + shift;
+                    const float rim = std::max(ahead.rim0 + ahead.rimSlope * low, ahead.rim0 + ahead.rimSlope * high);
+                    if (rim + ahead.across * DepthSlack > height[size_t(n)] + carriedLow + FloorReach - CatchSlack - room)
+                        firstStop = n;
                 }
-                if (to < from)
+            }
+
+            // A catch after a number of frames more is on the pyramid a frame further on. It
+            // is asked for each frame he may have last moved on: from then to the catch he is
+            // stopped under the edge, so he has moved along it only until then, and he is as
+            // deep under it as it has swept since. What a catch needs is then all a matter of
+            // where along the edge he is, and each need leaves a stretch of the edge: the
+            // catch can come where they leave one together.
+            for (int n = std::max(firstCatch, hovers > 0 ? firstHover + hovers : 1); n <= frames && n < chain.lastSteep; n++)
+            {
+                const Ahead& next = chain.ahead[size_t(n) + 1];
+                if (!next.steep)
+                    continue;
+                // A dive at a speed that attacks the bully is no catch.
+                if (dives && !(slowAt[size_t(n)] < DiveAttackSpeed))
+                    continue;
+                const float low = height[size_t(n)] + carriedLow;
+                const float high = height[size_t(n)] + carriedHigh;
+                // A pushed spot is over LeaveGroundHeight above the lava and within FloorReach
+                // above him, so he is not too low; and he only falls.
+                if (high - LavaHeight <= LeaveGroundHeight - FloorReach - 2.0f * CatchSlack - room)
+                    break;
+                // No spot is lower than the edge's low end.
+                const float spot = next.across * SpotDepth;
+                if (next.fall > 0.0f && next.lowEnd - next.fall * DepthSlack - spot > high + FloorReach + CatchSlack + room)
                     continue;
 
-                // A push carries him along the edge by its length less what of it goes
-                // inward: the nearest pushed spot is that far down the edge from him at
-                // the least. He has to be that far short of the edge's low end; that
-                // spot, which lies lower, over LeaveGroundHeight; and the farthest
-                // within the floor's reach above him.
-                const float depth = std::max(deepest0 + deepest1 * from, deepest0 + deepest1 * to);
-                const float inward = SpotDepth + depth + std::fabs(next.edgeSlope) * longest;
-                const float nearest = inward < shortest ? std::sqrt(shortest * shortest - inward * inward) : 0.0f;
-                atMost(0.0f, next.downhill, next.lowEndAlong + DepthSlack + shift - nearest);
-                const float fallNear = std::min(next.fall * nearest, next.fall * longest);
-                const float fallFar = std::max(next.fall * nearest, next.fall * longest);
-                atLeast(next.rim0, next.rimSlope, LavaHeight + LeaveGroundHeight - CatchSlack - spot + fallNear - room);
-                atMost(next.rim0, next.rimSlope, high + FloorReach + CatchSlack + spot + fallFar + room);
-                if (to >= from)
-                    return true;
+                // A dive that a side face stops is a bonk, not a stop: a diving Mario has
+                // moved on every frame up to the catch.
+                for (int last = dives ? n : 1; last <= n; last++)
+                {
+                    if (!atEdge[size_t(last)] && !(firstStop > 0 && last > firstStop))
+                        continue;
+                    float from, to;
+                    alongAfter(last, from, to);
+                    from += std::min(0.0f, chain.carryAlong) - shift;
+                    to += std::max(0.0f, chain.carryAlong) + shift;
+                    // A need that a line's height at his place is at the most a height, or at
+                    // the least: what it leaves of the stretch.
+                    auto atMost = [&](float c, float slope, float limit)
+                    {
+                        if (slope > 0.0f)
+                            to = std::min(to, (limit - c) / slope);
+                        else if (slope < 0.0f)
+                            from = std::max(from, (limit - c) / slope);
+                        else if (c > limit)
+                            to = from - 1.0f;
+                    };
+                    auto atLeast = [&](float c, float slope, float limit) { atMost(-c, -slope, -limit); };
+
+                    const Ahead& then = chain.ahead[size_t(last)];
+                    // The top over him by more than the floor's reach: its edge that high.
+                    atLeast(next.rim0 + next.across * DepthSlack, next.rimSlope, low + FloorReach - CatchSlack - room);
+                    // The side within the squish's space at the deepest he can be under the
+                    // edge: what it has swept since he last moved, outside it then.
+                    const float deepest0 = next.edge0 - then.edge0 + DepthSlack + shift;
+                    const float deepest1 = next.edgeSlope - then.edgeSlope;
+                    atMost(next.rim0 - next.sideSlope * deepest0, next.rimSlope - next.sideSlope * deepest1, LavaHeight + SquishSpace + CatchSlack + room);
+                    if (last < n)
+                    {
+                        // Stopped under the edge since: the top was over him by more than
+                        // the floor's reach on the frame after his last move already, and
+                        // on the frame before the catch the side had not squished him, at
+                        // the least he can be under the edge by then.
+                        const Ahead& after = chain.ahead[size_t(last) + 1];
+                        const Ahead& before = chain.ahead[size_t(n)];
+                        atLeast(after.rim0 + after.across * DepthSlack, after.rimSlope, height[size_t(last)] + carriedLow + FloorReach - CatchSlack - room);
+                        const float shallow0 = before.edge0 - after.edge0 - DepthSlack - shift;
+                        const float shallow1 = before.edgeSlope - after.edgeSlope;
+                        atLeast(before.rim0 - before.sideSlope * shallow0, before.rimSlope - before.sideSlope * shallow1, LavaHeight + SquishSpace - CatchSlack - room);
+                    }
+                    if (to < from)
+                        continue;
+
+                    // A push carries him along the edge by its length less what of it goes
+                    // inward: the nearest pushed spot is that far down the edge from him at
+                    // the least. He has to be that far short of the edge's low end; that
+                    // spot, which lies lower, over LeaveGroundHeight; and the farthest
+                    // within the floor's reach above him.
+                    const float depth = std::max(deepest0 + deepest1 * from, deepest0 + deepest1 * to);
+                    const float inward = SpotDepth + depth + std::fabs(next.edgeSlope) * longest;
+                    const float nearest = inward < shortest ? std::sqrt(shortest * shortest - inward * inward) : 0.0f;
+                    atMost(0.0f, next.downhill, next.lowEndAlong + DepthSlack + shift - nearest);
+                    const float fallNear = std::min(next.fall * nearest, next.fall * longest);
+                    const float fallFar = std::max(next.fall * nearest, next.fall * longest);
+                    atLeast(next.rim0, next.rimSlope, LavaHeight + LeaveGroundHeight - CatchSlack - spot + fallNear - room);
+                    atMost(next.rim0, next.rimSlope, high + FloorReach + CatchSlack + spot + fallFar + room);
+                    if (to >= from)
+                        return true;
+                }
             }
         }
+        return false;
+    };
+
+    if (mayNot)
+    {
+        diveOn(0);
+        if (catches(1, state.diveFrame != 0))
+            return true;
+    }
+    for (int dive = 1; dive <= frames; dive++)
+    {
+        if (((diveFrames >> dive) & 1) == 0)
+            continue;
+        diveOn(dive);
+        if (catches(dive, true))
+            return true;
     }
     return false;
 }
@@ -1579,7 +1787,7 @@ bool BitfsScEndingMetrics::FallSearch::MayPlace(const Ahead& next, float x, floa
     return true;
 }
 
-void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCount, bool untilFirst)
+void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCount)
 {
     stickCount = std::min(stickCount, MaxSticks);
     // A cell's key, never 0: the table's empty slot.
@@ -1602,9 +1810,15 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
         if (from.empty())
             break;
 
-        // The table of cells taken on this frame: twice the states that can come of it at the least.
+        // Whether B is played on this frame, and the dive frames after it, counted from the
+        // frame after this one.
+        const bool mayDive = ((_diveFrames >> frame) & 1) != 0;
+        const uint32_t later = (_diveFrames >> frame) & ~uint32_t(1);
+
+        // The table of cells taken on this frame: twice the states that can come of it at the
+        // least. On a dive frame a state can play every stick twice, with B and without.
         size_t slots = 256;
-        while (slots < 2 * std::min(MaxStates, from.size() * size_t(stickCount)))
+        while (slots < 2 * std::min(MaxStates, from.size() * size_t(stickCount) * (mayDive ? 2 : 1)))
             slots *= 2;
         _seen.assign(slots, 0);
         const size_t mask = slots - 1;
@@ -1635,8 +1849,18 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
             const AirStep::Pyramid& here = _pyramids[size_t(tilted)].pyramid;
             int after = -2; // the pyramid a frame further on, which squishes him or not: found for the first state that asks
 
-            for (int s = 0; s < stickCount; s++)
+            // The action he plays this frame in: the fall's own, or the dive's once he has
+            // dived. And whether B is played on this frame as well, the dive in the air: from
+            // a fall that has not dived, on a frame the search dives on, and only where a
+            // catch can come of this state's dive (DiveCanCatch). Every stick is then played
+            // twice, without B and with it.
+            const uint32_t action = state.diveFrame != 0 ? uint32_t(ACT_DIVE) : _action;
+            const bool diveNow = mayDive && state.diveFrame == 0 && DiveCanCatch(state, _frames - (frame - 1));
+
+            for (int play = 0; play < stickCount * (diveNow ? 2 : 1); play++)
             {
+                const int s = play % stickCount;
+                const bool bPressed = play >= stickCount;
                 AirStep::Mario mario;
                 mario.x = x;
                 mario.y = y;
@@ -1644,11 +1868,16 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
                 mario.vy = state.vy;
                 mario.forwardVel = state.speed;
                 mario.yaw = _yaw;
-                mario.action = _action;
-                if (!AirStep::FrameOnTilted(mario, here, sticks[s].yaw, sticks[s].mag, false))
+                mario.action = action;
+                if (!AirStep::FrameOnTilted(mario, here, sticks[s].yaw, sticks[s].mag, bPressed))
                     continue;
-                if (mario.landed || mario.action != _action)
+                // The action the frame ends in: the one it was played in, or the dive that B
+                // began. Anything else is a landing or a bonk, the end of this fall.
+                const uint32_t ending = bPressed ? uint32_t(ACT_DIVE) : action;
+                if (mario.landed || mario.action != ending)
                     continue;
+                const bool diving = ending == ACT_DIVE;
+                const uint8_t diveFrame = bPressed ? uint8_t(frame) : state.diveFrame;
                 uint8_t hoversLeft = state.hoversLeft;
                 bool squished = false;
                 if (mario.onPlatform)
@@ -1670,10 +1899,11 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
                 // not moved by a speed of his own since.
                 const bool stopped = mario.hitWall || (state.stopped && mario.forwardVel == 0.0f);
 
+                // A dive and a fall in one cell are two states: what they do next differs.
                 const uint64_t key = cell(int64_t(std::floor((_alongX * mario.x + _alongZ * mario.z) / CellAlong)),
                     int64_t(std::floor((float(_outX) * mario.x + float(_outZ) * mario.z) / CellAcross)),
                     int64_t(std::floor(mario.forwardVel / CellSpeed)), int64_t(std::floor(mario.y / CellHeight)),
-                    int64_t(tilted) * 64 + (stopped ? 32 : 0) + int64_t(hoversLeft) * 4 + (mario.onPlatform ? 2 : 0) + (squished ? 1 : 0));
+                    int64_t(tilted) * 128 + (diving ? 64 : 0) + (stopped ? 32 : 0) + int64_t(hoversLeft) * 4 + (mario.onPlatform ? 2 : 0) + (squished ? 1 : 0));
                 size_t slot = size_t(key) & mask;
                 while (_seen[slot] != 0 && _seen[slot] != key)
                     slot = (slot + 1) & mask;
@@ -1689,16 +1919,16 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
 
                 if (squished)
                 {
-                    // The fall's end: a catch where some push can cancel the squish.
+                    // The fall's end: a catch where some push can cancel the squish. A dive
+                    // fast enough to attack the bully is no catch: no push gives him the
+                    // knockback's speed (Attacks).
+                    if (Attacks(ending, mario.forwardVel))
+                        continue;
                     if (MayPlace(ChainOf(after, 0).ahead[0], mario.x, mario.y, mario.z))
                     {
                         std::array<Placement, MaxPlacements> placements;
                         if (CatchPlacements(_pyramids[size_t(after)].face, _outX, _outZ, mario.x, mario.y, mario.z, _pushes, placements) > 0)
-                        {
-                            _catches.push_back(Catch{ frame, int(i), uint8_t(s), mario.x, mario.y, mario.z, mario.forwardVel, stopped });
-                            if (untilFirst)
-                                return;
-                        }
+                            _catches.push_back(Catch{ frame, int(i), uint8_t(s), mario.x, mario.y, mario.z, mario.forwardVel, stopped, int(diveFrame) });
                     }
                     continue;
                 }
@@ -1707,8 +1937,10 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
                     _overflowed = true;
                     continue;
                 }
-                const State child{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, int32_t(i), uint16_t(tilted), uint8_t(s), hoversLeft, mario.onPlatform, stopped };
-                if (!child.onPlatform && !CanCatch(child, _frames - frame))
+                // Kept where a catch can still come of it: as it falls or dives now, or, for a
+                // fall, by a dive on one of the dive frames still ahead.
+                const State child{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, int32_t(i), uint16_t(tilted), uint8_t(s), hoversLeft, mario.onPlatform, stopped, diveFrame };
+                if (!child.onPlatform && !CanCatch(child, _frames - frame, diving ? 0 : later))
                     continue;
                 to.push_back(child);
             }
@@ -1726,6 +1958,101 @@ void BitfsScEndingMetrics::FallSearch::Sticks(const Catch& found, std::array<uin
         sticks[size_t(frame) - 1] = at.stick;
         state = at.parent;
     }
+}
+
+int BitfsScEndingMetrics::FallTurn(const AirStep::Mario& mario)
+{
+    // The bits of his place, mixed: whole-number arithmetic, the same on every platform.
+    uint32_t mixed = std::bit_cast<uint32_t>(mario.x) * 0x9E3779B1u;
+    mixed = (mixed ^ (mixed >> 15) ^ std::bit_cast<uint32_t>(mario.z)) * 0x85EBCA77u;
+    mixed ^= mixed >> 13;
+    return int(mixed % uint32_t(65536 / FallYaws));
+}
+
+int BitfsScEndingMetrics::FallSticks(int16_t facing, int turn, int16_t cameraYaw, std::array<FallSearch::Stick, FallStickCount>& sticks, std::array<std::pair<int8_t, int8_t>, FallStickCount>& inputs)
+{
+    int stickCount = 1;
+    sticks[0] = FallSearch::Stick{ facing, 0.0f };
+    inputs[0] = std::pair<int8_t, int8_t>(int8_t(0), int8_t(0));
+    for (int direction = 0; direction < FallYaws; direction++)
+    {
+        for (float magnitude : FallMagnitudes)
+        {
+            const auto input = Inputs::GetClosestInputByYawHau(int16_t(facing + turn + direction * (65536 / FallYaws)), magnitude, cameraYaw);
+            bool known = false;
+            for (int i = 0; i < stickCount; i++)
+                known = known || inputs[size_t(i)] == input;
+            if (known)
+                continue;
+            const auto intended = Inputs::GetIntendedYawMagFromInput(input.first, input.second, cameraYaw);
+            sticks[size_t(stickCount)] = FallSearch::Stick{ intended.first, intended.second };
+            inputs[size_t(stickCount)] = input;
+            stickCount++;
+        }
+    }
+    return stickCount;
+}
+
+std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFall(const BitfsScEndingArgs& args, const CustomScriptStatus& state,
+    const MarioState* marioState, const Object* pyramid, const PushRange& pushes, int16_t cameraYaw, bool bDown)
+{
+    const int framesLeft = int(int64_t(args.probeWindow) - (state.frame - state.departureFrame));
+    const int hoversLeft = state.nutLandings > 0 ? MaxHoverFrames : std::max(0, MaxHoverFrames - state.strainBackFrames);
+    const int diveFrom = args.weightAirDive <= 0 || marioState->action != ACT_FREEFALL ? 0 : bDown ? 2 : 1;
+    const AirStep::Mario mario = AirStep::Mario::Of(marioState, pyramid);
+
+    // The search is this call's own: it begins with nothing and is gone when the call ends.
+    FallSearch search;
+    if (!search.Start(mario, AirStep::Pyramid::Of(pyramid), args.squishEdgeX, args.squishEdgeZ, pushes, framesLeft, hoversLeft, diveFrom))
+        return nullptr;
+    std::array<FallSearch::Stick, FallStickCount> sticks;
+    std::array<std::pair<int8_t, int8_t>, FallStickCount> inputs;
+    const int stickCount = FallSticks(mario.yaw, FallTurn(mario), cameraYaw, sticks, inputs);
+    search.Search(sticks.data(), stickCount);
+    const std::vector<FallSearch::Catch>& found = search.Catches();
+    if (found.empty())
+        return nullptr;
+
+    // Each catch as the draw reads it, with its sticks, then the draw's order. Two catches
+    // that are equal in all the draw reads are ordered by how the search came to them, so
+    // the order is one order whatever the sort does with equals.
+    const float outX = float(args.squishEdgeX);
+    const float outZ = float(args.squishEdgeZ);
+    const float alongX = -outZ;
+    const float alongZ = outX;
+    std::vector<Fall::Catch> catches(found.size());
+    std::vector<uint32_t> order(found.size());
+    for (size_t i = 0; i < found.size(); i++)
+    {
+        Fall::Catch& reached = catches[i];
+        reached.frames = found[i].frames;
+        reached.diveFrame = found[i].diveFrame;
+        reached.place = int(std::floor((alongX * (found[i].x - pyramid->oPosX) + alongZ * (found[i].z - pyramid->oPosZ)) / FallDrawAlong));
+        reached.speed = int(std::floor(found[i].speed / FallDrawSpeed));
+        search.Sticks(found[i], reached.sticks);
+        order[i] = uint32_t(i);
+    }
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) //comparator
+        {
+            const Fall::Catch& first = catches[a];
+            const Fall::Catch& second = catches[b];
+            if (first.diveFrame != second.diveFrame)
+                return first.diveFrame < second.diveFrame;
+            if (first.place != second.place)
+                return first.place < second.place;
+            if (first.speed != second.speed)
+                return first.speed < second.speed;
+            if (first.frames != second.frames)
+                return first.frames < second.frames;
+            return found[a].parent != found[b].parent ? found[a].parent < found[b].parent : found[a].stick < found[b].stick;
+        });
+
+    auto fall = std::make_shared<Fall>();
+    fall->inputs = inputs;
+    fall->catches.reserve(found.size());
+    for (uint32_t index : order)
+        fall->catches.push_back(catches[index]);
+    return fall;
 }
 
 bool BitfsScEndingMetrics::OverSquishEdge(const MarioState* marioState, const Object* pyramid)
@@ -1766,6 +2093,62 @@ float BitfsScEndingMetrics::EdgeDistance(const MarioState* marioState, const Obj
     return nearest;
 }
 
+void BitfsScEndingMetrics::SlowLeave(MarioState* marioState, const Object* pyramid)
+{
+    // The frames the stage's slow leave is drawn on from idle: Mario stands still at the
+    // squish edge, within the leave's reach of it, and the move is on.
+    if (_args.weightLeaveSlow <= 0 || CustomStatus.phase != Phase::EDGE)
+        return;
+    if (marioState->action != ACT_IDLE || marioState->forwardVel != 0.0f)
+        return;
+    const Face face = Face::Of(pyramid);
+    const float inside = face.EdgeOut(_args.squishEdgeX, _args.squishEdgeZ, marioState->pos[0], marioState->pos[2])
+        - face.Out(_args.squishEdgeX, _args.squishEdgeZ, marioState->pos[0], marioState->pos[2]);
+    if (inside > LeaveSlowReach)
+        return;
+
+    // One frame of a walk off on each of the leave's sticks, played and reverted. The
+    // slowest that leaves the platform is kept, by its speed off the squish edge; of two
+    // as slow, the one tried first. The stage's move chooses the same way where it tries
+    // the sticks itself, from a stop (Scattershot_BitfsScEnding::LeaveSlow).
+    struct Leave
+    {
+        float speed = 0; // off the squish edge, after the frame
+        int8_t stickX = 0;
+        int8_t stickY = 0;
+    };
+    const Camera* camera = *(Camera**)(ReadState("gCamera"));
+    const int16_t offEdgeYaw = atan2s(_squishOutZ, _squishOutX);
+    const auto slowest = CompareAdhoc<Leave, std::tuple<int8_t, int8_t>>(
+        [&](auto iteration, auto& params) //paramsGenerator
+        {
+            if (iteration >= LeaveSlowSticks)
+                return false;
+            params = std::tuple(LeaveSlowStick(int(iteration), offEdgeYaw, camera->yaw));
+            return true;
+        },
+        [&](auto status, int8_t stickX, int8_t stickY) //script
+        {
+            AdvanceFrameWrite(Inputs(0, stickX, stickY));
+            if (MarioDeath::IsDying(*marioState) || !(marioState->action & ACT_FLAG_AIR))
+                return false;
+            status->speed = _squishOutX * marioState->vel[0] + _squishOutZ * marioState->vel[2];
+            status->stickX = stickX;
+            status->stickY = stickY;
+            return true;
+        },
+        [&](auto incumbent, auto challenger) //comparator
+        {
+            return challenger->speed < incumbent->speed ? challenger : incumbent;
+        },
+        [&](auto) { return false; } //terminator
+    );
+    CustomStatus.slowLeaveTried = true;
+    CustomStatus.slowLeaveFound = slowest.executed;
+    CustomStatus.slowLeaveX = slowest.stickX;
+    CustomStatus.slowLeaveY = slowest.stickY;
+}
+
 void BitfsScEndingMetrics::Probe(MarioState* marioState, Object* pyramid)
 {
     if (!CustomStatus.departed || _args.bully < 0 || CustomStatus.onPlatform)
@@ -1776,12 +2159,15 @@ void BitfsScEndingMetrics::Probe(MarioState* marioState, Object* pyramid)
     // The frame the squish comes: the next frame's face covering Mario where he is, and the
     // pushes that can cancel it (CatchPlacements; ROADMAP 4.11, 2026-10-10). On any other
     // frame a probe is a knockback whatever the placement, and a squish no push cancels is a
-    // pancake, so neither is played.
+    // pancake, so neither is played. A dive fast enough to attack the bully is such a
+    // squish too: no placement gives him the knockback's speed (Attacks).
     Object* objectPool = (Object*)(ReadState("gObjectPool"));
     Object* bully = &objectPool[_args.bully];
     const PushRange pushes = PushRange::Of(bully->hitboxRadius, bully->hurtboxRadius, marioState->marioObj);
     std::array<Placement, MaxPlacements> placements;
-    const int count = CatchPlacements(NextFace(pyramid), _args.squishEdgeX, _args.squishEdgeZ, marioState->pos[0], marioState->pos[1], marioState->pos[2], pushes, placements);
+    int count = CatchPlacements(NextFace(pyramid), _args.squishEdgeX, _args.squishEdgeZ, marioState->pos[0], marioState->pos[1], marioState->pos[2], pushes, placements);
+    if (count > 0 && Attacks(marioState->action, marioState->forwardVel))
+        count = 0;
     CustomStatus.catchPlacements = count;
     if (count <= 0)
         return;

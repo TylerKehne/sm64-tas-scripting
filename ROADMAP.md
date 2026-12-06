@@ -6966,20 +6966,652 @@ goals are (status as stated by the maintainer, 2026-09-08):
 
       **Open**, the first the most likely to matter. The single runs come first, the
       sweeps after (the maintainer, 2026-11-24).
-      - The dive in the fall. Today the fall is played two ways. One move plays the
-        whole fall, a stick a frame, to the catch, and never presses B. Another
-        presses B for one frame, the dive in the air. A squish cancel that needs both
-        comes about only when the search draws the one and then the other, from a
-        state it seldom picks. The fall's move is to choose the frame it dives on as
-        well. That frame is to be drawn across the whole fall (the maintainer,
-        2026-11-24: there may be benefit to diving late, staying inside the squish
-        cancel's range on the edge for longer). An early dive up the rising edge makes
-        the fall shorter, which pays for a quickturn: the route to facing along the
-        edge. A late dive keeps Mario near where he left the edge, inside the stretch
-        where a squish can be cancelled, and gives him 20 or more of speed just before
-        the squish. Either works only for a facing well off
-        straight off the edge, about 57 degrees or more: nearer straight off, the dive
-        carries him out of the sweep's reach.
+      - The dive in the fall, built (2026-12-06). What was asked (the maintainer,
+        2026-11-24): the fall's move is to choose the frame it dives on as well, drawn
+        across the whole fall, since a late dive keeps Mario inside the squish
+        cancel's stretch of the edge for longer. And on 2026-12-05, after a run of
+        61,957 squish cancels in which Mario was falling on the frame before the
+        squish in every one: one of the approaches is a dive recover to the edge, a
+        quickturn, a run off somewhat parallel to the edge and a dive at some point
+        in the air. The dives are to come both ways along the edge. The leave need
+        not be parallel, and the strain matters. A late dive is good where room is
+        short.
+
+        Why no squish cancel ended in a dive. Three causes, read from that run's
+        CSV and from the code.
+        - The fall's search never pressed B. `FALL_TO_CATCH` makes nearly all the
+          squish cancels, and it played every stick with B up. The only dive was
+          `AIR_DIVE`, a move of one frame, with a stick that points in or out of
+          the platform. A catch after it needed the right stick on every later
+          frame, from moves of one frame each. The run had 77,910 rows of a
+          departed Mario in a dive. Four of them were on the frame before a squish
+          as the stage's geometry has it. None was a squish a push could cancel:
+          the game did not squish Mario on two, and on the other two it squished
+          him a frame after the side had stopped being steep.
+        - The leaves faced the wrong way for it. 99.4% of those rows face down the
+          edge, toward corner 4, the edge's low end. A landing stop keeps the
+          rollout's facing, which is toward that corner, and the dive recover
+          lands 25 to 65 units from it. An early dive from there runs past the low
+          end, where no push fits. Facing up the edge takes a quickturn.
+          `LEAVE_ALONG` was the one move that made a quickturn and then walked
+          along the edge. It walked toward the aim, which from those landings is
+          toward the corner as well: 3,099 of its leaves faced down the edge and
+          391 up it.
+        - The stage did not know the game's two rules for a dive. At 26 of speed
+          or more a dive is an attack: the bully does not knock Mario back, so the
+          squish is not cancelled (`determine_interaction`, `interact_bully`).
+          Under 26 the bully knocks a diving Mario back as it does a falling one:
+          the third example's dive at 22 is a squish cancel in the game. And a
+          side face that stops a dive makes it a bonk, where it only takes a
+          fall's speed. So a diving Mario is never under the edge. He has to be
+          beside it when the sweep comes over him.
+
+        What is built.
+        - The dive is searched with the fall. `FallSearch` plays every stick with
+          B as well, on every frame of a fall that has not dived yet, and the
+          dive's frames after it. So the frame of the dive, the sticks before it
+          and the strain after it are found together, on the fall's first frame
+          and its last alike. A catch at 26 of speed or more is not kept, and a
+          dive that a side face stops ends that fall. The test of whether a catch
+          can still come of a state asks about a dive on each later frame as well
+          (`CanCatch`, `DiveCanCatch`).
+        - The fall's move draws the dive first. Where a fall has catches with a
+          dive and without, it dives on `airDive / (1 + airDive)` of the calls:
+          one in two in the committed config. Then the frame of the dive: every
+          frame that has a catch is as likely as another, the last as likely as
+          the first. Then the place along the edge and the speed, as before
+          ("The searched fall, built", below). No place is preferred.
+        - A leave along the edge has the fall as its next move. A departure that
+          walks off the squish edge from idle or from a walk, facing 45 degrees or
+          more from straight off it, either way, is offered `FALL_TO_CATCH` and
+          nothing else, as a run off's departure is (4.34). A move of one frame
+          drawn first takes the fall's first frame from the search. One run of
+          100,000 shots with the rule had 165 dive recover squish cancels that
+          end in a dive. Two without it had 20 and 3.
+        - `LEAVE_ALONG` is now the leave a dive needs. From a stop or from idle
+          within 24 units of the squish edge: the quickturn, then one stick held
+          until Mario is in the air, four frames at the most. The stick is drawn
+          from 45 to 90 degrees off straight off the edge, toward either end of
+          the edge, each end as likely as the other. Its magnitude is drawn from
+          2, 3, 4, 5, 6, 7, 8 and a full stick. A walk from idle starts at the
+          stick's magnitude, 8 at the most, and the dive adds 15 to that, so a
+          slow leave keeps the dive under 26. The leave is kept where its fall has
+          a catch, with a dive or without. Its weight is `walkOff`'s, as it was.
+        - The validation keeps a state whose next frame is a squish that a push
+          can cancel, unless Mario dives at 26 or more. Until now it also asked
+          how far along the edge the rest of a seven-frame fall could take him.
+          For a catch that comes sooner, as a dive up the edge's does, that rule
+          looked further along the edge than the catch is.
+
+        What it cost, and what was done about that. With the dive in the search
+        and the fall next after a leave along the edge, a run took 42% more CPU
+        time than the old build for the same shots: 1,799 s against 1,264, one
+        run each of 100,000 shots. Counted in a scratch build, over half of the
+        search's time went to falls it had just searched: 624 s of 1,149 s, in
+        67,954 searches from the very state of the call before. A shot fires its
+        pellets from one block, so the fall of one departure is asked for by
+        pellet after pellet. Each time it was a different search, because the
+        sticks' directions were turned by an angle drawn for each fall. Two
+        changes:
+        - The turn is taken from where the fall begins: the bits of Mario's x and
+          z, mixed (`FallTurn`). Every search of one departure's fall then plays
+          the same 33 sticks. Two departures seldom play the same ones.
+        - The ending's metric script holds a departure's falls. On a departure
+          that the fall is the next move from, it searches the falls once
+          (`SearchFall`), and the frame's status carries what it found
+          (`fallNext`, `fall`). The framework keeps the metrics of a block's
+          frames for every pellet of a shot, so the pellets that begin on such
+          a departure read one search between them. `RUN_OFF` and
+          `LEAVE_ALONG` keep a leave only where its fall has a catch, and they
+          read the same status. On any other frame the fall's move searches
+          for itself. The stage's script keeps nothing from one move to the
+          next, and nothing from one pellet to the next (hard rule 3). That is
+          the maintainer's decision of 2026-12-06: the search's result is a
+          metric, computed under a condition where that pays, and no script
+          keeps state across pellets. The first form kept the last search in
+          the stage's script (under "Tried and taken out").
+
+        The condition the metric script searches under. The framework runs
+        the metric script after every frame a script advances, the frames of
+        a move's trials among them. A search with no condition would be made
+        on every frame in the air, far more often than a move reads it. So
+        the script searches a frame only where all of this holds. Mario left
+        the platform on it. The fall is the only move offered there: he left
+        by a run off, or by a walk off that faces 45 degrees or more from
+        straight off the squish edge, and the fall's move is on. And the
+        leave is one the stage's validation keeps: off the squish edge, and
+        no faster off it than `maxLeaveSpeed`. Three changes took more work
+        out, and none changes a result:
+        - The leave's own rules are part of the condition. A move's trial
+          leaves end by the thousand on departures the validation refuses,
+          and without those rules the script searched them.
+        - The metric script tries the slow leave from idle. `LEAVE_SLOW`
+          tried 35 walks of one frame in the game and kept the slowest that
+          leaves. From idle a walk faces where its stick points, so the
+          widest of those walks leave along the edge. The metric script
+          searched the falls of each of them, though only the slowest walk
+          is kept. Now the metric script plays the 35 walks itself, on a
+          frame with Mario idle at the squish edge, and the status carries
+          the slowest walk's stick (`slowLeaveX`, `slowLeaveY`). The
+          framework does not run the metric script on the frames the metric
+          script plays, so a walk costs its one frame. The move plays the
+          stick from the status. From a stop it tries its walks as before.
+        - A search asks for its memory only after its first bounds have let
+          the state through. Most frames are refused there.
+
+        Before those three changes, with the rest of the condition in place,
+        three runs of 100,000 shots took 2,211, 2,320 and 2,376 s of CPU
+        time, about 1.9 times the first form's. As built a run takes 1.24
+        times the first form's ("Against the old build, and against the
+        first form", below).
+
+        Where the rest goes. Counted in a scratch build of the built code
+        over one run of 100,000 shots, which took 1,665 s of CPU time with
+        the counting: the fall's searches take 924 s. The metric script
+        makes 595 s of them, and the fall's move 329 s, on frames that are
+        not such a departure. 248 s go to a search the same thread made on
+        its call before. The first form answered those from its kept
+        result, and they are most of the difference between the two forms.
+        They are pellets of one shot that make the same departure again: by
+        a frame with no stick, by the slow leave, by a stick that turns
+        Mario as far as a walk turns. Each such departure is a new frame of
+        its own pellet. The framework's table shares a frame among pellets
+        only when the frame is the block's or one before it, so it has
+        nothing to share there. 386 s go to searches that find no catch.
+        What was assessed and not built is under "Still open".
+
+        What a turn that never changes leaves out. Which catches a fall has
+        depends on the turn, through the fall's first frame. A slow leave's
+        catches all have hover frames, and at one turn they all begin with the
+        same one or two sticks. From the tests' slow leave up the edge the
+        sticks find 1,651 catches, every one with the dive on the fall's third
+        frame, over 31 units of the edge. Turned by 1024, a quarter of the way to
+        the next stick, they find 10,310, with the dive on frames 3 to 7, over
+        67 units. A turn drawn for each call reaches both over many calls. The
+        turn taken from the place gives that departure one of them for good,
+        and other departures other turns. On 92 leaves along the edge sampled
+        from a run, 14 up it and 78 down, one turn was compared with 16 turns
+        together. A place here is 2 units of the edge and a number of frames.
+        Up the edge one turn found 220 of the 305 places with a dive and 83 of
+        the 112 without. Down it, 88 of 111 and 546 of 632. It played one
+        sixteenth of the states. Of the leaves with a dive on the fall's fifth
+        frame or later at some turn, one turn had such a dive from 7 of 10 up
+        the edge and 20 of 24 down it.
+
+        In runs the turn from the place does better for the same CPU time. One
+        scratch build with a switch for the turn, the maintainer's 35
+        hand-overs of 2026-12-05, no replay on the game, each run alone. These
+        runs were made with the first form, which kept the last search in the
+        stage's script: "kept" in the table is that form.
+
+        | | Kept, the turn from the place, 100,000 shots | The turn drawn for each fall, 100,000 shots | Kept, 158,000 shots |
+        |---|---|---|---|
+        | CPU time, s | 1,362, 1,449, 1,398 | 2,153, 2,716, 2,628 | 2,111, 2,070 |
+        | Squish cancels | 26,067, 24,905, 17,885 | 33,538, 33,074, 33,242 | 34,199, 28,128 |
+        | Lineages | 1,625, 1,826, 1,832 | 1,833, 1,933, 1,709 | 2,220, 2,051 |
+        | Cells of the coverage (`ending_coverage.py`) | 1,228, 1,397, 1,466 | 1,418, 1,532, 1,320 | 1,564, 1,559 |
+        | Lineages that end in a dive | 51, 63, 47 | 38, 125, 77 | 65, 98 |
+        | Of them a dive recover's, facing up the edge | 28, 35, 19 | 7, 85, 13 | 34, 38 |
+        | Of them a dive recover's, facing down the edge | 14, 5, 21 | 9, 20, 39 | 15, 31 |
+        | A dive recover's squish cancels | 897, 1,416, 2,771 | 1,448, 3,217, 3,478 | 3,043, 3,299 |
+        | A dive recover's lineages | 279, 450, 679 | 340, 612, 471 | 639, 612 |
+
+        For the same shots the drawn turn takes 1.8 times the CPU time and has
+        more squish cancels from each lineage. With 158,000 shots the kept
+        search still takes less CPU time than the drawn turn's 100,000, and has
+        more lineages, more cells and as many lineages that end in a dive. The
+        dive recover alone shows the same: as many squish cancels and more
+        lineages. So the turn from the place is what is built. The built code
+        finds what the kept search found, shot for shot, and takes 24% more
+        CPU time for it (below). Against it the drawn turn takes about 1.4
+        times the CPU time for the same shots, not 1.8 times.
+
+        One departure in numbers. From the fourth example's landing stop the
+        slowest leave (`LEAVE_SLOW`) makes one departure, and a fall that is
+        caught is rare from it. Its search was made at 32 turns. At 15 of them
+        it has 1 to 22 catches. At the other 17 it has none, and the turn that
+        departure's place gives it is one of those. So with a turn drawn for
+        each call, about one call in two drew a turn with a catch there. With
+        the turn from the place, no call ever has one. A case of
+        `bitfs-turn --test` plays that departure, and shows it (under "Tests"
+        below). In a run the departures are many, and what one loses another
+        has (the full-size runs, under "Against the old build" below).
+
+        Tried and taken out.
+        - The search's last result kept by the stage's script. The search
+          compared what it was given with what it was given the call before,
+          bit for bit, and where the two were the same it played nothing. It
+          is the cheapest form measured ("Against the old build, and against
+          the first form", below), and it changed no answer. But the kept
+          result is state of a script that lasts from one pellet to the next,
+          and from one shot to the next, which hard rule 3 forbids. The
+          maintainer ruled it out (2026-12-06): no rule 3 violations, and the
+          result is to be a metric.
+        - `LEAVE_ALONG` as a search of ten leaves, on the run off's pattern:
+          every leave played in the game, one kept whose fall has a catch. On
+          top of the parts above it took 81% more CPU time and added no squish
+          cancel that ends in a dive. Its searches kept no leave up the edge
+          and 919 down it, from 117,418 searches of a fall. One drawn leave a
+          call replaced it.
+        - A full or a half stick for the leave, as the move had before. One run
+          had a single dive recover lineage that dives up the edge. With the
+          magnitude drawn from 2 up, the next had 28. Of the dive recover's
+          lineages that end in a dive, 72 of 74 in three runs left at 5 of
+          speed or under.
+        - More directions on the fall's first frame, since that frame decides
+          so much. Played as 126 searches, one from each first stick, it
+          reached what 16 turns reach together, at 33 to 54 times the states
+          of one search. Put into one search it found less than the search
+          had before: from 10, 5 and 3 of 14 leaves up the edge at 32, 64 and
+          126 first directions, where the plain search has a catch from all
+          14. Each hover state on the first frame has a pyramid of its own,
+          and the search keeps 512 pyramids.
+
+        Against the old build, and against the first form. The ending alone,
+        100,000 shots, 16 threads, the corner resource, the maintainer's 35
+        hand-overs of 2026-12-05 and that day's config, no replay on the game.
+        Three builds by clang-cl, taken in turn, three runs of each. Each run
+        was alone, with nothing else at work on the machine. The old build is
+        the commit before the change. The first form kept the last search in
+        the stage's script.
+
+        | | The old build | The first form | As built |
+        |---|---|---|---|
+        | Search, s | 83, 77, 83 | 82, 74, 76 | 118, 97, 97 |
+        | CPU time, s | 1,246, 1,215, 1,253 | 1,290, 1,183, 1,195 | 1,492, 1,539, 1,525 |
+        | Frame advances, millions | 178.2, 169.8, 175.5 | 168.7, 166.6, 166.8 | 171.4, 172.5, 173.7 |
+        | Saves, millions | 16.0, 17.1, 17.0 | 17.1, 17.4, 18.0 | 15.5, 14.9, 15.5 |
+        | Loads, millions | 35.1, 33.3, 34.3 | 29.7, 28.0, 28.9 | 32.1, 31.2, 31.2 |
+        | Squish cancels | 24,639, 19,041, 22,050 | 20,465, 18,122, 18,716 | 17,708, 25,968, 26,436 |
+        | Lineages | 1,296, 1,472, 1,397 | 1,754, 1,908, 1,571 | 1,895, 1,750, 1,785 |
+        | Of them a dive recover's | 185, 398, 271 | 464, 458, 282 | 546, 590, 427 |
+        | Cells of the coverage (`ending_coverage.py`) | 1,059, 1,117, 1,219 | 1,351, 1,325, 1,188 | 1,351, 1,181, 1,335 |
+        | Squish cancels that end in a dive | 0, 0, 0 | 358, 241, 326 | 1,030, 274, 202 |
+        | Lineages that end in a dive | 0, 0, 0 | 99, 62, 63 | 101, 69, 47 |
+        | Of them a dive recover's, facing up the edge | | 81, 12, 7 | 47, 19, 15 |
+        | Of them a dive recover's, facing down the edge | | 9, 30, 15 | 34, 32, 11 |
+        | Of them a brake's or a run off's | | 9, 20, 41 | 20, 18, 21 |
+
+        On average the built code takes 23% more CPU time than the old build
+        for the same shots, and its search takes 28% longer. The first form
+        took 1% less CPU time than the old build. So the built code's 24%
+        over the first form is what holding the falls in the metric script
+        costs. The game's work is no more than the old build's: 1% fewer
+        frame advances, 8% fewer saves and 8% fewer loads. For that time a
+        run has 30% more lineages and 14% more cells, and 47 to 101 lineages
+        whose squish cancel ends in a dive, where the old build has none.
+        The first form and the built code find the same squish cancels shot
+        for shot ("The metric script's falls in whole runs", below). So the
+        two columns differ in time. In what a run finds, they differ no more
+        than two runs of one build do.
+
+        More runs of that day, each alone. Seven of the built code took
+        1,410 to 1,537 s of CPU time, and three of the first form 1,150 to
+        1,244 s. One set of runs is left out: files were being edited on the
+        machine while it ran, and its three runs of the built code took
+        1,596 to 1,676 s. On MSVC, the official build's compiler, two runs
+        of each: the old build took 1,208 and 1,265 s, and the built code
+        1,522 and 1,387 s, 18% more. A set measured before these had the
+        first form at 7% over the old build: 1,449, 1,398 and 1,344 s
+        against 1,264, 1,374 and 1,279 s.
+
+        At full size the search costs more than that. 500,000 shots with the
+        replay on the game and the pushes, the same hand-overs and config,
+        `maxSolutions` raised to 1,000,000 so that no run stops at the cap.
+        One run of each build, by clang-cl, each alone.
+
+        | | The old build | As built |
+        |---|---|---|
+        | Search, s | 330 | 454 |
+        | The stage, s | 690 | 1,018 |
+        | CPU time of the stage, s | 5,115 | 6,980 |
+        | Frame advances, millions | 819.4 | 810.7 |
+        | Saves, millions | 55.1 | 47.0 |
+        | Loads, millions | 157.9 | 140.8 |
+        | Blocks, millions | 5.35 | 3.87 |
+        | Squish cancels, each the same state in the game | 52,320 | 82,053 |
+        | Lineages | 3,490 | 4,729 |
+        | Of them a dive recover's | 1,787 | 2,418 |
+        | Of them a run off's | 942 | 1,174 |
+        | Of them a brake's | 423 | 701 |
+        | Of them a slide's | 329 | 421 |
+        | Cells of the coverage | 1,946 | 2,724 |
+        | Squish cancels with a frame of tilt to spare, or two | 2,918 | 2,879 |
+        | Squish cancels that end in a dive | 0 | 2,285 |
+        | Lineages that end in a dive | 0 | 425 |
+
+        The built code's search takes 38% longer for the same shots, where
+        it takes 28% longer at 100,000. Five times the shots take the old
+        build 4.1 times as long and the built code 4.4 times. Where the
+        later shots' time goes has not been measured (under "Still open").
+        The game's work is no more: 1% fewer frame advances, 15% fewer saves
+        and 11% fewer loads. The stage takes 48% longer. Part of that is the
+        replay on the game, which plays every squish cancel on one thread,
+        6.6 ms each: 543 s for the built code's 82,053 and 346 s for the old
+        build's 52,320. For that time the run has 36% more lineages, 57% more
+        squish cancels and 40% more cells. A lineage takes 96 ms of search,
+        against 95.
+
+        The first form at full size. Two runs of the old build and two of
+        the first form, measured before the runs above. The second run of
+        each had the cap raised. The built code finds what the first form
+        found, shot for shot, so what these runs found is what the built
+        code finds. Their times are the first form's.
+
+        | | The old build | The first form |
+        |---|---|---|
+        | Search, s | 312, 335 | 397, 373 |
+        | The stage, s | 730, 923 | 1,033, 1,060 |
+        | CPU time of the stage, s | 4,929, 5,505 | 6,640, 6,355 |
+        | Frame advances, millions | 815.6, 848.9 | 806.2, 815.0 |
+        | Saves, millions | 52.8, 53.6 | 52.2, 54.7 |
+        | Loads, millions | 153.2, 165.2 | 143.2, 138.0 |
+        | Blocks, millions | 4.97, 5.27 | 3.91, 3.71 |
+        | Squish cancels, each the same state in the game | 60,400, 87,106 | 93,461, 100,377 |
+        | Lineages | 2,869, 3,705 | 4,775, 4,873 |
+        | Of them a dive recover's | 1,164, 1,336 | 2,372, 2,276 |
+        | Of them a run off's | 871, 1,181 | 1,283, 1,367 |
+        | Of them a brake's | 465, 830 | 727, 817 |
+        | Of them a slide's | 363, 332 | 376, 402 |
+        | A dive recover's squish cancels | 3,141, 4,111 | 11,179, 11,698 |
+        | Cells of the coverage | 1,712, 2,153 | 2,487, 2,710 |
+        | Squish cancels with a frame of tilt to spare, or two | 4,445, 7,401 | 9,957, 12,217 |
+        | Squish cancels that end in a dive | 0, 0 | 1,549, 2,444 |
+        | Lineages that end in a dive | 0, 0 | 211, 383 |
+
+        The first form's search took 19% longer on average for the same
+        shots: 27% longer in the first pair of runs, 11% in the second. The
+        game's work was no more: frame advances and saves were within 3% of
+        the old build's, and loads were 12% fewer.
+
+        Against the old build's runs, the first form's two have 47% more
+        lineages, 31% more squish cancels and 34% more cells, on average.
+        The dive recover gains the most: 1.9 times the lineages and 3.2
+        times the squish cancels. The four runs together have 4,131 cells.
+        The old build's runs have 41% and 52% of them, the first form's 60%
+        and 66%.
+
+        One kind has fewer. The brake's squish cancels with hover frames are
+        414 and 958 in the first form's runs, and 535 and 1,294 in the old
+        build's. The dive recover's are more, through the slow leaves. Off a
+        leave that faces within 45 degrees of straight off the edge, it has
+        7,813 and 7,230 squish cancels with two hover frames, from 1,867 and
+        1,731 lineages. The old build's runs have 2,737 and 3,404, from 1,020
+        and 1,115.
+
+        The squish cancels that end in a dive, in the three full-size runs
+        that have them: the first form's two, then the built code's. A frame
+        is counted from the fall's first, 1, to its last, 7.
+
+        | Approach, and the way Mario faces at the departure | Squish cancels | Lineages | The dive on frames 1 to 4 | The dive on frames 5 to 7 | Speed at the squish |
+        |---|---|---|---|---|---|
+        | Dive recover, up the edge | 1,142, 1,891, 1,652 | 131, 245, 287 | 587, 896, 1,174 | 555, 995, 478 | 5.2 to 21.1 |
+        | Dive recover, down the edge | 279, 388, 608 | 49, 106, 127 | 0, 0, 0 | 279, 388, 608, all on the fall's last frame | 10.0 to 16.8 |
+        | Run off, up the edge | 72, 82, 18 | 11, 19, 10 | 72, 74, 18 | 0, 8, 0 | 22.6 to 25.9996 |
+        | Brake, up the edge | 56, 83, 7 | 20, 13, 1 | 13, 70, 7 | 43, 13, 0 | 12.2 to 25.9 |
+
+        Up the edge the dive comes on any frame of the fall. Of the dive
+        recover's, half are on the fifth frame or later in the first form's
+        runs, and three in ten in the built code's. Down the edge every dive
+        is on the fall's last frame: an earlier one carries Mario past the
+        edge's low end, where no push fits. That frame is the seventh in all
+        but one, whose fall was caught a frame sooner and dived on its
+        sixth. Of the dive recover's 945 lineages in the table, 862 left at
+        5 of speed or under, and 869 came after a quickturn. 152 of its
+        squish cancels have a frame of tilt to spare. The fastest dive is at
+        25.9996, under the 26 a dive attacks from. In the first form's two
+        runs the fall's search made every one of the 3,993: their rows in
+        the CSV have `FALL_TO_CATCH` in `Move`. The CSV has every tenth new
+        block of a thread. In it `LEAVE_ALONG` has 88 and 67 rows up the
+        edge, at 1.3 to 5.0 of speed, and 399 and 384 down it, at 1.3 to
+        9.7. More leaves are kept down the edge because a fall that way has
+        catches without a dive as well.
+
+        Tests. `test_bitfs_ending_geometry.cpp`, without the game: the search
+        from four pinned leaves, each of its catches played again in the air
+        model with B on the frame of its dive. A slow leave up the edge has no
+        catch without a dive and 1,651 with one. A slow leave down the edge has
+        733 without a dive, and 58 more with one, on the fall's frames 6 and 7.
+        A run off up the edge has none without a dive and 14 with one, on
+        frames 3 and 4. A leave straight off the edge has the same 1,406 with
+        the dive asked for and without. From each of the first three, 20,000
+        falls were played with one stick or the frame of the dive changed.
+        2,363, 136 and 2,322 of them end in a catch, and each of those is
+        within 2 units of one of the search's.
+
+        Two more cases there check that a frame's falls depend on that frame
+        and on nothing else. That is what lets the metric script search a
+        departure once for every pellet that begins on it. The first asks one
+        search object for fall after fall: one fall several times over, and
+        between those the same fall on other sticks, with fewer frames, with
+        no dive, from the next number along x, and a fall that is refused
+        before any stick is played. Each answer is that of a search that never
+        ran before, with the same states played, the same catches in the same
+        order and the same sticks: 2,663 catches from 15,898 states for the
+        fall asked several times. The second asks the metric script's
+        own search (`SearchFall`) about the slow leave down the edge. It has
+        740 falls that end in a catch, 62 of them with a dive, in the draw's
+        order, and has the same ones when asked again and when asked again
+        after another frame's falls. With the dive's weight at 0 it has the
+        678 without a dive. A frame six frames into one of those falls has a
+        fall that dives on its first frame, and none with B down on the frame
+        before, since the game reads a press. A frame past the probe's window
+        has no fall.
+
+        `bitfs-turn --test` has a new case on the game. From the fourth
+        example's landing stop the search finds 139 squish cancels in 300 shots
+        that end in a dive. Each is replayed and read from the game: Mario left
+        walking, facing 45 degrees or more from straight off the edge, B was
+        pressed on a frame of the fall, and he dives at under 26 on the frame
+        before the squish. From that landing the tilt leaves a fall five
+        frames, so all 139 dive up the edge on the fall's first frame. The
+        dives down the edge and the late ones are checked in the air model, and
+        in a pipeline run by the replay on the game: every squish cancel of
+        the full-size runs above reached the same state in the game.
+
+        The same case checks what the metric script holds for the stage's
+        moves, on the game's own frames. On each of the 139 departures it
+        searches the falls again from the game's state and compares them with
+        the ones in the frame's status: the same catches in the same order,
+        with the same sticks. None differs. On each of the 139 idle frames at
+        the edge it tries the slow leave's walks again, a frame each, and
+        compares the slowest that leaves with the stick in the status. None
+        differs. The run off's case makes the first check on its 111
+        departures, and none differs.
+
+        The metric script's falls in whole runs. Three builds were run in the
+        deterministic mode with the cost model off, which makes a run's work
+        counts exact. One is the built code. One is the first form, which kept
+        the last search in the stage's script. One is a scratch build of the
+        first form that never keeps a search, so that every fall is searched
+        anew. Two runs were compared. One is the official build's determinism
+        check (`determinism-check.json`: the ending from the fourth example,
+        5,000 shots, 4 threads). The other is the ending from the 35
+        hand-overs, 10,000 shots on 16 threads.
+
+        | | Squish cancels | Blocks | Scripts | Frame advances | Saves | Loads |
+        |---|---|---|---|---|---|---|
+        | The determinism check's run, the first form | 61 | 95,964 | 962,814 | 9,338,164 | 5,149 | 1,400,385 |
+        | The same run, the built code | 61 | 95,964 | 962,814 | 9,483,764 | 5,149 | 1,412,670 |
+        | From the 35 hand-overs, the first form | 3,671 | 173,412 | 1,834,349 | 55,343,342 | 27,289 | 3,599,730 |
+        | The same run, the built code | 3,671 | 173,412 | 1,834,349 | 56,693,887 | 27,289 | 3,662,415 |
+
+        In each run the three builds wrote the same solutions file, byte for
+        byte, and the built code did so on MSVC and on clang-cl. So where a
+        fall's result is held changes what a run costs and nothing it finds.
+        The scratch build has the first form's counts. Its search took 343 s
+        of the second run, where the first form's took 274 s. The built code
+        advances 1.6% and 2.4% more frames than the first form and loads 0.9%
+        and 1.7% more often, with the same saves. Those are the slow leave's
+        trial walks. The metric script plays them on every idle frame at the
+        edge that a script visits, where the move played them only when it was
+        drawn. With the cost model off a reverted trial is replayed from an
+        older save, which costs frame advances. In runs as the pipeline makes
+        them, with the cost model on, the built code's frame advances are 3%
+        over the first form's and 1% under the old build's ("Against the old
+        build, and against the first form", above).
+
+        The air model beside the game, on the search's sticks as well. The
+        search plays 33 sticks on every frame and trusts the model on each. So
+        the model is now checked on such sticks, not only on the sticks of the
+        falls a search chose. Three cases of `bitfs-turn --test` replay their
+        falls in the game. On every frame of a fall they play the model beside
+        the game under the fall's own stick, and again under 32 others: 16
+        directions at a full and a half stick, with the fall's own B, each
+        played in the game and reverted.
+
+        | Case | Frames under the falls' own sticks | Frames under the 32 sticks | Frames that differ |
+        |---|---|---|---|
+        | The dive's, 139 squish cancels | 695, all of them the dive's | 22,240, 41 of them a bonk | 0 |
+        | The run off's, 111 squish cancels | 555 | 17,760 | 0 |
+        | The hovering falls', 13 falls | 31, 13 of them after a hover | 992, 416 of them after a hover | 0 |
+
+        The 41 bonks were a fault in the model, and this check found it. Where
+        a side face stops a dive, the game turns the dive's speed round
+        (`act_dive`, `mario_bonk_reflection`). The model kept its sign, so all
+        41 frames differed. A fall that bonks had the same kind of fault: under
+        38 of speed the game leaves it 8 backward (`common_air_action_step`),
+        and the model kept the fall's speed. Both are fixed in `AirStep`. No
+        search result changes with the fix. The fall's search drops a state on
+        the frame it bonks, and nothing else reads a bonk's speed. The pinned
+        counts of the unit tests are the same before and after. The unit tests
+        now check the two speeds: a fall's bonk leaves 8 backward, and a dive
+        stopped at 15 leaves 14.65 backward. The dive's bonk has the game's
+        frames above. The fall's bonk has none yet: no stick takes a run off's
+        fall in under the side face within one frame (under "Still open").
+
+        The hovering case changed with the turn. It plays the slowest leave
+        from the fourth example's landing stop, which is one departure. With
+        the turn drawn for each call it had 72 falls of 307 frames, 102 of
+        them after a hover. With the turn from the place that departure has no
+        catch ("One departure in numbers", above), and the case was left with
+        1 fall of 2 frames. It now draws the walk off's small sticks as well,
+        for more departures, and has 13 falls. The 32 sticks give it more
+        frames after a hover than it had: 416 against 102.
+
+        `scripts\test.ps1` passes on MSVC and on clang-cl: 137 cases and 7,544
+        assertions each, and the US game's group besides. The ending's 19
+        cases of `bitfs-turn --test` pass on both, 6,569 assertions each, with
+        the same messages. Five of the cases that were there before are
+        searches, and their counts are not the old build's, since the fall's
+        draws changed. The run off's case has 111 squish cancels in 60 shots
+        where it had 11. The old build searched a run off's fall at one drawn
+        turn to keep the leave, and at another when the fall's move came. Now
+        both are the one search.
+
+        Not run: GCC (MSVC and clang-cl build clean, and the search's pinned
+        counts are the same on both). The perf suite: none of its tiers runs
+        the ending. The +x edge (uscz): every number here is the committed +z
+        edge's. The pipeline from its first stage: the ending ran from saved
+        hand-overs. `bitfs-turn --test` beyond the ending's 19 cases. The
+        official build's determinism check on its two machines: it runs on a
+        push, and here its config was run on one machine only. The built
+        code at full size on MSVC: the full-size runs are clang-cl's, and
+        MSVC has the runs of 100,000 shots.
+
+        Still open:
+        - What holding the falls in the metric script still costs. For the
+          same shots the built code takes 24% more CPU time than the first
+          form and finds the same squish cancels. The difference is the
+          search a thread made on its call before: 248 s of the 1,665 s of
+          the run whose searches were counted. Those are pellets of one shot
+          that make the same departure again, each a new frame of its own
+          pellet ("Where the rest goes", above). Three ways to get part of
+          it back were assessed from that run's counts. None is built:
+          - A look ahead of one frame. On the frame before a leave of one
+            frame the metric script could play that leave, search its fall,
+            and hand the fall on to the departure's frame where a pellet
+            played that very input. It does as much for the slow leave's
+            stick now. For the slow leave's fall that saves 30 s at the
+            most, 1.8% of the run. For a frame with no stick and for a
+            released stick it is an estimate only, 5 to 9%. It could cost
+            more than it saves: the look ahead is played on every such frame
+            a script visits, also where no pellet takes that leave.
+          - `RUN_OFF` tries 18 leaves, and several of them end in the same
+            departure. Telling those apart before their falls are searched
+            would save about 47 s, 2.8%.
+          - A search that finds no catch takes 386 s of the 1,665 s. A
+            tighter test of whether a catch can still come would end those
+            searches sooner (the item on a fall that faces along the edge,
+            below).
+        - A metric that is worked out when a script asks for it. The
+          framework runs the metric script on every frame a script advances,
+          and a root has one metric script. A value worked out only when a
+          script reads it, and then kept in the table like any metric, would
+          let a fall be searched only where a move asks for it, once a shot
+          on a block's frame. A sandbox whose frames record no metrics would
+          do the same for a move's trial leaves. Neither would hold a frame
+          that a pellet makes itself. Both change the framework's shape, so
+          they are designed with the maintainer first (hard rule 10). Not
+          proposed here.
+        - A departure with the fall next and no fall. Such a state passes
+          the validation. Where it becomes a block, every pellet fired from
+          it fails at once: the fall's move is the only one offered, and it
+          has nothing to play. A scratch build counted them over a run of
+          100,000 shots: the validation kept 62,873 departures with the fall
+          next, and 59,580 of them had no fall. A rule that refuses them would spare the shots
+          that pick those blocks. It changes which blocks a run has, and so
+          what the run finds, so it is the maintainer's to decide. Not built,
+          not measured.
+        - The cap on a run's squish cancels. The committed `maxSolutions` is
+          100,000, and a run of 500,000 shots now comes that far. Of the
+          first form's two full-size runs, the first had 93,461 under that
+          cap. The second ran with the cap raised and passed 100,000 at shot
+          497,380, where the committed cap would have ended it. The built
+          code's run, with the cap raised, had 82,053. Whether to raise it is
+          the maintainer's, as before (4.34).
+        - A solution does not say whether its fall dived, or on which frame.
+          The CSV's `MarioAction` says it, and so do a solution's inputs where
+          a run stores them: B on a frame after the departure. A metric for it
+          needs a column in the solutions database as well, since
+          `scripts/sc_db.py publish` refuses a metric it has no column for,
+          and `scripts/ending_coverage.py` could then count the dives.
+        - More turns for one departure. The first frame's stick decides what a
+          slow leave's fall can reach. Three ways to give a departure more
+          than one turn, none of them built:
+          - A finer first frame in one search. It needs the search's pyramids
+            found by a hash, where it now looks through them one by one, and
+            more than 512 of them.
+          - A turn drawn once a shot. The pellets of one shot would still
+            read one search of the metric script, as they do now, and a
+            later shot would search the same departure at another turn. It
+            should cost about what the built code costs. But a metric script
+            has no random numbers, and a script has only its pellet's
+            (`GetTempRng`). The shot's are the search thread's own, so this
+            needs a value from the framework: a change to its shape,
+            designed with the maintainer first (hard rule 10).
+          - A few searches for one departure, one for each of a few turns,
+            all made by the metric script on the departure's frame, and a
+            call draws among them. No framework change. Every turn is one
+            more search of that fall.
+        - A fall's bonk has no frame of the game in the tests. The air model
+          gives a fall that a side face stops at over 16 the game's speed
+          after it, 8 backward under 38, read from the game's source. The
+          dive's bonk is checked on 41 frames of the game, the fall's on
+          none: of the 17,760 frames the run off's case plays under the
+          search's sticks, none is a bonk. The search does not read that
+          speed, so nothing rests on it yet.
+        - Where a full-size run's extra time goes. For the same shots the
+          built code's search takes 28% longer than the old build's at
+          100,000 shots and 38% longer at 500,000, so its later shots cost
+          more than its first. The first form showed the same. In the runs
+          made before these its search took 5% longer than the old build's
+          at 100,000 shots and 19% longer at 500,000. Not measured. The
+          likely place is the fall's search after a leave at the edge,
+          since the blocks at the edge grow with a run. The count of the
+          searches above was made over 100,000 shots. The same count over a
+          run's later shots would say.
+        - The cost of a fall that faces along the edge. Its search plays 27,000
+          to 64,000 states from a sampled departure, where an average call
+          plays a few hundred. The test of whether a catch can still come
+          bounds Mario's distance from the edge and his place along it apart.
+          Bounding them together would refuse more states sooner.
+        - `AIR_DIVE`, the move of one frame. It is still drawn among the air's
+          moves, by the same weight as the search's dive. In the run of
+          2026-12-05 it made 26,023 rows and no squish cancel. Whether it adds
+          anything beside the searched dive has not been measured: one weight
+          turns both on, so that takes a scratch build.
+        - The +x edge (uscz). Not run with the dive.
       - The slide to the edge gets its speed and its time from the hand-over; more
         running frames give it neither. Its dive needs 29 of speed within about 130
         units of the squish edge. The dive recover dives from 150 to 250 units out,
@@ -8527,7 +9159,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       faster off the edge than `maxLeaveSpeed`, the pyramid stepping fully on every
       frame. Sticks that end in the same leave count once. The leaves are then taken in
       a drawn order, and the first whose fall has a catch ahead is kept, by the fall's
-      own search, which stops at its first catch when that is all it is asked. Each
+      own search. Since 2026-12-06 that is the whole search. The metric script makes it
+      on the leave's departure, and the move reads it from that frame's status. The
+      fall's move, next from that departure, reads the same status and searches
+      nothing (4.27, "The dive in the fall, built"). Until then the search stopped at
+      its first catch for this question, and the fall's move searched the fall again,
+      on sticks turned by another drawn angle. Each
       leave with a catch is as
       likely as another, and no kind of fall is asked for: a leave's falls are whatever
       the game allows from it. The move ends on the departure, so the departure has a
@@ -8665,10 +9302,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       part of that frame's movement, the stopped ones further in; a Mario beside the
       edge is stopped at 15 of speed and bonks at 17. On the game (`bitfs-turn --test`):
       from the southwest example's final run the search, with the dive recover, the
-      slide and the brake off, finds 11 squish cancels off a run in 60 shots. Each
-      leaves walking at over 16, is named `RUN_OFF` and is caught after five air frames
-      or fewer. From that run no fall ends in a ceiling stop, in 203 squish cancels of
-      300 shots: a stop takes six air frames there, and the tilt does not last them.
+      slide and the brake off, finds 111 squish cancels off a run in 60 shots. It found
+      11 until the fall's search changed on 2026-12-06 (4.27, "The dive in the fall,
+      built"). Each leaves walking at over 16, is named `RUN_OFF` and is caught after
+      five air frames or fewer. From that run no fall ends in a ceiling stop: none of
+      the 111, and none of 203 squish cancels of 300 shots on 2026-12-01. A stop takes
+      six air frames there, and the tilt does not last them.
 
       **Open.**
       - A ceiling stop with a frame of tilt to spare is rare: one in three runs, and
@@ -8678,7 +9317,15 @@ goals are (status as stated by the maintainer, 2026-09-08):
         left. A run makes 108 to 128 such leaves, and how many depends on the
         hand-over and on the run before the leave, as for every approach (4.27).
       - The run takes 18% longer. The fall after every run off is most of that. Drawn
-        less often it would cost less and find fewer; not measured in between.
+        less often it would cost less and find fewer; not measured in between. That
+        is the build of 2026-12-01. Since 2026-12-06 the metric script searches the
+        fall of every leave the run off tries, and the fall's move after the kept
+        leave searches nothing (4.27, "The dive in the fall, built"). Counted in a
+        scratch build over one run of 100,000 shots, the falls of the run off's
+        leaves took 95 s of the run's 1,665 s of CPU time. 14 s of that are the kept
+        leave's: the move plays its frames a second time to keep them, and the
+        metric script searches its fall again. The frames the move plays are not in
+        that count.
       - `maxLeaveSpeed` at 13 would let through the tenth of the fast leaves it refuses
         now. Not run. It is a setting, so the maintainer decides it.
       - The built runs ended with 61,392 to 75,785 squish cancels, under the working

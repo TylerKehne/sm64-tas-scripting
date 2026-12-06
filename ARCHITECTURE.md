@@ -538,7 +538,10 @@ Stage types, in the order the committed config uses them:
    leave, playing its braking frames and its stick up the edge in the game and keeping
    a leave whose fall has a catch ahead, and a stick along the edge held until Mario
    leaves makes it by chance (ROADMAP 4.34), a
-   quickturn to idle, a
+   quickturn to idle, a leave along the edge, which is that quickturn and then a slow
+   walk off that faces 45 degrees or more from straight off the edge, toward either
+   end of it, kept where its fall has a catch (the leave a dive in the fall needs,
+   ROADMAP 4.27), a
    punch cancel out of a landing stop, a C-up deceleration onto a NUT spot, a wait for
    the displacement, a stop searched onto a NUT spot with the strain on its fall's first
    frame) and the air
@@ -546,8 +549,16 @@ Stage types, in the order the committed config uses them:
    hover within the band over the top or a touch down on a NUT spot, for
    the tilt those frames give, and the whole fall as one move, its first frames a hover
    in the band where a stick gives one, then strained up the rising
-   edge so that the top is far enough above him for the squish a frame sooner). Every option is a weighted move and a solution
-   records which it took. After the departure a landing back on the platform ends the
+   edge so that the top is far enough above him for the squish a frame sooner; the
+   move searches the fall's sticks in a model of the game's air arithmetic, with B on
+   any one frame as well, the dive in the fall, and plays one fall that ends in a
+   catch, ROADMAP 4.27). Every option is a weighted move and a solution
+   records which it took. The metric script makes that search for a departure the fall
+   is the next move from, a run off or a walk off that faces along the edge. It makes
+   it once, on the departure's frame, and the frame's status carries the falls. So the
+   pellets that begin on that departure read one search, and the stage's script keeps
+   nothing from one pellet to the next (hard rule 3). On any other frame the move
+   searches for itself. After the departure a landing back on the platform ends the
    lineage unless it is on a NUT spot, since a landing starts the fall again and the tilt
    does not last a second fall. The error is conserved exactly throughout, through the
    departure, the first frame at whose end the pyramid is not Mario's platform; the

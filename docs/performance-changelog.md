@@ -4,6 +4,104 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-06: the ending's fall searches the dive in the air, and the metric script holds a departure's falls (ROADMAP 4.27)
+
+Not a framework change; the ending's scripts. The fall's search (`FallSearch`, behind the
+`FALL_TO_CATCH` move) now plays every stick with B as well, the dive in the air, on every
+frame of a fall. A leave that faces along the squish edge has the fall as its next move,
+and `LEAVE_ALONG` is a slow leave drawn either way along the edge. Those are new work.
+Two changes pay for part of it. The sticks' turn is taken from Mario's place, where it was
+drawn for each fall, so every search of one departure's fall is the same search. And the
+ending's metric script searches a departure's falls once, on the departure's frame, so the
+pellets that begin there read one search (`fallNext`, `fall`). The stage's script keeps
+nothing from one pellet to the next (hard rule 3; the maintainer, 2026-12-06).
+
+The ending alone, 100,000 shots, 16 threads, the corner resource, the maintainer's 35
+hand-overs of 2026-12-05 and that day's config, no replay on the game. Three clang-cl
+builds taken in turn, each run alone with nothing else at work on the machine. Before is
+the build of the commit before the change. The first form is the same change with the
+search's last result kept in the stage's script. Hard rule 3 forbids that, and it is not
+what is built; it is here to show what the built form costs beside it.
+
+| | search | CPU time | frame advances | saves | loads | squish cancels | lineages | cells of the coverage |
+|---|---|---|---|---|---|---|---|---|
+| before | 83 s | 1,246 s | 178,203,351 | 15,995,044 | 35,087,607 | 24,639 | 1,296 | 1,059 |
+| before | 77 s | 1,215 s | 169,802,095 | 17,086,471 | 33,342,202 | 19,041 | 1,472 | 1,117 |
+| before | 83 s | 1,253 s | 175,524,507 | 16,968,111 | 34,345,211 | 22,050 | 1,397 | 1,219 |
+| the first form | 82 s | 1,290 s | 168,723,602 | 17,068,701 | 29,673,680 | 20,465 | 1,754 | 1,351 |
+| the first form | 74 s | 1,183 s | 166,601,067 | 17,368,402 | 27,990,047 | 18,122 | 1,908 | 1,325 |
+| the first form | 76 s | 1,195 s | 166,751,372 | 18,042,457 | 28,910,744 | 18,716 | 1,571 | 1,188 |
+| built | 118 s | 1,492 s | 171,385,827 | 15,452,211 | 32,146,728 | 17,708 | 1,895 | 1,351 |
+| built | 97 s | 1,539 s | 172,526,831 | 14,901,724 | 31,174,509 | 25,968 | 1,750 | 1,181 |
+| built | 97 s | 1,525 s | 173,708,619 | 15,472,448 | 31,204,013 | 26,436 | 1,785 | 1,335 |
+
+On average the built code takes 23% more CPU time and 28% more search time than before for
+the same shots. Frame advances are 1% fewer, saves 8% fewer and loads 8% fewer. What the
+time buys: 30% more lineages, 14% more cells, and 47 to 101 lineages a run whose squish
+cancel ends in a dive, where the old build has none. The first form took 1% less CPU time
+than before. The built code takes 24% more than the first form, and finds the same squish
+cancels shot for shot. On MSVC, the official build's compiler, two runs of each: before
+1,208 and 1,265 s, built 1,522 and 1,387 s, 18% more.
+
+At full size the cost is higher. 500,000 shots with the replay on the game and the pushes,
+the same hand-overs and config, `maxSolutions` raised to 1,000,000 so that no run stops at
+the committed cap of 100,000. One run of each build, by clang-cl, each alone.
+
+| | search | the stage | CPU time | frame advances | saves | loads | squish cancels | lineages | cells of the coverage |
+|---|---|---|---|---|---|---|---|---|---|
+| before | 330 s | 690 s | 5,115 s | 819,418,057 | 55,112,016 | 157,943,047 | 52,320 | 3,490 | 1,946 |
+| built | 454 s | 1,018 s | 6,980 s | 810,725,859 | 47,021,694 | 140,848,126 | 82,053 | 4,729 | 2,724 |
+
+The built code's search takes 38% longer for the same shots, against 28% at 100,000 shots,
+so its later shots cost more than its first. Where that time goes has not been measured
+(ROADMAP 4.27, "Still open"). The game's work is no more: frame advances are 1% fewer,
+saves 15% fewer and loads 11% fewer. The stage's time and its CPU time also rise with the
+squish cancels: the replay on the game plays each one on one thread, 6.6 ms each, 543 s
+against 346 s. Every squish cancel of the two runs reached the same state in the game. What
+the time buys: 36% more lineages, 57% more squish cancels, 40% more cells, and 2,285 squish
+cancels that end in a dive. A lineage takes 96 ms of search, against 95.
+
+The first form at full size, two runs of each build, measured before these: its search took
+397 and 373 s against the old build's 312 and 335 s, 19% longer (ROADMAP 4.27 has the
+table).
+
+How the cost came to that. With the dive in the search and the fall next after a leave
+along the edge, and the turn still drawn for each fall, a run took 1,799 s of CPU time
+against the old build's 1,264 s that day. Counted in a scratch build, 624 s of the search's
+1,149 s went to 67,954 searches from the very state of the call before: a shot fires its
+pellets from one block, so the fall of one departure is asked for by pellet after pellet.
+Three runs with the turn drawn for each fall, which shares nothing, took 2,153, 2,716 and
+2,628 s for the same 100,000 shots. The first form answered a repeated search from the
+result it kept, and cost about what the old build costs.
+
+With the result in the metric script, the framework's table shares a departure's search
+among the pellets that begin on that departure. It shares nothing else: a departure that a
+pellet makes itself is searched in that pellet. The framework also runs the metric script
+on the frames of a move's trials. With the search made on every departure that the fall is
+the next move from, three runs took 2,211, 2,320 and 2,376 s. Three changes brought that
+down to the table's numbers, and none changes a result. The search is made only on a leave
+the stage's validation keeps. The metric script tries the slow leave's 35 walks itself and
+hands the move one stick. And a search asks for its memory only after its first bounds have
+let the state through. What is left over the first form is mostly the search a thread made
+on its call before. A scratch build counted that over one run: 248 s of the run's 1,665 s
+(ROADMAP 4.27, "Where the rest goes").
+An earlier `LEAVE_ALONG`, a search of ten leaves played in the game, took 81% more CPU
+time on top and was taken out.
+
+In the deterministic mode with the cost model off, the built code and the first form write
+the same solutions file, byte for byte: on the official determinism check's run, and on
+10,000 shots from the 35 hand-overs. There the built code advances 1.6% and 2.4% more frames
+(9,483,764 against 9,338,164, and 56,693,887 against 55,343,342) and loads 0.9% and 1.7%
+more often, with the same saves. Those are the slow leave's trial walks, which the metric
+script plays on every idle frame at the edge that a script visits. In the runs of the first
+table, with the cost model on, the built code's frame advances are 3% over the first form's
+and 1% under the old build's.
+
+The search with the dive plays more states than the search without it from the same
+departure: 47,473 against 29,405 from the tests' slow leave down the edge.
+
+The perf suite was not run: none of its tiers runs the ending.
+
 ## 2026-12-05: publish leaves out duplicates (ROADMAP 4.7)
 
 Not a framework change; `scripts/sc_db.py` (`duplicates`, `publish`, the views and

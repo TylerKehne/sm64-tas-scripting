@@ -62,9 +62,9 @@ The maintainer's rules for TASing with the framework (2026-09-15):
 | State about the game at another frame: a raw variable in the past without a rewind, or a derived quantity (phase, oscillation count, distance to a target) | A metric script, read with `GetMetrics(frame)` |
 | What the game would compute one frame on, without committing to it | A child script that advances the frame and is reverted with it (`Test<GetMinimumDownhillWalkingAngle>`), on the resource the script runs on; the corner resource makes the frame cheap (see "Simulating the part of the game that matters") |
 | Explore a large input space, or find a near-optimal route | A scattershot search, a proven route finder for SM64 in general: a metric script, a `ScattershotThread` subclass and a solution type, run as a stage of `bitfs-turn` |
-| What a stick does on a frame of Mario's air over the tilting pyramid, for many sticks at once, with no frame played | `BitfsScEndingMetrics::AirStep`: the game's own arithmetic for the dive from a walk, the slide's press into the rollout, their air frames, and a fall's frames with B as the dive in the air, with the pyramid's tilt, its carry, its top as the game loads it and its sides, which are ceilings over a Mario under the top, exact to the float (`bitfs-turn --test` plays 321 sticks at ten frames of the example movies' dive recovers against it, and at the six frames of the southwest example's fall, and plays it beside the game on the frames of falls that hover). The game carries Mario with the tilt only when he was the pyramid's platform on the frame before as well, so `AirStep::Pyramid::Of(object)` reads that flag from the game; a pyramid made from a normal alone takes him to have been on it. The game does not let a falling Mario move in under the pyramid's edge: a quarter step to a place under a side face is not taken, and the fall loses its speed; the model has that rule since 2026-11-30, and the game's squish test with it (`AirStep::Pyramid::Squishes`). The ending's `RecoverFrame` holds each of 33 sticks to the end of the flight in it and writes one; a move that needs a walk or a wall still plays the frame |
-| Every fall a state in the air has that ends in a catch, with no frame played | `BitfsScEndingMetrics::FallSearch`: every stick of a grid on every frame in the air model, one state kept for each cell of place, speed and height, and a state dropped as soon as no catch can come of it (most are refused before any stick). The ending's `FALL_TO_CATCH` move draws one of the catches, evenly over where along the squish edge they are and how fast, and plays its sticks (ROADMAP 4.27) |
-| Choose frames on the ground whose worth only shows frames later in the air | Play each candidate in the game and revert it, then ask the fall's search whether a catch can come of where it ends. The ending's `RUN_OFF` move does this for the run off along the edge: 18 leaves played, those that end in the same state counted once, and the first in a drawn order whose fall has a catch is kept. The search ends at its first catch for such a question (`FallSearch::Search` with `untilFirst`). Expect most calls to find nothing, and draw the move accordingly: a failed move ends the pellet (ROADMAP 4.34) |
+| What a stick does on a frame of Mario's air over the tilting pyramid, for many sticks at once, with no frame played | `BitfsScEndingMetrics::AirStep`: the game's own arithmetic for the dive from a walk, the slide's press into the rollout, their air frames, and a fall's frames with B as the dive in the air, with the pyramid's tilt, its carry, its top as the game loads it and its sides, which are ceilings over a Mario under the top, exact to the float (`bitfs-turn --test` plays 321 sticks at ten frames of the example movies' dive recovers against it, and at the six frames of the southwest example's fall, and plays it beside the game on every frame of the falls three of its searches find, falls that hover, falls that dive and a run off's falls, each frame under the fall's own stick and again under 32 others, sixteen directions at a full and a half stick). The game carries Mario with the tilt only when he was the pyramid's platform on the frame before as well, so `AirStep::Pyramid::Of(object)` reads that flag from the game; a pyramid made from a normal alone takes him to have been on it. The game does not let a falling Mario move in under the pyramid's edge: a quarter step to a place under a side face is not taken, and the fall loses its speed; the model has that rule since 2026-11-30, and the game's squish test with it (`AirStep::Pyramid::Squishes`). The ending's `RecoverFrame` holds each of 33 sticks to the end of the flight in it and writes one; a move that needs a walk or a wall still plays the frame |
+| Every fall a state in the air has that ends in a catch, with no frame played | `BitfsScEndingMetrics::FallSearch`: every stick of a grid on every frame in the air model, one state kept for each cell of place, speed and height, and a state dropped as soon as no catch can come of it (most are refused before any stick). Asked to, it plays every stick with B as well, the dive in the air, on any one frame of the fall, so the dive's frame is searched with the sticks. The same state on the same sticks has the same catches however often it is asked about, so the ending's metric script searches a departure once for the pellets that begin on it (`fallNext`, `SearchFall`). The ending's `FALL_TO_CATCH` move draws one of the catches, first whether the fall dives and on which frame, then evenly over where along the squish edge they are and how fast, and plays its sticks (ROADMAP 4.27) |
+| Choose frames on the ground whose worth only shows frames later in the air | Play each candidate in the game and revert it, then ask the fall's search whether a catch can come of where it ends. The ending's `RUN_OFF` move does this for the run off along the edge: 18 leaves played, those that end in the same state counted once, and the first in a drawn order whose fall has a catch is kept. The question is asked with the fall's whole search. The metric script makes it on the leave's departure and stores it in that frame's status, where this move reads it, and where the fall's move reads it next and searches nothing. The ending's `LEAVE_ALONG` move asks the same of the one leave it draws. Expect most calls to find nothing, and draw the move accordingly: a failed move ends the pellet (ROADMAP 4.34) |
 | Put Mario at rest at a float-precise position | `BitFsAreFixer`'s way (ROADMAP 4.8): a dive recover, the rollout's air frames steered and resting where it lands; the last air frames' sticks measured one frame at a time from the game, combined with the forward speed each leaves behind and the fraction of the landing frame's velocity that reaches the floor, and the combination predicted nearest the target played out; a set value is accepted only when its steps round back exactly over the range the oscillations tilt through (`StepsReversibly`), and a target the arithmetic cannot hold is refused by validation before any frame (`LeastError`); the rest sets one axis, and the turn out of a run from it the other, at in turn, since the settle reaches only about one float position in ten |
 | Change one place of a movie's route and keep the rest | `BitFsStartTrackPlatform`'s way (ROADMAP 4.28): the new part searched up to a state the old route passes through with a facing the game cannot change after it (a slide kick's start), then the old movie's buttons a fixed number of frames later and, on each frame, the stick that keeps Mario on the old movie's Mario: the old stick as it is on a slide, steered in a walk and in the air |
 | Run a script on the game | A stage type in `Stages.cpp` (run by `bitfs-turn --stage`), a doctest case under `libsm64:`, a tool, or a new folder with its own `main.cpp` (see "Running a script") |
@@ -311,6 +311,26 @@ when the decision is worth the sandboxed run to that frame. Everything a search'
 bin, validation, fitness and solution test need about the game is read from the metric
 script; that is what lets a bin describe progress no single frame shows and a fitness use
 a look-ahead computed once.
+
+A result that is costly to work out and that several pellets of a search need, such as a
+search of the frames ahead, belongs in the metric script as well (the maintainer,
+2026-12-06). It never goes into a member of the stage's script: a script keeps nothing
+from one pellet to the next, even where that would change no answer (hard rule 3). The
+framework keeps the metrics of a block's frames for every pellet of a shot. So a result
+stored in such a frame's status is worked out once for all the pellets that begin there.
+Two things to know when writing one:
+
+- Work it out under a condition. The root runs the metric script after every frame a
+  script advances, the frames of a move's trials among them. A costly result with no
+  condition is worked out far more often than it is read. Choose the frames on which a
+  move will read it, and leave it empty on every other frame.
+- The table shares a frame among pellets only when the frame is the block's or one before
+  it. A frame that a pellet makes itself is worked out in that pellet, also when another
+  pellet of the same shot makes the very same frame.
+
+The ending's falls are the example. `BitfsScEndingMetrics` searches them only on a
+departure that the fall is the next move from (`fallNext`), and the stage's moves read
+them from that frame's status (ROADMAP 4.27, "The dive in the fall, built").
 
 **Simulating the part of the game that matters.** It is often worth simulating the subset
 of the game's state machine that the task depends on: a new resource with that behavior,
@@ -705,6 +725,26 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   squish is not cancelled. A fall that leaves the platform faster than 16 has to slow
   down in the air first: a full stick against his facing takes 1.85 off his speed a
   frame, the stick's 1.5 and the drag's 0.35 (ROADMAP 4.34).
+- B on a frame of a fall is a dive in the air: 15 more speed along Mario's facing, 48 at
+  the most, with his vertical speed kept and the air's controls as they were. Two of the
+  game's rules decide whether a squish after it can be cancelled. At 26 of speed or more,
+  either way, a dive is an attack: a bully pushes Mario out of itself and does not knock
+  him back, so the squish is not cancelled. Under 26 it knocks him back as it does a
+  falling Mario. And a side face that stops a dive makes it a bonk at any speed, where it
+  only takes the speed of a fall at 16 or under. So a diving Mario is never under the
+  pyramid's edge: he has to be beside it when the sweep comes over him. A bonk leaves
+  Mario's facing as it was and turns his speed round: a dive's speed is negated, and a
+  fall's under 38 becomes 8 backward (ROADMAP 4.27).
+- A search on a grid of sticks finds other things when the grid is turned. A fall with
+  hover frames is decided by its first stick. From one slow leave the fall's search found
+  1,651 catches over 31 units of the edge at one turn of its 16 directions, and 10,310
+  over 67 units at a turn a quarter of the way to the next direction. So a search that
+  keeps one turn for a state covers that state less than its count of sticks suggests.
+  The ending's search does keep one, taken from Mario's place, so that a frame's falls
+  are the same however often they are searched and whoever searches them. The metric
+  script can then search a departure once for all the pellets that begin on it. The
+  ending's runs cover the ground through many departures, each with another turn
+  (ROADMAP 4.27).
 - After the departure, a landing back on the platform ends that fall: the next one starts
   from no vertical speed, and the tilt across the squish edge does not last a second
   fall. Two things look like a landing and are not. A hover (the glossary) is a frame in
