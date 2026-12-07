@@ -43,7 +43,11 @@ struct BitfsCornerObjects
 // surfaces with their partition in the game's own cell order, the corner's behavior scripts,
 // the collision data of its surface objects, Mario's animations, the track platform's path)
 // and shared, immutable, by every corner in the process; so a run loads the game once, not
-// once per thread.
+// once per thread. That game stays loaded for as long as a corner made from the level runs.
+// An object's animation list is still the game's address, in the game's read-only data, and
+// the corner's frame reads it (BitfsCornerMem's import, BitfsCorner.cpp). The pipeline, the
+// tests and the perf suite keep their game open. A corner run after its game was closed
+// stops on an access violation.
 class BitfsCornerLevel
 {
 public:
@@ -90,6 +94,10 @@ public:
 	int16_t levelNum = 0;
 	int16_t courseNum = 0;
 	int16_t areaIndex = 0;
+	// Whether the game is the JP one. The decomp has code that differs between the game's
+	// versions, and the corner's frame takes the form of the game its level came from
+	// where the forms leave different state (BitfsCornerGame.hpp, gameIsJapanese).
+	bool japanese = false;
 	std::vector<Surface> staticSurfaces;
 	std::vector<SurfaceNode> staticNodes;
 	SpatialPartitionCell staticPartition[NUM_CELLS][NUM_CELLS] = {};
@@ -154,6 +162,19 @@ public:
 		uint16_t D_8032FEC0 = 0;	   // platform_displacement.c's
 		uint8_t sDelayInvincTimer = 0; // interaction.c's
 		int16_t sInvulnerable = 0;
+		// Mario's last contact with the track platform: the platform's index on the last
+		// frame on which one of Mario's collision checks found one of its triangles, a floor
+		// under him, a wall that pushed him or a ceiling over him. -1 while there has been
+		// none on a frame the corner played: a state imported from the game starts at -1,
+		// since the game keeps no such record. The index is the number of times the
+		// platform has updated since its last frame at rest, 0 for one that has not started.
+		// It only grows (for the first 18 hours of play, BitfsCornerGame.hpp's
+		// TrackPlatformIndex), so a contact at an index of n or more has happened exactly
+		// when this is n or more. Not the game's: the corner serves it under its own name,
+		// "trackPlatformContactIndex" (BitfsCornerGame.hpp, NoteContact). It is declared
+		// here because the six bytes before the surface pool were padding: the state is no
+		// larger for it, and no other field has moved.
+		int32_t trackPlatformContactIndex = -1;
 		// The game's surface pool past its static part, and the partition over it.
 		Surface sDynamicSurfacePool[MaxDynamicSurfaces] = {};
 		SurfaceNode sDynamicSurfaceNodePool[MaxDynamicNodes] = {};

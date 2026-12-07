@@ -129,7 +129,7 @@ here calls it.
 | `sm64_us_0.dll` | The US build (bitfs-sbb's), one copy: the US run of the libsm64 tests (`scripts\test.ps1`) and `m64splice`. |
 | `sm64_jp_0.so`, `sm64_us_0.so` | bitfs-sbb's Linux builds, for the container runs in "Linux". |
 | `comissonPyra2-Fanart_XZ.m64` | An unreferenced JP movie (3,382 frames). The movie the tests, the perf suite and CI use is committed under `movies/` as `bitfs-pyramid-jp.m64` (formerly `comissonPyra2-Fanart_x-Z.m64`; 3,804 frames, 16 KB), with `bitfs-pyramid-track-jp.m64`, the movie `config.json` names, made from it ("A movie with the track platform started"), beside `bitfs-osc-final-jp.m64` (formerly `test3.m64`; 3,726 frames; the oscillations done by hand to frame 3604, the source of a final-oscillation experiment the config no longer carries). |
-| `bitfs_nut_*.m64` (thousands) | Exported solutions from past runs (new runs export under `analysis/m64/<stage>/`). Safe to delete. |
+| `bitfs_nut_*.m64` (thousands) | Exported solutions from past runs. Later runs wrote theirs under `analysis/m64/<stage>/`, until the pipeline stopped writing movies on 2026-12-07. Safe to delete. |
 
 ## Savestates
 
@@ -407,9 +407,18 @@ decomp's `platform_on_track.inc.c`):
   the far pyramid to the middle of the setup's, and above the lava again beside the +x
   half of the setup's pyramid.
 - Its collision box reaches from -306 to 307 on x and z and from 0 to 205 on y, from its
-  position. Its wall on the pyramids' side is therefore at z = -306 wherever it is, which
-  is what the stages' `trackPlatformClearance` rule rests on (README.md,
-  "Configuration"; `test_bitfs_corner.cpp` checks both numbers against the game).
+  position: a top and four walls, 10 triangles, and no underside. Its wall on the
+  pyramids' side is therefore at z = -306 wherever it is (`test_bitfs_corner.cpp` checks
+  the track's z and the box's reach against the game).
+- Its index is how many times it has updated since its last frame at rest: 0 while it
+  waits, 1 on the frame it starts, one more on every frame it moves. The game keeps no
+  such number, but it counts the same moves for the track balls, shown or not: the
+  distance since the last ball (`oPlatformOnTrackDistMovedSinceLastBall`, which starts
+  again at 300) and a count of the balls (`oPlatformOnTrackBaseBallIndex`). The index is
+  one more than 30 times the count plus a tenth of the distance
+  (`BitFsTrackPlatformIndex`, `BitFsObjects.hpp`). A lap of the track is 1,081 moves. The
+  index is taken to be the frame number of STROOP's track platform table, which counts
+  the same thing (ROADMAP 4.28).
 - Once it has started, the game moves its home along the track with it, every 300 units.
   The layout check therefore asks only its behavior, not its home (`BitFsObjects.hpp`).
 
@@ -457,9 +466,20 @@ committed track movie, input for input (about fifteen seconds). The script gives
 movie built with MSVC and clang-cl on Windows and with GCC 15 and Clang 21 on Linux
 (2026-11-24).
 
-**What a stage has to know.** The corner resource refuses a moving track platform, so on
-the track movie the config's `objects` leave `trackPlatform` out (README.md,
-"On the track movie"; ROADMAP 4.28 has the work to make the corner move it).
+The same file checks the platform's index on the game: against a count of the platform's
+updates kept frame by frame, with a pause written at frame 3300, whose three frozen
+frames do not count. The platform starts at frame 3116 (index 1). The last frame that
+ends with it under Mario is 3132 (index 17). At frame 3263, where the pipeline's corners
+are imported, its index is 148, and at the stages' start, 3279, it is 164.
+
+**What a stage has to know.** The corner resource moves the platform as the game does
+(since 2026-12-06; ROADMAP 4.28), so on the track movie the config's `objects` include
+`trackPlatform`. With it the corner also records Mario's contacts with the platform,
+which the game's state does not keep: on the frame that ends at 3133 Mario is still over
+the platform when his update begins and has walked off it by the frame's end, and the
+game shows nothing of the platform then. The corner has that frame as his last contact,
+at index 18 (`test_bitfs_corner.cpp`). An ending's squish cancels say whether he touched
+the platform after that (README.md, "On the track movie").
 
 ## Why one copy per thread
 

@@ -89,7 +89,13 @@ undefined in C++, and GCC 14 took `mtxf_mul`'s result as never written); in
 game passes (`act_freefall`'s animation, `act_crazy_box_bounce`'s least speed) started at
 their first case's value (docs/compilers.md); in `ingame_menu.inc` (the pause menu,
 ROADMAP 4.22) the JP build's `#ifdef` resolved, the EU forms dropped, and
-`render_pause_course_options` cut to its cursor and its call of the camera options. The three structs the C-up mode's state
+`render_pause_course_options` cut to its cursor and its call of the camera options; in
+`surface_collision.inc`, the three list searches call the corner's `NoteContact` where
+they accept a triangle, for its record of Mario's contacts with the track platform
+(ROADMAP 4.28); in `obj_behaviors_2.inc`, the track platform's movement kept
+(`obj_perform_position_op`, `platform_on_track_update_pos_or_spawn_ball`), the spawn of
+its track balls a refusal in `BitfsCornerGame.hpp`; and three `VERSION_JP` branches made
+a question the copy asks at run time (below). The three structs the C-up mode's state
 is made of (`LinearTransitionPoint`, `ModeTransitionInfo`, `CameraStoredInfo`) live in
 `sm64/Camera.hpp` beside `Camera` and `PlayerCameraState`, and the corner's `camera.h`
 copy leaves them to it. `Prelude.hpp` beside them is the framework's own: the few definitions
@@ -97,6 +103,27 @@ of `ultratypes.h`, `macros.h`, `graph_node.h`, `os_cont.h` and the like that the
 assume. The copies come through a system include path (`tasfw-resources/CMakeLists.txt`), so
 their warnings are the decomp's; what link-time code generation still reports (a missing
 return, an address of a parameter) is edited in the copy and recorded in its residual.
+
+**The game's versions.** The decomp's text differs between the game's versions where it
+says `#ifdef VERSION_JP` or `#ifndef VERSION_JP`. The copies keep those branches, and the
+build defines no version, so each compiles in its form for the versions other than JP.
+The corner runs on the JP game too, so every such branch was read (2026-12-06; ROADMAP
+4.28). The `.inc` copies had 40. 37 are left as they are: they differ in a sound or a
+definition only, or they are in something the corner cannot reach (a pole, the jump out
+of water, a throw, the wind, the wing cap, an object over a death plane, which BitFS has
+none of). The other three leave different state on a frame the corner can reach. There
+the copy has an `if` on `gameIsJapanese` in the `#ifdef`'s place, which is whether the
+corner's level was read from the JP game (`BitfsCornerLevel::japanese`: the JP game does
+not export `play_knockback_sound`):
+
+- `mario_actions_moving.inc`, a slide that hits a wall: the JP game sets a particle flag
+  at any speed, the others over 16 of speed;
+- `mario_actions_stationary.inc`, Mario falling asleep and sleeping lying down: each
+  sets a sound flag on one side and not on the other.
+
+A copy that gains a `VERSION_JP` branch, by a new file or a moved pin, needs the same
+reading. The parity cases run on the JP game (`test_libsm64_parity.cpp`); none runs on
+the US game.
 
 ## Checking and moving the pin
 

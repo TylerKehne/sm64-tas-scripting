@@ -57,6 +57,7 @@ bool BitfsScEndingPushes::execution()
         push.speed = result.speed;
         push.height = result.height;
         push.faceYaw = result.faceYaw;
+        push.trackPlatformContact = result.trackPlatformContact;
         CustomStatus.played.push_back(push);
     }
     return true;

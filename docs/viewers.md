@@ -44,11 +44,24 @@ and matplotlib 3.11.2). So the shared module has to work on both versions of mat
 
 ### The arrows
 
-An arrow stands for one of Mario's states. It points along his facing, from half his speed
-behind his position to one unit ahead of it, with a dot at its tip. So a fast state has a
-long arrow, and the dot marks the way it faced. The facing is in the game's angle units,
-65,536 to a turn, and a facing of 0 points across the plot. The shafts are 0.4 points wide
-and the dots 3 square points.
+An arrow stands for one of Mario's states. It points the way he moves over the ground,
+from half his speed over the ground behind his position to one unit ahead of it, with a
+dot at its tip. So a fast state has a long arrow, and the dot marks the way it moved. The
+direction is in the game's angle units, 65,536 to a turn, and a direction of 0 points
+across the plot. The shafts are 0.4 points wide and the dots 3 square points.
+
+The direction and the speed are those of Mario's velocity over the ground, the x and z
+parts of his velocity (the maintainer, 2026-12-07). Until then the arrows showed his
+facing and his forward speed. On the ground the two are nearly the same. In the air they
+are not: a stick held across his facing moves him 10 units a frame sideways, and his
+forward speed leaves that out. So an arrow by facing did not show where a falling Mario
+was going. The CSVs have the velocity as `MarioXVel`, `MarioZVel`, `MarioXzSpd` (its
+size) and `MarioXzYaw` (its direction), and the database as `xSpeed`, `zSpeed`, `xzSpeed`
+and `xzYaw`. The direction is the game's own `atan2s` of the two parts: 0 toward +z,
+16384 toward +x, and 0 for a Mario who does not move. `MarioXzVelocity.hpp` works out the
+size and the direction, for the CSVs and the solutions alike. The shared module draws
+whichever direction and speed it is given. The viewer takes them from the two columns
+the run names (below), and the database viewer from `xzYaw` and `xzSpeed`.
 
 `Arrows` draws a set of them in one call, as one `LineCollection` for the shafts and one
 scatter for the dots. A colour is given for all of them or one for each. A later call
@@ -118,11 +131,17 @@ The panel sits on the left of the plot and works like a shop's filters (the main
   and its section says so.
 - Every other column has a **min** and a **max** box, applied with Enter. Under them it
   shows the least and greatest value seen. Either box may be left empty.
-- A value's count, and a column's least and greatest, are over the rows that pass the
-  filter on **every other** column (the maintainer, 2026-10-13 for the counts,
-  2026-10-17 for the ranges). So checking a value or setting a bound in one column leaves
-  that column's own counts and range alone. A value that the rest of the filter passes no
-  row of stays listed at 0.
+- A value's count is over the rows that pass the filter on **every other** column (the
+  maintainer, 2026-10-13). So checking a value in one column leaves that column's own
+  counts alone: each of its values still shows how many rows the rest of the filter
+  passes. A value that the rest of the filter passes no row of stays listed at 0.
+- A column's least and greatest, its "seen", are over the rows that pass the **whole**
+  filter, the column's own bounds included (the maintainer, 2026-12-07). The "seen" says
+  what is left after the filter. So a bound set on a column narrows that column's "seen"
+  as it narrows every other column's. From 2026-10-17 until then the ranges followed the
+  counts' rule. A column with the only filter then kept the range of all its values, which
+  looked as if the "seen" had not been updated. When the filter passes no row, every
+  "seen" is empty.
 - The filters in force are listed at the top, each with a button that drops it, and
   Clear all drops them all. A min above its max, or a bound that is not a number, is
   refused with a message in the panel, and nothing changes.
@@ -154,7 +173,9 @@ A stage with a `visualize` block in the pipeline's config starts the viewer when
 CSV opens. The search writes `<csv>.visualizer.json` beside the CSV and launches the
 viewer, detached, with that file as its one argument (`Visualization.hpp`). The file has
 the CSV's path, a `title`, the plot's four columns (`x`, `y`, `angle`, `speed`; by default
-`MarioZ`, `MarioX`, `MarioFYaw`, `MarioFSpd`), the bin sizes (`binX`, `binY`, `binAngle`,
+`MarioZ`, `MarioX`, `MarioFYaw`, `MarioFSpd`; the pipeline's committed config names
+`MarioXzYaw` and `MarioXzSpd` for the last two, so its arrows show the velocity over the
+ground), the bin sizes (`binX`, `binY`, `binAngle`,
 `binSpeed`; by default 0.1, 0.1, 16, 0.1), the starting `filters`, the `categorical`
 columns, an optional fixed `view` (`x`, `y`, `width`, `height`), and, rewritten at the
 run's end, `finished` and `rows`.
@@ -199,10 +220,20 @@ minute is one shot and all green. The title is the run's title over its status: 
 read, bins drawn, rows filtered and unreadable, how far the bins were doubled, the filter,
 and whether the run has finished.
 
-A tab whose run has a fixed `view` shows that window on every redraw, square to its units
-(the maintainer, 2026-09-19: a 900 by 900 square on the pyramid for the BitFS stages). The
-other tabs follow the Autoscale box, which fits the plot to the arrows at every redraw,
-and the Equal scale box (above).
+A tab's first draw sets its view. A tab whose run has a fixed `view` shows that window,
+square to its units (the maintainer, 2026-09-19: a 900 by 900 square on the pyramid for
+the BitFS stages). Any other tab is fitted to its arrows, and follows the Equal scale box
+(above).
+
+After that, a redraw sets the view again only while the **Autoscale** box is ticked (the
+maintainer, 2026-12-07): to the fixed view, or fitted to the arrows. With the box
+unticked, no redraw changes the view. A zoom or a pan then stays through new rows, a
+changed filter and a resize. Until that day a tab with a fixed view went back to it at
+every redraw, whatever the box said. On the committed config, whose tabs all have the
+fixed view, a zoom lasted until the next rows came in. Ticking the box sets the view
+again at once. Every tab is marked to be drawn: the selected one is drawn now and each
+other one when it is selected, since a finished run has no later redraw that would do it.
+`Plot.scaled` records that a plot's view has been set once.
 
 ### When it redraws, and what it may cost
 
@@ -334,8 +365,8 @@ panel no longer replaces it, and Reset puts the panel's query back. A binning of
 panel's query (below) counts as the panel's, whatever its sizes.
 
 A Run of the panel's own query, or of a binning of it, also counts the panel's values and
-ranges, each column's over the rows that pass every filter but its own, as the viewer
-does. Every one of those queries filters with a `WHERE`, so that DuckDB skips the row
+ranges, as the viewer does: a column's values over the rows that pass every filter but
+its own, and its range over the rows that pass the whole filter. Every one of those queries filters with a `WHERE`, so that DuckDB skips the row
 groups the filter cannot pass. Over R2 most of a query's cost is what it fetches, so the
 skipping matters most there (below, "What it costs").
 
@@ -343,10 +374,12 @@ skipping matters most there (below, "What it costs").
   row. The store does not change while it is open, so the list holds for the session.
   When a filter names other columns, a second query counts the values under that filter,
   and a value it finds no row of stays listed at 0.
-- The ranges of the columns no filter names come from one query over the rows the whole
-  filter passes, and each filtered column's range from one query of its own.
-- A range over every row, which is what a column has while no filter names another
-  column, is read from the statistics in the files' footers for the number and flag
+- Every column's range comes from one query over the rows the whole filter passes. Until
+  2026-12-07 a filtered column's range came from a query of its own, over the rows the
+  other columns' filters pass. A Run now makes one query fewer for each filtered column.
+  That has not been timed over R2.
+- A range over every row, which is what every column has while there is no filter, is
+  read from the statistics in the files' footers for the number and flag
   columns. DuckDB has those footers already, so nothing more is fetched. A text column
   such as `run` is read by a query, since a file's statistics may hold text cut short.
   So are the setup's three columns, which come from the folders' names, not from the
@@ -362,17 +395,31 @@ filter's columns for every row, since nothing can be skipped.
 ### The plot, the cap and the binning
 
 The plot draws an arrow for each row of the result, with `marioZ` across, `marioX` up,
-`faceYaw` the facing and `fSpd` the speed (the maintainer, 2026-12-03). Every arrow has
-the same colour. The columns are found in the result whatever the case of their letters,
-as DuckDB matches them. A row with one of them NULL is not drawn. A result without all
-four draws nothing and the plot's title names those it lacks. Autoscale fits the plot to
+`xzYaw` the direction and `xzSpeed` the speed: Mario's velocity over the ground on the
+frame before the squish (the maintainer, 2026-12-07; his facing and forward speed,
+`faceYaw` and `fSpd`, from 2026-12-03 until then). Every arrow has the same colour. The
+columns are found in the result whatever the case of their letters, as DuckDB matches
+them. A row with one of them NULL is not drawn. A result without all four draws nothing
+and the plot's title names those it lacks.
+
+The rows published before 2026-12-07 have no `xzYaw` and no `xzSpeed`, so they are not
+drawn. The app does not draw them by their facing instead. An arrow would then show the
+velocity for some rows and the facing for the others, with nothing on the plot to tell
+them apart. The status line says how many rows of a result are not drawn, and gives the
+query that draws such rows by facing and forward speed:
+`SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`. A run that
+finds one of those squish cancels again replaces its row with one that has the two
+columns (docs/solutions-database.md, "Duplicates"). Whether to fill the columns in for
+the rows already stored is open in ROADMAP 4.7.
+
+Autoscale fits the plot to
 a Run's arrows; unticked, a Run keeps the view. A zoom or a pan only magnifies or moves
 the plot and queries nothing (the maintainer, 2026-12-04).
 
 The plot draws 200,000 arrows at the most (`MAX_ARROWS`), the viewer's cap. A result with
 more rows is binned by a query, not in the app (the maintainer, 2026-12-04), so the reader
 can read and change how. The app writes the binning into the box and runs it. It groups
-the result's rows by place, facing and speed, as the viewer bins a run's states, and each
+the result's rows by place, direction and speed, as the viewer bins a run's states, and each
 of its rows is a bin: the bin's centre on each of the four columns, and `n`, how many rows
 are in it, the fullest first. It has this form, under a few comment lines that say what it
 does:
@@ -381,17 +428,17 @@ does:
 WITH result AS (
 <the query that was run>
 ),
-size AS (SELECT 0.8 AS marioZ, 0.8 AS marioX, 128 AS faceYaw, 0.8 AS fSpd)
+size AS (SELECT 0.8 AS marioZ, 0.8 AS marioX, 128 AS xzYaw, 0.8 AS xzSpeed)
 SELECT (floor(result.marioZ::DOUBLE / size.marioZ) + 0.5) * size.marioZ AS marioZ,
-       ... the same for marioX, faceYaw and fSpd ...,
+       ... the same for marioX, xzYaw and xzSpeed ...,
        count(*) AS n
 FROM result, size
-WHERE result.marioZ IS NOT NULL AND ... AND result.fSpd IS NOT NULL
+WHERE result.marioZ IS NOT NULL AND ... AND result.xzSpeed IS NOT NULL
 GROUP BY ALL
-ORDER BY n DESC, marioZ, marioX, faceYaw, fSpd
+ORDER BY n DESC, marioZ, marioX, xzYaw, xzSpeed
 ```
 
-- The sizes start from the viewer's smallest bins, 0.1 units of place, 16 of facing and
+- The sizes start from the viewer's smallest bins, 0.1 units of place, 16 of direction and
   0.1 of speed (`BIN_SIZES`), and are doubled until there are 200,000 bins or fewer. One
   pass over the rows counts them and estimates the bins of 21 doublings with DuckDB's
   `approx_count_distinct`. The estimates were 5% low to 8% high, so the app fetches the
@@ -417,9 +464,9 @@ of its own, so that none is cut off in a narrow window. Before the first Run eac
 
 | Line | What it says |
 |---|---|
-| **Base query** | The rows of the query that was run; for a binning in the box, of the query inside it. When some rows lack one of the four columns it adds how many, which are not drawn: `100,000 rows, 33,334 of them without marioZ, marioX, faceYaw or fSpd, which are not drawn`. |
+| **Base query** | The rows of the query that was run; for a binning in the box, of the query inside it. When some rows lack one of the four columns it adds how many, which are not drawn: `100,000 rows, 33,334 of them without marioZ, marioX, xzYaw or xzSpeed, which are not drawn`. |
 | **Binned result** | The bins drawn, `98,037 bins`; or `not binned: an arrow for each row`; or `-` when nothing is drawn. |
-| **Bin size** | The bins' size along each column, by the result's names for them, and where the sizes came from: `marioZ 0.8, marioX 0.8, faceYaw 128, fSpd 0.8 (the smallest, doubled 3 times)`. The cases are `(the smallest)`, `(the smallest, doubled n times)`, `(as asked)`, for sizes in the box that fit, and `(as asked, doubled n times)`. It is `-` when the result is not binned. |
+| **Bin size** | The bins' size along each column, by the result's names for them, and where the sizes came from: `marioZ 0.8, marioX 0.8, xzYaw 128, xzSpeed 0.8 (the smallest, doubled 3 times)`. The cases are `(the smallest)`, `(the smallest, doubled n times)`, `(as asked)`, for sizes in the box that fit, and `(as asked, doubled n times)`. It is `-` when the result is not binned. |
 
 The base query's rows are counted in the pass that estimates the bins, which every Run
 of a result with the four columns makes. Before, that pass left out the rows that lack a
@@ -535,8 +582,14 @@ measured against these tables.
 - **CI** renders CSVs with the viewer headless and pins its status line: CI's 600-row
   sample plain and under a filter (`146 drawn, 453 filtered`), the text sample under two
   filters (`3 drawn, 5 filtered`, `1 drawn, 7 filtered`), the panel's counts on the text
-  sample, and the headless follow with its summary. The images are checked to exist, not
-  compared.
+  sample, the panel's ranges on the 600-row sample (under `MarioFSpd >= 10` the speed's
+  "seen" begins at 10.019637, and at 0 with no filter), and the headless follow with its
+  summary. The images are checked to exist, not compared.
+- **The Autoscale box** has no test in CI: nothing there opens a window. It was checked by
+  a script outside the repository that draws a `Plot` off screen, on matplotlib 3.9.4 and
+  3.11.2: with and without a fixed view, and with the equal scale on and off, a zoom stays
+  through redraws, new rows and a filter change while Autoscale is off, and the view is
+  set again while it is on.
 - **Tier D** gates the viewer's cost while it follows two runs (above).
 - **The database viewer** has no test in CI. It was checked by scripts outside the
   repository: its arrows and bins against plain SQL on the 100,000-row store and on
@@ -544,8 +597,12 @@ measured against these tables.
   its window driven step by step with a screenshot of each (docs/solutions-database.md,
   "Built"). The panel's queries of 2026-12-04 were checked the same way against the ones
   they replaced, over R2, with no filter, the narrow filter and one wide filter: the same
-  counts and ranges, value for value ("What it costs"). Bringing those checks into the
-  repository is open in ROADMAP 4.7.
+  counts and ranges, value for value ("What it costs"). The changes of 2026-12-07 were
+  checked by a script on a made-up table in DuckDB, with no window: the arrows come from
+  `xzYaw` and `xzSpeed`, rows without them are counted and not drawn, the ranges come from
+  one query under the whole filter, the counts still list every value, the
+  `SELECT * REPLACE` query draws the older rows, and a binning with the new columns is
+  still read as one. Bringing those checks into the repository is open in ROADMAP 4.7.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -558,9 +615,13 @@ measured against these tables.
 | 2026-10-03 | The filter panel, in the manner of a shop's filters: every column a min and a max, the categorical ones as checkboxes with counts. Categorical columns are declared, never guessed. |
 | 2026-10-06 | A categorical column is written as text where text makes sense: names, `true` and `false`, Mario's action in hex with its name. |
 | 2026-10-13 | A value's count follows the filter on every other column. `Sampled` is a checkbox column in every tab. |
-| 2026-10-17 | A range column's least and greatest follow the same rule. |
+| 2026-10-17 | A range column's least and greatest follow the same rule. Replaced on 2026-12-07. |
 | 2026-12-03 | The database viewer is an app of its own that shares the viewer's code where that makes sense, draws the viewer's arrows, and has one colour for now. |
 | 2026-12-04 | The database viewer draws 200,000 arrows at the most, an arrow a row. A larger result is binned by a query the app writes into the box, where the sizes can be changed; the table lists the bins; a zoom only magnifies. Grouping on the screen by cells that follow the zoom was built first and rejected. |
 | 2026-12-04 | The database viewer shows the base query's size, the binned result's size and the bin size explicitly. Both plots are square to their units by default; an Equal scale box, unticked, stretches each axis to fill the plot. A resize redraws the plot once, when it has ended. |
 | 2026-12-04 | The database viewer opens a mirror with `--store <folder>`, as it opens any store; there is no `--mirror`. |
 | 2026-12-05 | The database viewer starts with a double click and no argument, on Windows and Linux alike. The store is chosen in the app and kept for the next start. The store window waits for the reader at the start, with the store chosen last in its box: a first window that opened that store by itself closed before he could choose another. Updating a mirror from the app is not built: the maintainer is thinking about how partial updates will work. |
+| 2026-12-07 | The arrows show Mario's velocity over the ground, not his facing and forward speed. The CSVs and the database have its x and z parts, its size and its direction. |
+| 2026-12-07 | A range column's "seen" follows the column's own filter too: it is over the rows the whole filter passes. A value's count keeps the rule of 2026-10-13. |
+| 2026-12-07 | With Autoscale unticked, no redraw or update of the viewer changes the plot's scale, on a tab with a fixed view as on any other. |
+| 2026-12-07 | The pipeline writes no movies. A squish cancel's movie is made in the database viewer. |

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <VerifyLayout.hpp>
+#include <sm64/ObjectFields.hpp>
+#include <sm64/Types.hpp>
 
+#include <cstdint>
 #include <vector>
 
 // The BitFS objects the scripts read by gObjectPool slot, with what the level script spawns
@@ -34,15 +37,38 @@ inline constexpr int BitFsTrackPlatformSlot = 85;
 inline constexpr float BitFsTrackZ = 0.0f;
 inline constexpr float BitFsTrackPlatformNearEdge = 306.0f;
 
-// The rule that keeps the stages before the ending clear of the track platform (the
-// maintainer, 2026-11-24): Mario may not come within `clearance` units in z of the
-// platform's wall on the pyramids' side. A wall pushes Mario from 50 units off, so at the
-// default of 50 he can neither touch the wall nor be over the platform's top, whenever the
-// platform passes. Only his z is asked, not where the platform is at that moment: a state
-// is then clear of it at whatever frame a later change to the movie puts it there. 0 asks
-// nothing. A pyramid tilted toward +z by 0.2 or more has its top's +z edge inside the 50
-// units, so there the rule also refuses the part of the top beside that edge.
-inline bool BitFsNearTrackPlatform(float marioZ, float clearance)
+// The track platform's index: how many times the platform has updated since its last
+// frame at rest. The term is the maintainer's (2026-12-06). It is taken to be the frame
+// number of STROOP's track platform table, which counts the same thing. It is 0 while the
+// platform waits for Mario, 1 on the frame it starts, when only its action changes, and
+// one more for every frame after that, on each of which it moves 10 units along its
+// track. It never goes back: the track is a loop, and the index keeps counting round it.
+// So it says where the platform is.
+//
+// The game keeps no such number, but it counts the same moves for the track balls: the
+// distance moved since the last ball, which starts again at 300 units, and a count of the
+// balls, kept even though this platform shows none. The index is read off those two, so
+// it needs no frame counted by a script, and a paused frame, on which the platform does
+// not update, does not count. test_libsm64_track_movie.cpp checks it against the game
+// frame by frame. The game keeps the count of the balls in 16 bits, so the index read
+// this way starts again from 1 after 1,966,080 moves, about 18 hours of play.
+inline constexpr int32_t BitFsTrackPlatformMoving = 2; // the decomp's PLATFORM_ON_TRACK_ACT_MOVE_ALONG_TRACK
+inline int BitFsTrackPlatformIndex(const Object& platform)
 {
-	return clearance > 0.0f && marioZ > BitFsTrackZ - BitFsTrackPlatformNearEdge - clearance;
+	if (platform.oAction != BitFsTrackPlatformMoving)
+		return 0;
+	return 1 + 30 * platform.oPlatformOnTrackBaseBallIndex + int(platform.oPlatformOnTrackDistMovedSinceLastBall / 10.0f);
 }
+
+// The least index at which Mario touching the platform counts as a contact. The
+// maintainer asked for such a threshold (2026-12-06) and named no number. 100 was chosen
+// from the numbers that follow. Mario starts the platform by standing on it, and is still
+// on it for its first frames: that is the activation, and no contact. In the track movie
+// his last touch of it there is at index 18 (test_bitfs_corner.cpp plays the movie on the
+// corner and reads the record). At index 100 the platform has moved 1,000 units of the
+// 2,300 to where it comes alongside the first pyramid, at about index 230. It is alongside
+// the setup's pyramid from about index 335 to 470, and again on its way back, from about
+// 608 to 760. The pipeline's corners are imported at index 148 on the committed config,
+// 16 frames before the stages' start, so every contact a stage records is past the
+// threshold there.
+inline constexpr int BitFsTrackPlatformContactFrom = 100;

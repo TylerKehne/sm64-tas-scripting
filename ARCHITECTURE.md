@@ -118,7 +118,11 @@ script runs on either, a frame costing about a tenth of the game's and a save or
 sixtieth. The stand-in it replaced, `PyramidUpdate`, a small C++ struct with its own tilt
 loop and floor finding that the oscillation scripts probed for the downhill angle, is gone
 (2026-10-12): what it answered is now one frame of a child script on the resource the
-script runs on (`GetMinimumDownhillWalkingAngle`), reverted with it.
+script runs on (`GetMinimumDownhillWalkingAngle`), reverted with it. A corner's level is
+read once from a running game and shared by every corner of the process. That game stays
+loaded while they run: a corner still reads an object's animation list out of the game's
+read-only data, so a corner run after its game was closed stops on an access violation
+(`BitfsCornerMem.hpp`).
 
 Frame ordering that answer depends on: within a game frame the terrain objects (the
 pyramid) update **before** the player object, so the pyramid loop reads Mario's object
@@ -570,7 +574,8 @@ Stage types, in the order the committed config uses them:
    with no target in the config, at any normal on the hand-over's own lattice, which
    the error is then conserved against, the solution recording the normal (ROADMAP 4.11).
    A solution also records Mario on the frame before the squish (his position, facing and
-   speeds, and his facing and place in the squish edge's own terms) and the frames of tilt
+   speeds, his velocity over the ground among them, and his facing and place in the squish
+   edge's own terms) and the frames of tilt
    it had to spare; `scripts/ending_coverage.py` reads these to say what a run's squish
    cancels cover (ROADMAP 4.27). After the search, and after a corner stage's replay check
    on the game, the pipeline replays every solution once more on the stage's own
@@ -593,23 +598,49 @@ Stage types, in the order the committed config uses them:
    finds its input by name, so it
    can take the solutions of a stage that ran several stages before it.
 
-The stages before the ending keep clear of the track platform (ROADMAP 4.28): the fixer's
-rest and hand-over, and every state an oscillation stage keeps, have Mario at least
-`trackPlatformClearance` in z from the platform's wall on the pyramids' side
-(`BitFsNearTrackPlatform`, `BitFsObjects.hpp`; README.md, "Configuration"). It is a check
-of his z against a constant, since the platform's track runs at one z and its wall is
-therefore at z = -306 wherever the platform is; `test_bitfs_corner.cpp` checks the track's
-z and the box's reach against the game's own data.
+No stage keeps clear of the track platform (ROADMAP 4.28; the rule that did was removed
+on 2026-12-06). An ending's solution says instead whether Mario touched the platform
+after he started it, and where along its track the platform was. Both rest on the
+platform's index: how many times it has updated since its last frame at rest, read off
+two of its fields (`BitFsTrackPlatformIndex`, `BitFsObjects.hpp`).
+
+The game's state shows only what Mario touches when a frame ends, so a contact within a
+frame is the corner's to record. Where one of Mario's collision checks accepts a triangle
+of the platform, a wall that pushes him or the floor or ceiling a search stops at, the
+corner notes it (`NoteContact`, `BitfsCornerGame.hpp`). The note is made inside the three
+searches every check goes through, so it does not matter where in Mario's update the check
+is made. The first are made before his action runs, where the game pushes him out of walls
+and finds his floor and his ceiling (`update_mario_geometry_inputs`). A punch looks for a
+wall ahead of him (`check_kick_or_punch_wall`), and a bully's push ends with a wall check
+where it lands him (`push_mario_out_of_object`). The rest are made by the action, most of
+them in its quarter steps. The last is the check for the platform he stands on, after the
+objects have updated. Then the corner writes the platform's index into its state
+(`trackPlatformContactIndex`, `BitfsCornerMem.hpp`). The record is part of a savestate, so
+it follows every load the search makes. The checks of another object's update, the
+bully's, are not Mario's and are not noted. Nor are the camera's, which come after the
+frame's record is taken.
+
+The ending reads the record through `ReadState`, like any symbol: at the solution's
+frame, for everything the corner played up to it, and in the probe after the squish's own
+frame, which no input of the solution plays. A contact counts from the platform's index
+100 on (`BitFsTrackPlatformContactFrom`), so that standing on the platform to start it
+does not. After the search, the pipeline's replay of the bully pushes sets the flag as
+well where Mario touches the platform on the squish's frame under another push the
+solution lists (`WorkOutPushes`, `Stages.cpp`). Only a corner with the platform among its
+objects keeps the record. On any other resource the stage reads nothing, and the solution
+leaves the flag out.
 
 `pyramid-osc-approach` is the original single-threaded experiment (`BitFsPyramidOscillation`
 then `BitFsScApproach` from the start frame) as a stage; it is not in the committed config.
 Its run prints one line of what the oscillation script did (asserted or not, oscillations,
 the tilt at the start and at the two chord ends, the top speed toward each, the normal at
 the end), so that it can be compared with the search's swings (ROADMAP 4.6).
-`export` is a stage type that passes its input through, and `"export": true` on any stage
-replays each solution on the first resource (`ExportSolutions`) and writes one movie per
-solution under `<outputDirectory>/m64/<stage>/`, named by index, pyramid normal and Mario's
-speed.
+No stage writes a movie (the maintainer, 2026-12-07). Until then `export` was a stage type
+that passed its input through, and `"export": true` on any stage wrote one movie per
+solution under `<outputDirectory>/m64/<stage>/`. A config that names either is refused. A
+squish cancel's movie is made from its row in the solutions database instead: the database
+viewer and `sc_db.py m64` run `bitfs-turn --export-row` (`ExportRow`), which writes the
+movie only if the game reaches the row's state.
 
 ## Coupling to the game binary
 

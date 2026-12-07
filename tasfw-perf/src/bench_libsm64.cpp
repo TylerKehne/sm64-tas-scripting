@@ -4,6 +4,8 @@
 
 #include <LibSm64.hpp>
 #include <BitfsCorner.hpp>
+#include <sm64/ObjectFields.hpp>
+#include <sm64/Types.hpp>
 #include <tasfw/testing/PerfAccess.hpp>
 #include <tasfw/Inputs.hpp>
 #include <tasfw/M64.hpp>
@@ -42,7 +44,10 @@
 // ^BM_BitfsCorner_ on one corner imported from the game at the anchor with every object, so
 // that each row measures the corner at the frame, the Mario and the warm-up the game's rows
 // measure; and ^BM_BitfsCornerScaling on one corner per thread, each loaded from that state.
-// The game's one copy serves them all, the corner needing it only to import.
+// The game's one copy serves them all, the corner needing it only to import. The first
+// family ends with the frame on the track movie, where the track platform moves (ROADMAP
+// 4.28): two corners imported at TASFW_TRACK_FRAME (default 3420) of the track movie beside
+// TASFW_M64, without the platform and with it.
 
 namespace
 {
@@ -510,6 +515,141 @@ namespace
 		CornerRow(state, [&](Corner& corner) { AddrLoop(state, &corner); });
 	}
 
+	// The corner's frame on the track movie (ROADMAP 4.28): the pyramid movie with the track
+	// platform started, which the pipeline runs on. On the pyramid movie the platform waits
+	// 3,800 units from Mario, and the game loads its triangles only within 1,000, so the rows
+	// above never load them. Here two corners are imported at a frame of the track movie at
+	// which the platform is about to pass the pyramid Mario is on: one without the platform
+	// among its objects (/0) and one with it (/1). Both play the same window of neutral
+	// frames, so the difference of the two rows is what the platform costs a frame: its
+	// update, its ten triangles loaded while Mario is in range, and his collision checks
+	// that look at them. inRangeFrames is how many of the window's frames load the
+	// triangles. The track movie is found beside TASFW_M64 and played on a DLL copy the
+	// other families leave alone; without either, the rows are skipped. A window in which
+	// Mario touches the platform is refused, since the two corners would then play
+	// different frames.
+	constexpr int64_t TrackFrame = 3420;  // TASFW_TRACK_FRAME names another
+	constexpr int TrackDllCopy = 17;      // past the copies the scaling family loads, 1 to 16
+	constexpr int TrackPlatformSlot = 85; // its gObjectPool slot (BitFsObjects.hpp)
+
+	struct TrackCorners
+	{
+		// The game the corners were imported from. It stays loaded as long as they run: a
+		// corner's object still reads its animation from the game's read-only data
+		// (BitfsCornerMem's import), and without the DLL that read is an access violation.
+		std::unique_ptr<LibSm64> game;
+		std::shared_ptr<const BitfsCornerLevel> level;
+		std::unique_ptr<BitfsCorner> resource[2]; // without the track platform, with it
+		int64_t anchor[2] = { -1, -1 };
+		int64_t window = 0;		   // neutral frames from the anchor before the corner refuses one
+		int64_t inRangeFrames = 0; // of them, the frames on which the platform's triangles are loaded
+	};
+
+	// The window on the corner with the platform, played once: its length, how many of its
+	// frames load the platform's triangles (the game loads them while its distance to Mario
+	// is under its collision distance), and whether Mario touches it (the corner's record).
+	bool PlayTrackWindow(BitfsCorner& resource, int64_t anchor, TrackCorners& corners)
+	{
+		const Object* pool = static_cast<const Object*>(resource.addr("gObjectPool"));
+		const int32_t* contactIndex = static_cast<const int32_t*>(resource.addr("trackPlatformContactIndex"));
+		resource.setInputs(Inputs());
+		try
+		{
+			for (; corners.window < FrameAdvanceIterations; corners.window++)
+			{
+				resource.FrameAdvance();
+				const Object& platform = pool[TrackPlatformSlot];
+				if (platform.oDistanceToMario < platform.oCollisionDistance)
+					corners.inRangeFrames++;
+			}
+		}
+		catch (const std::exception&)
+		{
+		}
+		const bool touched = *contactIndex >= 0;
+		resource.LoadState(anchor);
+		return touched;
+	}
+
+	TrackCorners* LoadTrackCorners(benchmark::State& state)
+	{
+		static std::unique_ptr<TrackCorners> corners;
+		static std::string skip; // why the rows cannot run, found once
+		if (!corners && skip.empty())
+		{
+			const std::filesystem::path own = Env("TASFW_M64");
+			const std::filesystem::path movie = own.parent_path() / "bitfs-pyramid-track-jp.m64";
+			if (Env("TASFW_LIBSM64").empty() || own.empty())
+				skip = "TASFW_LIBSM64 / TASFW_M64 not set";
+			else if (own.filename() != "bitfs-pyramid-jp.m64" || !std::filesystem::exists(movie))
+				skip = "no track movie beside TASFW_M64: " + movie.string();
+			else if (!std::filesystem::exists(DllCopyPath(TrackDllCopy)))
+				skip = "no DLL copy for the track movie: " + DllCopyPath(TrackDllCopy).string();
+			M64 m64(movie);
+			if (skip.empty() && !m64.load())
+				skip = "cannot load " + movie.string();
+			if (skip.empty())
+			{
+				LibSm64Config config;
+				config.dllPath = DllCopyPath(TrackDllCopy);
+				config.countryCode = CountryCode::SUPER_MARIO_64_J;
+				config.saveMode = LibSm64SaveMode::Fixed;
+				auto loaded = std::make_unique<TrackCorners>();
+				loaded->game = std::make_unique<LibSm64>(config);
+				LibSm64& game = *loaded->game;
+				const int64_t frame = Env("TASFW_TRACK_FRAME").empty() ? TrackFrame : std::stoll(Env("TASFW_TRACK_FRAME"));
+				for (int64_t f = 0; f < frame; f++)
+				{
+					auto inputs = m64.frames.find(uint64_t(f));
+					game.setInputs(inputs != m64.frames.end() ? inputs->second : Inputs());
+					game.FrameAdvance();
+				}
+
+				loaded->level = std::make_shared<const BitfsCornerLevel>(game);
+				for (int with = 0; with < 2; with++)
+				{
+					BitfsCornerObjects objects = BitfsCornerObjects::All();
+					objects.trackPlatform = with == 1;
+					loaded->resource[with] = std::make_unique<BitfsCorner>(loaded->level);
+					loaded->resource[with]->load(BitfsCornerMem(game, *loaded->level, objects));
+					loaded->anchor[with] = loaded->resource[with]->SaveState();
+				}
+				const bool touched = PlayTrackWindow(*loaded->resource[1], loaded->anchor[1], *loaded);
+				const int64_t without = NeutralFramesBeforeRefusal(*loaded->resource[0], loaded->anchor[0]);
+				if (touched)
+					skip = "Mario touches the track platform in the window from frame " + std::to_string(frame);
+				else if (without != loaded->window)
+					skip = "the corner plays " + std::to_string(without) + " frames without the track platform and "
+						+ std::to_string(loaded->window) + " with it";
+				else
+					corners = std::move(loaded);
+			}
+		}
+		if (!corners)
+		{
+			state.SkipWithMessage(skip);
+			return nullptr;
+		}
+		return corners.get();
+	}
+
+	void CornerTrackFrameAdvance(benchmark::State& state)
+	{
+		try
+		{
+			TrackCorners* corners = LoadTrackCorners(state);
+			if (!corners)
+				return;
+			const int with = int(state.range(0));
+			CornerFrameAdvanceLoop(state, *corners->resource[with], corners->anchor[with], corners->window);
+			state.counters["inRangeFrames"] = benchmark::Counter(with ? double(corners->inRangeFrames) : 0.0);
+		}
+		catch (const std::exception& e)
+		{
+			state.SkipWithError(e.what());
+		}
+	}
+
 	// Thread scaling for the corner: n threads, one corner each on the shared level, loaded
 	// from the single corner's anchor state (a load between resources relocates it), the
 	// shape a search on the corner has. Nothing is copied but the state; the level is read
@@ -646,6 +786,10 @@ BENCHMARK(BM_BitfsCorner_ResidentPerSlot)->Unit(benchmark::kMillisecond)->Arg(10
 static void BM_BitfsCorner_Addr(benchmark::State& state) { CornerAddr(state); }
 BENCHMARK(BM_BitfsCorner_Addr)->Unit(benchmark::kNanosecond)->Iterations(200000);
 BENCHMARK(BM_BitfsCorner_FrameAdvance)->Unit(benchmark::kMicrosecond)->Iterations(FrameAdvanceIterations);
+// The frame on the track movie as the track platform passes: /0 without the platform among
+// the corner's objects, /1 with it.
+static void BM_BitfsCorner_TrackFrameAdvance(benchmark::State& state) { CornerTrackFrameAdvance(state); }
+BENCHMARK(BM_BitfsCorner_TrackFrameAdvance)->Unit(benchmark::kMicrosecond)->Arg(0)->Arg(1)->Iterations(FrameAdvanceIterations);
 
 static void BM_BitfsCornerScaling_FrameAdvance(benchmark::State& state) { CornerScalingFrameAdvance(state); }
 static void BM_BitfsCornerScaling_SaveErase(benchmark::State& state) { CornerScalingSaveErase(state); }

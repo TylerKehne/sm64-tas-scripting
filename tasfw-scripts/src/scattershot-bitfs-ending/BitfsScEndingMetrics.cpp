@@ -2224,6 +2224,7 @@ void BitfsScEndingMetrics::Probe(MarioState* marioState, Object* pyramid)
             CustomStatus.probeCollisions = result.collisions;
             CustomStatus.probeBullyHit = result.bullyHit;
             CustomStatus.probeInvincTimer = result.invincTimer;
+            CustomStatus.probeTrackPlatformContact = result.trackPlatformContact;
         }
         if (success)
         {
@@ -2273,6 +2274,8 @@ BitfsScEndingMetrics::ProbeResult BitfsScEndingMetrics::ProbeOnce(MarioState* ma
             result.normalX = pyramid->oTiltingPyramidNormalX;
             result.normalZ = pyramid->oTiltingPyramidNormalZ;
             result.faceYaw = marioState->faceAngle[1];
+            if (_args.trackPlatformContacts)
+                result.trackPlatformContact = *static_cast<const int32_t*>(ReadState("trackPlatformContactIndex"));
             return false;
         });
     return result;

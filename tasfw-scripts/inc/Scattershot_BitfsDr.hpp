@@ -190,10 +190,6 @@ public:
     // The least a crossing's normal must have on one of its two axes, from the second
     // crossing on (ValidateCrossingData's componentThreshold).
     float minMajor = 0;
-    // The least distance in z a state keeps from the track platform's wall on the pyramids'
-    // side (BitFsNearTrackPlatform, BitFsObjects.hpp; the maintainer, 2026-11-24). 50 by
-    // default, the reach of a wall; 0 asks none.
-    float trackPlatformClearance = 50.0f;
 };
 
 class BitfsDrMetrics : public Script<Sm64Resource>

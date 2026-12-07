@@ -138,6 +138,18 @@ SQUISH_CANCELS = [
     ("inputsStored", "bool", "", "whether the row's inputs are in the store", True),
     ("inputsParent", "uint32", "", "the row's parent node in its run's input tree", False),
     ("inputsTail", "binary", "", "the row's own last frames of input, after its parent node's, 4 bytes a frame as in an .m64 file", False),
+    ("trackPlatformContact", "bool", "", "whether Mario touched the track platform with the platform's index at 100 or more: one of his collision "
+     "checks found a floor, a wall or a ceiling of it, on a frame the stage played up to the squish, or on the squish's frame under one of the "
+     "row's pushes; empty where the run kept no record (a stage on the game, or a corner without the platform)", True),
+    ("trackPlatformIndex", "int32", "", "the track platform's index on the frame before the squish: how many times it has updated since its last "
+     "frame at rest, 0 for a platform that has not started; empty where the run had no platform", False),
+    ("xSpeed", "float32", "units a frame", "Mario's velocity along x on the frame before the squish; this and the three after it are empty in a row "
+     "of a run made before 2026-12-07", False),
+    ("zSpeed", "float32", "units a frame", "Mario's velocity along z on the frame before the squish", False),
+    ("xzSpeed", "float32", "units a frame", "Mario's speed over the ground on the frame before the squish: the length of xSpeed and zSpeed. In a "
+     "fall it is not fSpd, since a stick held across his facing moves him sideways", False),
+    ("xzYaw", "int16", "angle units", "the direction Mario moves in over the ground on the frame before the squish, counted as faceYaw is: the "
+     "game's atan2s of zSpeed and xSpeed, 0 with no velocity", False),
 ]
 
 # The runs table (docs/solutions-database.md, "A run"): one row for each published run.
@@ -1893,7 +1905,10 @@ def rerun_pending(run):
 def rerun_config(config, run, movie, folder, dlls):
     """The run's config for its rerun on this machine: the run's movie in this repository, the
     reader's game DLLs, the rerun's folder for its files, and neither the viewer nor the
-    export of every solution's movie. Nothing the search reads changes."""
+    export of every solution's movie. Nothing the search reads changes. A build from before
+    2026-12-07 wrote a movie for every solution of a stage whose "export" was true, so that
+    key is set to false where the run's config has it. A later build has no such key and
+    refuses a config that names it, so it is not added."""
     config["baseDirectory"] = str(ROOT / "tasfw-bruteforcers" / "bitfs-turnaround")  # the committed config's relative paths, as the build stamps them
     config["m64"] = str(movie)
     config["outputDirectory"] = str(folder)
@@ -1902,7 +1917,8 @@ def rerun_config(config, run, movie, folder, dlls):
         config.pop(key, None)
     for stage in config["stages"]:
         stage.pop("visualize", None)
-        stage["export"] = False
+        if "export" in stage:
+            stage["export"] = False
         if stage["name"] != run["stage"]:
             stage.pop("m64", None)  # a stage that does not run needs no movie
         elif "m64" in stage:

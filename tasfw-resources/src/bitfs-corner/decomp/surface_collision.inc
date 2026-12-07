@@ -131,6 +131,7 @@ s32 find_wall_collisions_from_list(struct SurfaceNode *surfaceNode,
         //  multiple walls can push mario more than is required.
         data->x += surf->normal.x * (radius - offset);
         data->z += surf->normal.z * (radius - offset);
+        NoteContact(surf);
 
         //! (Unreferenced Walls) Since this only returns the first four walls,
         //  this can lead to wall interaction being missed. Typically unreferenced walls
@@ -283,6 +284,7 @@ struct Surface *find_ceil_from_list(struct SurfaceNode *surfaceNode, s32 x, s32 
 
             *pheight = height;
             ceil = surf;
+            NoteContact(surf);
             break;
         }
     }
@@ -452,6 +454,7 @@ struct Surface *find_floor_from_list(struct SurfaceNode *surfaceNode, s32 x, s32
 
         *pheight = height;
         floor = surf;
+        NoteContact(surf);
         break;
     }
 

@@ -255,7 +255,7 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	for (const json& item : root.at("stages"))
 	{
 		std::string where = "stages[" + std::to_string(pipeline.stages.size()) + "]";
-		RejectUnknownKeys(item, { "name", "type", "startFrame", "m64", "input", "scattershot", "args", "select", "export", "replayOnGame", "visualize", "resource", "objects", "lead" }, where);
+		RejectUnknownKeys(item, { "name", "type", "startFrame", "m64", "input", "scattershot", "args", "select", "replayOnGame", "visualize", "resource", "objects", "lead" }, where);
 
 		StageConfig stage;
 		stage.name = Require<std::string>(item, "name", where);
@@ -284,7 +284,6 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		if (!stage.args.is_object())
 			ConfigError("\"args\" in " + where + " must be an object");
 		stage.select = item.value("select", json());
-		stage.exportM64 = Optional<bool>(item, "export", false, where);
 
 		// The resource the stage runs on, and for the corner the objects it has (the stage's
 		// own list when it names one, the top level's otherwise), how many frames before the

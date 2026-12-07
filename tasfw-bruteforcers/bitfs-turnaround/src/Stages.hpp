@@ -43,10 +43,6 @@ SolutionSet RunStage(StageContext& context);
 // the setting existed.
 int16_t FarCrossingAngle(const PipelineConfig& pipeline, int quadrant);
 
-// Replays every solution on the stage's first resource (a game copy, or a corner) and writes
-// <outputDirectory>/m64/<stage>/<index>_<normal>_<speed>.m64.
-void ExportSolutionSet(const StageContext& context, const SolutionSet& set);
-
 // What a stage on the corner starts from: the corner's level, read from the game once per
 // run (pass the pointer back in for the next stage), and a state with the stage's objects,
 // both exported by a script that plays the game to the stage's start frame. Every thread's

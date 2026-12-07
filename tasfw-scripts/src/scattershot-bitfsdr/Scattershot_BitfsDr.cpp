@@ -1,6 +1,7 @@
 #include <Scattershot_BitfsDr.hpp>
 #include <BitFsObjects.hpp>
 #include <MarioDeath.hpp>
+#include <MarioXzVelocity.hpp>
 #include <Sm64ActionNames.hpp>
 #include <ScriptMath.hpp>
 #include <limits>
@@ -412,10 +413,6 @@ bool Scattershot_BitfsDr::ValidateState()
     if (marioState->pos[1] > pyramid->oPosY + 465.0f)
         return false;
 
-    // Clear of the track platform (BitFsObjects.hpp): not within reach of its wall.
-    if (BitFsNearTrackPlatform(marioState->pos[2], _normalSpecsDto.trackPlatformClearance))
-        return false;
-
     // Quadrant check
     //if (pyramid->oTiltingPyramidNormalZ < -.15 || pyramid->oTiltingPyramidNormalX > 0.15)
     //    return false;
@@ -616,7 +613,7 @@ float Scattershot_BitfsDr::GetStateFitness()
 
 std::string Scattershot_BitfsDr::GetCsvLabels()
 {
-    return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioAction,PlatNormX,PlatNormY,PlatNormZ,Oscillation,Crossing,Phase,XzSum");
+    return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioXVel,MarioZVel,MarioXzSpd,MarioXzYaw,MarioAction,PlatNormX,PlatNormY,PlatNormZ,Oscillation,Crossing,Phase,XzSum");
 }
 
 bool Scattershot_BitfsDr::ForceAddToCsv()
@@ -638,13 +635,19 @@ std::string Scattershot_BitfsDr::GetCsvRow()
 
     // The action in hex with its name and the phase by name, as the viewer shows them (the
     // maintainer, 2026-10-06).
-    char line[320];
-    snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,0x%08X (%s),%f,%f,%f,%d,%d,%s,%f",
+    char line[400];
+    snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,%f,%f,%f,%d,0x%08X (%s),%f,%f,%f,%d,%d,%s,%f",
         marioState->pos[0],
         marioState->pos[1],
         marioState->pos[2],
         marioState->faceAngle[1],
         marioState->forwardVel,
+        // His velocity over the ground: its x and z, then its speed and its direction
+        // (MarioXzVelocity.hpp). The viewer draws its arrows from the last two.
+        marioState->vel[0],
+        marioState->vel[2],
+        MarioXzVelocity::Speed(*marioState),
+        MarioXzVelocity::Yaw(*marioState),
         unsigned(marioState->action),
         Sm64ActionName(marioState->action),
         pyramid->oTiltingPyramidNormalX,

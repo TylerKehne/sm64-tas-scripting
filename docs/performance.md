@@ -76,8 +76,10 @@ Ordered by how much they dominate a typical scattershot run:
    2026-10-11; docs/libsm64.md, ROADMAP 4.13). The corner resource's frame (`BitfsCorner`,
    ROADMAP 4.13) is 1.8 us at Tier B's anchor (`^BM_BitfsCorner_`, below: the window before
    Mario's death there) and 1.35 us idle on the pyramid (the resource test), its save and
-   its load 0.7 us each on a 41,896-byte state. Everything else exists to advance fewer
-   frames per useful frame of output.
+   its load 0.7 us each on a 41,904-byte state. On the track movie, with the track platform
+   passing the pyramid, the frame is 1.34 us without the platform among the corner's
+   objects and 1.50 us with it (`BM_BitfsCorner_TrackFrameAdvance`, below; ROADMAP 4.28).
+   Everything else exists to advance fewer frames per useful frame of output.
 2. **Savestate save/load.** Depends on the save mode (docs/libsm64.md, "Savestates"): about
    122 pages (488 KB, 7 us) in `dirty` mode during BitFS play, 1.5 MB (41 to 49 us) for the
    `fixed` slices, 7.3 MB (190 us) for a `full` copy. Memory-bandwidth bound, so it scales
@@ -252,8 +254,11 @@ search's shape) and the imported state is the corner's anchor, so each row measu
 corner at the frame, the Mario and the warm-up the game's rows measure. The game serves in
 whichever save mode the process has loaded (the corner needs it only to import), so the
 family is the one Tier B family that can share a process with any other. `stateBytes` is
-41,896, one flat state, exact (41,784 until the camera's C-up statics joined the state on
-2026-10-12); `rssPerSlot` matches it within 1% at 1,000 slots. The
+41,904, one flat state, exact. It was 41,784 until the camera's C-up statics joined the
+state on 2026-10-12, and 41,896 until the pause's fields did the same day. The record of
+Mario's contacts with the track platform (2026-12-06, ROADMAP 4.28) is in the state too,
+in six bytes that were padding, so the state is no larger for it. `rssPerSlot` matches
+`stateBytes` within 1% at 1,000 slots. The
 frame-advance row differs from the game's in one respect: the game's 3,000 neutral frames
 from the anchor pass through Mario's death (the warm-up pattern leaves him in the lava) and
 the level's reload, and the corner refuses a warp, so its row plays the window before the
@@ -280,6 +285,26 @@ a pooled state was moved into a fresh map node per save and back per erase, whic
 flat state like the corner's was a copy each way plus a 41 KB node: 1.9 us a save, and
 19.6 us at sixteen threads, where the allocations met in the process heap
 (performance-changelog.md, 2026-10-11).
+
+`BM_BitfsCorner_TrackFrameAdvance/0` and `/1` are the corner's frame on the track movie
+(ROADMAP 4.28), where the track platform moves. On the pyramid movie the platform waits
+3,800 units from Mario, and the game loads an object's triangles only within 1,000 units of
+him. So the rows above never load the platform's triangles, and say nothing about what the
+platform costs. For these two rows the track movie (`bitfs-pyramid-track-jp.m64`, looked
+for beside `TASFW_M64`) is played on a DLL copy the other families leave alone,
+`sm64_jp_17.dll`, to frame 3420 (`TASFW_TRACK_FRAME` names another). There the platform is
+about to pass the pyramid Mario is on. Two corners are imported from that frame: `/0`
+without the platform among its objects and `/1` with it. Both play the same 3,000 neutral
+frames. The difference of the two rows is what the platform costs a frame: its update, its
+ten triangles loaded while Mario is in range, and his collision checks that look at them.
+`inRangeFrames` on `/1` is how many of the window's frames load the triangles, 1,070 of the
+3,000; it is reported, not gated (`windowFrames` is gated as above). The rows are skipped
+without the track movie or the DLL copy. They are refused if Mario touches the platform in
+the window, since the two corners would then play different frames. The game the corners
+were imported from stays loaded while they run, as it must (`BitfsCornerMem.hpp`). Numbers
+(2026-12-07, pinned, three processes): 1.34 us without the platform and 1.50 us with it on
+MSVC, 1.30 and 1.44 on clang-cl. So the platform costs about 11% of a frame while it
+passes.
 
 Gate: counts exact (`stateBytes` and `windowFrames` included); times within 10% of the reference; efficiency at
 2, 4 and 8 threads must not fall below the reference's by more than 5 points
@@ -598,6 +623,18 @@ absolute against the baseline (status "(vs baseline)") until the next whole
 absolute against the committed baseline and says so; build the baseline's commit and copy
 the two executables into that directory to get the relative gate back.
 
+**Two rows are flagged on unchanged code** (2026-12-07), against the reference binaries of
+2026-09-15, and will be until the next whole `-SaveBaseline` (ROADMAP 4.42). A full run
+that reports these two regressions and no other is the expected run.
+
+- `BM_Framework_PyramidOscillation`, about +320% on both compilers. Its workload changed
+  when the `PyramidUpdate` stand-in was removed on 2026-10-12 (ROADMAP 4.19). Its family's
+  baseline was re-saved then, so it is within a few percent of the baseline.
+- `BM_Scattershot_UpsertBlock_Redundant`, about +14% on MSVC only. The perf binary's own
+  code layout changed its time when the track platform rows were added on 2026-12-07.
+  Built without those rows, the same sources take the reference's 28.5 ns on it; with
+  them, 32.4 ns (performance-changelog.md; "Noise control" below has the rule).
+
 **The machine is checked first.** `perf.ps1` refuses to run (`-SkipPreflight` overrides)
 next to a virtual machine (`vmmem`, Docker Desktop, VMware, VirtualBox) or a CPU more than
 8% busy over three seconds, naming the processes responsible (the desktop idles at 3 to
@@ -687,6 +724,30 @@ Noise control, learned the hard way while setting this up:
   states, about 37 and about 42 us, on both compilers, hours apart, on unchanged code, while
   the full-save rows and the frame advance stay put. A run in the other state on unchanged
   code is re-saved with a note in the change log, not investigated again.
+- A row that saves into a recycled slot and releases it has two states on one binary, and
+  the heap decides which. Every save allocates two small nodes, one in each of the slot
+  manager's two index maps, and the erase frees them. Measured on the corner's `SaveErase`
+  row (2026-12-07, performance-changelog.md): the pair of nodes costs about 120 cycles in
+  one state and 580 to 720 in the other, so the row takes 0.68 us or 0.89 us. The state's
+  copy costs the same 1,800 cycles in both, and the save's two buffers are at the same
+  addresses. Which state a process is in depends on how many blocks of the nodes' size it
+  has live when the row starts: holding 64 more of them turns either state into the other,
+  and freeing them turns it back. The likely reason is that the heap keeps its small
+  blocks of one size in groups. When every group is full, each save makes it set up a
+  new group, and each erase makes it give that group back. The count follows from
+  everything the process allocated before: the benchmarks the binary registers, and
+  even the size of its environment. Launched with a
+  padding variable of 16, 32 or 40 characters the row was in the slow state; with none, or
+  with 8, 24 or 48 to 1,272, in the fast one. So such a row can differ by 30% between two
+  launches
+  of one binary, or when a benchmark is added elsewhere. A search does not stay in the slow
+  state: its count of live nodes changes all the time. A flag on such a row is checked the
+  way this one was. Launch the binary on the row alone, pinned as the runner pins it, once
+  for each of a few sizes of a padding variable. If both times appear, it is this, and
+  the baseline stays as it is. `Resource_SaveLoadState` and the `SlotManager` rows allocate
+  the same two nodes; the shifts on record for the first (149 to 340 ns, above) are the
+  size of this one, and may be this and not code layout. That has not been measured
+  (ROADMAP 4.41).
 
 If a result still looks like noise, rerun with `-Repetitions 9` and close other programs
 before believing it. Never run two benchmark processes at once, and never benchmark while a

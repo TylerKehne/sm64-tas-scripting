@@ -1,4 +1,5 @@
 #include <doctest/doctest.h>
+#include <BitFsObjects.hpp>
 #include <BitfsCorner.hpp>
 #include <LibSm64.hpp>
 #include <sm64/Camera.hpp>
@@ -58,9 +59,10 @@
 // second. The test drives the resources directly, as the other tests whose subject is the
 // resource do (hard rule 9).
 //
-// The second input set: the solution movies the pipeline exports (the fixer's dive and
-// rollout, the oscillations' turnarounds, the ending's leaves with their C-up), inputs a
-// random walk seldom makes. Every movie under TASFW_PARITY_MOVIES (analysis/m64, which
+// The second input set: solution movies (the fixer's dive and rollout, the oscillations'
+// turnarounds, the ending's leaves with their C-up), inputs a random walk seldom makes.
+// The pipeline wrote them into analysis/m64 until 2026-12-07; the database viewer and
+// scripts/sc_db.py m64 make them since. Every movie under TASFW_PARITY_MOVIES (analysis/m64, which
 // scripts/test.ps1 names when it is there) is played on the corner and on the game cut to
 // the corner's objects, from the earliest frame any of them leaves the source movie, and
 // compared after every frame; TASFW_PARITY_MOVIE_LIMIT says how many (40 unless set, 0 for
@@ -213,6 +215,12 @@ namespace
 		bool cameraYawOnly = false;	 // the corner holds the camera; its yaw is what Mario reads
 		bool particles = true;		 // false: Mario's oActiveParticleFlags, which follows particle objects
 		bool unmodelledAbsent = false; // a pointer to an object outside the compared set (and Mario) counts as null
+		// Mario's wall compared only as set or not. The game refreshes his floor and ceiling
+		// every frame, but his wall only when he takes a step, so a standing Mario keeps a
+		// pointer into the objects' triangles as some earlier frame loaded them. Every action
+		// reads the wall after a step of the same frame, so what an old pointer points at
+		// changes nothing. Between two resources that load different objects it can differ.
+		bool wallAsSetOnly = false;
 		// A refusal whose message contains this ends the segment rather than the run: what
 		// the corner declines by design and the search never reaches (the bully's death,
 		// which spawns smoke and a coin), so the fuzz goes on from the anchor.
@@ -296,8 +304,10 @@ namespace
 				|| Slot("mario.heldObj", a, b, a.mario->heldObj, b.mario->heldObj, c, out))
 				return out;
 			if (SurfaceAt("mario.floor", a, b, a.mario->floor, b.mario->floor, c, out)
-				|| SurfaceAt("mario.ceil", a, b, a.mario->ceil, b.mario->ceil, c, out)
-				|| SurfaceAt("mario.wall", a, b, a.mario->wall, b.mario->wall, c, out))
+				|| SurfaceAt("mario.ceil", a, b, a.mario->ceil, b.mario->ceil, c, out))
+				return out;
+			if (options.wallAsSetOnly ? Value("mario.wall is set", a.mario->wall != nullptr, b.mario->wall != nullptr, out)
+									  : SurfaceAt("mario.wall", a, b, a.mario->wall, b.mario->wall, c, out))
 				return out;
 			if (a.mario->marioObj != nullptr && b.mario->marioObj != nullptr
 				&& ObjectAt("mario.marioObj", a, b, *a.mario->marioObj, *b.mario->marioObj, c, out))
@@ -497,7 +507,12 @@ namespace
 		int segments = 0;
 		int frames = 0;
 		int framesOnPyramid = 0;   // Mario's platform is slot 84
+		int framesOnTrackPlatform = 0; // Mario's platform is slot 85
+		int framesAtTrackPlatform = 0; // his floor, wall or ceiling at the frame's end is one of its triangles
 		int framesAirborne = 0;
+		int framesOnLedge = 0;	   // Mario hangs from a ledge he grabbed, or climbs it
+		int framesAsleep = 0;	   // he falls asleep, or sleeps
+		int framesLyingAsleep = 0; // of those, the frames he sleeps lying down, the last of sleep's three parts
 		int segmentsReloaded = 0;  // slot 84 stopped being the pyramid: Mario died and the level reloaded
 		int segmentsEndedInLava = 0;
 		int segmentsEndedByRefusal = 0; // the refusal the options let end a segment
@@ -508,6 +523,16 @@ namespace
 	};
 
 	void NoSetup(std::mt19937&, GameView&, GameView&);
+
+	// Whether Mario's floor, wall or ceiling, as the game leaves them at a frame's end, is
+	// one of the track platform's triangles.
+	bool AtTrackPlatform(const GameView& v)
+	{
+		for (const Surface* surface : { v.mario->floor, v.mario->wall, v.mario->ceil })
+			if (surface != nullptr && v.Slot(surface->object) == 85)
+				return true;
+		return false;
+	}
 
 	// The fuzz from the state both resources are in: segments of `segmentFrames` from a
 	// save of it, every frame compared, the save loaded back between segments; `setup`
@@ -560,8 +585,18 @@ namespace
 				}
 				if (va.mario->marioObj != nullptr && va.Slot(va.mario->marioObj->platform) == 84)
 					run.framesOnPyramid++;
+				if (va.mario->marioObj != nullptr && va.Slot(va.mario->marioObj->platform) == 85)
+					run.framesOnTrackPlatform++;
+				if (AtTrackPlatform(va))
+					run.framesAtTrackPlatform++;
 				if (va.mario->action & ACT_FLAG_AIR)
 					run.framesAirborne++;
+				if (va.mario->action == ACT_LEDGE_GRAB || (va.mario->action >= ACT_LEDGE_CLIMB_SLOW_1 && va.mario->action <= ACT_LEDGE_CLIMB_FAST))
+					run.framesOnLedge++;
+				if (va.mario->action == ACT_START_SLEEPING || va.mario->action == ACT_SLEEPING)
+					run.framesAsleep++;
+				if (va.mario->action == ACT_SLEEPING && va.mario->actionState == 2)
+					run.framesLyingAsleep++;
 				if (va.camera->yaw != anchorYaw)
 					run.framesCameraTurned++;
 				reloaded = reloaded || va.pool[84].behavior != pyramidBehavior;
@@ -666,7 +701,179 @@ namespace
 		PlaceBully(b, behind, yawOffset, speed, action);
 	}
 
+	// The track platform put beside Mario, drawn from the fuzz's generator: its position up
+	// to 400 units from his on x and z, and from 300 under him to 200 over him. It goes on
+	// along its track from there, 10 units a frame toward its next waypoint. Its box reaches
+	// 307 units to each side and 205 up, so Mario begins on its top, against a wall of it,
+	// inside it, under it or clear of it. The same write on both views.
+	void PlaceTrackPlatformAtRandom(std::mt19937& rng, GameView& a, GameView& b)
+	{
+		const float dx = float(int(rng() % 801) - 400);
+		const float dy = float(int(rng() % 501) - 300);
+		const float dz = float(int(rng() % 801) - 400);
+		for (GameView* v : { &a, &b })
+		{
+			Object& platform = v->pool[85];
+			platform.oPosX = v->mario->pos[0] + dx;
+			platform.oPosY = v->mario->pos[1] + dy;
+			platform.oPosZ = v->mario->pos[2] + dz;
+		}
+	}
+
+	// The ending's probe with the platform near: the track platform put beside Mario and the
+	// bully placed on him, both drawn again at every segment's start.
+	void PlaceBullyAndTrackPlatformAtRandom(std::mt19937& rng, GameView& a, GameView& b)
+	{
+		PlaceTrackPlatformAtRandom(rng, a, b);
+		PlaceBullyAtRandom(rng, a, b);
+	}
+
 	void NoSetup(std::mt19937&, GameView&, GameView&) {}
+
+	constexpr std::initializer_list<int> PyramidsAndBully = {84, 83, 27}; // the corner's objects but the track platform
+	constexpr std::initializer_list<int> Pyramids = {84, 83};			  // and without the bully
+
+	// What the corner's record of Mario's contacts with the track platform is for
+	// (BitfsCornerMem.hpp, trackPlatformContactIndex): where no contact is recorded, the
+	// platform made no difference. Two corners from one state of the game take the same
+	// fuzz, one with the platform, written beside Mario at each segment's start, and one
+	// without it. Mario, the pyramids, the bully and the camera are compared after every
+	// frame up to the first on which the corner with the platform records a contact. From
+	// that frame on the two may differ, and the segment only counts whether they do.
+	//
+	// The record is also checked against what the corner has when a frame ends: where the
+	// platform is Mario's floor, his ceiling or the platform he stands on, a contact must
+	// be recorded at the platform's index on that frame.
+	//
+	// With `bullyOnLastFrame` the run plays what the ending's squish probe plays: a segment
+	// is 1 to 40 frames, and before its last frame the bully is placed on Mario in both
+	// corners, as the probe places it. The record counts Mario's checks only. The bully
+	// makes checks of its own, after Mario's update, and they are not Mario's: on that
+	// frame the bully may meet the platform and differ between the two corners while Mario
+	// does not. So after the bully's frame Mario, the pyramids and the camera are compared,
+	// and the bully is left out. A contact before the bully's frame ends the segment.
+	struct ContactRun
+	{
+		int segments = 0;
+		int frames = 0;
+		int framesCompared = 0;			   // frames with no contact recorded up to their end, each compared
+		int segmentsWithContact = 0;
+		int segmentsApartAfterContact = 0; // of those, the segments whose corners differ at the end: the contact changed what followed
+		int segmentsEndedInLava = 0;
+		int framesAtPlatform = 0;		   // frames at whose end the platform is under Mario or over him
+		int bullyFrames = 0;			   // frames played with the bully placed on Mario
+		int bullyHits = 0;				   // of those, the frames on which the bully knocked Mario back
+		int bullyFramesWithContact = 0;	   // of those, the frames with a contact recorded; the others are compared
+		int bullyFramesApart = 0;		   // of the frames with a contact, those after which the two Marios differ
+		std::string mismatch;			   // the first difference with no contact recorded, and where
+		std::string unrecorded;			   // the first frame the platform was under or over Mario with no contact recorded on it
+		std::string refusal;			   // what a corner refused to run, and where
+	};
+
+	ContactRun FuzzUntilContact(BitfsCorner& with, BitfsCorner& without, int totalFrames, int segmentFrames, bool bullyOnLastFrame)
+	{
+		GameView vw = GameView::Read(with);
+		GameView vo = GameView::Read(without);
+		const int32_t* contact = static_cast<const int32_t*>(with.addr("trackPlatformContactIndex"));
+		Object& platform = vw.pool[85];
+		Options options;
+		options.wallAsSetOnly = true;
+		int64_t slotW = with.SaveState();
+		int64_t slotO = without.SaveState();
+		std::mt19937 rng(20261206u);
+		ContactRun run;
+		auto where = [&](int f, const Inputs& inputs, const std::string& what)
+		{
+			char buf[400];
+			std::snprintf(buf, sizeof(buf), "segment %d, frame %lld (%d into the segment), inputs 0x%04X (%d, %d), Mario at (%.9g, %.9g, %.9g) in 0x%08X, the platform at (%.9g, %.9g, %.9g): %s",
+				run.segments, (long long)with.getCurrentFrame(), f + 1, unsigned(inputs.buttons), int(inputs.stick_x), int(inputs.stick_y),
+				double(vw.mario->pos[0]), double(vw.mario->pos[1]), double(vw.mario->pos[2]), unsigned(vw.mario->action),
+				double(platform.oPosX), double(platform.oPosY), double(platform.oPosZ), what.c_str());
+			return std::string(buf);
+		};
+		while (run.frames < totalFrames && run.mismatch.empty() && run.unrecorded.empty() && run.refusal.empty())
+		{
+			// The platform beside Mario, as PlaceTrackPlatformAtRandom draws it.
+			platform.oPosX = vw.mario->pos[0] + float(int(rng() % 801) - 400);
+			platform.oPosY = vw.mario->pos[1] + float(int(rng() % 501) - 300);
+			platform.oPosZ = vw.mario->pos[2] + float(int(rng() % 801) - 400);
+			const int length = bullyOnLastFrame ? 1 + int(rng() % 40) : segmentFrames;
+			Inputs inputs;
+			FuzzInputs segmentInputs;
+			bool contacted = false;
+			for (int f = 0; f < length && run.frames < totalFrames; f++, run.frames++)
+			{
+				const bool bullyFrame = bullyOnLastFrame && f == length - 1;
+				if (bullyFrame)
+					PlaceBullyAtRandom(rng, vw, vo);
+				inputs = segmentInputs(rng, inputs);
+				with.setInputs(inputs);
+				without.setInputs(inputs);
+				try
+				{
+					with.FrameAdvance();
+					without.FrameAdvance();
+				}
+				catch (const std::exception& e)
+				{
+					run.refusal = where(f, inputs, e.what());
+					break;
+				}
+				const bool atPlatform = (vw.mario->floor != nullptr && vw.Slot(vw.mario->floor->object) == 85)
+					|| (vw.mario->ceil != nullptr && vw.Slot(vw.mario->ceil->object) == 85)
+					|| (vw.mario->marioObj != nullptr && vw.Slot(vw.mario->marioObj->platform) == 85);
+				run.framesAtPlatform += atPlatform;
+				if (atPlatform && *contact != BitFsTrackPlatformIndex(platform))
+				{
+					run.unrecorded = where(f, inputs, "the record is " + std::to_string(*contact) + ", the platform's index " + std::to_string(BitFsTrackPlatformIndex(platform)));
+					break;
+				}
+				if (!contacted && *contact >= 0)
+				{
+					contacted = true;
+					run.segmentsWithContact++;
+				}
+				if (bullyFrame)
+				{
+					run.bullyFrames++;
+					run.bullyHits += vw.mario->invincTimer > 0;
+					run.bullyFramesWithContact += contacted;
+				}
+				if (!contacted)
+				{
+					run.framesCompared++;
+					std::string diff = Parity::Diff(vw, vo, bullyFrame ? Pyramids : PyramidsAndBully, options);
+					if (!diff.empty())
+					{
+						run.mismatch = where(f, inputs, diff);
+						break;
+					}
+				}
+				else if (bullyOnLastFrame)
+				{
+					// The two corners part at a contact, so the bully's frame is always the
+					// first frame after which they may differ.
+					run.bullyFramesApart += bullyFrame && !Parity::Diff(vw, vo, Pyramids, options).empty();
+					run.frames++;
+					break;
+				}
+				if (vw.mario->action == ACT_LAVA_BOOST || vo.mario->action == ACT_LAVA_BOOST)
+				{
+					run.segmentsEndedInLava++;
+					run.frames++;
+					break;
+				}
+			}
+			if (!bullyOnLastFrame && contacted && !Parity::Diff(vw, vo, PyramidsAndBully, options).empty())
+				run.segmentsApartAfterContact++;
+			run.segments++;
+			with.LoadState(slotW);
+			without.LoadState(slotO);
+		}
+		with.DisposeState(slotW);
+		without.DisposeState(slotO);
+		return run;
+	}
 
 	// The frames the fuzz plays: TASFW_PARITY_FRAMES, or 6,000 (under a second).
 	int ParityFrames()
@@ -677,18 +884,28 @@ namespace
 
 	constexpr int SegmentFrames = 150;
 	constexpr std::initializer_list<int> CornerObjects = {84, 83, 85, 27}; // what the cut keeps and the corner can run
-	constexpr std::initializer_list<int> CornerObjectsNoPlatform = {84, 83, 27}; // the same less the track platform, for a movie in which it moves: the corner refuses that
 	constexpr std::initializer_list<int> PyramidAlone = {84};			   // a corner asked for the pyramid only
 
-	// The game at the anchor frame.
+	// Three frames of the track movie (TrackMovie, libsm64_env.hpp) the fuzz starts from. At
+	// the first Mario has stood on the waiting platform for 15 frames, and it starts 7 frames
+	// later if he stays. At the second he walks on the level's own ground, the plateau before
+	// the first pyramid. At the third he stands on the pyramid and the platform, on its way
+	// along the track, is about to pass the pyramid's +z side, its top coming up out of the
+	// lava.
+	constexpr int64_t TrackFrameOnPlatform = 3110;
+	constexpr int64_t TrackFrameOnGround = 3157;
+	constexpr int64_t TrackFramePassing = 3480;
+
+	// The game at a frame of a movie: the anchor frame of the tests' own movie unless told.
 	struct GameAtAnchor
 	{
 		LibSm64 game;
-		explicit GameAtAnchor(LibSm64Config config) : game(config)
+		explicit GameAtAnchor(LibSm64Config config) : GameAtAnchor(config, Env("TASFW_M64"), TestFrame()) {}
+		GameAtAnchor(LibSm64Config config, const std::filesystem::path& movie, int64_t frame) : game(config)
 		{
-			M64 m64(Env("TASFW_M64"));
+			M64 m64(movie);
 			REQUIRE(m64.load() == 1);
-			PlayFrames(game, m64, TestFrame());
+			PlayFrames(game, m64, frame);
 		}
 	};
 
@@ -719,12 +936,36 @@ namespace
 		{
 			corner.load(BitfsCornerMem(at.game, *level, objects));
 		}
+		// At a frame of another movie, with the game cut to the corner's objects over that
+		// frame when asked: away from the pyramid the whole game has objects the corner has
+		// not, and the cut game is what the corner is compared with there.
+		GameAndCorner(BitfsCornerObjects objects, const std::filesystem::path& movie, int64_t frame, bool cut)
+			: at(DllConfig(LibSm64SaveMode::Dirty), movie, frame - 1), level(Level(at.game, movie, cut)), corner(level)
+		{
+			corner.load(BitfsCornerMem(at.game, *level, objects));
+		}
+
+	private:
+		// The frame before the anchor is played here: cut first when asked, since the game
+		// removes a deactivated object at the end of the next update.
+		static std::shared_ptr<const BitfsCornerLevel> Level(LibSm64& game, const std::filesystem::path& movie, bool cut)
+		{
+			if (cut)
+				CHECK(UnloadAllBut(game, CornerObjects) > 0);
+			M64 m64(movie);
+			REQUIRE(m64.load() == 1);
+			PlayFrames(game, m64, 1);
+			return std::make_shared<const BitfsCornerLevel>(game);
+		}
 	};
 
 	void Report(const ParityRun& run)
 	{
 		MESSAGE("frames: " << run.frames << " in " << run.segments << " segments, on the pyramid " << run.framesOnPyramid
-			<< ", airborne " << run.framesAirborne << ", camera turned " << run.framesCameraTurned << ", START presses " << run.pausePresses
+			<< ", on the track platform " << run.framesOnTrackPlatform << ", at one of its triangles " << run.framesAtTrackPlatform
+			<< ", airborne " << run.framesAirborne << ", on a ledge " << run.framesOnLedge << ", asleep " << run.framesAsleep
+			<< " (lying down " << run.framesLyingAsleep << "), camera turned " << run.framesCameraTurned
+			<< ", START presses " << run.pausePresses
 			<< ", segments ended in the lava " << run.segmentsEndedInLava << ", by the accepted refusal " << run.segmentsEndedByRefusal
 			<< ", with a level reload " << run.segmentsReloaded);
 		if (!run.mismatch.empty())
@@ -838,22 +1079,13 @@ namespace
 		return run;
 	}
 	// The movies chosen that were made from one source movie, loaded, with the earliest
-	// frame any of them leaves that source, and the corner's objects they are played with.
+	// frame any of them leaves that source.
 	struct MovieSet
 	{
 		std::string name; // the source movie's file name
 		M64 source;
 		std::vector<std::pair<std::filesystem::path, M64>> movies;
 		int64_t base = -1;
-		bool trackPlatform = true; // whether the track platform is among the objects
-
-		std::initializer_list<int> Slots() const { return trackPlatform ? CornerObjects : CornerObjectsNoPlatform; }
-		BitfsCornerObjects Objects() const
-		{
-			BitfsCornerObjects objects = BitfsCornerObjects::All();
-			objects.trackPlatform = trackPlatform;
-			return objects;
-		}
 	};
 
 	// The movies chosen, by the source movie each was made from. A pipeline run exports
@@ -861,8 +1093,7 @@ namespace
 	// track movie beside it, movies/bitfs-pyramid-track-jp.m64, which is the same movie with
 	// the track platform started (ROADMAP 4.28). A movie belongs to the source it follows
 	// longest; the two part at the platform, long before any stage's start. In the track
-	// movie the platform moves, which the corner refuses, so that source's movies are played
-	// without the platform among the objects, on the corner and on the cut game alike.
+	// movie the platform moves along its track, on the corner as on the game.
 	std::vector<MovieSet> LoadMovieSets()
 	{
 		std::vector<MovieSet> sets(1);
@@ -870,13 +1101,11 @@ namespace
 		sets[0].name = own.filename().string();
 		sets[0].source = M64(own);
 		REQUIRE(sets[0].source.load() == 1);
-		const std::filesystem::path track = own.parent_path() / "bitfs-pyramid-track-jp.m64";
-		if (own.filename() == "bitfs-pyramid-jp.m64" && std::filesystem::exists(track))
+		if (const std::filesystem::path track = TrackMovie(); !track.empty())
 		{
 			sets.emplace_back();
 			sets[1].name = track.filename().string();
 			sets[1].source = M64(track);
-			sets[1].trackPlatform = false;
 			REQUIRE(sets[1].source.load() == 1);
 		}
 
@@ -915,8 +1144,7 @@ namespace
 		for (const MovieSet& set : sets)
 		{
 			MESSAGE("movies: " << set.movies.size() << " made from " << set.name << " under " << Env("TASFW_PARITY_MOVIES")
-				<< ", every one the source's to frame " << set.base
-				<< std::string(set.trackPlatform ? "" : "; played without the track platform, which moves in that source"));
+				<< ", every one the source's to frame " << set.base);
 			REQUIRE(set.base >= 1);
 		}
 		if (skipped > 0)
@@ -975,19 +1203,19 @@ TEST_CASE("BitfsCorner parity: the corner agrees with the game on the exported s
 		// pyramid, after the source movie has collected it, and compare the whole game.
 		LibSm64 game(DllConfig(LibSm64SaveMode::Dirty));
 		PlayFrames(game, set.source, set.base - 1);
-		int unloaded = UnloadAllBut(game, set.Slots());
+		int unloaded = UnloadAllBut(game, CornerObjects);
 		PlayFrames(game, set.source, 1);
 		MESSAGE("the game cut to the corner's objects at frame " << set.base << ": " << ActiveObjects(game) << " objects (" << unloaded << " unloaded)");
 		auto level = std::make_shared<const BitfsCornerLevel>(game);
 		BitfsCorner corner(level);
-		corner.load(BitfsCornerMem(game, *level, set.Objects()));
+		corner.load(BitfsCornerMem(game, *level, BitfsCornerObjects::All()));
 		int64_t slotA = game.SaveState();
 		int64_t slotB = corner.SaveState();
 		Options options;
 		options.cameraYawOnly = true;
 		options.particles = false;
 		options.unmodelledAbsent = true;
-		MovieRun run = PlayMovies(game, slotA, corner, slotB, set.movies, set.base, set.Slots(), options);
+		MovieRun run = PlayMovies(game, slotA, corner, slotB, set.movies, set.base, CornerObjects, options);
 		game.DisposeState(slotA);
 		corner.DisposeState(slotB);
 		ReportMovies(run, set.movies.size());
@@ -1001,9 +1229,7 @@ TEST_CASE("libsm64 parity: the whole game less its yellow coins agrees with the 
 	// its yellow coins gone (slot 23 among them, the one the corner case found Mario
 	// collecting), it and the cut game must agree frame for frame, or another object
 	// touches Mario on the way and the difference names it. Everything is compared here,
-	// the camera and the particles included: both are the game. For the movies made from
-	// the track movie the cut game is also without the track platform, which the whole game
-	// has moving: a movie whose Mario met it would differ here.
+	// the camera and the particles included: both are the game.
 	for (const MovieSet& set : LoadMovieSets())
 	{
 		CAPTURE(set.name);
@@ -1012,7 +1238,7 @@ TEST_CASE("libsm64 parity: the whole game less its yellow coins agrees with the 
 		PlayFrames(whole, set.source, set.base - 1);
 		PlayFrames(cut, set.source, set.base - 1);
 		std::vector<int> coins = UnloadBehavior(whole, "bhvYellowCoin");
-		int unloaded = UnloadAllBut(cut, set.Slots());
+		int unloaded = UnloadAllBut(cut, CornerObjects);
 		PlayFrames(whole, set.source, 1);
 		PlayFrames(cut, set.source, 1);
 		std::string slots;
@@ -1023,7 +1249,7 @@ TEST_CASE("libsm64 parity: the whole game less its yellow coins agrees with the 
 		CHECK(!coins.empty());
 		int64_t slotA = whole.SaveState();
 		int64_t slotB = cut.SaveState();
-		MovieRun run = PlayMovies(whole, slotA, cut, slotB, set.movies, set.base, set.Slots(), Options{});
+		MovieRun run = PlayMovies(whole, slotA, cut, slotB, set.movies, set.base, CornerObjects, Options{});
 		whole.DisposeState(slotA);
 		cut.DisposeState(slotB);
 		ReportMovies(run, set.movies.size());
@@ -1177,4 +1403,472 @@ TEST_CASE("BitfsCorner parity: the bully knocks Mario back from within 63 units 
 	}
 	pair.at.game.DisposeState(slotA);
 	pair.corner.DisposeState(slotB);
+}
+
+// The track platform moving (ROADMAP 4.28): on the track movie Mario starts it, and it then
+// goes along its track for good, past the pyramids and back. The cases below start the fuzz
+// on that movie, where Mario is on the platform and where it passes him on the pyramid.
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game as the track platform starts under Mario, under neutral inputs"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// Mario does nothing: he stays on the platform, it starts on his 22nd frame there and
+	// carries him along the track. Against the game cut to the corner's objects, since the
+	// level's start has objects the corner has not.
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFrameOnPlatform, true);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, NeutralInputs);
+	Report(run);
+	CHECK(run.framesOnTrackPlatform > 0);
+}
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game as the track platform starts under Mario, under the fuzz"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// Mario walks, dives and falls on and off the platform as it starts: he rides it, leaves
+	// it before it starts, and meets its walls from the lava.
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFrameOnPlatform, true);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, FuzzInputs{});
+	Report(run);
+	CHECK(run.framesOnTrackPlatform > 0);
+}
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game as the track platform passes the pyramid, under the fuzz"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// Mario on the pyramid, the platform passing its +z side on its way along the track, as
+	// the search's stages meet it. Against the whole game.
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFramePassing, false);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, FuzzInputs{});
+	Report(run);
+	CHECK(run.framesOnPyramid > 0);
+}
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game with the moving track platform put beside Mario, under the fuzz"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// The platform written beside Mario at every segment's start, somewhere else each time,
+	// and moving on from there: its top and its four walls met from every side (its box has
+	// no underside), far more often than its own track brings them to the pyramid.
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFramePassing, false);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, FuzzInputs{}, PlaceTrackPlatformAtRandom);
+	Report(run);
+	CHECK(run.framesOnTrackPlatform > 0);
+	CHECK(run.framesAtTrackPlatform > run.framesOnTrackPlatform);
+}
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game with the bully on Mario and the moving track platform beside him, under the fuzz"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// What the ending's probe plays when the platform is near: the bully placed on Mario as
+	// the probe places it, and the platform's triangles there for his checks and for the
+	// bully's own. The bully's death is what the corner refuses, and ends a segment.
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFramePassing, false);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	options.refusalEndsSegment = "spawning";
+	ParityRun run = Fuzz(pair.at.game, pair.corner, ParityFrames(), SegmentFrames, CornerObjects, options, FuzzInputs{}, PlaceBullyAndTrackPlatformAtRandom);
+	Report(run);
+	CHECK(run.framesAtTrackPlatform > 0);
+}
+
+TEST_CASE("BitfsCorner parity: the corner agrees with the game as Mario falls asleep on the level's ground"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	// Mario stops on the plateau before the first pyramid and stands there, in one segment
+	// long enough for him to fall asleep and to lie down in his sleep. He starts to fall
+	// asleep after ten turns of his head, about 1,070 frames, and lies down after about
+	// 3,080. He falls asleep only on the level's own ground, never on an object's surface,
+	// so no other case gets there. Falling asleep and sleeping lying down are where the
+	// game's versions set a sound flag differently, on frames the corner can reach
+	// (BitfsCornerGame.hpp, gameIsJapanese): until 2026-12-06 the corner had the other
+	// versions' form, and this case differed from the JP game at the first such frame.
+	constexpr int Frames = 6000;
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFrameOnGround, true);
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	ParityRun run = Fuzz(pair.at.game, pair.corner, Frames, Frames, CornerObjects, options, NeutralInputs);
+	Report(run);
+	CHECK(run.framesAsleep > 0);
+	CHECK(run.framesLyingAsleep > 0);
+}
+
+// Mario's contacts with the track platform, which the corner records and the game does not
+// (ROADMAP 4.28). No game to compare with, then: the corner with the platform against the
+// corner without it, both from the frame of the track movie at which Mario stands on the
+// pyramid. No game is played, so these runs are twenty times the fuzz's frames.
+namespace
+{
+	constexpr int ContactRunFactor = 20;
+
+	struct CornerWithAndWithoutTrackPlatform
+	{
+		GameAtAnchor at;
+		std::shared_ptr<const BitfsCornerLevel> level;
+		BitfsCorner with;
+		BitfsCorner without;
+		CornerWithAndWithoutTrackPlatform()
+			: at(DllConfig(LibSm64SaveMode::Dirty), TrackMovie(), TrackFramePassing), level(std::make_shared<const BitfsCornerLevel>(at.game)), with(level), without(level)
+		{
+			BitfsCornerObjects noPlatform = BitfsCornerObjects::All();
+			noPlatform.trackPlatform = false;
+			with.load(BitfsCornerMem(at.game, *level, BitfsCornerObjects::All()));
+			without.load(BitfsCornerMem(at.game, *level, noPlatform));
+		}
+	};
+
+	void ReportFailures(const ContactRun& run)
+	{
+		if (!run.mismatch.empty())
+			MESSAGE("differs with no contact recorded: " << run.mismatch);
+		if (!run.unrecorded.empty())
+			MESSAGE("no contact recorded: " << run.unrecorded);
+		if (!run.refusal.empty())
+			MESSAGE("refused: " << run.refusal);
+		CHECK(run.mismatch.empty());
+		CHECK(run.unrecorded.empty());
+		CHECK(run.refusal.empty());
+	}
+}
+
+TEST_CASE("BitfsCorner: with no contact recorded, the corner with the track platform plays as the corner without it"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	CornerWithAndWithoutTrackPlatform corners;
+	// The game keeps no such record, so a state imported from it has none.
+	CHECK(*static_cast<const int32_t*>(corners.with.addr("trackPlatformContactIndex")) == -1);
+
+	ContactRun run = FuzzUntilContact(corners.with, corners.without, ParityFrames() * ContactRunFactor, SegmentFrames, false);
+	MESSAGE("frames: " << run.frames << " in " << run.segments << " segments, " << run.framesCompared << " of them before a contact and compared; segments with a contact "
+		<< run.segmentsWithContact << ", of which the two corners differ at the end of " << run.segmentsApartAfterContact
+		<< "; frames with the platform under or over Mario at their end " << run.framesAtPlatform << "; segments ended in the lava " << run.segmentsEndedInLava);
+	ReportFailures(run);
+	// Both kinds of segment are there, and a contact does change what follows.
+	CHECK(run.framesCompared > 0);
+	CHECK(run.segmentsWithContact > 0);
+	CHECK(run.segmentsWithContact < run.segments);
+	CHECK(run.segmentsApartAfterContact > 0);
+	CHECK(run.framesAtPlatform > 0);
+}
+
+// The squish's own frame. The ending's probe places the bully on Mario and plays one frame,
+// and a squish cancel's flag takes the record after that frame (BitfsScEndingMetrics,
+// ProbeOnce). So the same holds there: with no contact recorded on the bully's frame, the
+// push left Mario where it leaves him without the platform.
+TEST_CASE("BitfsCorner: with no contact recorded, a bully's push beside the track platform leaves Mario as the corner without it has him"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	CornerWithAndWithoutTrackPlatform corners;
+	ContactRun run = FuzzUntilContact(corners.with, corners.without, ParityFrames() * ContactRunFactor, SegmentFrames, true);
+	MESSAGE("frames: " << run.frames << " in " << run.segments << " segments; frames with the bully placed on Mario " << run.bullyFrames << ", on which it knocked him back "
+		<< run.bullyHits << "; of those frames, with a contact recorded " << run.bullyFramesWithContact << ", after which the two Marios differ " << run.bullyFramesApart
+		<< "; segments ended by a contact before the bully's frame " << run.segmentsWithContact - run.bullyFramesWithContact);
+	ReportFailures(run);
+	CHECK(run.bullyHits > 0);
+	CHECK(run.bullyFramesWithContact > 0);
+	CHECK(run.bullyFramesWithContact < run.bullyFrames);
+	CHECK(run.bullyFramesApart > 0);
+}
+
+// The first collision checks of Mario's update are not in a quarter step. Before his action
+// runs, the game pushes him out of the walls within 50 units of him and finds his floor and
+// his ceiling (mario.c, update_mario_geometry_inputs). An idle Mario takes no step, so on
+// this frame those are the only checks his update makes. The track platform is written
+// beside him with a wall of its box 30 units away. The game moves him out to 50 units from
+// the wall, and its state shows nothing of the platform afterwards: his floor is the
+// pyramid's, and his wall is set only by a step. The corner moves him the same way and
+// records the contact. With the wall 80 units away no check reaches it, and nothing is
+// recorded.
+TEST_CASE("BitfsCorner: a wall of the track platform that pushes a standing Mario before his action runs is a contact"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFramePassing, false);
+	LibSm64& game = pair.at.game;
+	BitfsCorner& corner = pair.corner;
+	GameView vg = GameView::Read(game);
+	GameView vc = GameView::Read(corner);
+	const int32_t* contact = static_cast<const int32_t*>(corner.addr("trackPlatformContactIndex"));
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	auto play = [&]()
+	{
+		game.setInputs(Inputs());
+		corner.setInputs(Inputs());
+		game.FrameAdvance();
+		corner.FrameAdvance();
+	};
+
+	// Mario stands still until he is idle.
+	for (int f = 0; f < 300 && (vg.mario->action != ACT_IDLE || vc.mario->action != ACT_IDLE); f++)
+		play();
+	REQUIRE(vg.mario->action == ACT_IDLE);
+	REQUIRE(vc.mario->action == ACT_IDLE);
+	REQUIRE(Parity::Diff(vg, vc, CornerObjects, options).empty());
+	CHECK(*contact == -1);
+
+	// The platform's box, from its collision data: the heights its walls stand between.
+	const std::vector<int16_t>& box = pair.level->CollisionOf(BitFsTrackPlatformSlot)->data;
+	int lowY = box[3];
+	int highY = box[3];
+	for (int vertex = 0; vertex < box[1]; vertex++)
+	{
+		lowY = std::min(lowY, int(box[size_t(2 + 3 * vertex + 1)]));
+		highY = std::max(highY, int(box[size_t(2 + 3 * vertex + 1)]));
+	}
+	REQUIRE(highY - lowY > 100);
+	// The wall on the box's -z side put at a distance from Mario on z, facing him. The wall
+	// checks are made 30 and 60 units above his feet, and the wall's middle is put between
+	// the two. The platform moves on 10 units before Mario's update, as on every frame.
+	auto placeWall = [&](float distance)
+	{
+		for (GameView* v : { &vg, &vc })
+		{
+			Object& platform = v->pool[BitFsTrackPlatformSlot];
+			platform.oPosX = v->mario->pos[0];
+			platform.oPosY = v->mario->pos[1] + 45.0f - 0.5f * float(lowY + highY);
+			platform.oPosZ = v->mario->pos[2] + BitFsTrackPlatformNearEdge + distance;
+		}
+	};
+	auto wallDistance = [](const GameView& v)
+	{
+		return v.pool[BitFsTrackPlatformSlot].oPosZ - BitFsTrackPlatformNearEdge - v.mario->pos[2];
+	};
+	auto showsPlatform = [](const GameView& v)
+	{
+		return (v.mario->floor != nullptr && v.Slot(v.mario->floor->object) == BitFsTrackPlatformSlot)
+			|| (v.mario->ceil != nullptr && v.Slot(v.mario->ceil->object) == BitFsTrackPlatformSlot)
+			|| v.Slot(v.mario->marioObj->platform) == BitFsTrackPlatformSlot;
+	};
+
+	const int64_t slotG = game.SaveState();
+	const int64_t slotC = corner.SaveState();
+	const float zBefore = vg.mario->pos[2];
+	const Surface* const wallBefore = vg.mario->wall;
+	const uint16_t actionStateBefore = vg.mario->actionState;
+
+	placeWall(30.0f);
+	play();
+	// He is still idle, and his action made no check of its own: the idle action's one
+	// check, of the floor behind him, comes only on a frame that ends a turn of his head,
+	// which changes the action's state.
+	CHECK(vg.mario->action == ACT_IDLE);
+	CHECK(vg.mario->actionState == actionStateBefore);
+	// The game pushed him out to 50 units from the wall. The wall's triangles are loaded at
+	// whole units, so the distance from the platform's position is within a unit of that.
+	CHECK(vg.mario->pos[2] < zBefore - 5.0f);
+	CHECK(std::fabs(wallDistance(vg) - 50.0f) < 1.5f);
+	// Nothing the game keeps of Mario shows the platform: not his floor, his ceiling or the
+	// platform he stands on, and the frame did not set his wall.
+	CHECK(!showsPlatform(vg));
+	CHECK(vg.mario->wall == wallBefore);
+	// The corner's Mario is the game's, and the corner has the contact, at the platform's
+	// index, which counts for a squish cancel.
+	const std::string pushed = Parity::Diff(vg, vc, CornerObjects, options);
+	if (!pushed.empty())
+		MESSAGE("the corner differs from the game after the push: " << pushed);
+	CHECK(pushed.empty());
+	CHECK(!showsPlatform(vc));
+	CHECK(*contact == BitFsTrackPlatformIndex(vc.pool[BitFsTrackPlatformSlot]));
+	CHECK(*contact >= BitFsTrackPlatformContactFrom);
+	MESSAGE("a wall of the track platform 30 units from an idle Mario: he moves " << zBefore - vg.mario->pos[2] << " units on z, to " << wallDistance(vg)
+		<< " from the wall; the corner's record is " << *contact << ", the platform's index");
+
+	// The same frame with the wall 80 units away.
+	game.LoadState(slotG);
+	corner.LoadState(slotC);
+	placeWall(80.0f);
+	play();
+	CHECK(vg.mario->action == ACT_IDLE);
+	CHECK(wallDistance(vg) > 60.0f);
+	CHECK(std::fabs(vg.mario->pos[2] - zBefore) < 5.0f);
+	const std::string clear = Parity::Diff(vg, vc, CornerObjects, options);
+	if (!clear.empty())
+		MESSAGE("the corner differs from the game with the wall out of reach: " << clear);
+	CHECK(clear.empty());
+	CHECK(*contact == -1);
+	game.DisposeState(slotG);
+	corner.DisposeState(slotC);
+}
+
+// A punch's wall check (interaction.c, check_kick_or_punch_wall; the maintainer, 2026-12-07).
+// While Mario punches, the game looks for a wall around a point 50 units ahead of him and 80
+// above his feet, within 5 units. No step makes this check: it comes before his action runs.
+// A hit turns the standing punch into the moving punch and sends him backward at 48. The
+// ending punches on purpose, in its PUNCH_CANCEL move, so this check can be a squish
+// cancel's contact.
+//
+// An idle Mario punches. Before every frame the track platform is written, on the game and
+// on the corner, with a wall of its box 2 units past that point on z, and the wall's lower
+// edge 76 units above his feet. His own wall checks are made 60 units above his feet at the
+// most and reach 50 units, so they pass under the wall while he stands and punches. On the
+// frame of the hit he slides back up the slope, 13 units higher, and the test follows his
+// quarter steps: each is still under the wall, or too far from it. So the punch's check is
+// the only one that can find the wall. The platform is given a track of the test's own, along
+// x, and the facing a platform moving that way turns to, so the wall stays where it is on
+// z. The game turns the punch into the moving punch, the corner's Mario is the game's on
+// every frame, and the corner has the contact from that frame on, not before. With the wall
+// 12 units past the point the punch finds nothing and nothing is recorded.
+TEST_CASE("BitfsCorner: a punch that finds a wall of the track platform is a contact"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	GameAndCorner pair(BitfsCornerObjects::All(), TrackMovie(), TrackFramePassing, false);
+	LibSm64& game = pair.at.game;
+	BitfsCorner& corner = pair.corner;
+	GameView vg = GameView::Read(game);
+	GameView vc = GameView::Read(corner);
+	const int32_t* contact = static_cast<const int32_t*>(corner.addr("trackPlatformContactIndex"));
+	Options options;
+	options.cameraYawOnly = true;
+	options.particles = false;
+	options.unmodelledAbsent = true;
+	auto play = [&](const Inputs& inputs)
+	{
+		game.setInputs(inputs);
+		corner.setInputs(inputs);
+		game.FrameAdvance();
+		corner.FrameAdvance();
+	};
+
+	// Mario stands still until he is idle.
+	for (int f = 0; f < 300 && (vg.mario->action != ACT_IDLE || vc.mario->action != ACT_IDLE); f++)
+		play(Inputs());
+	REQUIRE(vg.mario->action == ACT_IDLE);
+	REQUIRE(vc.mario->action == ACT_IDLE);
+	REQUIRE(Parity::Diff(vg, vc, CornerObjects, options).empty());
+	CHECK(*contact == -1);
+
+	// The platform's box, from its collision data: its lowest y and its greatest z.
+	const std::vector<int16_t>& box = pair.level->CollisionOf(BitFsTrackPlatformSlot)->data;
+	int lowY = box[3];
+	int highZ = box[4];
+	for (int vertex = 0; vertex < box[1]; vertex++)
+	{
+		lowY = std::min(lowY, int(box[size_t(2 + 3 * vertex + 1)]));
+		highZ = std::max(highZ, int(box[size_t(2 + 3 * vertex + 2)]));
+	}
+
+	// The platform written so that the wall of its box that faces -z is `past` units past
+	// the punch's point on z, to the nearest unit, with its lower edge 76 units above
+	// Mario's feet. The platform is turned half a turn, so that wall is the side of the box
+	// with the greatest z. It moves 10 units along x before Mario's update, as on every
+	// frame, and the wall is 614 units long on x. Returns the wall's lower edge and its z.
+	struct Wall
+	{
+		float lowerEdge;
+		float z;
+	};
+	Waypoint track[3] = {};
+	auto placeWall = [&](float past)
+	{
+		const MarioState* m = vg.mario;
+		const float pointX = m->pos[0] + 50.0f * sins(uint16_t(m->faceAngle[1]));
+		const float pointZ = m->pos[2] + 50.0f * coss(uint16_t(m->faceAngle[1]));
+		const int16_t x = int16_t(std::lround(pointX));
+		const int16_t lowerEdge = int16_t(std::lround(m->pos[1] + 76.0f));
+		const int16_t z = int16_t(std::lround(pointZ + past) + highZ);
+		track[0] = Waypoint { 0, { x, int16_t(lowerEdge - lowY), z } };
+		track[1] = Waypoint { 1, { int16_t(x + 4000), int16_t(lowerEdge - lowY), z } };
+		track[2] = Waypoint { -1, { 0, 0, 0 } };
+		for (GameView* v : { &vg, &vc })
+		{
+			Object& platform = v->pool[BitFsTrackPlatformSlot];
+			platform.oPosX = float(x);
+			platform.oPosY = float(lowerEdge - lowY);
+			platform.oPosZ = float(z);
+			platform.oFaceAnglePitch = 0;
+			platform.oFaceAngleYaw = -0x8000;
+			platform.oFaceAngleRoll = 0;
+			platform.oPlatformOnTrackPrevWaypoint = track;
+		}
+		return Wall { float(lowerEdge), float(z - highZ) };
+	};
+	auto showsPlatform = [](const GameView& v)
+	{
+		return (v.mario->floor != nullptr && v.Slot(v.mario->floor->object) == BitFsTrackPlatformSlot)
+			|| (v.mario->ceil != nullptr && v.Slot(v.mario->ceil->object) == BitFsTrackPlatformSlot)
+			|| (v.mario->wall != nullptr && v.Slot(v.mario->wall->object) == BitFsTrackPlatformSlot)
+			|| v.Slot(v.mario->marioObj->platform) == BitFsTrackPlatformSlot;
+	};
+
+	// A standing punch, B on its first frame, with the wall written before every frame. Returns
+	// the frame, counted from the B press, on which the game turned it into the moving punch;
+	// -1 for none. `recordedBefore` is whether the corner had a contact before that frame.
+	const int frames = 12;
+	auto punch = [&](float past, bool& recordedBefore)
+	{
+		recordedBefore = false;
+		for (int f = 0; f < frames; f++)
+		{
+			CAPTURE(f);
+			const Wall wall = placeWall(past);
+			const float yBefore = vg.mario->pos[1];
+			const float zBefore = vg.mario->pos[2];
+			play(f == 0 ? Inputs(Buttons::B, 0, 0) : Inputs());
+			const std::string diff = Parity::Diff(vg, vc, CornerObjects, options);
+			if (!diff.empty())
+				MESSAGE("the corner differs from the game on frame " << f << " of the punch: " << diff);
+			CHECK(diff.empty());
+			// His own wall checks: before his action where the frame began, then at each of
+			// his four quarter steps, which lie on a line on the slope. The highest is made
+			// 60 units above his feet and reaches 50 units. A check finds a wall only at a
+			// height on its triangles, so each is under the wall's lower edge or out of reach.
+			for (int step = 0; step <= 4; step++)
+			{
+				CAPTURE(step);
+				const float y = yBefore + (vg.mario->pos[1] - yBefore) * float(step) / 4.0f;
+				const float z = zBefore + (vg.mario->pos[2] - zBefore) * float(step) / 4.0f;
+				CHECK((y + 60.0f < wall.lowerEdge || std::fabs(wall.z - z) > 50.0f));
+			}
+			CHECK(!showsPlatform(vg));
+			CHECK(!showsPlatform(vc));
+			if (vg.mario->action == ACT_MOVE_PUNCHING)
+				return f;
+			recordedBefore = recordedBefore || *contact != -1;
+		}
+		return -1;
+	};
+
+	const int64_t slotG = game.SaveState();
+	const int64_t slotC = corner.SaveState();
+	bool recordedBefore = false;
+	const int hit = punch(2.0f, recordedBefore);
+	REQUIRE(hit > 0);
+	CHECK(!recordedBefore);
+	CHECK(vc.mario->action == ACT_MOVE_PUNCHING);
+	CHECK(vg.mario->forwardVel < 0.0f);
+	CHECK(*contact == BitFsTrackPlatformIndex(vc.pool[BitFsTrackPlatformSlot]));
+	CHECK(*contact >= BitFsTrackPlatformContactFrom);
+	MESSAGE("a wall of the track platform 2 units past the punch's point: the game turns the punch into the moving punch on frame " << hit
+		<< " after the B press, at a speed of " << vg.mario->forwardVel << ", facing " << vg.mario->faceAngle[1] << "; the corner's record is " << *contact << ", the platform's index");
+
+	// The same punch with the wall 12 units past the point.
+	game.LoadState(slotG);
+	corner.LoadState(slotC);
+	CHECK(*contact == -1);
+	CHECK(punch(12.0f, recordedBefore) == -1);
+	CHECK(!recordedBefore);
+	CHECK(*contact == -1);
+	game.DisposeState(slotG);
+	corner.DisposeState(slotC);
 }

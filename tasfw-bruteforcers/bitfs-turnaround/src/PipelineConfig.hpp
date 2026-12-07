@@ -26,7 +26,6 @@ struct StageConfig
 	nlohmann::json scattershot;               // overrides of the pipeline's scattershot defaults
 	nlohmann::json args;                      // stage-type-specific; see Stages.cpp
 	nlohmann::json select;                    // SolutionSet::Select, applied to the output
-	bool exportM64 = false;                   // write one .m64 per solution
 	bool replayOnGame = true;                 // a corner stage's solutions replayed on the game before they count (Stages.hpp, VerifyOnGame)
 	std::optional<Visualization> visualize;   // the run's viewer (ROADMAP 4.4): the pipeline's viewer script, this stage's plot
 	// Which resource the stage runs on (README.md, "Configuration"): "game", the DLL, one

@@ -28,15 +28,19 @@ query box under it and a table of the result's rows. The panel lists the columns
 squish_cancels: checkboxes with counts for a column schema.json marks categorical, and for
 the setup's columns; a least and a greatest value for any other. It writes the query into the
 box. The query can be edited, or written from scratch, and Run sends it; nothing is queried
-before. Run on the panel's own query also counts the panel's values and ranges, each column's
-over the rows that pass every filter but its own.
+before. Run on the panel's own query also counts the panel's values and ranges: a column's
+values over the rows that pass every filter but its own, and its range over the rows that
+pass the whole filter.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states: along
-Mario's facing, from half his speed behind his place (marioZ across, marioX up) to one unit
-ahead of it. It draws 200,000 arrows at the most, as the viewer does (the maintainer,
-2026-12-04). A result with more rows than that is binned by a query. The database viewer
-writes that query into the box and runs it: it groups the rows by place, facing and speed,
-and each of its rows is a bin, with the bin's centre and its count. The bins start from the
+the direction Mario moves in over the ground (xzYaw), from half his speed over the ground
+(xzSpeed) behind his place (marioZ across, marioX up) to one unit ahead of it (the
+maintainer, 2026-12-07; until then his facing and forward speed). A row of a run made before
+that day has neither column and is not drawn. It draws 200,000 arrows at the most, as the
+viewer does (the maintainer, 2026-12-04). A result with more rows than that is binned by a
+query. The database viewer writes that query into the box and runs it: it groups the rows by
+place, direction and speed, and each of its rows is a bin, with the bin's centre and its
+count. The bins start from the
 viewer's smallest and are doubled until there are 200,000 or fewer, and their sizes are on a
 line of their own in the query, to read and to change. Zooming only magnifies. Clicking an
 arrow shows its rows in the table: the row it is drawn for, or the rows of its bin. Above the
@@ -73,7 +77,10 @@ from viewer_shared import (FACET_VALUES_CAP, Arrows, FilterPanel, format_number,
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
-PLOT_COLUMNS = ("marioZ", "marioX", "faceYaw", "fSpd")  # an arrow's: across, up, facing, speed, as the viewer has them
+PLOT_COLUMNS = ("marioZ", "marioX", "xzYaw", "xzSpeed")  # an arrow's: across, up, direction, speed: Mario's velocity over the ground, as the viewer draws a run's
+# What the status line adds while rows of a result lack the arrow's direction or speed.
+OLDER_ROWS = ("A row of a run made before these two were stored (2026-12-07) has neither. To draw such rows by Mario's facing and "
+              "forward speed, select them with `SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`.")
 BIN_SIZES = (0.1, 0.1, 16, 0.1)  # the smallest bins along those columns, the viewer's (binX, binY, binAngle, binSpeed)
 ESTIMATED_DOUBLINGS = 20  # one pass estimates the bins of this many doublings of the sizes; past them a binning doubles a pass at a time
 MOVIE_COLUMNS = ("run", "ordinal")  # what names a row's movie
@@ -217,13 +224,15 @@ class StoreData:
         return "SELECT *\nFROM squish_cancels" + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
 
     def facet_queries(self):
-        """What counts and ranges the panel's columns under the filter in force, each column
-        over the rows that pass the filter on every other column, as the viewer's are. For
-        each categorical column, a query that lists every value it holds with its count over
-        all rows, and, when a filter names other columns, one that counts its values under
-        that filter. For the least and greatest values, one query for the columns no filter
-        names, over the rows the whole filter passes, and one for each filtered column's. A
-        range query over all rows is marked, for Queries.whole_bounds.
+        """What counts and ranges the panel's columns under the filter in force, as the
+        viewer's are: a column's values over the rows that pass the filter on every other
+        column, and its range over the rows that pass the whole filter. For each categorical
+        column, a query that lists every value it holds with its count over all rows, and,
+        when a filter names other columns, one that counts its values under that filter. For
+        the least and greatest values, one query for every column, over the rows the whole
+        filter passes (the maintainer, 2026-12-07: a filtered column's range is over the
+        rows its own bounds pass too). A range query over all rows is marked, for
+        Queries.whole_bounds.
 
         Every filter is a WHERE, so DuckDB skips the row groups it cannot pass: over R2 a
         `count(*) FILTER (WHERE ...)` for each value read the filter's columns for every row
@@ -237,9 +246,9 @@ class StoreData:
             values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
                            f"SELECT {column}, count(*) FROM squish_cancels WHERE {where} GROUP BY {column}" if where else None))
         names = [name for name, _, _ in self.columns]
-        groups = [([c for c in names if c not in self.filter], others(None))] + [([c], others(c)) for c in names if c in self.filter]
-        ranges = [(group, "SELECT " + ", ".join(f"min({c}), max({c})" for c in group) + " FROM squish_cancels"
-                   + (f" WHERE {where}" if where else ""), not where) for group, where in groups if group]
+        where = others(None)  # the whole filter
+        ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels"
+                   + (f" WHERE {where}" if where else ""), not where)]
         return values, ranges
 
     def take(self, found):
@@ -258,13 +267,13 @@ class StoreData:
 # ------------------------------------------------------------------------------ the binning
 #
 # A result with more rows than the plot draws is binned by a query that this app writes into
-# the query box. It bins as the viewer bins a run's states: by place, facing and speed, each
-# bin `floor(value / size)` along each of the plot's columns. A binning reads
+# the query box. It bins as the viewer bins a run's states: by place, direction and speed,
+# each bin `floor(value / size)` along each of the plot's columns. A binning reads
 #
 #     WITH result AS (
 #     <the query binned>
 #     ),
-#     size AS (SELECT 3.2 AS marioZ, 3.2 AS marioX, 512 AS faceYaw, 3.2 AS fSpd)
+#     size AS (SELECT 3.2 AS marioZ, 3.2 AS marioX, 512 AS xzYaw, 3.2 AS xzSpeed)
 #     SELECT (floor(result.marioZ::DOUBLE / size.marioZ) + 0.5) * size.marioZ AS marioZ,
 #            ...
 #            count(*) AS n
@@ -412,11 +421,13 @@ class Queries:
             in_source, base = columns, BIN_SIZES
         source_names = self._names(source) if asked else names
         table, binned = None, None
+        undrawn = 0  # the result's rows that lack one of the plot's columns
         if missing:
             total = self.cursor.execute(f"SELECT count(*) FROM (\n{sent}\n) AS q").fetchone()[0]
             self.results.put(("no arrows", f"the result has no {', '.join(missing)}", (plural(total, "row"), "-", "-")))
         else:
             total, rows, *estimates = self.cursor.execute(estimate(source, in_source, base)).fetchone()
+            undrawn = total - rows
             counted = plural(total, "row") + (f", {total - rows:,} of them without {', '.join(columns[:3])} or {columns[3]}, "
                                                "which are not drawn" if rows < total else "")
             if rows == 0:
@@ -462,7 +473,7 @@ class Queries:
         self.results.put(("table",) + table)
         if facet_queries:
             self.results.put(("facets", self.facets(facet_queries)))
-        self.results.put(("done", sent, drawn, source, source_names, time.perf_counter() - began, binned))
+        self.results.put(("done", sent, drawn, source, source_names, time.perf_counter() - began, binned, undrawn))
 
     def facets(self, facet_queries):
         """The panel's counts and ranges, by the queries of StoreData.facet_queries. A column's
@@ -812,18 +823,20 @@ class DbViewer:
         self.data.take(found)
         self.panel.refresh()
 
-    def took_done(self, sent, drawn, source, source_names, seconds, binned):
+    def took_done(self, sent, drawn, source, source_names, seconds, binned, undrawn):
         self.busy = False
         self.result_query, self.result_source, self.source_names = drawn, source, source_names
         self.run_button.config(state=self.tk.NORMAL)
         text = f"The query took {seconds:.2f} s."
+        if undrawn:
+            text += f" {plural(undrawn, 'row')} of the result {'is' if undrawn == 1 else 'are'} not drawn. {OLDER_ROWS}"
         box = self.stripped(self.box_text())
         if binned is not None:
             rows, doublings, asked = binned
             if asked:
                 text += f" Bins of the sizes asked for were more than {MAX_ARROWS:,}, so the sizes are doubled {plural(doublings, 'time')}."
             else:
-                smallest = f"{format_number(BIN_SIZES[0])} units of place, {format_number(BIN_SIZES[2])} of facing and {format_number(BIN_SIZES[3])} of speed"
+                smallest = f"{format_number(BIN_SIZES[0])} units of place, {format_number(BIN_SIZES[2])} of direction and {format_number(BIN_SIZES[3])} of speed"
                 text += (f" Its {rows:,} rows are more than the plot's {MAX_ARROWS:,} arrows, so they are binned: an arrow "
                          "and a row of the table for each bin."
                          + (f" The smallest bins, {smallest}, made more than {MAX_ARROWS:,}, so the sizes are doubled "

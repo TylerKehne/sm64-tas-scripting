@@ -240,7 +240,8 @@ namespace
 	};
 
 	// A pass's solution replayed to its last frame (Apply), for the crossing check: Mario's
-	// facing there, and the pyramid's normal there and on the two frames before it.
+	// facing there, and the pyramid's normal there and on the two frames before it. Also his
+	// velocity along x and z there, for the check of a squish cancel's velocity over the ground.
 	class SolutionEnd : public TopLevelScript<Sm64Resource>
 	{
 	public:
@@ -249,6 +250,8 @@ namespace
 		public:
 			int64_t frame = -1;
 			int16_t faceYaw = 0;
+			float velX = 0;
+			float velZ = 0;
 			float normalX[3] = {}; // at the last frame, the frame before, the one before that
 			float normalZ[3] = {};
 		};
@@ -266,6 +269,8 @@ namespace
 			Apply(_diff);
 			CustomStatus.frame = int64_t(GetCurrentFrame());
 			CustomStatus.faceYaw = marioState->faceAngle[1];
+			CustomStatus.velX = marioState->vel[0];
+			CustomStatus.velZ = marioState->vel[2];
 			for (int k = 0; k < 3; k++)
 			{
 				if (k > 0)
@@ -1759,6 +1764,22 @@ TEST_CASE("export-row: a squish cancel's row replays to its state and writes its
 	CHECK(row.solutions[0].m64Diff.frames.begin()->first == uint64_t(SouthwestCrossing));
 	CHECK(row.solutions[0].m64Diff.frames.rbegin()->first == uint64_t(squish.squishFrame - 1));
 
+	// The solution's velocity over the ground (MarioXzVelocity.hpp; the maintainer,
+	// 2026-12-07). Its x and z are the game's on the frame before the squish, read here by
+	// playing the solution again. Its speed is their length, and its direction the game's own
+	// atan2s of them.
+	{
+		M64 m64(movie);
+		REQUIRE(m64.load());
+		auto end = TopLevelScriptBuilder<SolutionEnd>::Build(m64).ImportResource(&resources[0]).Run(int64_t(SouthwestCrossing), found[0].m64Diff, 84);
+		CHECK(end.frame == squish.squishFrame);
+		CHECK(std::bit_cast<uint32_t>(squish.xSpeed) == std::bit_cast<uint32_t>(end.velX));
+		CHECK(std::bit_cast<uint32_t>(squish.zSpeed) == std::bit_cast<uint32_t>(end.velZ));
+		CHECK(squish.xzSpeed == std::sqrt(end.velX * end.velX + end.velZ * end.velZ));
+		CHECK(squish.xzYaw == atan2s(end.velZ, end.velX));
+		CHECK(squish.xzSpeed > 0);
+	}
+
 	const fs::path out = TestOutputDirectory() / "export-row.m64";
 	fs::remove(out);
 	std::vector<std::string> problems = ExportRowMovie(resources[0], movie, row, out);
@@ -1988,6 +2009,46 @@ namespace
 					&& SameBits(x.speed, y.speed) && SameBits(x.height, y.height) && SameBits(x.bullyX, y.bullyX) && SameBits(x.bullyZ, y.bullyZ);
 			});
 	}
+
+	// Solutions replayed on a corner, each to its last frame, the frame before its squish:
+	// the corner's record of Mario's last contact with the track platform there (the symbol
+	// "trackPlatformContactIndex", -1 for none). It is what his own frames recorded, before
+	// any push is played.
+	class TrackPlatformRecords : public TopLevelScript<Sm64Resource>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<int32_t> records; // one for each diff, in their order
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		TrackPlatformRecords(int64_t startFrame, const std::vector<const M64Diff*>& diffs) : _startFrame(startFrame), _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			LongLoad(_startFrame);
+			Save(); // every replay below returns here by a load
+			CustomStatus.records.reserve(_diffs.size());
+			for (const M64Diff* diff : _diffs)
+			{
+				ExecuteAdhoc([&]()
+					{
+						Apply(*diff);
+						CustomStatus.records.push_back(*static_cast<const int32_t*>(ReadState("trackPlatformContactIndex")));
+						return true;
+					});
+			}
+			return true;
+		}
+		bool assertion() override { return CustomStatus.records.size() == _diffs.size(); }
+
+	private:
+		int64_t _startFrame;
+		const std::vector<const M64Diff*>& _diffs;
+	};
 }
 
 // The export's probe (BitfsScEndingPushes; docs/solutions-database.md, "The bully pushes are
@@ -2118,8 +2179,14 @@ TEST_CASE("export-pushes: an ending run's squish cancels get the game's pushes o
 	const size_t found = set.solutions.size();
 	SolutionSet onGame = set;
 	CHECK_NOTHROW(WorkOutPushes(context, set)); // on the stage's corner, as the pipeline works them out
+	// The same stage on the game: its resources are copies of the game, and its config says
+	// so. The game keeps no record of Mario's contacts with the track platform, and the
+	// pushes ask a resource for that record only where the stage's config says it has one
+	// (RecordsTrackPlatformContacts, Stages.cpp).
+	StageConfig gameStage = stage;
+	gameStage.resource = "game";
 	std::vector<Sm64Resource*> threeGames { &three[0], &three[1], &three[2] };
-	const StageContext gameContext { pipeline, stage, threeGames, games[0], nullptr };
+	const StageContext gameContext { pipeline, gameStage, threeGames, games[0], nullptr };
 	CHECK_NOTHROW(WorkOutPushes(gameContext, onGame));
 	REQUIRE(set.solutions.size() == found);
 	REQUIRE(onGame.solutions.size() == found);
@@ -2196,6 +2263,244 @@ TEST_CASE("export-pushes: an ending run's squish cancels get the game's pushes o
 	char line[240];
 	std::snprintf(line, sizeof(line), "%zu squish cancel(s), every one kept on the game, with %.1f pushes each of %.1f placements played, the same on the corner and on three copies of the game; each row plays its pushes",
 		set.solutions.size(), double(pushCount) / double(set.solutions.size()), double(played) / double(set.solutions.size()));
+	MESSAGE(line);
+}
+
+// A bully push that takes Mario against the track platform (the maintainer, 2026-12-07;
+// ROADMAP 4.28). A squish cancel says Mario touched the platform when any push that cancels
+// its squish takes him against it: the search's own push, the first that cancels, or another
+// the row lists. On the setups played so far the platform is nowhere near the squish, so no
+// run has had such a push. This test puts the platform there.
+//
+// The stage is the ending from the fourth example's last crossing, as in the case above, run
+// three times, each on a corner of its own. The first run is the stage as it is: the pushes
+// of its squish cancels say where the bully lands Mario. Before each of the other two runs,
+// and before any script, the track platform is written onto the corner so that it arrives
+// beside the squish on the squish's frame. It moves 10 units a frame toward +x, on a track of
+// the test's own, with a wall of its box facing +x. A wall pushes Mario out from 50 units, so
+// the wall reaches him wherever his x is under the wall's x plus 50: the wall's line. The
+// wall stands across the height the push's wall check is made at, 60 units above Mario's
+// feet on the squish's frame.
+//
+// In the second run the line is put where only the longest pushes land him. The search's own
+// push is the first that cancels the squish, which is the shortest there, and it lands him 55
+// units or more short of the line. So the search sets no contact, and working out the pushes
+// afterwards (WorkOutPushes) sets it. In the third run the line is put just past where the
+// shortest push lands him, so the search's own push takes him against the wall, and the
+// search sets the contact itself.
+//
+// The platform is in the way of more than the pushes there. Mario runs along the low end of
+// the squish edge before he leaves it, and in the third run the wall passes through that
+// place, so some squish cancels touch it on Mario's own frames as well. The test tells the
+// three apart by the corner's record at each squish cancel's last frame, before any push: a
+// contact there was made on his own frames. The searches of the three runs differ for the
+// same reason, so their squish cancels are not the same ones.
+TEST_CASE("export-pushes: a push that takes Mario against the track platform makes the squish cancel one that touched it")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = SouthwestMovie(pipeline);
+	REQUIRE_MESSAGE(fs::exists(movie), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> games;
+	GameCopies(pipeline, 0, 1, games);
+	pipeline.threads = 1;
+	pipeline.outputDirectory = TestOutputDirectory();
+	StageConfig stage = StageOfType(pipeline, "sc-ending");
+	stage.input.reset();
+	stage.m64 = movie;
+	stage.startFrame = SouthwestCrossing;
+	stage.args.erase("initialFrame"); // as in the export-solution case
+	stage.args["targetQuadrant"] = 4;
+	stage.scattershot["deterministic"] = true;
+	stage.scattershot["seed"] = 6;
+	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["csvSamplePeriod"] = 1000000;
+	stage.visualize.reset();
+	const bool recordsContacts = stage.OnCorner() && stage.objects.trackPlatform;
+	REQUIRE_MESSAGE(recordsContacts, "the config's ending stage is not on a corner with the track platform among its objects");
+
+	// One run of the stage on a corner of its own, the platform written by `place` before any
+	// script runs on it: the state every script then starts from. Each squish cancel's
+	// contact as the search left it, the corner's record at its last frame, and the set
+	// after the pushes were worked out.
+	struct Played
+	{
+		SolutionSet set;
+		std::vector<bool> bySearch;
+		std::vector<int32_t> ownFrames;
+	};
+	std::shared_ptr<const BitfsCornerLevel> level;
+	const auto play = [&](const auto& place)
+	{
+		StageResource on(games[0], pipeline, stage, level);
+		REQUIRE(on.corners.size() == 1);
+		place(on.corners[0]);
+		StageContext context { pipeline, stage, on.pointers, games[0], nullptr };
+		Played played;
+		played.set = RunStage(context);
+		REQUIRE(!played.set.solutions.empty());
+		std::vector<const M64Diff*> diffs;
+		for (const SolutionRecord& record : played.set.solutions)
+		{
+			played.bySearch.push_back(Metric(record, "trackPlatformContact") != 0.0);
+			diffs.push_back(&record.m64Diff);
+		}
+		M64 m64(movie);
+		REQUIRE(m64.load());
+		auto records = TopLevelScriptBuilder<TrackPlatformRecords>::Build(m64).ImportResource(on.pointers[0]).Run(played.set.startFrame, diffs);
+		REQUIRE(records.asserted);
+		played.ownFrames = records.records;
+		WorkOutPushes(context, played.set); // throws where the replay's first push touches the platform and the search's did not, or the other way
+		return played;
+	};
+	const auto touched = [](const SolutionRecord& record) { return Metric(record, "trackPlatformContact") != 0.0; };
+
+	// The stage as it is: the platform is on its track, far from the pyramid.
+	const Played control = play([](BitfsCorner&) {});
+	for (size_t i = 0; i < control.set.solutions.size(); i++)
+	{
+		CAPTURE(i);
+		CHECK(control.ownFrames[i] == -1);
+		CHECK(!control.bySearch[i]);
+		CHECK(!touched(control.set.solutions[i]));
+	}
+
+	// Where its pushes land Mario: on x, the shortest push of each squish cancel, which is the
+	// search's own, and the longest. The pushes are along the squish edge, toward -x.
+	struct Squish
+	{
+		int64_t frame;
+		float y;
+		float z;
+		float firstX; // where the first push that cancels the squish lands him
+		float leastX; // the least x any push that cancels it lands him at
+	};
+	std::vector<Squish> squishes;
+	const float pushedTo = SmallBullyHitbox + MarioHitbox + BitfsScEndingMetrics::PushPadding;
+	for (const SolutionRecord& record : control.set.solutions)
+	{
+		SolutionSet row;
+		row.stage = control.set.stage;
+		row.type = control.set.type;
+		row.startFrame = control.set.startFrame;
+		row.setup = control.set.setup;
+		SolutionRecord rowRecord { record.m64Diff, {} };
+		for (const char* name : { "squishFrame", "marioX", "marioY", "marioZ", "fSpd", "ySpeed", "faceYaw", "pyraNormX", "pyraNormY", "pyraNormZ" })
+			rowRecord.metrics[name] = Metric(record, name);
+		row.solutions.push_back(rowRecord);
+		const std::vector<BitfsScEndingPushes::Push> cancels = RowPushes(games[0], pipeline, stage, movie, row, nullptr);
+		REQUIRE(!cancels.empty());
+		const auto landsAt = [&](const BitfsScEndingPushes::Push& push) { return push.bullyX + pushedTo * sins(uint16_t(push.angle)); };
+		Squish squish { int64_t(Metric(record, "squishFrame")), float(Metric(record, "marioY")), float(Metric(record, "marioZ")), landsAt(cancels.front()), landsAt(cancels.front()) };
+		for (const BitfsScEndingPushes::Push& push : cancels)
+			squish.leastX = std::min(squish.leastX, landsAt(push));
+		CHECK(squish.firstX < float(Metric(record, "marioX")) - 40.0f); // the push is toward -x
+		squishes.push_back(squish);
+	}
+	const Squish& longest = *std::min_element(squishes.begin(), squishes.end(), [](const Squish& a, const Squish& b) { return a.leastX < b.leastX; });
+	const Squish& shortest = *std::max_element(squishes.begin(), squishes.end(), [](const Squish& a, const Squish& b) { return a.firstX < b.firstX; });
+	float checkTop = squishes[0].y;
+	for (const Squish& squish : squishes)
+		checkTop = std::max(checkTop, squish.y);
+	checkTop += 60.0f; // the highest the push's wall check is made at (push_mario_out_of_object)
+
+	// The platform's box, from its collision data: a vertex count, then x, y and z of each.
+	const std::vector<int16_t>& box = level->CollisionOf(BitFsTrackPlatformSlot)->data;
+	int lowX = box[2];
+	int highY = box[3];
+	for (int vertex = 0; vertex < box[1]; vertex++)
+	{
+		lowX = std::min(lowX, int(box[size_t(2 + 3 * vertex)]));
+		highY = std::max(highY, int(box[size_t(2 + 3 * vertex + 1)]));
+	}
+
+	// The platform written so that on the frame after `lastFrame`, the squish's, its wall
+	// that faces +x is `reach` less 50 on x, to the nearest unit, and the box's top is a unit
+	// or two over the highest wall check of a push. It is turned half a turn, the facing a
+	// platform that moves toward +x turns to, so that nothing turns it further, and its track
+	// is the test's: one waypoint 4,000 units ahead at its own height and z, so it moves along
+	// x alone and tilts no way. Its triangles are loaded at whole units, rounded toward zero,
+	// so its x is put half a unit off: what the game's arithmetic loses over the frames cannot
+	// move the wall a unit. Returns the wall's x on the squish's frame.
+	Waypoint track[3] = {};
+	const auto placePlatform = [&](BitfsCorner& corner, float reach, int64_t lastFrame, float z)
+	{
+		Object& platform = static_cast<Object*>(corner.addr("gObjectPool"))[BitFsTrackPlatformSlot];
+		REQUIRE(platform.oAction == BitFsTrackPlatformMoving);
+		const int wall = int(std::lround(reach - 50.0f));
+		REQUIRE(wall < 0);
+		const int64_t moves = lastFrame + 1 - int64_t(corner.getCurrentFrame()); // the platform moves once a frame, the squish's included
+		REQUIRE(moves > 0);
+		const float startX = float(wall) - 0.5f + float(lowX) - 10.0f * float(moves);
+		const int16_t y = int16_t(int(std::ceil(checkTop + 1.0f)) - highY);
+		const int16_t wholeZ = int16_t(std::lround(z));
+		track[0] = Waypoint { 0, { int16_t(std::floor(startX)), y, wholeZ } };
+		track[1] = Waypoint { 1, { int16_t(int(std::floor(startX)) + 4000), y, wholeZ } };
+		track[2] = Waypoint { -1, { 0, 0, 0 } };
+		platform.oPosX = startX;
+		platform.oPosY = float(y);
+		platform.oPosZ = float(wholeZ);
+		platform.oFaceAnglePitch = 0;
+		platform.oFaceAngleYaw = -0x8000;
+		platform.oFaceAngleRoll = 0;
+		platform.oPlatformOnTrackPrevWaypoint = track;
+		return wall;
+	};
+
+	// A run's squish cancels counted by where their contact came from. A contact made on
+	// Mario's own frames is in the corner's record at the squish cancel's last frame, and
+	// the search has to have set it. With no contact there, one the search set was made
+	// under its own push, and one set after the search was made under another push.
+	struct Counts
+	{
+		size_t ownFrames = 0;
+		size_t searchsPush = 0;
+		size_t anotherPush = 0;
+		size_t none = 0;
+	};
+	const auto count = [&](const Played& played)
+	{
+		Counts counts;
+		for (size_t i = 0; i < played.set.solutions.size(); i++)
+		{
+			CAPTURE(i);
+			const bool own = played.ownFrames[i] >= BitFsTrackPlatformContactFrom;
+			const bool after = touched(played.set.solutions[i]);
+			CHECK((!own || played.bySearch[i]));   // a contact on his own frames is the search's to set
+			CHECK((!played.bySearch[i] || after)); // working out the pushes takes no contact away
+			if (own)
+				counts.ownFrames++;
+			else if (played.bySearch[i])
+				counts.searchsPush++;
+			else if (after)
+				counts.anotherPush++;
+			else
+				counts.none++;
+		}
+		return counts;
+	};
+	const Counts asItIs = count(control);
+	CHECK(asItIs.none == control.set.solutions.size());
+
+	// The wall reaches only where the longest pushes land Mario, 3 units short of the furthest.
+	// Squish cancels then get the contact from a push other than the search's own.
+	int farWall = 0;
+	const Played longPushes = play([&](BitfsCorner& corner) { farWall = placePlatform(corner, longest.leastX + 3.0f, longest.frame, longest.z); });
+	const Counts reachedByLong = count(longPushes);
+	CHECK(reachedByLong.anotherPush > 0);
+
+	// The wall reaches a unit and a half past where the shortest push lands him, so the
+	// search's own push takes him against it.
+	int nearWall = 0;
+	const Played firstPush = play([&](BitfsCorner& corner) { nearWall = placePlatform(corner, shortest.firstX + 1.5f, shortest.frame, shortest.z); });
+	const Counts reachedByFirst = count(firstPush);
+	CHECK(reachedByFirst.searchsPush > 0);
+
+	char line[640];
+	std::snprintf(line, sizeof(line), "the stage as it is: %zu squish cancel(s), none touches the track platform. With its wall at x %d on the squish's frame, where only long pushes land Mario: "
+		"%zu squish cancel(s); %zu touch it under a push other than the search's, %zu under the search's, %zu on Mario's own frames, %zu not at all. "
+		"With its wall at x %d, where the search's own push lands him: %zu squish cancel(s); %zu touch it under the search's push, %zu under another, %zu on Mario's own frames, %zu not at all",
+		control.set.solutions.size(), farWall, longPushes.set.solutions.size(), reachedByLong.anotherPush, reachedByLong.searchsPush, reachedByLong.ownFrames, reachedByLong.none,
+		nearWall, firstPush.set.solutions.size(), reachedByFirst.searchsPush, reachedByFirst.anotherPush, reachedByFirst.ownFrames, reachedByFirst.none);
 	MESSAGE(line);
 }
 

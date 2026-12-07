@@ -106,6 +106,9 @@ BitfsCornerLevel::BitfsCornerLevel(const Resource<Sm64Mem>& game)
 	levelNum = Read<int16_t>(game, "gCurrLevelNum");
 	courseNum = Read<int16_t>(game, "gCurrCourseNum");
 	areaIndex = Read<int16_t>(game, "gCurrAreaIndex");
+	// The JP game has none of the functions the decomp compiles for the other versions only
+	// (its #ifndef VERSION_JP), and play_knockback_sound is one of them.
+	japanese = !Exports(game, "play_knockback_sound");
 	ReadSurfaces(game);
 	ReadBehaviors(game);
 	ReadCollisions(game);
@@ -597,7 +600,7 @@ BitfsCornerMem::BitfsCornerMem(const Resource<Sm64Mem>& game, const BitfsCornerL
 
 // --- BitfsCornerGame --------------------------------------------------------------------------
 
-BitfsCornerGame::BitfsCornerGame(const BitfsCornerLevel& level) : level(level)
+BitfsCornerGame::BitfsCornerGame(const BitfsCornerLevel& level) : level(level), gameIsJapanese(level.japanese)
 {
 	gMarioState = &gMarioStates[0];
 	gMarioObject = &gObjectPool[level.marioSlot];
@@ -646,7 +649,13 @@ void BitfsCornerGame::Frame()
 
 	if (sCurrPlayMode == PLAY_MODE_NORMAL)
 	{
+		// Mario's contacts with the track platform on this frame (NoteContact). The platform
+		// moves before Mario does, so its index here is the one he met it at.
+		anotherObjectsUpdate = false;
+		touchedTrackPlatform = false;
 		area_update_objects();
+		if (touchedTrackPlatform)
+			trackPlatformContactIndex = TrackPlatformIndex();
 
 		// update_camera's mode step, for the two modes the corner has. In the 8-direction mode
 		// only the C-button input of mode_8_directions_camera runs (radial_camera_input: C-up
@@ -863,6 +872,10 @@ void* BitfsCorner::addr(const char* symbol) const
 		return &self->_gCurrCourseNum;
 	if (name == "gCurrAreaIndex")
 		return &self->_gCurrAreaIndex;
+	// The corner's own, which the game has not got: Mario's last contact with the track
+	// platform (BitfsCornerMem::Globals).
+	if (name == "trackPlatformContactIndex")
+		return &g.trackPlatformContactIndex;
 	if (const BehaviorScript* script = _level->Script(symbol))
 		return const_cast<BehaviorScript*>(script);
 	if (_game->reportRefusals)

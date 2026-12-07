@@ -775,6 +775,24 @@ the transfer then works along another line. The test shows such a push. What to 
 for one is decided if one is found. None has been: the test's 1,006 pushes that cancel a
 squish, from two movies, each give the game's facing and speed bit for bit.
 
+**The pushes and the track platform** (2026-12-06; ROADMAP 4.28). The search plays the
+squish's frame under one push, the first that cancels the squish. The export plays it
+under every push the row lists, on the resources the search ran on. Where those are
+corners that record Mario's contacts with the track platform, the export reads the
+record after each push. The row's `trackPlatformContact` is set where Mario touches the
+platform under any of its pushes, so a row without a contact has none under any push it
+lists. The export also compares the record after the first push with the search's, as
+it compares that push's speed and height. A difference is a desync and stops the run.
+
+No run has had such a push, so a test in `bitfs-turn --test` makes one (2026-12-07; the
+maintainer: "if any successful probes involve the track platform the flag should be
+set"). Before the stage runs, it writes the platform onto the corner so that one of its
+walls is beside the squish on the squish's frame. With the wall where only the longest
+pushes land Mario, the search sets no contact, and the export sets it on 5 of the run's
+8 squish cancels. With the wall where the search's own push lands him, the search sets
+the contact itself, and the export's replay agrees with it (ROADMAP 4.28, "A punch and a
+push").
+
 ### What reads the store, and what keeps its list of files
 
 The maintainer asked what there is besides DuckDB, and what each choice would mean here
@@ -1065,6 +1083,8 @@ vocabulary. Each number has the game's own type.
 | `checkedOnGame` | whether the squish cancel was played on the game before it was kept, repeated from the run |
 | `deterministic`, `inputsStored` | the run's two ways back to the movie, repeated in the row |
 | `inputsParent`, `inputsTail` | the row's inputs: its parent node in the run's tree, and its own last frames. Empty when the run does not store inputs |
+| `trackPlatformContact`, `trackPlatformIndex` | whether Mario touched the track platform after he started it, and the platform's index on the frame before the squish, 0 for a platform that never started. Each is empty where the run could not know it (below) |
+| `xSpeed`, `zSpeed`, `xzSpeed`, `xzYaw` | Mario's velocity over the ground on the frame before the squish: its x and z parts, its size, and its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x, 0 for a Mario who does not move. In a fall it is not `fSpd` along `faceYaw`, since the strain moves him sideways. The database viewer draws its arrows from the last two. Empty in a row published before 2026-12-07 (below) |
 
 The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
 and `edge`.
@@ -1085,9 +1105,43 @@ Rules for growth:
   in `schema.json`, and the reader's view adds them as text.
 
 A row's inputs end on the frame before the squish. The bully that cancels it is not in
-them, as it is not in the stage's movies today. The `probe` columns say where it has to
+them, as it is not in a row's movie. The `probe` columns say where it has to
 be for the first push that cancels the squish. `pushes` lists every push that cancels it,
 that one included.
+
+The two columns about the track platform were added on 2026-12-06 (the maintainer;
+ROADMAP 4.28; README.md, "On the track movie"). `trackPlatformIndex` is how many times
+the platform had updated since its last frame at rest, on the frame before the squish.
+It is 0 for a platform that never started, as on the pyramid movie, and it is stored
+then too. `trackPlatformContact` is true where Mario touched the platform after he
+started it: one of his collision checks found a triangle of the platform, with the
+platform's index at 100 or more. Standing on the platform to start it is at a lower
+index and does not count. The value covers every frame the stage played up to the
+squish, and the squish's own frame under every push the row lists.
+
+Only a stage on the corner resource, with the platform among the corner's objects, knows
+the contact: the game's state does not keep what Mario touched within a frame. So the
+contact is empty for a stage on the game and for a corner without the platform. The
+index is empty for a corner without the platform. Both are empty in every row published
+before the columns existed. The threshold of 100 is the code's
+(`BitFsTrackPlatformContactFrom`), not a column: a row stores the flag, not the index
+of the contact.
+
+The four columns of Mario's velocity over the ground were added on 2026-12-07 (the
+maintainer). `xSpeed` and `zSpeed` are the game's own two values, `vel[0]` and `vel[2]`,
+on the frame before the squish. `xzSpeed` is their size, the square root of the sum of
+their squares in the game's 32-bit floats. `xzYaw` is their direction, the game's own
+`atan2s` of z and x. The size and the direction follow from the two parts. They are
+stored all the same, so that a filter and the database viewer's arrows need no
+arithmetic. The four take 11.8 bytes a row, 5.1 of them the size and the direction, in a
+file of 13,302 squish cancels (docs/performance-changelog.md, 2026-12-07). Mario's forward speed and facing, `fSpd` and `faceYaw`, say how he will move
+on the ground. In a fall the strain moves him 10 units a frame sideways as well, so
+where he is going is the velocity. In a run of 517 squish cancels, 457 had an `xzSpeed`
+more than 0.5 away from their forward speed. The duplicates rule does not go by the new
+columns: the ten values of a squish cancel's state are as they were ("Duplicates"). The
+four are empty in every row published before they existed. A run that finds one of those
+squish cancels again replaces its row. Whether to fill them in for the stored rows
+otherwise is open in ROADMAP 4.7.
 
 Columns expected next, none of them needed for the first version: the hand-over a row came
 from with its crossing's speed and normal, and what the targeted mode aims at with its
@@ -1299,6 +1353,20 @@ The two runs on R2 were published before the column `checkedOnGame` existed. A c
 one of their squish cancels published now, with its inputs, has a value in that column
 where their row has none, so it replaces their row.
 
+The two columns about the track platform (2026-12-06) work the same way. A copy made by
+a stage on a corner with the platform has a value in both, where every row published
+before has none. It replaces such a row when it also has a value in every other column
+the row has. Checked on 2026-12-06 in a store in a scratch folder, with two runs of the
+determinism check's config: the first on a corner without the platform, the second with
+it. The first run's 61 rows had both columns empty, and the second run's 61 copies
+replaced all of them.
+
+The ten values of the state do not include the two new ones. The store keeps one copy of
+a state, with that copy's own inputs, contact and index. A second copy that reached the
+same state another way is left out, also when it differs in the contact or the index:
+when only one of the two touched the platform on its way, or when one of them paused
+and the other did not. No such pair has been seen (ROADMAP 4.28).
+
 ### Getting a row's movie
 
 `sc_db.py m64 <run> <ordinal> -o out.m64` takes the quick way when the run has it.
@@ -1445,9 +1513,12 @@ spec of this app and of the viewer, and of the code they share.
 - Nothing is queried before Run is pressed. Over R2 a query takes a second or more
   ("Before the first real upload").
 - The plot has Mario's position from the row's `marioZ` across and `marioX` up, as the
-  viewer has them. Each row is an arrow, as the viewer draws a run's states: along his
-  facing, `faceYaw`, from half his speed, `fSpd`, behind the position to one unit ahead of
-  it. Every arrow has one colour.
+  viewer has them. Each row is an arrow, as the viewer draws a run's states: along the
+  direction he moves in over the ground, `xzYaw`, from half his speed over the ground,
+  `xzSpeed`, behind the position to one unit ahead of it (the maintainer, 2026-12-07;
+  his facing and forward speed, `faceYaw` and `fSpd`, until then). Every arrow has one
+  colour. A row published before those two columns existed has neither and is not drawn
+  (docs/viewers.md, "The plot, the cap and the binning").
 - The plot draws 200,000 arrows at the most, the viewer's cap. A result with more rows is
   binned in the query, not in the app. The app writes a query into the box that groups
   the result's rows by `floor(value / size)` along the four columns, as the viewer bins a
@@ -1529,7 +1600,9 @@ size.
 Two things the pipeline does today are worth changing for published runs, and neither is
 needed first. The solutions file is indented JSON, 1.37 GB for the run above; without the
 indentation it would be about a quarter of that. And a published run has no use for the
-stage's movie export (`"export": false`), which writes a file for every solution.
+stage's movie export, which wrote a file for every solution. That export is gone since
+2026-12-07 (the maintainer): no stage writes a movie, and a squish cancel's movie is made
+from its row ("Getting a row's movie").
 
 ### What the design does not do
 
@@ -1766,7 +1839,9 @@ cancels on a local disk. The checks ran from scripts that are not in the reposit
 - `sc_db.py m64` makes the movie of a run without stored inputs by a rerun, as "Getting a
   row's movie" says. The run's config is rewritten for the reader's machine: its copies of
   the game, an output folder of the rerun's own, `analysis/reruns/<run>/`, and neither the
-  viewer nor the stage's movie export. Nothing the search reads changes. The folder is
+  viewer nor the stage's movie export. (Builds since 2026-12-07 have no such export and
+  refuse a config that names it, so the rewrite sets `"export"` to false only where the
+  run's own config has the key.) Nothing the search reads changes. The folder is
   kept. A later movie of the same run is made from it with `--export-row` when the folder
   holds the whole rerun: a manifest that names the run's binary and as many squish
   cancels as the run kept.
@@ -2153,3 +2228,54 @@ in folders whose names hold a space:
 A case in `tasfw-tests` (`test_pipeline.cpp`) checks that the config's `publish` is read and
 resolved as every path is. Not run: a real official build, which comes with the first
 release that has this change, and Linux.
+
+**The track platform's columns** (2026-12-06):
+
+- Two columns at the end of a row, `trackPlatformContact` and `trackPlatformIndex` ("A
+  row"; the maintainer, 2026-12-06; ROADMAP 4.28). `bitfs-turn` writes them as two
+  metrics of an ending's solution, each left out where the run could not know it, and
+  `publish` stores a metric a solution lacks as an empty value. The database viewer
+  offers both as it offers any column. The contact has a checkbox for each value:
+  `true`, `false`, and `NULL` for a row with no value. The index has a range. This is
+  from the viewer's code (`sc_db.py` marks the contact categorical and the index not);
+  its window was not opened on a store with the two columns.
+
+It was checked with a script that is not in the repository, on a store in a scratch
+folder, with the check for the official build stepped over, since no official build has
+the change yet. Two runs of the determinism check's config were made by a local build:
+the first on a corner without the platform, the second with it. The first published
+with both columns empty in its 61 rows. The second published them as a boolean and an
+integer, false and 1,321 in every row, and its copies replaced the first run's 61 rows
+("Duplicates"). `schema.json` then listed both columns. Not run: a publish by a real
+official build, the store on R2, the database viewer's window on such a store, and
+Linux.
+
+**The velocity over the ground, and no movies from the pipeline** (2026-12-07):
+
+- Four columns at the end of a row, `xSpeed`, `zSpeed`, `xzSpeed` and `xzYaw` ("A row";
+  the maintainer, 2026-12-07). `bitfs-turn` writes them as four metrics of an ending's
+  solution. The stages' CSVs have the same four values on every row, as `MarioXVel`,
+  `MarioZVel`, `MarioXzSpd` and `MarioXzYaw`.
+- The database viewer draws its arrows from `xzYaw` and `xzSpeed`, and its panel's
+  ranges are over the rows the whole filter passes (docs/viewers.md).
+- The pipeline's movie export is removed: the `export` stage type, a stage's `"export"`
+  key and the class that wrote the movies. A squish cancel's movie comes from its row,
+  through the database viewer or `sc_db.py m64`. A rerun of a run published before still
+  gets its own config with `"export"` set to false.
+
+A case of `bitfs-turn --test` checks the four values against the game: it plays the
+southwest example's squish cancel to its last frame and compares the solution's values
+with the game's `vel[0]` and `vel[2]`, bit for bit, and with the size and the direction
+worked out from those.
+
+The rest was checked with scripts that are not in the repository, on stores in a scratch
+folder, with the check for the official build stepped over. A local build ran the ending
+on the committed config's corner for 4,000 shots and found 517 squish cancels. Published
+from a copy of its solutions file without the four values, the 517 rows had the four
+columns empty; the database viewer's queries, run with no window, drew none of them and
+said that 517 rows are not drawn. Published again with the values, the run's 517 copies
+replaced those rows. The store then had the columns as two 32-bit floats, a third and a
+16-bit integer, `schema.json` listed them, the viewer's queries drew 517 arrows from
+them, and its panel offered each as a range. `xzSpeed` was the square root of the two
+parts' squares to within 0.0000016. Not run: a publish by a real official build, the
+store on R2, the database viewer's window, a rerun of a run published before, and Linux.

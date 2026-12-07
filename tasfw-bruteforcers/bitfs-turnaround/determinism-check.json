@@ -2,7 +2,7 @@
 	"_comment": "The official build's determinism check (.github/workflows/official-build.yml; README.md, \"The official build\"). Every official build makes this run on two Windows runners of different images, with the commit's release binary, and their runs must be the same: the solutions file byte for byte, the movie of its first squish cancel (bitfs-turn --stage ending --export-solution 0), and the work counts, which the cost model's being off makes exact. A rerun of a published run without stored inputs rests on that (docs/solutions-database.md). The run is the ending from the last crossing of the maintainer's fourth example, pyramid_-1945_southwest_-p35726_p87575_-p20781.m64, at frame 4418, on the corner with the committed config's objects and moves (the boost off, so neither the crouch slide nor the second dive is drawn), deterministic, on 4 threads, the runners' cores. It needs only committed files and the game. Paths resolve against this file; the run's files go to build/determinism-check.",
 	"resources": { "dllDirectory": "../../res", "dllPattern": "sm64_{version}_{}.dll", "threads": 4, "saveMode": "fixed", "costModel": false },
 	"m64": "../../movies/pyramid_-1945_southwest_-p35726_p87575_-p20781.m64",
-	"objects": [ "pyramid", "otherPyramid", "bully" ],
+	"objects": [ "pyramid", "otherPyramid", "trackPlatform", "bully" ],
 	"targetEdge": "x",
 	"outputDirectory": "../../build/determinism-check",
 	"scattershot": {

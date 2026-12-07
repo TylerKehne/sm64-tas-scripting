@@ -3,9 +3,10 @@ redraw after a resize, and the filter's text (docs/viewers.md).
 
 The viewer (visualizer.py) plots a run's CSV while the search writes it. The database viewer
 (db_viewer.py) plots the squish cancels of the solutions database. Both draw arrows of
-Mario's position, facing and speed: the viewer one for each bin of a run's states, the
-database viewer one for each row of a query's result, which it bins with a query of its own
-when the rows are too many to draw. Both filter them with the same panel. Reading a CSV, its
+Mario's position and of his velocity over the ground, its direction and its speed: the
+viewer one for each bin of a run's states, the database viewer one for each row of a query's
+result, which it bins with a query of its own when the rows are too many to draw. Both
+filter them with the same panel. Reading a CSV, its
 bins, and the port through which the search hands a run to the viewer, stay in
 visualizer.py; DuckDB and the queries stay in db_viewer.py.
 
@@ -141,11 +142,13 @@ def redraw_when_resized(canvas):
 # ---------------------------------------------------------------------------------- the arrows
 
 class Arrows:
-    """The plot's arrows, as the R script drew them: each along Mario's facing, from half his
-    speed behind his position to one unit ahead of it, with a dot at its tip. The plot's x is
-    across and its y up; a facing of 0 points across. The viewer draws one for each bin of a
-    run's states, the database viewer one for each row of a result, and finds the one a click
-    picked with nearest."""
+    """The plot's arrows, as the R script drew them: each along a direction, from half a speed
+    behind Mario's position to one unit ahead of it, with a dot at its tip. The plot's x is
+    across and its y up; a direction of 0 points across. Which direction and speed is the
+    caller's: both viewers give Mario's velocity over the ground (the maintainer, 2026-12-07),
+    where the arrows once showed his facing and forward speed. The viewer draws one for each
+    bin of a run's states, the database viewer one for each row of a result, and finds the one
+    a click picked with nearest."""
 
     def __init__(self, axes, picker=None):
         self.axes = axes
@@ -219,8 +222,9 @@ class FilterPanel:
     the data's order. A categorical column has a checkbox per value with the number of rows
     holding it that the filter on every other column passes (checked values pass; none
     checked passes every row); every other has a min and a max box, applied with Enter,
-    under the least and greatest value among the rows the filter on every other column
-    passes. The filters in force are listed at the top, each with a button that drops it.
+    under the least and greatest value among the rows the whole filter passes, the column's
+    own bounds included (the maintainer, 2026-12-07). The filters in force are listed at the
+    top, each with a button that drops it.
     Every change hands the whole filter to on_change, which returns the message when it is
     refused; the panel shows that and bad entries itself.
 
@@ -228,8 +232,8 @@ class FilterPanel:
     - filter: the filter in force, column -> {"min", "max", "values"} with the keys in force;
       "values" are the texts of the checked boxes;
     - facets(): per column, in order, (name, value text -> rows holding it, or None for a
-      range, the least value, the greatest), the counts and the range over the rows the
-      filter on every other column passes;
+      range, the least value, the greatest), the counts over the rows the filter on every
+      other column passes and the range over the rows the whole filter passes;
     - facet_order(name): the sort key of a categorical column's value texts;
     - format(name, value): a value as the column shows it;
     - parse_bound(name, text): a bound typed into a box as a value, None when it is not one;
