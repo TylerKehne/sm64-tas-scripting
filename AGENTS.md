@@ -499,6 +499,11 @@ the same procedure by hand at the end of every change.
   All but the every-corner case took 39 minutes (`-tce="*hand-over in every corner*"`
   leaves that one out). The 36th case was added after that run: the push against the
   track platform. It passes, in 11 seconds.
+  The committed target normal changed on 2026-12-07, to (-0.364964161, -0.193210417)
+  (the maintainer). The counts above are the old target's. At the new one the same
+  three cases fail, in the same checks, and the other 32 of the 35 pass (34 minutes,
+  the every-corner case left out). The five hand-overs give 256, 159, 126, 91 and 36.
+  The every-corner case has not been run at the new target.
 - `bitfs-turn --start dr-final` runs the final oscillation stage from a leg, as if the `dr`
   stage's crossings were rests, and finds nothing within seconds (ROADMAP 4.25). To rerun
   from that stage use `--stage dr-final` and then `--stage ending`, or `--start dr`.

@@ -11122,6 +11122,14 @@ goals are (status as stated by the maintainer, 2026-09-08):
         4.28). The config and the oscillation scripts have changed since then. Which
         change lowered the yield has not been looked into.
 
+      The committed target normal changed later that day (the maintainer), from
+      (-0.357264161, -0.190210417) to (-0.364964161, -0.193210417). The numbers above
+      are the old target's. At the new one the same three cases fail, and the other
+      32 of the suite's 35 pass, the every-corner case left out (34 minutes). The
+      fixer's two cases fail in the same checks, the regime in the same four
+      sub-cases. The five hand-overs give 256, 159, 126, 91 and 36 first
+      oscillations: two are under 100 again, now the last two.
+
       Done when: each of the three passes on the committed config. That is by a fix
       of the case's frame, of the fixer or of the stage, or by an expectation measured
       again and written into the case with its reason. AGENTS.md's known problem then
