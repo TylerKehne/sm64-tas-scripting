@@ -92,7 +92,7 @@ namespace
 	// through can be read from the solutions file (README.md, "The stages").
 	std::map<std::string, double> Metrics(const BitfsScEndingSolution& data)
 	{
-		return {
+		std::map<std::string, double> metrics {
 			{ "fSpd", data.fSpd }, { "pyraNormX", data.pyraNormX }, { "pyraNormY", data.pyraNormY }, { "pyraNormZ", data.pyraNormZ },
 			{ "xzSum", data.xzSum },
 			{ "approach", double(data.approach) }, { "boosted", double(data.boosted) },
@@ -106,10 +106,20 @@ namespace
 			// Mario on the frame before the squish, for the coverage report (scripts/ending_coverage.py).
 			{ "marioX", data.marioX }, { "marioY", data.marioY }, { "marioZ", data.marioZ },
 			{ "faceYaw", double(data.faceYaw) }, { "ySpeed", data.ySpeed },
+			// His velocity over the ground there: its x and z, its speed and its direction (MarioXzVelocity.hpp).
+			{ "xSpeed", data.xSpeed }, { "zSpeed", data.zSpeed }, { "xzSpeed", data.xzSpeed }, { "xzYaw", double(data.xzYaw) },
 			{ "edgeAlong", data.edgeAlong }, { "edgeOutside", data.edgeOutside },
 			{ "heightAboveLava", data.heightAboveLava }, { "edgeFacing", double(data.edgeFacing) },
 			{ "framesToSpare", double(data.framesToSpare) }, { "ceilingStop", double(data.ceilingStop) }
 		};
+		// The track platform's index and whether Mario touched it, each left out where the
+		// run could not say (BitfsScEndingSolution): a solution then has no such metric, and
+		// the solutions database an empty value.
+		if (data.trackPlatformIndex >= 0)
+			metrics["trackPlatformIndex"] = double(data.trackPlatformIndex);
+		if (data.trackPlatformContact >= 0)
+			metrics["trackPlatformContact"] = double(data.trackPlatformContact);
+		return metrics;
 	}
 
 	// Solutions cross stage boundaries as input diffs only, as main.cpp always did; the data
@@ -157,20 +167,6 @@ namespace
 				return platform;
 		}
 		ConfigError("\"platform\" in " + where + " must be the slot of a tilting pyramid (BitFsObjects.hpp: 84 or 83), not " + std::to_string(platform));
-	}
-
-	// The "trackPlatformClearance" argument of the stages before the ending, the fixer and
-	// the oscillations (the maintainer, 2026-11-24): the least distance in z a state keeps
-	// from the track platform's wall on the pyramids' side (BitFsNearTrackPlatform,
-	// BitFsObjects.hpp). 50 when absent, the distance a wall reaches Mario from; 0 asks
-	// none. The tilt-target stage type has no such rule: the perf suite's Tier D workloads
-	// run it, and their counts are the baseline's.
-	float TrackPlatformClearance(const json& a, const StageContext& context, const std::string& where)
-	{
-		const float clearance = float(ArgNumber(a, "trackPlatformClearance", context.input, 50.0, where));
-		if (clearance < 0.0f)
-			ConfigError("\"trackPlatformClearance\" in " + where + " must be 0 (no rule) or more");
-		return clearance;
 	}
 
 	// The "bully" argument: the gObjectPool slot of the bully the ending's squish probe moves,
@@ -352,7 +348,7 @@ namespace
 		const json& a = context.stage.args;
 		RejectUnknownKeys(a,
 			{ "equilibriumFrame", "quadrant", "platform", "minOscillationFrames", "targetNx", "targetNz", "maxOscillations", "minOscillations",
-				"firstShots", "shots", "lastShots", "lastMaxSolutions", "keepTop", "lastKeepTop", "passRetries", "handOverFallback", "requireIncrementParity", "minFirstCrossingSpeed", "firstCrossingDirection", "lastCrossingDirection", "normalSpecs", "moves", "trackPlatformClearance" },
+				"firstShots", "shots", "lastShots", "lastMaxSolutions", "keepTop", "lastKeepTop", "passRetries", "handOverFallback", "requireIncrementParity", "minFirstCrossingSpeed", "firstCrossingDirection", "lastCrossingDirection", "normalSpecs", "moves" },
 			where);
 
 		int64_t equilibriumFrame = int64_t(ArgNumber(a, "equilibriumFrame", context.input, where));
@@ -534,7 +530,6 @@ namespace
 		specs.minLavaClearance = float(ArgNumber(specsJson, "minLavaClearance", context.input, 0.0, specsWhere));
 		specs.maxRetreat = float(ArgNumber(specsJson, "maxRetreat", context.input, double(INFINITY), specsWhere));
 		specs.minMajor = float(ArgNumber(specsJson, "minMajor", context.input, specsWhere));
-		specs.trackPlatformClearance = TrackPlatformClearance(a, context, where);
 
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		using Solution = ScattershotSolution<Scattershot_BitfsDr_Solution>;
@@ -1102,9 +1097,20 @@ namespace
 		return args;
 	}
 
+	// Whether the stage's resources record Mario's contacts with the track platform: a corner
+	// with the platform among its objects does, the game does not (BitfsScEndingArgs,
+	// trackPlatformContacts). It is the stage's resources' to say, so it is set where a
+	// script runs on them, the search and the pushes worked out after it, and not in
+	// ScEndingArgs: a row's push is played on the game with the same stage's arguments.
+	bool RecordsTrackPlatformContacts(const StageConfig& stage)
+	{
+		return stage.OnCorner() && stage.objects.trackPlatform;
+	}
+
 	SolutionSet RunScEnding(StageContext& context)
 	{
 		BitfsScEndingArgs args = ScEndingArgs(context, nullptr, true);
+		args.trackPlatformContacts = RecordsTrackPlatformContacts(context.stage);
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		auto input = PipeIn<BitfsScEndingSolution>(context.input);
 		auto solutions = Scattershot_BitfsScEnding::ConfigureScattershot(config)
@@ -1262,7 +1268,7 @@ namespace
 		const json& a = context.stage.args;
 		RejectUnknownKeys(a,
 			{ "targetNx", "targetNz", "tolerance", "minNormal", "maxNormal", "farNormal", "quadrant", "minXzSum", "restX", "restZ", "fineFrames", "sticksPerFrame",
-				"verifyPerRound", "maxRounds", "trackPlatformClearance" },
+				"verifyPerRound", "maxRounds" },
 			where);
 
 		BitFsAreFixer::Args args;
@@ -1283,7 +1289,6 @@ namespace
 		args.sticksPerFrame = int(ArgNumber(a, "sticksPerFrame", context.input, args.sticksPerFrame, where));
 		args.verifyPerRound = int(ArgNumber(a, "verifyPerRound", context.input, args.verifyPerRound, where));
 		args.maxRounds = int(ArgNumber(a, "maxRounds", context.input, args.maxRounds, where));
-		args.trackPlatformClearance = TrackPlatformClearance(a, context, where);
 
 		Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 		M64 m64 = LoadMovie(config);
@@ -1312,26 +1317,12 @@ namespace
 		return set;
 	}
 
-	// --- export: pass the input through (and let the export flag write it) ---------------------
-
-	SolutionSet RunExport(StageContext& context)
-	{
-		RejectUnknownKeys(context.stage.args, {}, ArgsWhere(context));
-		if (!context.input)
-			ConfigError("stage \"" + context.stage.name + "\" (export) needs an input");
-		SolutionSet set = *context.input;
-		set.stage = context.stage.name;
-		set.type = context.stage.type;
-		return set;
-	}
-
 	const std::vector<StageType> g_stageTypes {
 		{ "tilt-target", "TiltTargetShot: reach a target pyramid normal (one pass; chain passes through input)", RunTiltTarget },
 		{ "are-fixer", "BitFsAreFixer: from a dive onto the platform, a dive recover whose rest sets the x axis of the pyramid's normal to the target's ARE, then a run and turn that set z, handing Mario over running", RunAreFixer },
 		{ "dr-oscillations", "Scattershot_BitfsDr once per target oscillation, filtering between oscillations", RunDrOscillations },
 		{ "sc-ending", "Scattershot_BitfsScEnding: the ending from the oscillations' last crossing: the final run, the approach (dive recover, slide to the edge or brake), the leave (walk off, parallel, quickturn, C-up, wait) and the squish test", RunScEnding },
 		{ "pyramid-osc-approach", "single-threaded BitFsPyramidOscillation + BitFsScApproach from the start frame", RunPyramidOscApproach },
-		{ "export", "no search; passes its input through (use with \"export\": true)", RunExport },
 	};
 }
 
@@ -1356,30 +1347,6 @@ SolutionSet RunStage(StageContext& context)
 	if (!type)
 		ConfigError("stage \"" + context.stage.name + "\": unknown type \"" + context.stage.type + "\"");
 	return type->run(context);
-}
-
-void ExportSolutionSet(const StageContext& context, const SolutionSet& set)
-{
-	if (set.solutions.empty())
-		return;
-
-	fs::path directory = context.pipeline.outputDirectory / "m64" / context.stage.name;
-	fs::create_directories(directory);
-
-	std::vector<M64Diff> diffs;
-	diffs.reserve(set.solutions.size());
-	for (const SolutionRecord& record : set.solutions)
-		diffs.push_back(record.m64Diff);
-
-	// On the stage's own resource: for a corner stage, a corner, where the replay is about seven
-	// times faster than on the game (915 movies in 1.2 s against 3.1 s, 2026-10-13). The movie is
-	// the same file either way: it holds only inputs, and the replay check before the export
-	// (VerifyOnGame) has kept only the solutions that end in the same state on both, which is
-	// what the file's name is made of.
-	Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
-	M64 m64 = LoadMovie(config);
-	TopLevelScriptBuilder<ExportSolutions>::Build(m64).ImportResource(context.resources[0]).Run(set.startFrame, diffs, directory);
-	std::printf("exported %llu movie(s) to %s\n", (unsigned long long)diffs.size(), directory.string().c_str());
 }
 
 int16_t FarCrossingAngle(const PipelineConfig& pipeline, int quadrant)
@@ -1442,7 +1409,8 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 {
 	if (set.solutions.empty() || context.resources.empty())
 		return;
-	const BitfsScEndingArgs args = ScEndingArgs(context, nullptr, false); // the search's own
+	BitfsScEndingArgs args = ScEndingArgs(context, nullptr, false); // the search's own
+	args.trackPlatformContacts = RecordsTrackPlatformContacts(context.stage);
 	const auto start = std::chrono::steady_clock::now();
 
 	// The solutions split among the stage's resources, taking them in turn, each resource's
@@ -1486,12 +1454,16 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 
 	// Each squish as the replay cancels it, against the search's record: on the frame the
 	// search found it, with the pyramid not Mario's platform, the first push that cancels it
-	// the search's, and Mario's speed and height after that push the search's, bit for bit.
-	// The replay plays the kind of resource the search ran on, so a squish it cancels another
-	// way is a desync, which stops the run (AGENTS.md, hard rule 1).
+	// the search's, and Mario's speed and height after that push the search's, bit for bit;
+	// and, where the resources record it, whether Mario has touched the track platform by
+	// the end of that push's frame. The replay plays the kind of resource the search ran on,
+	// so a squish it cancels another way is a desync, which stops the run (AGENTS.md, hard
+	// rule 1).
 	size_t pushes = 0;
 	size_t played = 0;
 	size_t shared = 0; // pushes of a squish that fell on the number another push of it has
+	size_t touched = 0;           // squish cancels in which Mario touched the track platform
+	size_t touchedByPushOnly = 0; // of those, the ones that touch it only on the squish's frame, under a push other than the search's
 	for (size_t i = 0; i < set.solutions.size(); i++)
 	{
 		SolutionRecord& record = set.solutions[i];
@@ -1502,6 +1474,9 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 			return it != record.metrics.end() ? it->second : std::numeric_limits<double>::quiet_NaN();
 		};
 		const auto same = [](float replayed, double recorded) { return std::bit_cast<uint32_t>(replayed) == std::bit_cast<uint32_t>(float(recorded)); };
+		// Whether Mario has touched the track platform by the end of a push's frame, the
+		// squish's own: the resource's record after it, which holds every frame before it too.
+		const auto touches = [](const BitfsScEndingPushes::Push& push) { return push.trackPlatformContact >= BitFsTrackPlatformContactFrom; };
 		char problem[320] = "";
 		if (double(solution.frame) != metric("squishFrame"))
 			std::snprintf(problem, sizeof(problem), "its inputs end at frame %lld, and it records its squish from frame %.17g", (long long)solution.frame, metric("squishFrame"));
@@ -1513,6 +1488,9 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 		else if (!same(solution.cancels.front().speed, metric("probeSpeed")) || !same(solution.cancels.front().height, metric("probeHeight")))
 			std::snprintf(problem, sizeof(problem), "after the first push that cancels the squish the replay has Mario at speed %.9g and height %.9g, the search at %.9g and %.9g",
 				double(solution.cancels.front().speed), double(solution.cancels.front().height), metric("probeSpeed"), metric("probeHeight"));
+		else if (args.trackPlatformContacts && double(touches(solution.cancels.front())) != metric("trackPlatformContact"))
+			std::snprintf(problem, sizeof(problem), "up to the first push that cancels the squish Mario's last contact with the track platform is at its index %d in the replay, and the search recorded %s",
+				int(solution.cancels.front().trackPlatformContact), metric("trackPlatformContact") != 0.0 ? "a contact" : "none");
 		if (problem[0] != '\0')
 			throw std::runtime_error("stage \"" + context.stage.name + "\": solution " + std::to_string(i) + " plays another way in the replay than in the search, a desync: " + problem);
 
@@ -1520,12 +1498,23 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 		numbers.reserve(solution.cancels.size());
 		float shortest = solution.cancels.front().distance;
 		float longest = shortest;
+		bool pushTouches = false;
 		for (const BitfsScEndingPushes::Push& push : solution.cancels)
 		{
 			numbers.push_back(push.number);
 			shortest = std::min(shortest, push.distance);
 			longest = std::max(longest, push.distance);
+			pushTouches = pushTouches || touches(push);
 		}
+		// The search knows the squish's frame only under its first push. Mario touching the
+		// track platform on that frame under any other push the row lists counts as well, so
+		// that a row without a contact has none under any of its pushes.
+		if (args.trackPlatformContacts && pushTouches && metric("trackPlatformContact") == 0.0)
+		{
+			record.metrics["trackPlatformContact"] = 1.0;
+			touchedByPushOnly++;
+		}
+		touched += args.trackPlatformContacts && metric("trackPlatformContact") != 0.0;
 		std::sort(numbers.begin(), numbers.end());
 		const size_t before = numbers.size();
 		numbers.erase(std::unique(numbers.begin(), numbers.end()), numbers.end());
@@ -1545,6 +1534,9 @@ void WorkOutPushes(const StageContext& context, SolutionSet& set)
 		count, pushes, double(pushes) / double(count), played, double(played) / double(count), seconds, threads);
 	if (shared > 0)
 		std::printf("    %zu push(es) fell on the number of another push of the same squish, and are listed once\n", shared);
+	if (args.trackPlatformContacts)
+		std::printf("    track platform: Mario touches it in %zu of the %zu squish cancel(s), in %zu of them only on the squish's frame, under a push other than the search's\n",
+			touched, count, touchedByPushOnly);
 }
 
 std::vector<BitfsScEndingPushes::Push> RowPushes(LibSm64& game, const PipelineConfig& pipeline, const StageConfig& stage, const fs::path& movie, const SolutionSet& row, const SolutionSet* input)

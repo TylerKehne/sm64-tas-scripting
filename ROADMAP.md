@@ -859,7 +859,8 @@ Goal: finish the thing the framework was built for.
       for it, a tab per run so an earlier run stays in view, and no compute taken from the
       brute forcer). The search's side is a `Visualization` (`Visualization.hpp`: the
       viewer's path and interpreter, the plot's four columns, its bin sizes, range filters,
-      and an optional fixed view, a window centered on a point that is never rescaled,
+      and an optional fixed view, a window centered on a point that a redraw goes back
+      to (at every redraw until 2026-12-07; since then only while Autoscale is ticked),
       which the maintainer asked for on 2026-09-19 so the BitFS stages show a 900-by-900
       square on the pyramid while other scripts choose their own) given to a builder's
       `Visualize()`: when the CSV opens the run writes it with the
@@ -908,7 +909,21 @@ Goal: finish the thing the framework was built for.
       up it. A plot is also redrawn once a resize has ended, not at every step of it: a
       drag of 0.6 s on a tab of 142,216 arrows redrew it seven times and now redraws it
       once. The spec of the viewer, of the database viewer and of the code they share is
-      docs/viewers.md.
+      docs/viewers.md. Since 2026-12-07 (the maintainer's asks) three things are
+      different. The arrows show Mario's velocity over the ground, not his facing and
+      forward speed. Every stage's CSV has four more columns on every row, `MarioXVel`,
+      `MarioZVel`, `MarioXzSpd` and `MarioXzYaw`, and the committed config names the last
+      two as the plot's `speed` and `angle`. The framework's defaults stay `MarioFSpd` and
+      `MarioFYaw`, so a run of another script, and a config that names neither column,
+      draw as before. A range column's "seen" is over the rows the whole filter passes,
+      its own bounds included, in place of the rule of 2026-10-17. Under that rule a
+      column with the only filter kept the range of all its values, which looked as if it
+      had not been updated. A value's count keeps its rule. And with the Autoscale box
+      unticked, no redraw changes a plot's scale. Before, a tab with a fixed view went
+      back to it at every redraw, whatever the box said, and every tab of the committed
+      config has one. CI pins the new range on its 600-row sample. The Autoscale box was
+      checked by a script outside the repository, since CI opens no window. What the four
+      columns cost is in docs/performance-changelog.md.
 
 - [x] **4.5 Base-block validation failures.** Done 2026-09-08. `ValidateBaseBlock` found
       state-bin mismatches on about 2% of shots (5 to 9 per 400-shot deterministic
@@ -2407,6 +2422,34 @@ goals are (status as stated by the maintainer, 2026-09-08):
         change is the first that can. Done when an official build's run of the committed
         config publishes its ending to the store on R2 as the stage ends, and the run's
         output says so.
+
+      Mario's velocity over the ground is in the rows, and the pipeline writes no movies
+      (the maintainer, 2026-12-07; the design, "Built"). A row has four more columns at
+      its end, `xSpeed`, `zSpeed`, `xzSpeed` and `xzYaw`: the velocity's x and z parts on
+      the frame before the squish, its size and its direction. The database viewer draws
+      its arrows from the last two, where it drew them from the facing and the forward
+      speed, and its panel's ranges are over the rows the whole filter passes (4.4). The
+      pipeline's movie export is removed, the `export` stage type and a stage's `"export"`
+      key: movies are made in the database viewer. It was checked on stores in a scratch
+      folder with a local build's run of 517 squish cancels, published once without the
+      four values and once with them. The second run's copies replaced the first's rows.
+      The four columns add 11.8 bytes to a row, measured on a run of 13,302 squish
+      cancels (docs/performance-changelog.md).
+      Open:
+      - The rows published before have none of the four columns, and the database viewer
+        does not draw them. On R2 that is every row today. A run that finds one of those
+        squish cancels again replaces its row, but few of them are found again. Whether to fill
+        the columns in for the others, and how, is the maintainer's to decide. One way:
+        `sc_db.py` plays each stored row's inputs on the game, as `m64` does for one row,
+        and publishes the row again with the four values. Another: the viewer draws such
+        rows by facing and forward speed in a colour of their own, so that the two kinds
+        of arrow can be told apart. Until then the viewer's status line gives a query
+        that draws them by facing and forward speed.
+      - A squish cancel of a run that is not published has no one-step way to a movie,
+        and a solution of a stage before the ending has none (4.44).
+      - Not run: a publish by a real official build, the store on R2, the database
+        viewer's window on a store with the columns, a rerun of a run published before
+        the export was removed, and Linux.
 
       He asked the same evening for a light app like the viewer, over the store: filters
       that make the query, SQL written by hand as well, the result drawn, and movies
@@ -5804,7 +5847,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `analysis/m64` (the fixer's dives and rollouts, the oscillations, the ending's
       leaves with their C-up) is played from the frame the movies leave the source, 3250,
       on the corner and on the game cut to the corner's objects, compared after every
-      frame; 40 of them in a test run, all with `TASFW_PARITY_MOVIE_LIMIT` 0. Since
+      frame; 40 of them in a test run, all with `TASFW_PARITY_MOVIE_LIMIT` 0. (Since
+      2026-12-07 the pipeline writes no movies, so a run adds none to that folder. The
+      harness plays what is there, and movies made from the solutions database when they
+      are put there; 4.44.) Since
       2026-11-24 the movies are sorted by the source movie each was made from, the tests'
       movie or the track movie beside it (4.28): a movie follows its own source longest,
       and the two sources part at the track platform, long before any stage's start. The
@@ -5900,8 +5946,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       are gone after the first frame, and a pointer the game had to it is null. The track
       platform's path (40 waypoints) is the level's, read from the object's start waypoint
       and re-pointed at import like the collision data; its init native, which chose path
-      and collision from the game's tables, is a refusal, and so is its moving (it spawns
-      its track balls), which the search never asks of it. What a copy reaches that the
+      and collision from the game's tables, is a refusal. Its moving was a refusal too,
+      because the game's code for it can spawn track balls. Since 2026-12-06 the corner
+      moves the platform, and only that spawn is a refusal, which BitFS's platform never
+      reaches (4.28). What a copy reaches that the
       corner has not got is a refusal (a spawn, a warp, a camera mode, a cutscene action, a
       behavior command or interaction type outside the four and the one the corner's
       scripts use); sound, the scene graph and the debug text are no-ops. Settled on the
@@ -5933,7 +5981,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       death), under the fuzz 1,000,000 identical (43,383 segments, 2,768 by the death):
       the push, the knockback, the chase, Mario's attacks on it. The track platform
       stands 3,866 units away through all of it; its behavior runs, and its moving (which
-      Mario riding it would start) is a refusal the search never meets. Tier B, the same
+      Mario riding it would start) was a refusal then, one the search never met (the
+      corner moves it since 2026-12-06, 4.28). Tier B, the same
       evening: `^BM_BitfsCorner_` and `^BM_BitfsCornerScaling` in `bench_libsm64.cpp`
       (docs/performance.md, "Tier B"), the game's rows on a corner imported from the game
       at the rows' anchor, the frame-advance rows in the 193-frame window before Mario's
@@ -8377,12 +8426,14 @@ goals are (status as stated by the maintainer, 2026-09-08):
         new. A uscz target off it needs the fixer run for that target (4.8).
 - [ ] **4.28 The track platform started.** Taken up 2026-11-24 on the maintainer's
       word: the pipeline's movie crosses the BitFS track platform on its way to the
-      pyramids without starting it, and the setup is wanted with it started. The movie,
-      a rule for the stages and a change to the layout check are done, and `config.json`
-      names the movie since 2026-11-24 (the maintainer's switch: the movie, the stages'
-      start at frame 3279, and the corner's objects without the platform). One thing is
-      open on it: the corner cannot move the platform. The first oscillation, which found
-      nothing from the track movie's hand-over at first, is done (below).
+      pyramids without starting it, and the setup is wanted with it started. The movie
+      and a change to the layout check are done, and `config.json` names the movie
+      since 2026-11-24 (the maintainer's switch: the movie and the stages' start at
+      frame 3279). The corner moves the platform since 2026-12-06. The rule that kept
+      the stages away from the platform until then is gone, and a squish cancel says
+      instead whether Mario touched it (all three below). The first oscillation, which
+      found nothing from the track movie's hand-over at first, is done too. What is
+      open is listed at the item's end.
 
       **The movie.** `movies/bitfs-pyramid-track-jp.m64`, the track movie, is the
       pyramid movie (`bitfs-pyramid-jp.m64`) with the platform started. The
@@ -8412,37 +8463,330 @@ goals are (status as stated by the maintainer, 2026-09-08):
       behind lands 8 units further on and stops a frame early; he is held 1.5 units
       ahead in that slide kick.
 
-      **The rule.** In the stages before the ending Mario may not come within 50 units
-      in z of the platform's wall on the pyramids' side (the maintainer, 2026-11-24):
-      `trackPlatformClearance` in the fixer's and the oscillation stages' arguments, 50
-      when absent, 0 for none (`BitFsNearTrackPlatform`, `BitFsObjects.hpp`). The
-      platform's track runs at z = 0 and its box reaches 306 units to that side, so the
-      wall is at z = -306 wherever the platform is and the limit is z = -356. A wall
-      reaches Mario from 50 units, so inside the limit he can neither touch the wall
-      nor be over the platform's top. The rule asks only his z, so it is the same on
-      either movie and at whatever frame the platform passes. In corner 3 it never
-      applies. A pyramid tilted toward +z by 0.2 or more has its top's +z edge inside
-      the 50 units, so in corners 1 and 4 the rule also refuses the part of the top
-      beside that edge. The `tilt-target` stage type has no such rule: the Tier D
-      workloads run it, and their counts are the baseline's.
+      **The rule, removed 2026-12-06.** From 2026-11-24 the stages before the ending
+      kept Mario 50 units in z from the platform's wall on the pyramids' side (the
+      maintainer's rule: `trackPlatformClearance` in the fixer's and the oscillation
+      stages' arguments, 50 when absent, 0 for none). The platform's track runs at
+      z = 0 and its box reaches 306 units to that side, so the wall is at z = -306
+      wherever the platform is, and the limit was z = -356. A wall reaches Mario from
+      50 units, so inside the limit he could neither touch the wall nor be over the
+      platform's top. The rule was there because the corner could not move the
+      platform: it kept the corner and the game in agreement. In corner 3 it never
+      applied. In corners 1 and 4 it also refused the part of the top beside the +z
+      edge, once the pyramid was tilted toward +z by 0.2 or more.
+
+      The maintainer took the rule out on 2026-12-06, with the request for the contact
+      flag below: "We also can remove the rule we have to auto fail if Mario gets past
+      a certain Z during the oscillations". The corner moves the platform now, so
+      nothing needs the rule, and a contact is recorded instead of refused. The rule is
+      out of the oscillation stages, and out of the fixer too, which asked the same of
+      its rest and its hand-over. The fixer's part is the agent's reading of that
+      sentence; it has the same reason, and the flag covers the fixer's frames. The
+      setting, the check (`BitFsNearTrackPlatform`) and its test case are gone. A
+      config that still names `trackPlatformClearance` is refused for an unknown key.
 
       **The layout check** no longer asks the platform's home, only its behavior
       (`BitFsObjects.hpp`): once the platform has started, the game moves its home along
       the track with it, every 300 units.
 
-      **Open: the corner and the moving platform.** The corner refuses a moving track
-      platform ("the track platform moving (its track balls)"), so on the track movie
-      the config's `objects` have to leave `trackPlatform` out. They are stated once at
-      the config's top level since 2026-11-24, for every corner stage, so that is one
-      line. Before the
-      ending the rule above keeps Mario out of the platform's reach, so the corner and
-      the game agree. In the ending they need not: a Mario who meets the platform on the
-      game does not meet it on the corner, and the replay on the game drops that
-      solution. Measured 2026-11-24 on the track movie with the fixer's `minXzSum` at 0.52: the oscillation stage reached its 1,000 solutions, the final oscillation handed over 100 crossings in its usual cell, (-0.18, -0.49), and the ending found 53 squish cancels in its 500,000 shots, all 53 of which replayed on the game. None of them met the platform, then; one run does not say how often one would. Done when: the corner moves the platform
-      as the game does. That is `platform_on_track_update_pos_or_spawn_ball` from the
-      decomp's `object_helpers.c`; this platform's parameters spawn no balls, so the
-      spawn can stay a refusal. The parity harness is then run on the track movie with
-      the platform among the objects, Mario on it and beside it.
+      **Done 2026-12-06: the corner moves the platform.** Until then the corner refused
+      a moving track platform ("the track platform moving (its track balls)"). On the
+      track movie the config's `objects` therefore left `trackPlatform` out, and a
+      Mario who met the platform on the game did not meet it on the corner: the replay
+      on the game dropped such a solution. Measured 2026-11-24 on the track movie with
+      the fixer's `minXzSum` at 0.52: the oscillation stage reached its 1,000
+      solutions, the final oscillation handed over 100 crossings in its usual cell,
+      (-0.18, -0.49), and the ending found 53 squish cancels in its 500,000 shots, all
+      53 of which replayed on the game. None of them met the platform, then.
+
+      The movement is the decomp's own text now:
+      `platform_on_track_update_pos_or_spawn_ball` and `obj_perform_position_op`,
+      copied into the corner's `obj_behaviors_2.inc` from `src/game/obj_behaviors_2.c`
+      (this item named `object_helpers.c`; that was wrong). BitFS's platform asks for
+      no track balls, so the spawn the movement could reach stays a refusal. The
+      committed config and the determinism check's config have `trackPlatform` among
+      their `objects` again.
+
+      Two faults in how the corner ran the platform came out with it. The platform's
+      script calls four natives: two before its loop, and in the loop its update and
+      `load_object_collision_model`. The corner took both of the loop's for the
+      update. So it ran the update twice a frame, and it never loaded the platform's
+      triangles: on the corner Mario would have walked through the platform. Nothing
+      had shown it. On the pyramid movie the platform waits far from Mario, and a
+      waiting platform's update does nothing without him. The natives are run by their
+      place among the four now, and a test checks that the game's script has four
+      (`test_bitfs_corner.cpp`).
+
+      The fuzz against the platform's walls found one more difference, which is not
+      about the platform. A slide that hits a wall sets a particle flag at any speed on
+      the JP game, and only over 16 of speed on the other versions. The copies keep
+      the decomp's `VERSION_JP` branches with no version defined, so they had the
+      other versions' form. At that branch the corner now asks which game its level
+      was read from (`gameIsJapanese`: the JP game does not export
+      `play_knockback_sound`). The search does not read particle flags, so no result
+      was wrong.
+
+      All 40 `VERSION_JP` branches of the `.inc` copies were then read, one by one.
+      37 are left as they are. They differ in a sound or a definition only, or they
+      are in something the corner cannot reach: a pole, the jump out of water, a
+      throw, the wind, the wing cap, and an object over a death plane, which BitFS's
+      collision has none of. Two more leave different state on a frame the corner can
+      reach: Mario falling asleep, and sleeping lying down, each set a sound flag
+      differently on the JP game. He falls asleep only after about 1,070 idle frames
+      on the level's own ground, never on an object's surface, so no search and no
+      fuzz segment got there. A parity case now does (`test_libsm64_parity.cpp`, "as
+      Mario falls asleep on the level's ground"): 6,000 neutral frames from the
+      plateau before the first pyramid, 5,047 of them asleep and 2,922 lying down. It
+      differed from the JP game at the first frame of falling asleep (Mario's flags
+      0x20111 on the game, 0x111 on the corner), and agrees since those two branches
+      ask `gameIsJapanese` too. The fuzz's report counts frames on a ledge and frames
+      asleep since then. Ledge grabs were the other suspect: the platform's walls
+      have ledges, and one case has 201 ledge frames in its 6,000. The only version
+      branch at a ledge grab is the one after a jump out of water.
+
+      The parity harness on the track movie (`test_libsm64_parity.cpp`), with the
+      platform among the objects: a million fuzz frames in each case on 2026-12-06,
+      with no difference from the game, and no refusal but the bully's death in the
+      last case, which ends a segment there.
+
+      | Case | Frames that end with Mario on the platform | With one of its triangles his floor, wall or ceiling |
+      |---|---|---|
+      | The platform starts under Mario, neutral inputs (the game cut to the corner's objects) | 1,000,000 | 1,000,000 |
+      | The same under the fuzz | 934,230 | 937,392 |
+      | The platform passes the pyramid, under the fuzz (the whole game) | 9,096 | 10,510 |
+      | The platform put beside Mario at every segment's start, somewhere else each time | 1,433 | 28,939 |
+      | The same with the bully placed on Mario as the ending's probe places it | 15,440 | 66,174 |
+
+      The exported solution movies made from the track movie are played with the
+      platform among the objects too. And the corner replays the track movie itself
+      from frame 3110, before the platform starts, to the stages' start at 3279, with
+      its Mario the game's on every frame (`test_bitfs_corner.cpp`).
+
+      **Built 2026-12-06: a squish cancel says whether Mario touched the platform, and
+      where the platform was.** On the maintainer's request of that day: a flag on the
+      squish cancels in which Mario interacted with the track platform at any point,
+      not counting the activation at the beginning; the detection in the corner, on
+      the wall and floor triangles within a frame; and the flag in the solutions
+      database's schema, with the platform's index on the last frame, stored even when
+      it is 0.
+
+      The index. "The track platform index" is taken to be the frame number of
+      STROOP's track platform table: how many times the platform has updated since its
+      last frame at rest. It is 0 while the platform waits, 1 on the frame it starts,
+      when only its action changes, and one more on every frame after that, on each of
+      which it moves 10 units. The game keeps no such number. It does count the same
+      moves for the track balls, shown or not: the distance since the last ball, which
+      starts again at 300 units, and a count of the balls. The index is read off those
+      two fields (`BitFsTrackPlatformIndex`, `BitFsObjects.hpp`), so no script counts
+      frames, and a paused frame, on which the platform does not update, does not
+      count. A lap of the track is 1,081 moves. The game keeps the count of the balls
+      in 16 bits, so the index starts again from 1 after 1,966,080 moves, about 18
+      hours of play. `test_libsm64_track_movie.cpp` checks the index against a count
+      kept frame by frame on the game, a pause among the frames. On the track movie
+      the platform starts at frame 3116. Its index is 148 at frame 3263, where the
+      pipeline's corners are imported, and 164 at the stages' start.
+
+      The contact. The game's state shows what Mario touches when a frame ends: his
+      floor, his wall, his ceiling and his platform. His update makes collision checks
+      from its start to its end. Before his action runs, the game pushes him out of
+      the walls near him and finds his floor and his ceiling
+      (`update_mario_geometry_inputs`), and it keeps none of those walls. The action
+      then moves him in up to four quarter steps, each with checks of its own. So what
+      he met on the way is gone by the frame's end. The track movie has such a frame.
+      The last frame that ends with the platform under Mario is 3132, at index 17. On
+      the next frame
+      he is still over the platform when his update begins and has walked off it when
+      the frame ends, and the game's state shows nothing of the platform. That is why
+      the detection is the corner's, as the maintainer expected it would have to be. A
+      contact is a collision check of Mario's that accepts one of the platform's
+      triangles: a wall that pushes him, or the first floor or ceiling a search of the
+      objects' triangles stops at, however far from him. The three copied list
+      searches note it where they accept a triangle (`NoteContact`). A frame with a
+      contact writes the platform's index into the corner's state
+      (`trackPlatformContactIndex`, -1 for none). The record is part of a savestate,
+      and a script reads it through `ReadState` like any symbol. The checks another
+      object's update makes are not Mario's and are not noted: the bully looks for its
+      own floor and walls. The camera's are not Mario's either. The C-up mode looks
+      for room for the camera when it ends, after the frame's record is taken, so
+      those checks are never recorded.
+
+      The activation. A contact counts from the platform's index 100 on
+      (`BitFsTrackPlatformContactFrom`). The maintainer asked for such a threshold and
+      named no number; 100 is the agent's choice, from the numbers that follow. Mario
+      starts the platform by standing on it,
+      and in the track movie his last contact with it then is at index 18, on frame
+      3133. At index 100 the platform has moved 1,000 units of the 2,300 to where it
+      comes alongside the first pyramid, at about index 230. The pipeline's corners
+      are imported at index 148, so on the committed config every contact a stage
+      records counts.
+
+      What the flag covers. The ending's corner plays every frame from its import on:
+      the fixer's and the oscillations' inputs, then its own. So the flag covers them
+      all, up to the frame before the squish. The squish's own frame is played only by
+      the probe, under a bully push, so the probe reads the record after that frame
+      too. After the search the pipeline plays every other push that cancels the
+      squish (4.31), and sets the flag where Mario touches the platform under one of
+      those. A row without a contact has none under any push it lists. The stage
+      prints the count: "track platform: Mario touches it in n of the m squish
+      cancel(s), in k of them only on the squish's frame, under a push other than the
+      search's". The replay of the pushes also checks the flag against the search's
+      record, with the squish's other values, and a difference stops the run as a
+      desync.
+
+      Where a value is left out. The contact is known only to a stage on a corner with
+      the platform among its objects. A stage on the game, or on a corner without the
+      platform, leaves `trackPlatformContact` out. `trackPlatformIndex` is left out on
+      a corner without the platform. The solutions database has both as columns at the
+      end of its squish cancels, a boolean and an integer, empty where the solution
+      has no value and in every row published before. A run that has the values
+      replaces stored rows of the same squish cancels that lack them, by the rule for
+      duplicates (4.7): checked in a scratch store with two runs of the determinism
+      check's config, where the second run's 61 rows replaced the first's.
+
+      That the record misses nothing is checked without the game, which has no record
+      to compare with. Two corners play the same fuzz from one frame of the track
+      movie, one with the platform and one without it, and the platform is put beside
+      Mario at every segment's start. On every frame with no contact recorded so far
+      the two have to be the same, Mario, the pyramids and the camera. No game is
+      played, so the run is twenty times the fuzz's frames. On 2026-12-06, at
+      `TASFW_PARITY_FRAMES` of a million: 20,000,000 frames in 362,363 segments;
+      13,426,429 frames before a contact, every one the same on both corners; 169,463
+      segments with a contact, 161,537 of which end with the two corners different.
+      So the record is not empty either: nearly every contact it has changed what
+      followed. A second run places the bully on Mario for one frame, as the probe
+      does, with the platform beside them: 831,308 such frames, 112,088 of them a
+      knockback; 23,954 with a contact recorded, after 23,287 of which the two Marios
+      differ; the other 807,354 the same on both corners. That is the case of the
+      bully's own checks, which are not recorded: on the one frame the probe plays,
+      nothing the bully met reaches Mario.
+
+      On the committed setup no squish cancel touches the platform. An ending of
+      100,000 shots from 40 hand-overs of 2026-12-06, with the platform among the
+      corner's objects: 13,060 squish cancels in 92 s of search, all 13,060 reproduced
+      by the game, none with a contact, under any of their 536,714 pushes. On the
+      frame before the squish Mario was at z from -509.7 to -483.0, so 177 to 204
+      units from the platform's wall, and the platform's index was 496 to 523. The
+      1,495 squish cancels off a dive recover have an index 3 lower than the frame
+      count gives, the three frames of their pause. The determinism check's run, on
+      the fourth example movie, has the platform on its second lap: 61 squish cancels,
+      the index 1,321 in each, no contact. With the platform among that run's objects
+      its solutions, counts and first movie are the same as without it: 61 solutions,
+      95,964 blocks, 962,814 scripts, 9,483,764 frame advances, 5,149 saves and
+      1,412,670 loads, in 25 to 26 s either way.
+
+      What it costs (docs/performance-changelog.md, 2026-12-07). The record adds
+      nothing to a savestate: it is in six bytes of the corner's state that were
+      padding, and the state is 41,904 bytes as before. A frame with the platform far
+      from Mario costs what it did, 1.80 us on the perf suite's corner row before and
+      after. With the platform among the corner's objects and passing the pyramid, a
+      frame costs about a tenth more, 1.50 us against 1.34. That is the platform's
+      update, its ten triangles while Mario is within 1,000 units, and his checks
+      that look at them. The committed `dr` stage takes 1.1% longer with the platform
+      among its objects than without it, for the same search. Two rows of the perf
+      suite measure the frame both ways from now on
+      (`BM_BitfsCorner_TrackFrameAdvance`; docs/performance.md, Tier B).
+
+      Checked again on the build as it is now, 2026-12-07. The long runs above were
+      made on 2026-12-06. After them the record was moved inside the state, into
+      those six bytes, and the two sleeping branches were changed. So the corner's
+      cases were run once more at a million frames each (`TASFW_PARITY_FRAMES`, the
+      test filter `*BitfsCorner*,*track*`): the parity cases with the game, on the
+      pyramid movie and on the track movie, and the two runs of the corner with the
+      platform against the corner without it. All 22 test cases passed, 704
+      assertions, and every count of those long runs came out as given above.
+
+      The pipeline's own cases (`bitfs-turn --test`, MSVC) were run on that build too,
+      all but the every-corner case: 34 cases in 39 minutes. One failed because of
+      this change and is fixed. The push export's case works the pushes out a second
+      time on three copies of the game, to show that the corner gives the game's
+      pushes. It did that under the stage's own config, which says corner, so the
+      pushes asked the game for the corner's record of the contacts and the game has
+      no such symbol. The case's game context now names a stage on the game
+      (`Tests.cpp`), and the four export cases pass. Three more cases fail, and fail
+      on the commit before with the same output line for line (4.43). Two of them
+      show something about this change. The fixer's regime case runs on the game, in
+      all four corners. It solves the same 22 of its 26 sub-cases, with the same
+      hand-overs and the same frame advance counts. So taking the rule out changed
+      nothing there, in corners 1 and 4 either, where the rule could apply. The five
+      hand-overs case runs the fixer and the oscillation stage on the corner, in
+      corner 3. With the platform among the corner's objects it gives the same
+      hand-overs and the same first oscillations as the commit before gives without
+      it.
+
+      The checks before the quarter steps. The maintainer asked (2026-12-07): "it's
+      not just quarterframes but also the initial pre-qf check in update geo inputs,
+      is that also accounted for?" It is, because of where the note is made: inside
+      the three list searches, which every check of Mario's goes through, not in the
+      code of a step. A test case of its own now shows it (`test_libsm64_parity.cpp`,
+      "a wall of the track platform that pushes a standing Mario before his action
+      runs is a contact"). An idle Mario takes no step, so the checks before his
+      action are the only ones his update makes. The platform is written beside him
+      with a wall of its box 30 units away. The game moves him 14.9 units, out to 50
+      from the wall, and nothing it keeps of him shows the platform afterwards. The
+      corner moves him the same way and records the contact at the platform's index,
+      366. With the wall 80 units away nothing is recorded. The long run of the
+      corner with the platform against the corner without it checks the same thing
+      less directly: a push that was not recorded would move one Mario and not the
+      other. Both compilers pass the whole suite with the new case, 148 test cases
+      and 8,041 assertions.
+
+      Listing Mario's checks outside a step for that answer showed a wrong comment in
+      `BitfsCornerGame.hpp`. It said the camera makes no check in the modes the
+      corner has. The C-up mode's exit makes some. They were never recorded, and the
+      comment now says why.
+
+      A punch and a push. The maintainer named two more interactions (2026-12-07): a
+      punch, which can collide with a wall, and a bully push of the probe that takes
+      Mario into the track platform and still cancels the squish. He ruled: "if any
+      successful probes involve the track platform the flag should be set". The code
+      already did both, for the reason above: each is a wall check through the same
+      list search, and the flag is set under any push a row lists. But no test showed
+      either, and no run had ever had such a push. Two tests show them now.
+
+      The punch (`test_libsm64_parity.cpp`, "a punch that finds a wall of the track
+      platform is a contact"). While Mario punches, the game looks for a wall within
+      5 units of a point 50 units ahead of him and 80 above his feet
+      (`check_kick_or_punch_wall`). It does so before his action runs, in no step.
+      The ending punches on purpose, in its `PUNCH_CANCEL` move. The test writes a
+      wall of the platform 2 units past that point before every frame of a standing
+      punch, on the game and on the corner. The wall's lower edge is 76 units above
+      Mario's feet, over the 60 his own checks reach to. Four frames after the B
+      press the game turns the punch into the moving punch, at a speed of 39
+      backward. The corner's Mario is the game's on every frame. The corner records
+      the contact on that frame and not before, at the platform's index, 370. On
+      that frame Mario slides 13 units up the slope, so the test follows his quarter
+      steps: each is still under the wall or too far from it, and the punch's check
+      is the only one that can have found it. With the wall 12 units past the point
+      the punch finds nothing and nothing is recorded.
+
+      The push (`bitfs-turn --test`, "export-pushes: a push that takes Mario against
+      the track platform makes the squish cancel one that touched it"). The bully's
+      push ends with a wall check where it lands Mario (`push_mario_out_of_object`).
+      The test runs the ending from the fourth example's last crossing three times,
+      300 shots each, every run on a corner of its own. The first run is the stage
+      as it is: 11 squish cancels, none with a contact. Before the other two the
+      platform is written onto the corner, before any script, on a track of the
+      test's own, so that a wall of it arrives beside the squish on the squish's
+      frame. A wall pushes Mario out from 50 units. In the second run the wall is at
+      x -2314, where only the longest pushes land him within 50 of it. That run has 8
+      squish cancels. The search set a contact on none, and working out the pushes
+      afterwards set it on 5; the other 3 have none. In the third run the wall is at
+      x -2246, just within 50 of where the search's own push lands him. That run has
+      4 squish cancels, and the search set the contact on all 4. In 2 the contact was
+      made under the search's own push. In the other 2 Mario's own frames had made
+      one already: the wall passes through the low end of the squish edge, where he
+      runs before he leaves it. Those contacts are at the platform's index 1,311 and
+      1,318, and the frame before the squish has 1,321. The test tells the two kinds
+      apart by the corner's record at the squish cancel's last frame, before any
+      push. The three runs' searches differ, because the platform is in the way of
+      other states of the search too. In all three runs the replay of the pushes
+      agreed with the search about the contact; a difference there stops a run as a
+      desync.
+
+      Both compilers pass the suite with the punch's case, 149 test cases and 8,193
+      assertions. `bitfs-turn --test` has 36 cases now. Its three export-pushes
+      cases pass on both compilers, 3,756 assertions in 15 seconds. Its other cases
+      were not run again: only `Tests.cpp` and a test file changed.
 
       **Done 2026-11-24: the first oscillation from the track movie's hand-over.** On
       the track movie the pipeline did not get past the first oscillation ("no solutions
@@ -8527,6 +8871,39 @@ goals are (status as stated by the maintainer, 2026-09-08):
 
       Not built: a US track movie. `m64splice` would make one from `1keyU.m64` and the
       track movie, as it made `bitfs-pyramid-us.m64`; nothing needs it yet.
+
+      Still open, from the work of 2026-12-06:
+
+      - The threshold is one number in the code, 100, and a row stores only the flag.
+        A reader who wants another threshold cannot have it from the store. Storing
+        the index of Mario's last contact itself (empty for none) would allow that,
+        and the flag would then be a comparison a view makes. Not built: the
+        maintainer asked for a flag.
+      - Two squish cancels are duplicates by their state, and the state does not
+        hold the two new values (4.7). The store keeps one copy, with that copy's
+        own inputs, contact and index. A second copy that reached the same state
+        another way is left out, also when it differs in the contact (only one of
+        the two touched the platform on its way) or in the index (one of them
+        paused and the other did not, or they come from two source movies). No such
+        pair has been seen.
+      - The record is of Mario's own collision checks. The probe's bully makes its
+        own after Mario's update, unrecorded. With `probeFrames` at 1, the committed
+        value and the default, nothing the bully met can reach Mario, which the
+        second control run above shows. With more frames a bully that met the
+        platform could push him differently on a later frame with no contact
+        recorded. A stage that raises `probeFrames` needs the bully's checks
+        recorded as well.
+      - The stage's CSV has no column for either value, so the viewer of a run
+        cannot filter by them; the database viewer can. `scripts/ending_coverage.py`
+        does not count them either.
+      - The corner's parity with the US game is checked by nothing. The copies have
+        the other versions' form of every `VERSION_JP` branch but the three that ask
+        `gameIsJapanese`, so on the US game the corner should be right as it was.
+        But every parity case runs on the JP game: the tests' run on the US game is
+        five cases, none of them a parity case.
+      - The corner test's contact case and the control runs need the track movie
+        and the JP game. Nothing runs them on the US game: there is no US track
+        movie (above).
 - [ ] **4.29 A hand-over that already runs at the leg's speed gives the first oscillation
       two states to start from.** Found 2026-11-24 (4.28). The fixer hands Mario over
       running, 5 or 6 frames after the rest. Taken 6 frames after it he already has the
@@ -10662,6 +11039,128 @@ goals are (status as stated by the maintainer, 2026-09-08):
       where one exists.
 
       Done when: a run of each workflow has no Node.js 20 warning.
+
+- [ ] **4.41 A save row of the perf suite takes two different times on one binary.**
+      Found 2026-12-07 measuring the track platform's contact record (4.28;
+      docs/performance-changelog.md). `BM_BitfsCorner_SaveErase` took 0.68 us when its
+      baseline was saved and 0.89 us in the whole run minutes later, on the same
+      binary, and the gate flagged it. The cause is the heap, not the corner. Every
+      save allocates two small nodes, one in each of the slot manager's two index maps
+      (`slotIdsByLastAccess`, `slotLastAccessOrderById`), and the erase frees them.
+      The pair costs about 120 cycles or 580 to 720. Which one depends on how many
+      blocks of that size the process has live when the row starts: holding 64 more
+      turns either state into the other. That count follows from everything the
+      process allocated before, down to the size of its environment. The state's copy
+      costs the same in both states. So a row of this shape can differ by 30% between
+      two launches, or change when a benchmark is added elsewhere: `SaveErase` on every
+      resource, `SlotManager_CreateErase`, `Resource_SaveLoadState`. The shifts of
+      `Resource_SaveLoadState` on record as code layout (149 to 340 ns) are the size of
+      this one and may be this; that is not measured. A search is not affected as a
+      rule: its count of live nodes changes all the time.
+
+      Two fixes, either or both. One is in the suite: such a row measures at a few
+      counts of held nodes and reports the fastest, with every allocating row's
+      baseline saved again (`tasfw-perf`, docs/performance.md). The other is in the
+      slot manager: a save allocates nothing. Its pool already keeps the state's own
+      map node since 2026-10-11 (`std::map::extract`); the two index nodes could be
+      kept the same way. That is a measured optimization in `tasfw-core` behind an
+      unchanged interface, with the suite's delta table (hard rule 8), and it takes
+      two allocations off every save of a search as well.
+
+      Done when: the corner's `SaveErase` row has no slow state left. Launched with a
+      padding environment variable of every size from 0 to 64 characters, in steps of
+      8, it takes the same time each time, within the spread between its repetitions
+      (docs/performance.md, "Noise control", has how that is launched).
+
+- [ ] **4.42 A whole save of the perf baselines.** Since 2026-12-07 a full perf run
+      reports two regressions on unchanged code and exits non-zero
+      (docs/performance.md, "Running the suite"). They are
+      `BM_Framework_PyramidOscillation`, about +320% on both compilers (4.19), and
+      `BM_Scattershot_UpsertBlock_Redundant`, about +14% on MSVC. Both are measured
+      against the reference binaries of 2026-09-15, and a save of one family leaves
+      those binaries as they are. A whole `scripts\perf.ps1 -SaveBaseline` on each
+      compiler replaces them with the current build's, and both rows are then compared
+      with their own code. The track platform's change (4.28) saved only the families it
+      moved. A whole save rewrites every baseline file of both compilers, and the
+      binaries it keeps are better built from a merged commit than from a change
+      still under review.
+
+      Done when: a full run on each compiler, made right after the save, reports no
+      regression, and docs/performance.md and the known problem in AGENTS.md no longer
+      list the two rows.
+
+- [ ] **4.43 Three more cases of `bitfs-turn --test` fail on the committed config.**
+      Found 2026-12-07, running the cases for the track platform's contact record
+      (4.28). AGENTS.md knew of one failing case, the every-corner one (4.20). The
+      other 34 cases the suite had then take 39 minutes, and three of them fail (a
+      36th case, which passes, was added later that day; 4.28). The commit before that
+      change, `a73e1ad`, with its own config, fails the same three with the same
+      output line for line. So they are older than the change. How much older is not
+      known: no CI job runs these cases, and they take too long to run with every
+      change.
+
+      - "are-fixer: the refusals, before any frame", 2 checks. The case starts the
+        fixer at frame 3275 and expects the refusal "the start frame is not the run
+        before the dive, the dive or its slide". Frame 3275 is the rollout in the
+        pyramid movie. The config has named the track movie since 2026-11-24, in which
+        everything from the slide kick on is 29 frames later. Its frame 3275 is the
+        pyramid movie's 3246: four frames before the stage's start, in the run before
+        the dive. So the fixer accepts it. The case should take its frame from the
+        stage's start frame, 25 frames after it on either movie.
+      - "are-fixer: the regime: every corner, the tolerances, the tilt floors and the
+        start frames", 4 of its 26 sub-cases not solved: corner 1 at the tilt floor
+        0.60, exact and within 100 ULPs, corner 2 at 0.60 within 100, and corner 4 at
+        0.50 with two fine frames. For all four the fixer prints "not solved in 0
+        landing and 0 turn rounds". The regime was measured on the pyramid movie
+        (2026-10-06; 4.8). Whether the track movie's approach cannot
+        reach those rests, or the fixer could reach them and does not, has not been
+        looked into.
+      - "dr-oscillations: the first oscillation comes from each of five hand-overs, on
+        the config's own settings", 2 checks. The five hand-overs give 378, 307, 78,
+        94 and 108 first oscillations within 4,000 shots. The case asks for 100 from
+        each, and had 1,000, 570, 356, 247 and 209 when it was written (2026-11-24,
+        4.28). The config and the oscillation scripts have changed since then. Which
+        change lowered the yield has not been looked into.
+
+      The committed target normal changed later that day (the maintainer), from
+      (-0.357264161, -0.190210417) to (-0.364964161, -0.193210417). The numbers above
+      are the old target's. At the new one the same three cases fail, and the other
+      32 of the suite's 35 pass, the every-corner case left out (34 minutes). The
+      fixer's two cases fail in the same checks, the regime in the same four
+      sub-cases. The five hand-overs give 256, 159, 126, 91 and 36 first
+      oscillations: two are under 100 again, now the last two.
+
+      Done when: each of the three passes on the committed config. That is by a fix
+      of the case's frame, of the fixer or of the stage, or by an expectation measured
+      again and written into the case with its reason. AGENTS.md's known problem then
+      lists only what is left.
+
+- [ ] **4.44 Movies that only the pipeline's export made.** Found 2026-12-07, when the
+      pipeline's movie export was removed on the maintainer's ask (4.7). A movie is now
+      made in the database viewer, or by `sc_db.py m64`, from a published squish
+      cancel's row. Three things had their movies from the export and have nothing in
+      its place:
+
+      - A squish cancel of a run that is not published, a local build's among them.
+        `bitfs-turn --export-row` makes its movie from a solutions file that holds that
+        one solution. No command cuts that file out of a stage's solutions file, so it
+        is written by hand. `sc_db.py` has code that does it for the rows of a rerun
+        (`read_solution`).
+      - A solution of a stage before the ending: the fixer's hand-over, an
+        oscillation's crossing. `--export-row` checks a squish cancel's ten values and
+        refuses a solution without them. Such a solution's inputs are the first part of
+        the movie of every squish cancel found from it, which is how they can be
+        watched today.
+      - The parity harness's movie set (4.13). It plays the movies under
+        `analysis/m64`, and every run of the pipeline added to them. The folder now
+        keeps what it has. Movies made from the database serve when they are put there:
+        each holds the inputs of the stages before the ending and then the ending's.
+        The inputs of a new move reach the set only that way.
+
+      Done when: a command writes the movie of solution `n` of any stage's solutions
+      file, checked on the game as `--export-row` checks a row where the solution has a
+      squish cancel's state; and the docs name the one place the parity harness's movies
+      come from. Or the maintainer decides that one of the three is not wanted.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

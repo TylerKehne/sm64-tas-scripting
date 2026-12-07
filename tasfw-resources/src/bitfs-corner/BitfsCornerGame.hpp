@@ -67,6 +67,17 @@ public:
 
 	// --- The game's memory beside the state: the level, the pool, the transients.
 	const BitfsCornerLevel& level;
+	// Whether the level was read from the JP game. The copies keep the decomp's VERSION_JP
+	// branches and no version is defined, so each is compiled in its form for the other
+	// versions. Of the 40 the .inc copies had, 37 are left that way: they differ in a sound
+	// or a definition only, or are in something the corner cannot reach: a pole, the jump
+	// out of water, a throw, the wind, the wing cap, an object over a death plane (BitFS has
+	// none). The other three leave different state on a frame the corner does reach, so
+	// there the copy asks this instead: a slide that hits a wall (mario_actions_moving.inc,
+	// a particle flag), and Mario falling asleep and sleeping lying down
+	// (mario_actions_stationary.inc, a sound flag each). A copy that gains a VERSION_JP
+	// branch needs the same reading.
+	const bool gameIsJapanese;
 	Object gObjectPool[OBJECT_POOL_CAPACITY] = {};
 	// The static surfaces are the level's; the game's pool and partition are read through
 	// these as its code reads them.
@@ -232,11 +243,13 @@ public:
 	{
 		Refuse("spawning a star");
 	}
-	// The track platform's balls (object_helpers.c), spawned as it moves or resets: the
-	// platform moves when Mario rides it, which the search never does.
-	void platform_on_track_update_pos_or_spawn_ball(s32, f32, f32, f32)
+	// The track platform's balls, which mark the track ahead of a platform whose parameters
+	// ask for them. BitFS's do not, so its movement (obj_behaviors_2.inc's
+	// platform_on_track_update_pos_or_spawn_ball) never reaches the spawn.
+	const BehaviorScript* bhvTrackBall = nullptr;
+	Object* spawn_object_relative(s16, s16, s16, s16, Object*, s32 model, const BehaviorScript*)
 	{
-		Refuse("the track platform moving (its track balls)");
+		Refuse(("spawning an object (model " + std::to_string(model) + ")").c_str());
 	}
 	void debug_print_speed_action_normal(MarioState*) {}
 	s32 gDebugLevelSelect = FALSE;
@@ -343,6 +356,55 @@ public:
 	void stub_debug_5() {}
 	void try_print_debug_mario_object_info() {}
 
+	// --- Mario's contacts with the track platform (BitfsCornerMem::Globals,
+	// trackPlatformContactIndex). The game keeps only what Mario's floor, wall and ceiling
+	// are when a frame ends, and his update makes collision checks from its start to its
+	// end. Before his action runs, the game pushes him out of the walls near him and finds
+	// his floor and his ceiling (update_mario_geometry_inputs), and it keeps none of those
+	// walls. The action then moves him in up to four quarter steps, each with checks of its
+	// own, and some actions make more: a bully's push out of it, a punch at a wall, the
+	// floor around him for his model's tilt. So a triangle he met on the way is gone from
+	// the game's state by the frame's end. The corner sees every check, and records the
+	// contact here: the note is made inside the three searches every check goes through,
+	// not where a step calls them.
+	//
+	// A contact is a collision check of Mario's that accepts one of the platform's
+	// triangles: a wall that pushes him, or the first floor or ceiling a search of the
+	// objects' triangles stops at, however far from him. The copied checks call NoteContact
+	// where they accept a triangle (surface_collision.inc). On a frame with no contact
+	// every check of Mario's passed over the platform's triangles, and so found what it
+	// would have found without the platform.
+	//
+	// Mario's checks are those of his own update and of the check for the platform he
+	// stands on, which comes after the objects' updates (update_mario_platform). Another
+	// object's update makes checks for itself, the bully's for its floor and walls. The
+	// camera's checks are not Mario's either: the C-up mode looks for room for the camera
+	// when it ends (exit_c_up). They come after the frame's record is taken (BitfsCorner.cpp,
+	// Frame), and a frame begins its record again before Mario's update, so they are never
+	// recorded.
+	static constexpr int TrackPlatformSlot = 85; // BitfsCornerLevel::ObjectSlots
+	bool anotherObjectsUpdate = false; // a behavior other than Mario's is running: its checks are its own
+	bool touchedTrackPlatform = false; // a check of Mario's accepted one of its triangles on this frame
+	void NoteContact(const Surface* surface)
+	{
+		if (surface->object == &gObjectPool[TrackPlatformSlot] && !anotherObjectsUpdate)
+			touchedTrackPlatform = true;
+	}
+	// The track platform's index: how many times it has updated since its last frame at
+	// rest, 0 while it waits. On its first update it only changes its action, and on every
+	// one after that it moves 10 units along its track. The game counts those moves on the
+	// object for the track balls: the distance since the last ball, which starts again at
+	// 300, and a count of the balls. The scripts work the index out the same way from the
+	// same two fields (BitFsObjects.hpp, BitFsTrackPlatformIndex). The game keeps the count
+	// in 16 bits, so the index starts again from 1 after 1,966,080 moves, about 18 hours.
+	s32 TrackPlatformIndex() const
+	{
+		const Object& platform = gObjectPool[TrackPlatformSlot];
+		if (platform.oAction != PLATFORM_ON_TRACK_ACT_MOVE_ALONG_TRACK)
+			return 0;
+		return 1 + 30 * platform.oPlatformOnTrackBaseBallIndex + s32(platform.oPlatformOnTrackDistMovedSinceLastBall / 10.0f);
+	}
+
 	// --- The behavior interpreter's dispatch for the corner's scripts: their loops are
 	// BEGIN_LOOP, SET_INT, CALL_NATIVE and END_LOOP (a BREAK ends a static object's); the
 	// game's command table is not copied, so any other command is a refusal.
@@ -388,7 +450,17 @@ public:
 				return bhv_mario_update();
 			return; // the two debug natives around it print and spawn nothing in a released game
 		}
-		if (behavior->name == "bhvBitfsTiltingInvertedPyramid")
+		// Another object's update: a collision check it makes is its own, not Mario's
+		// (NoteContact). A refusal leaves this set; the next frame clears it.
+		anotherObjectsUpdate = true;
+		CallObjectNative(*behavior, ordinal);
+		anotherObjectsUpdate = false;
+	}
+
+	// The natives of the corner's objects other than Mario.
+	void CallObjectNative(const BitfsCornerLevel::Behavior& behavior, size_t ordinal)
+	{
+		if (behavior.name == "bhvBitfsTiltingInvertedPyramid")
 		{
 			// bhv_platform_normals_init, bhv_tilting_inverted_pyramid_loop, load_object_collision_model
 			if (ordinal == 0)
@@ -397,23 +469,26 @@ public:
 				return bhv_tilting_inverted_pyramid_loop();
 			return load_object_collision_model();
 		}
-		if (behavior->name == "bhvSmallBully")
+		if (behavior.name == "bhvSmallBully")
 		{
 			// bhv_small_bully_init, bhv_bully_loop
 			if (ordinal == 0)
 				return bhv_small_bully_init();
 			return bhv_bully_loop();
 		}
-		if (behavior->name == "bhvPlatformOnTrack")
+		if (behavior.name == "bhvPlatformOnTrack")
 		{
-			// bhv_platform_on_track_init, bhv_platform_on_track_update: the init chose the
-			// path and the collision from the game's tables before the import; running it
-			// again would need them.
-			if (ordinal == 0)
+			// bhv_init_room, bhv_platform_on_track_init, bhv_platform_on_track_update,
+			// load_object_collision_model: the first two run once, before the loop. The init
+			// chose the path and the collision from the game's tables before the import;
+			// running it again would need them.
+			if (ordinal < 2)
 				Refuse("the track platform's init (run by the game before the import)");
-			return bhv_platform_on_track_update();
+			if (ordinal == 2)
+				return bhv_platform_on_track_update();
+			return load_object_collision_model();
 		}
-		Refuse(("native " + std::to_string(ordinal) + " of " + behavior->name + ", whose natives are not named here").c_str());
+		Refuse(("native " + std::to_string(ordinal) + " of " + behavior.name + ", whose natives are not named here").c_str());
 	}
 
 	std::string ObjectName(const Object* object) const

@@ -4,6 +4,233 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-07: four more values in the stages' CSV rows and the ending's solutions, the viewer's ranges over the whole filter, no movie export (ROADMAP 4.4, 4.7)
+
+Not a framework change. The BitFS scripts and stages (`tasfw-scripts`,
+`tasfw-bruteforcers`), the two viewers and `scripts/sc_db.py` changed; nothing under
+`tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. What a run does differently:
+
+- Every CSV row of the three searches has four more values, Mario's velocity over the
+  ground: its x and z parts, its size and its direction. A row costs one square root, one
+  `atan2s` (a table lookup) and four more formatted numbers.
+- An ending's solution has the same four values, read once a squish cancel.
+- No stage writes movies. A stage with `"export": true` replayed each of its solutions
+  once more and wrote a file for it.
+
+**The search.** Tier D (`scripts\perf.ps1 -TierDOnly`), the reference binaries run in the
+same session:
+
+| Row | Reference | Current | Change |
+|---|---|---|---|
+| `TierD_Deterministic` | 94.90 s | 94.90 s | +0.0% |
+| `TierD_Throughput` | 60.00 s | 59.40 s | -1.0% |
+| `TierD_DeterministicViewer` | - | 95.30 s | +0.4% over the plain row of the same session (gate 10%) |
+| `TierD_ThroughputViewer` | - | 59.70 s | +0.5% over the plain row of the same session (gate 10%) |
+| `TierD_DeterministicCorner` | 20.10 s (the baseline) | 19.60 s | -2.5% |
+
+No gate tripped, and no count went up. The plain rows write no CSV, so they show only
+that nothing else changed. The two viewer rows write a CSV row every tenth novel block,
+16,596 and 25,937 rows, each four values longer.
+
+An ending run of 100,000 shots on the committed config, with its CSV and without the
+viewer, found 13,306 squish cancels in 193.3 s, 1,581 s of CPU time over 16 threads. There
+is no run of the build before from the same hand-overs to compare it with. A run of
+100,000 shots counted on 2026-12-06 took 1,665 s of CPU time (ROADMAP 4.27).
+
+**The CSV** is 15% larger: 279.5 bytes a row where it was 243.2, measured on an ending's
+CSV of 175,744 rows, 49.1 MB with the four columns and 42.7 MB without.
+
+**The viewer.** While it followed the two Tier D runs it used 1.87% and 5.29% of one core
+(gate 10%), and its longest redraw took 125 and 257 ms (gate 1,000). The saved baseline
+has 1.78% and 4.45%, and 122 and 230 ms. Those are another day's runs, and the throughput
+run is not deterministic, so the difference is not all the four columns'.
+
+The headless render (`--once`) of that ending CSV of 175,744 rows, wall seconds, three
+rounds with the cases interleaved. The old viewer is the committed one (`a73e1ad`).
+"Without" is the same file with the four columns taken out, 28 columns against 32:
+
+| Filter | Old viewer, without | New viewer, without | Old viewer, with | New viewer, with |
+|---|---|---|---|---|
+| None | 2.77, 2.84, 2.71 | 2.83, 2.83, 2.79 | 2.96, 2.95, 2.86 | 2.95, 2.94, 2.85 |
+| `MarioFSpd >= 10` | 2.61, 2.60, 2.66 | 2.66, 2.63, 2.71 | 2.74, 2.77, 2.82 | 2.76, 2.84, 2.83 |
+| `MarioFSpd >= 10, -2100 <= MarioX <= -1900` | 1.57, 1.56, 1.55 | 1.56, 1.58, 1.58 | 1.67, 1.69, 1.68 | 1.67, 1.69, 1.68 |
+
+- The range rule costs nothing that these times show. A range column's "seen" is now over
+  the rows the whole filter passes. The parse loop lost a branch: the one that updated a
+  column's range from a row that failed that column's filter alone.
+- Four more columns cost the viewer 4 to 7%. It parses every cell of a row and keeps
+  every column's range.
+- A redraw with Autoscale unticked does less than before: it leaves the view alone.
+
+**The solutions database.** The four columns add 11.8 bytes to a row: 89.7 bytes a row
+against 77.9, in a file of 13,302 squish cancels with their inputs and their pushes. That
+is the run of 100,000 shots above, a local build's, published into a scratch folder with
+and without the four values. `xSpeed` takes 3.33 bytes a row, `zSpeed` 3.37, `xzSpeed`
+3.15 and `xzYaw` 1.98. For comparison, `fSpd` takes 3.09 and `faceYaw` 0.64. The size and
+the direction follow from the two parts and are 5.1 of the 11.8 bytes. They are stored
+all the same, as the maintainer asked, so that a filter and the arrows need no
+arithmetic. Not measured: a full run's file in the store's merged order, where a row
+without pushes took 38.7 bytes.
+
+**Not run:** Tiers A to C, which measure nothing this change touches, and the suite on
+clang.
+
+## 2026-12-07: the corner moves the track platform and records Mario's contacts with it (ROADMAP 4.28)
+
+A change in `tasfw-resources` (the corner) and in the BitFS scripts; nothing under
+`tasfw-core` or `tasfw-scattershot`. What the corner's frame gained:
+
+- The track platform's script is run as the game runs it. Its update ran twice a frame
+  and now runs once, and its collision model was never loaded and now is, so its ten
+  triangles are in the corner's surface lists while Mario is within 1,000 units.
+- The platform moves along its track, the decomp's own movement.
+- The three searches of the surface lists note a contact where one of Mario's checks
+  accepts a triangle of the platform (`NoteContact`), and a frame with a contact writes the
+  platform's index into the state (`trackPlatformContactIndex`).
+- Three `VERSION_JP` branches ask at run time which game the level was read from.
+
+The stages lost the rule that kept Mario away from the platform, and an ending's solutions
+carry two more values, read once a squish cancel.
+
+**The state is no larger.** The record first went at the end of the state, which made it
+41,912 bytes, and the suite's count gate flagged it. It is now in six bytes that were
+padding, and the state is 41,904 bytes on both compilers, as it was. The committed
+baseline still said 41,896: the pause's fields made it 41,904 on 2026-10-12, and the
+family's baseline was never saved again for that. The corner's long runs against the game
+were made again after the move, a million frames a case, with the same counts as before
+it (ROADMAP 4.28).
+
+**The corner's rows against a build of the commit before** (`a73e1ad`, built in a scratch
+worktree and passed as `-Reference`, so the two binaries ran in turn; MSVC, pinned, three
+processes each, the fastest repetition). The first run was made before the new benchmark
+rows were added to the binary, the second after.
+
+| Row | Before | After, first run | | Before | After, second run | |
+|---|---|---|---|---|---|---|
+| `BitfsCorner_FrameAdvance` | 1.726 us | 1.775 us | +2.8% | 1.801 us | 1.819 us | +1.0% |
+| `BitfsCorner_SaveErase` | 0.660 us | 0.675 us | +2.3% | 0.682 us | 0.875 us | +28.3% (the heap's other state, below) |
+| `BitfsCorner_SaveFresh` | 10.03 us | 9.87 us | -1.6% | 9.64 us | 9.86 us | +2.2% |
+| `BitfsCorner_Load` | 0.666 us | 0.686 us | +3.0% | 0.665 us | 0.672 us | +1.1% |
+| `BitfsCorner_ResidentPerSlot/1000` | 10.53 ms | 10.99 ms | +4.4% | 10.92 ms | 10.94 ms | +0.1% |
+| `BitfsCorner_Addr` | 7.1 ns | 7.6 ns | below 1 ns | 7.5 ns | 7.7 ns | below 1 ns |
+
+The frame's mean over the nine repetitions of the first run was 1.80 us on both binaries
+(5,337 against 5,356 cycles). On the pyramid movie the platform waits 3,800 units from
+Mario, so these rows never load its triangles: they show that a frame without the platform
+near costs what it did.
+
+**What the platform costs a frame**: two new rows, `BM_BitfsCorner_TrackFrameAdvance/0`
+and `/1` (performance.md, Tier B). Two corners are imported at frame 3420 of the track
+movie, as the platform is about to pass the pyramid Mario is on, one without the platform
+among its objects and one with it. Both play the same 3,000 neutral frames. The triangles
+are loaded on 1,070 of them.
+
+| | Without the platform | With it | |
+|---|---|---|---|
+| MSVC, frame 3420 | 1.34 us (4,003 cycles) | 1.50 us (4,477 cycles) | +11% |
+| clang-cl, frame 3420 | 1.30 us | 1.44 us | +11% |
+| MSVC, frame 3300 (in range on 670 frames) | 1.31 us | 1.46 us | +11% |
+| MSVC, frame 3360 (1,077) | 1.37 us | 1.49 us | +9% |
+| MSVC, frame 3480 (1,010) | 1.40 us | 1.52 us | +9% |
+
+So a corner with the platform among its objects pays about a tenth more for a frame on
+the track movie. That is the price of the committed config since this change, which has
+the platform among its objects so that a contact can be recorded at all.
+
+**The same in a stage.** The committed `dr` stage in the deterministic mode: 20,000 shots
+a pass, seed 6, 16 threads, the corner, from the fixer's solutions of 2026-12-06, the cost
+model on. One run with the platform among the corner's objects and one without, the same
+binary.
+
+| | Stage time | Solutions | CPU time | Frame advances | A frame | Saves | Loads | Share of CPU time: advance / save / load |
+|---|---|---|---|---|---|---|---|---|
+| Without the platform | 1,150.4 s | 204 | 10,215 s | 288,912,593 | 2.8 us | 44,128,144 | 120,698,027 | 7.8% / 1.2% / 1.8% |
+| With it | 1,163.4 s | 204 | 10,283 s | 280,910,807 | 3.0 us | 48,285,330 | 120,698,027 | 8.2% / 1.3% / 1.8% |
+
+The stage takes 1.1% longer with the platform. The two runs made the same search, pass by
+pass: the leg 1,000 solutions in 114 shots, 7,118 blocks and 37,635 scripts, then 8, 307,
+754, 591 and 204 solutions from 12,282, 239,240, 1,095,182, 1,105,166 and 1,015,058
+blocks, and the same script counts. The frame advances and the saves differ because the
+cost model decides its saves from the costs it measures. The binary of the commit before,
+without the platform, was run through the third oscillation: the same solutions, blocks
+and scripts on every pass. So taking the rule out of the stage changed nothing there. In
+that stage most of the CPU time is outside the resource (89%). In an ending the frame's
+share is larger: 31.9% of the CPU time of a run of 100,000 shots with the platform among
+the objects, at 2.8 us a frame, with saves at 6.4% and loads at 2.2%.
+
+The corner's Tier D workload (`perf\tierd-deterministic-corner.json`, on the pyramid
+movie), by hand at the runner's priority and affinity, three runs of each binary in turn:
+52 solutions in 600 shots, 111,860 blocks, 524,380 scripts, 17,748,596 frame advances, 609
+saves and 1,045,147 loads on all six runs; 18.2, 18.5 and 18.4 s before, 18.1, 18.2 and
+18.2 s after. The determinism check's run has the same counts with the platform among its
+objects as without it (ROADMAP 4.28).
+
+**The suite**, MSVC, the whole run against the 2026-09-15 reference binaries
+(2026-12-07, machine factor 1.03): 0 count, allocation, efficiency and viewer
+regressions. Tier D: deterministic 95.1 s against the reference's 94.9, throughput 64.8 s
+against 65.5, the viewer rows 96.3 and 63.8 s, the corner's row 18.3 s against its
+baseline of 20.1. The game's gated rows within 5% of the reference (`Fixed_FrameAdvance`
+15.0 us against 14.9). Of the corner's rows, the frame, the load and the fresh save are
+within 3% of the baseline saved minutes before, and the two `ResidentPerSlot` rows, of one
+iteration each, were at +9.0% and +5.4%. Three rows are over the time gate, and none is
+slower code:
+
+| Row | Baseline | Reference | Current | | Cause |
+|---|---|---|---|---|---|
+| `BM_Framework_PyramidOscillation` | 2.87 s | 702.9 ms | 2.97 s | +322% | The stand-in's removal of 2026-10-12, on record: the reference predates it. +3.6% against the baseline, counts equal. |
+| `BM_Scattershot_UpsertBlock_Redundant` | 27.3 ns | 28.5 ns | 32.4 ns | +13.7% | The perf binary's own layout, since the new rows were added. |
+| `BM_BitfsCorner_SaveErase` | 0.68 us | none | 0.89 us | +30.5% | The heap's other state for the two nodes a save allocates. |
+
+`UpsertBlock_Redundant` allocates nothing and runs none of the changed code. Its cause
+was found by the procedure in performance.md. Built without the new benchmark rows, the
+same sources take 28.5 ns on the row; with them, 32.4 to 32.6 ns, in every process (85
+against 97 cycles). A build of the commit before takes 28.5 ns. The time does not depend
+on the launch: at sixteen sizes of a padding environment variable the binary with the
+rows took 32.2 to 32.4 ns every time. In the suite's run before the rows were added, with
+the rest of the change in, the row took 27.9 ns against the reference's 28.1. On clang-cl
+the row did not change (23.7 ns against the reference's 23.5). The family's MSVC baseline
+was saved again. The row stays flagged against the reference binaries until a whole save
+(performance.md, "Running the suite"; ROADMAP 4.42).
+
+`BitfsCorner_SaveErase` took 0.68 us when its baseline was saved and 0.89 us in the whole
+run minutes later, on the same binary. It is not the corner. A save allocates two small
+nodes, one in each of the slot manager's two index maps, and the erase frees them. A
+scratch build timed the pieces after the row, in the same process:
+
+| | The row | The state's copy alone | The two nodes, allocated and freed |
+|---|---|---|---|
+| The fast state | 2,020 to 2,109 cycles | 1,739 to 1,810 | 116 to 130 |
+| The slow state | 2,574 to 2,708 cycles | 1,749 to 1,802 | 578 to 716 |
+
+The copy is the same, and the save's two buffers were at the same addresses in a fast and
+in a slow launch. The nodes differ. Holding 64 more blocks of their size turned the fast
+state slow (2,610 to 2,678 cycles) and the slow state fast (1,976 to 2,088), and freeing
+them turned each back. Which state a launch gets followed the size of its environment:
+with a padding variable of 16, 32 or 40 characters the binary was in the slow state, with
+none or with 8, 24 or 48 to 1,272 in the fast one (160 sizes). The build of the commit
+before was in the fast state at all 160. Under the runner's own launch later that night it
+was in the fast state and the new binary in the slow one. The new binary registers two
+more benchmarks, which is enough to change the count of live blocks. Which difference
+between the runner's two launches of the new binary put the first in the fast state and
+the second in the slow one was not found. The baseline is left at the fast state, 0.68 us. performance.md's noise
+control has the row's two states and how to check a flag on it; ROADMAP 4.41 has the fix.
+
+clang-cl, Tiers A to C against its own reference binaries (2026-12-07): one row over the
+gate, `PyramidOscillation` as above (+330%), and no count, allocation or efficiency
+regression. The corner's rows are within 6% of the baseline saved that day (frame 1.61 us,
+save 0.69, load 0.62), the scattershot rows within 2% of the reference but for
+`UpsertBlock_Novel/50000` at +6.4%.
+
+Baselines saved again, by family, the reference binaries left as they were:
+`BitfsCorner.json` on both compilers (`stateBytes` 41,904, the two new rows);
+`BitfsCornerScaling.json` on both, which was still that of 2026-10-11, before the slot
+manager stopped copying states, so every run since showed its save rows 64 to 96% faster
+than the baseline (now 0.67 to 0.76 us at 1 to 16 threads, the frame 1.78 us and 2.21 at
+16; clang-cl 1.61 and 2.04); and `Scattershot.json` on MSVC.
+
+Not run: Tier D on clang-cl; GCC and Linux; the every-corner case of `bitfs-turn --test`
+(ROADMAP 4.28 has the run of its other 34 cases).
+
 ## 2026-12-06: the ending's fall searches the dive in the air, and the metric script holds a departure's falls (ROADMAP 4.27)
 
 Not a framework change; the ending's scripts. The fall's search (`FallSearch`, behind the

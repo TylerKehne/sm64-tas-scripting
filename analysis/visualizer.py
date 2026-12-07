@@ -17,13 +17,16 @@ a tab past the segment cap doubles its bins. A tab's filter panel lists every CS
 one the run names categorical as checkboxes with counts, `Sampled` (1 for a row the sample
 period chose, 0 for one the search forced) as checkboxes in every tab, and any other as a
 min and a max box under the range seen. A value's count is how many of its rows pass the
-filter on every other column, and a range is over those rows too. The panel starts as the run's
+filter on every other column. A range is over the rows the whole filter passes, the column's
+own bounds included. The panel starts as the run's
 own `filters` and keeps a row that fails the filter out of the table; since the raw rows
 are gone, a changed filter re-reads the CSV from its start, as an opening tab does. The
 filter panel, the arrows and the filter's text are in viewer_shared.py, which the database
 viewer (db_viewer.py) uses too. So are the plot's equal scale, ticked at start, under which a
 unit is as long across the plot as up it (a run's fixed view always is), and its redraw after
-a resize, which waits until the resize has ended. docs/viewers.md is the two viewers' spec.
+a resize, which waits until the resize has ended. A redraw sets the plot's view only while
+Autoscale is ticked: to the run's fixed view, or fitted to the arrows. Unticked, a zoom or a
+pan stays through every redraw. docs/viewers.md is the two viewers' spec.
 
     python analysis/visualizer.py <params.json>                                  # what the search runs
     python analysis/visualizer.py --once --csv <file> [--out <png>] [--rows N] [--filter TERMS]   # headless, one PNG
@@ -199,9 +202,10 @@ class RunData:
     binned when every filtered column of it lies in the range and, with "values", is one of
     them. The parameters file's `filters` ({column, min, max}) start it; the tab's panel sets
     it, and --filter from text, "MarioFSpd <= 8, Phase in SWING AIR" (FILTER_GRAMMAR). Beside
-    the table the facets: per column, among the rows the filter on every other column passes,
-    the least and greatest value and, for a column the parameters file's `categorical` names,
-    and `Sampled` always, how many rows hold each value. A cell is a
+    the table the facets: per column, the least and greatest value among the rows the whole
+    filter passes, and, for a column the parameters file's `categorical` names, and `Sampled`
+    always, how many of the rows the filter on every other column passes hold each value. A
+    cell is a
     number, decimal or hex (shown in hex then; a name after the hex in parentheses, as the
     stages write Mario's action, is shown and not compared), or, in a categorical column, a
     text, which is coded in order of first appearance and shown as written; "values" of the
@@ -248,7 +252,7 @@ class RunData:
         self.bins = list(self.base_bins)
         self.error = None
         self.drained = False  # finished and nothing left to read
-        self.lo = self.hi = None  # per column, the least and greatest value among the rows the filter on every other column passes
+        self.lo = self.hi = None  # per column, the least and greatest value among the rows the whole filter passes
         self.counts = None  # per column, value -> rows holding it for a categorical column, else None
         self.counting = []  # the (index, counts) still counted
         self.overflowed = set()  # categorical columns past FACET_VALUES_CAP distinct values, ranges from then on
@@ -440,11 +444,13 @@ class RunData:
                 continue
             failed = [j for j, low, high, numbers, texts in i["filters"]  # the filtered columns the row fails
                       if not (low <= values[j] <= high) or ((numbers or texts) and values[j] not in numbers and row[j] not in texts)] if i["filters"] else ()
-            # A column's range and counts take the rows that pass every filter but its own, as
-            # a shop's facets do: a value's count is how many of its rows the rest of the filter
-            # passes, and the range is over those rows, so the values checked or the bounds set
-            # in a column leave its own counts and range alone. A value seen in any row is
-            # listed, at 0 when the rest of the filter passes none of its rows.
+            # A column's counts take the rows that pass every filter but its own, as a shop's
+            # facets do: a value's count is how many of its rows the rest of the filter passes,
+            # so the values checked in a column leave its own counts alone. A value seen in any
+            # row is listed, at 0 when the rest of the filter passes none of its rows. A
+            # column's range takes the rows that pass the whole filter, its own bounds
+            # included (the maintainer, 2026-12-07): it says what is left, and so narrows with
+            # the column's own filter too.
             only = failed[0] if len(failed) == 1 else None
             lo, hi = self.lo, self.hi
             if not failed:
@@ -461,14 +467,6 @@ class RunData:
                         if hi[j] is None or v > hi[j]:
                             hi[j] = v
                     self.ranged = True
-            elif only is not None:
-                v = values[only]
-                if lo[only] is None:
-                    lo[only] = hi[only] = v
-                elif v < lo[only]:
-                    lo[only] = v
-                elif v > hi[only]:
-                    hi[only] = v
             for j, counts in self.counting:
                 text = row[j]
                 n = counts.get(text)
@@ -511,7 +509,7 @@ class RunData:
     def facets(self):
         """Per CSV column, in the CSV's order: (name, value -> rows holding it that pass the
         filter on every other column, or None past FACET_VALUES_CAP distinct values, the least
-        and the greatest value among the rows that pass that filter)."""
+        and the greatest value among the rows that pass the whole filter)."""
         if self.header is None or self.counts is None:
             return []
         lo = self.lo or [None] * len(self.header)
@@ -545,15 +543,21 @@ class RunData:
 
 class Plot:
     """The R script's vector field: an arrow per bin (viewer_shared.Arrows) from behind the
-    block along its facing yaw, its length set by the speed, its color the shot that found it (orange
+    block along the run's angle column, its length set by the speed column (Mario's velocity
+    over the ground in the pipeline's runs), its color the shot that found it (orange
     for the oldest, green for the newest; one shot alone is all newest, so green) and its alpha
     the frame (late frames fade). The plot is square to its units under the equal scale, and
-    always under a run's fixed view."""
+    always under a run's fixed view.
+
+    The view is set at a plot's first draw, and after that only at a draw with autoscale (the
+    maintainer, 2026-12-07): to the run's fixed view when it has one, else fitted to the
+    arrows. A draw without autoscale leaves the view as a zoom or a pan left it."""
 
     def __init__(self, figure):
         self.figure = figure
         self.axes = figure.add_subplot()
         self.arrows = Arrows(self.axes)
+        self.scaled = False  # the view has been set once: to the fixed view, or fitted to arrows
         from matplotlib.colors import LinearSegmentedColormap
         self.cmap = LinearSegmentedColormap.from_list("progress", ["darkorange", "darkgreen"])
 
@@ -562,12 +566,14 @@ class Plot:
         self.axes.set_title(f"{data.title}\n{data.status()}", fontsize=9)
         self.axes.set_xlabel(data.columns[0])
         self.axes.set_ylabel(data.columns[1])
+        rescale = autoscale or not self.scaled
         if data.view is not None:
-            view = data.view
-            self.axes.set_xlim(view["x"] - view["width"] / 2, view["x"] + view["width"] / 2)
-            self.axes.set_ylim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
+            if rescale:
+                view = data.view
+                self.axes.set_xlim(view["x"] - view["width"] / 2, view["x"] + view["width"] / 2)
+                self.axes.set_ylim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
+                self.scaled = True
             self.axes.set_aspect("equal", adjustable="box")
-            autoscale = False
         else:
             set_equal_scale(self.axes, equal)
         if arrays is None:
@@ -578,7 +584,9 @@ class Plot:
         frame_span = max(float(frame.max() - frame.min()), 1.0)
         colors = self.cmap(1.0 - (shot.max() - shot) / shot_span)  # measured from the newest shot: one shot alone is green
         colors[:, 3] = 1.0 - 0.8 * (frame - frame.min()) / frame_span
-        self.arrows.draw(x, y, angle, speed, colors, autoscale)
+        fit = rescale and data.view is None  # a fixed view is never fitted to the arrows
+        self.arrows.draw(x, y, angle, speed, colors, fit)
+        self.scaled |= fit
 
 
 def render_once(params_path, csv_path, out, rows, filter_text, settings, categorical=None):
@@ -754,7 +762,7 @@ class Viewer:
         self.cost = tk.Label(bar, text="viewer CPU: measuring", anchor="w")  # what the viewer costs, measured
         self.cost.pack(side=tk.LEFT, padx=(6, 8))
         self.autoscale = tk.BooleanVar(value=True)
-        tk.Checkbutton(bar, text="Autoscale", variable=self.autoscale).pack(side=tk.LEFT, padx=8)
+        tk.Checkbutton(bar, text="Autoscale", variable=self.autoscale, command=self.autoscale_changed).pack(side=tk.LEFT, padx=8)
         self.equal = tk.BooleanVar(value=True)  # ticked at every start, as Autoscale is
         tk.Checkbutton(bar, text="Equal scale", variable=self.equal, command=self.equal_changed).pack(side=tk.LEFT, padx=(0, 8))
         self.show_filters = tk.BooleanVar(value=bool(settings["showFilters"]))
@@ -856,6 +864,15 @@ class Viewer:
         for tab in self.tabs:
             tab.drawn = False
         self.redraw_current()
+
+    def autoscale_changed(self):
+        """The Autoscale box changed. Ticked, every tab is drawn again and so gets its view
+        back, the selected one now and each other one when it is selected: a finished run has
+        no later redraw that would do it. Unticked, nothing is drawn: the view stays."""
+        if self.autoscale.get():
+            for tab in self.tabs:
+                tab.drawn = False
+            self.redraw_current()
 
     def toggle_filters(self):
         for tab in self.tabs:

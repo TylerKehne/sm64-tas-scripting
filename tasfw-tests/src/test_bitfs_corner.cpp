@@ -103,6 +103,13 @@ TEST_CASE("BitfsCorner: the level read from the game is the game's"
 	}
 	CHECK(level.Script("bhvBitfsTiltingInvertedPyramid") != nullptr);
 	CHECK(level.Script("bhvGoomba") == nullptr);
+	// The track platform's script calls four natives, the last two in its loop: the corner
+	// runs those two by their place among the four (BitfsCornerGame.hpp, CallObjectNative).
+	for (const BitfsCornerLevel::Behavior& behavior : level.behaviors)
+		if (behavior.name == "bhvPlatformOnTrack")
+			CHECK(behavior.natives.size() == 4);
+	// Which game the level came from: the one the DLL's file name says.
+	CHECK(level.japanese == (DllConfig(LibSm64SaveMode::Dirty).countryCode == CountryCode::SUPER_MARIO_64_J));
 
 	// The two pyramids and the track platform have collision data; the bully has none.
 	REQUIRE(level.collisions.size() == 3);
@@ -120,8 +127,8 @@ TEST_CASE("BitfsCorner: the level read from the game is the game's"
 	CHECK(level.trackPlatformPath.back().flags == -1);
 	CHECK(level.trackPlatformPath.front().flags != -1);
 	MESSAGE("track platform path: " << level.trackPlatformPath.size() - 1 << " waypoints");
-	// The two numbers the stages' rule about the track platform rests on (BitFsObjects.hpp):
-	// its track runs at one z, and its collision box reaches 306 units to the -z side.
+	// The two numbers the scripts hold of the track platform (BitFsObjects.hpp): its track
+	// runs at one z, and its collision box reaches 306 units to the -z side.
 	for (size_t i = 0; i + 1 < level.trackPlatformPath.size(); i++)
 		CHECK(float(level.trackPlatformPath[i].pos[2]) == BitFsTrackZ);
 	const std::vector<int16_t>& platform = level.CollisionOf(BitFsTrackPlatformSlot)->data;
@@ -342,4 +349,156 @@ TEST_CASE("BitfsCorner: the objects are optional and off unless asked for"
 	pyramid.setInputs(Inputs());
 	pyramid.FrameAdvance();
 	CHECK(pm->floor->object == &pyramidPool[84]);
+}
+
+// Mario's contacts with the track platform, as the corner records them (BitfsCornerMem's
+// trackPlatformContactIndex; BitfsCornerGame.hpp, NoteContact): the platform's index on the
+// last frame on which a collision check of Mario's found one of its triangles, -1 before
+// any. The track movie is played on the corner from frame 3110, where Mario has stood on
+// the waiting platform for 15 frames and it starts 7 frames later, to the frame the
+// pipeline's stages start at. The game plays the same inputs beside it, and the corner's
+// Mario is the game's on every frame, so what the corner records is what the movie does.
+//
+// While the platform is under Mario the record is the platform's index, frame for frame.
+// Once he has left, the record stays where it was and the index goes on. That last value
+// is where the activation ends: the threshold for a contact (BitFsTrackPlatformContactFrom,
+// BitFsObjects.hpp) has to be over it. The record is part of the state: a load brings it
+// back, and another resource that loads the state has it.
+TEST_CASE("BitfsCorner: Mario's contacts with the track platform are recorded at the platform's index, and the record is part of the state"
+	* doctest::skip(!HaveDll() || TrackMovie().empty()))
+{
+	constexpr int64_t From = 3110;
+	constexpr int64_t StagesStart = 3279; // the committed config's start frame
+	LibSm64 game(DllConfig(LibSm64SaveMode::Dirty));
+	M64 movie(TrackMovie());
+	REQUIRE(movie.load() == 1);
+	PlayFrames(game, movie, From);
+	auto level = std::make_shared<const BitfsCornerLevel>(game);
+	BitfsCorner corner(level);
+	corner.load(BitfsCornerMem(game, *level, BitfsCornerObjects::All()));
+
+	const MarioState* gm = Read<MarioState*>(game, "gMarioState");
+	const MarioState* m = *static_cast<MarioState**>(corner.addr("gMarioState"));
+	const Object& platform = static_cast<const Object*>(corner.addr("gObjectPool"))[BitFsTrackPlatformSlot];
+	const int32_t* contact = static_cast<const int32_t*>(corner.addr("trackPlatformContactIndex"));
+	auto inputsAt = [&movie](int64_t frame)
+	{
+		auto it = movie.frames.find(uint64_t(frame));
+		return it != movie.frames.end() ? it->second : Inputs();
+	};
+	auto under = [&platform](const MarioState* mario)
+	{
+		return mario->marioObj->platform == &platform || (mario->floor != nullptr && mario->floor->object == &platform)
+			|| (mario->ceil != nullptr && mario->ceil->object == &platform);
+	};
+
+	// The game keeps no such record, so a state imported from it has none, even with Mario
+	// standing on the platform.
+	CHECK(under(m));
+	CHECK(BitFsTrackPlatformIndex(platform) == 0);
+	CHECK(*contact == -1);
+
+	std::vector<int32_t> records;  // the record after each frame played
+	int64_t slot = -1;             // a save made with Mario on the moving platform
+	int64_t savedFrame = -1;
+	int64_t lastContactFrame = -1; // the last frame the record changed on
+	int64_t lastUnder = -1;        // the last frame that ended with the platform under Mario
+	size_t stale = 0;              // frames that ended with the platform under Mario and the record not at its index
+	size_t ahead = 0;              // frames on which the record was over the platform's index
+	std::string apart;             // the first frame the corner's Mario was not the game's
+	std::string refusal;
+	for (int64_t f = From; f < StagesStart; f++)
+	{
+		const Inputs inputs = inputsAt(f);
+		game.setInputs(inputs);
+		game.FrameAdvance();
+		corner.setInputs(inputs);
+		const int32_t before = *contact;
+		try
+		{
+			corner.FrameAdvance();
+		}
+		catch (const std::exception& e)
+		{
+			refusal = "playing frame " + std::to_string(f) + ": " + e.what();
+			break;
+		}
+		const int index = BitFsTrackPlatformIndex(platform);
+		records.push_back(*contact);
+		if (*contact != before)
+			lastContactFrame = f + 1;
+		if (under(m))
+		{
+			lastUnder = f + 1;
+			stale += *contact != index;
+		}
+		ahead += *contact > index;
+		if (apart.empty() && (m->pos[0] != gm->pos[0] || m->pos[1] != gm->pos[1] || m->pos[2] != gm->pos[2] || m->forwardVel != gm->forwardVel
+				|| m->faceAngle[1] != gm->faceAngle[1] || m->action != gm->action))
+			apart = "after frame " + std::to_string(f);
+		if (slot < 0 && index >= 5 && under(m))
+		{
+			slot = corner.SaveState();
+			savedFrame = f + 1;
+		}
+	}
+	if (!refusal.empty())
+		MESSAGE("refused: " << refusal);
+	if (!apart.empty())
+		MESSAGE("the corner's Mario is not the game's " << apart);
+	REQUIRE(refusal.empty());
+	CHECK(apart.empty());
+	REQUIRE(records.size() == size_t(StagesStart - From));
+
+	// On the waiting platform the contact is at index 0. While the platform is under Mario
+	// the record is its index, and it is never over it.
+	CHECK(records.front() == 0);
+	CHECK(stale == 0);
+	CHECK(ahead == 0);
+
+	// Where the activation ends, and what is left of it at the stages' start: the record
+	// has stayed behind, and the platform is over the threshold.
+	//
+	// The last contact is one frame after the last frame that ends with the platform under
+	// Mario. On that frame he is still over it when his update begins, and has walked off
+	// it by the frame's end: the game's state no longer shows the platform, and the record
+	// has it.
+	const int last = records.back();
+	MESSAGE("the track movie's last contact before the stages' start is on the frame that ends at " << lastContactFrame << ", at the platform's index " << last
+		<< "; the last frame to end with the platform under Mario is " << lastUnder << "; at frame " << StagesStart << " the platform's index is "
+		<< BitFsTrackPlatformIndex(platform));
+	CHECK(lastUnder == 3132);
+	CHECK(lastContactFrame == 3133);
+	CHECK(last == 18);
+	CHECK(last < BitFsTrackPlatformContactFrom);
+	CHECK(BitFsTrackPlatformIndex(platform) == 164);
+	CHECK(BitFsTrackPlatformIndex(platform) >= BitFsTrackPlatformContactFrom);
+
+	// A load brings the record back, and another resource that loads the state has it. Both
+	// then record the same contacts as the first time through.
+	REQUIRE(slot >= 0);
+	corner.LoadState(slot);
+	const int32_t saved = records[size_t(savedFrame - From - 1)];
+	CHECK(saved >= 5);
+	CHECK(*contact == saved);
+	CHECK(BitFsTrackPlatformIndex(platform) == saved);
+	BitfsCorner other(level);
+	Sm64Mem state;
+	corner.save(state);
+	other.load(state);
+	const int32_t* otherContact = static_cast<const int32_t*>(other.addr("trackPlatformContactIndex"));
+	CHECK(otherContact != contact);
+	CHECK(*otherContact == saved);
+	size_t different = 0;
+	for (int64_t f = savedFrame; f < savedFrame + 30; f++)
+	{
+		for (BitfsCorner* resource : { &corner, &other })
+		{
+			resource->setInputs(inputsAt(f));
+			resource->FrameAdvance();
+		}
+		different += *contact != records[size_t(f - From)] || *otherContact != records[size_t(f - From)];
+	}
+	CHECK(different == 0);
+	corner.DisposeState(slot);
 }

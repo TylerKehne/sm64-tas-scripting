@@ -54,6 +54,16 @@ namespace tasfw::tests
 		return config;
 	}
 
+	// The track movie beside the tests' own movie: movies/bitfs-pyramid-track-jp.m64, the
+	// pyramid movie with the track platform started (ROADMAP 4.28). Empty when the tests run
+	// on another movie, or the file is not there.
+	inline std::filesystem::path TrackMovie()
+	{
+		const std::filesystem::path own = Env("TASFW_M64");
+		const std::filesystem::path track = own.parent_path() / "bitfs-pyramid-track-jp.m64";
+		return own.filename() == "bitfs-pyramid-jp.m64" && std::filesystem::exists(track) ? track : std::filesystem::path();
+	}
+
 	// The frame the tests play the movie to: TASFW_FRAME, or 3330, which is inside the level in
 	// the committed movie.
 	inline int64_t TestFrame()

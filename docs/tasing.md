@@ -431,7 +431,7 @@ There is no general-purpose script runner. The ways to run a new script on the g
   `"input:<metric>"` and `"select"`). A plain script stage (`pyramid-osc-approach`) runs a
   root on `context.resources[0]` and returns its diff as one solution. Then a stage entry
   in `config.json` (`name`, `type`, `startFrame`, `input`, `args`, `scattershot` overrides,
-  `select`, `export`; README.md, "Configuration"), `scripts\build.ps1 -Config Release`, and
+  `select`; README.md, "Configuration"), `scripts\build.ps1 -Config Release`, and
   `bitfs-turn --stage <name>`, which reads its input from the file the input stage wrote
   last time (`--start <name>` runs from it on instead). `--list` shows the types, `--dry-run` checks the paths, the DLL and the layout
   without searching. A run without arguments runs every stage, for hours.
@@ -559,20 +559,26 @@ not, once the cost model is off (`"costModel": false` in `config.json` for a dia
   that is not a function of state, a direct memory write, or a framework bug. It is never
   a rate to tolerate (hard rule 1); the failure handler dumps `error.m64` and says whether
   decoding itself is deterministic (ARCHITECTURE.md, "Sharp edges").
-- A solution is only ever a diff, and every export replays it from the stage's start frame
-  on the stage's own resource (`ExportSolutions`). On a corner stage, the replay check first
-  keeps only the solutions the game reproduces (`VerifyOnGame`), so an exported movie is,
-  either way, what the game does with those inputs. A corner stage with
-  `"replayOnGame": false` skips that check. Its movies are then what the corner does,
+- A solution is only ever a diff. On a corner stage, the replay check keeps only the
+  solutions the game reproduces (`VerifyOnGame`). A corner stage with
+  `"replayOnGame": false` skips that check. Its solutions are then what the corner does,
   which the parity tests show to be what the game does (ROADMAP 4.13), but nothing in the
-  run plays them on the game.
+  run plays them on the game. A squish cancel's movie is made later, from its row in the
+  solutions database, and is written only if the game reaches the row's state
+  (`ExportRow`). So a movie is what the game does with those inputs either way.
 
 **Exports.** Each stage writes `<outputDirectory>/solutions/<stage>.json` (frames as
-`[frame, buttons, stickX, stickY]` plus the named metrics) and, with `"export": true`, one
-`.m64` per solution under `<outputDirectory>/m64/<stage>/`, named by index, pyramid normal
-and Mario's speed. Inspect one with `dllcheck <dll> <m64> <frame> --trace`, or run
-`MarioTrace` on it; `m64splice` makes the same movie for the other game version. A script's
-own `ExportM64(path)` writes the movie up to its cursor.
+`[frame, buttons, stickX, stickY]` plus the named metrics). No stage writes a movie (the
+maintainer, 2026-12-07; until then a stage with `"export": true` wrote one for every
+solution). A squish cancel's movie comes from the solutions database: the database viewer
+or `sc_db.py m64` makes it, for a run that the official build made and published. For a
+squish cancel of any other run, give `bitfs-turn --export-row` a solutions file that
+holds that one solution (README.md, "Running the pipeline"). A solution of a stage
+before the ending has no command that makes its movie (ROADMAP 4.44); its inputs are the
+first part of the movie of any squish cancel found from it. Inspect a movie with
+`dllcheck <dll> <m64> <frame> --trace`, or run `MarioTrace` on it; `m64splice` makes the
+same movie for the other game version. A script's own `ExportM64(path)` writes the movie
+up to its cursor.
 
 **Tests.** A script's logic that does not need the game (how it sweeps, what it keeps, what
 its status says) is tested on `MockResource`; what it does to Mario is tested on the DLL
@@ -884,3 +890,17 @@ checked by `Scattershot_BitfsDr::ApplyMovement` and offered by nothing; the fine
   dive or a rollout across it starts the count again. Once started it never stops (its
   parameters say so), so a movie either starts it or keeps off it (docs/libsm64.md, "A
   movie with the track platform started").
+- What Mario touched within a frame is not in the game's state when the frame ends. The
+  game keeps his floor, wall, ceiling and platform as the frame's last collision checks
+  left them. His update makes checks before his action runs: it pushes him out of the
+  walls near him, keeping none of them, and finds his floor and his ceiling. The action
+  then moves him in up to four quarter steps, and each makes checks of its own. A punch
+  and a bully's push make a wall check each besides. On the track movie he leaves the
+  track platform on a frame that begins with him over it and ends with nothing of it under
+  him. So a script cannot find out whether Mario touched an object by reading his floor
+  and wall after every frame: it would miss that frame. For the track platform the corner
+  resource keeps the answer itself, as a symbol of its own: `trackPlatformContactIndex`,
+  the platform's index on the last frame one of his checks found one of its triangles, -1
+  for none (AGENTS.md, the glossary). It is read with `ReadState` like any symbol. The
+  game has no such symbol, so a script asks for it only where its stage says the resource
+  has it, as the ending does (`BitfsScEndingArgs::trackPlatformContacts`; ROADMAP 4.28).

@@ -69,10 +69,6 @@ public:
 		int sticksPerFrame = 500; // sticks measured per fine frame
 		int verifyPerRound = 10;  // predicted landings played out per round, nearest first
 		int maxRounds = 5;
-		// The least distance in z the rest and the hand-over keep from the track platform's
-		// wall on the pyramids' side (BitFsNearTrackPlatform, BitFsObjects.hpp; the maintainer,
-		// 2026-11-24). 50 by default, the reach of a wall; 0 asks none.
-		float trackPlatformClearance = 50.0f;
 	};
 
 	class CustomScriptStatus

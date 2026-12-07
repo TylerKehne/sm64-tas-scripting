@@ -720,14 +720,12 @@ AdhocScriptStatus<BitFsAreFixer::Play> BitFsAreFixer::Measure(const Sticks& fine
 bool BitFsAreFixer::SolvedRest(const Rest& rest) const
 {
 	// The rest sets x: its error within the tolerance, surviving the oscillations' crossings,
-	// in the corner, near the rest asked for (a landing can rest on the curve far from it,
-	// further off than the run then brings the hand-over to the diagonal), and clear of the
-	// track platform.
+	// in the corner, and near the rest asked for (a landing can rest on the curve far from
+	// it, further off than the run then brings the hand-over to the diagonal).
 	return rest.reached && std::fabs(rest.error[0]) <= float(_args.tolerance)
 		&& rest.normal[0] * float(CornerSignX(_args)) > 0.0f
 		&& StepsReversibly(rest.normal[0], _args.targetNx, _args.minNormal, _args.maxNormal, _args.farNormal)
-		&& DistanceToAsked(rest.pos[0], rest.pos[2], false) <= NearRest
-		&& !BitFsNearTrackPlatform(rest.pos[2], _args.trackPlatformClearance);
+		&& DistanceToAsked(rest.pos[0], rest.pos[2], false) <= NearRest;
 }
 
 void BitFsAreFixer::CurvePoint(const Rest& rest, float& x, float& z) const
@@ -1332,8 +1330,7 @@ bool BitFsAreFixer::SolvedTurn(const Turn& turn) const
 	// Both errors within the tolerance and surviving the crossings, the step parities equal
 	// (the final oscillation's crossing needs them so), the corner's signs, z the steeper axis
 	// (the leg the hand-over is in progress on runs x toward the corner and z away from it
-	// only then), the tilt floor, near the hand-over asked for, clear of the track platform,
-	// and both axes stepping.
+	// only then), the tilt floor, near the hand-over asked for, and both axes stepping.
 	const float nx = turn.normal[0];
 	const float nz = turn.normal[2];
 	return turn.reached && turn.stepping
@@ -1344,8 +1341,7 @@ bool BitFsAreFixer::SolvedTurn(const Turn& turn) const
 		&& std::fabs(nx) + std::fabs(nz) >= _args.minXzSum
 		&& StepsReversibly(nx, _args.targetNx, _args.minNormal, _args.maxNormal, _args.farNormal)
 		&& StepsReversibly(nz, _args.targetNz, _args.minNormal, _args.maxNormal, _args.farNormal)
-		&& DistanceToAsked(turn.pos[0], turn.pos[2], true) <= NearRest
-		&& !BitFsNearTrackPlatform(turn.pos[2], _args.trackPlatformClearance);
+		&& DistanceToAsked(turn.pos[0], turn.pos[2], true) <= NearRest;
 }
 
 std::vector<std::pair<int8_t, int8_t>> BitFsAreFixer::SticksWithin(int16_t faceYaw) const

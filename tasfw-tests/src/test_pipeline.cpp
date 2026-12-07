@@ -31,7 +31,7 @@ namespace
 				{ "name": "first", "type": "tilt-target", "startFrame": 3330,
 				  "scattershot": { "seed": 111, "maxSolutions": 1 }, "args": { "targetNx": -0.1 } },
 				{ "name": "second", "type": "sc-ending", "startFrame": 3400, "input": "first", "m64": "other.m64",
-				  "select": { "sortBy": ["-fSpd"], "take": 2 }, "export": true }
+				  "select": { "sortBy": ["-fSpd"], "take": 2 } }
 			]
 		})");
 	}
@@ -77,7 +77,6 @@ TEST_CASE("Pipeline config resolves paths against its directory and expands the 
 	CHECK_FALSE(p.stages[0].input.has_value());
 	CHECK(p.stages[1].input == std::string("first"));
 	CHECK(p.stages[1].m64->generic_string() == "base/cfg/other.m64");
-	CHECK(p.stages[1].exportM64);
 	CHECK(p.FindStage("second") == &p.stages[1]);
 	CHECK(p.FindStage("third") == nullptr);
 	CHECK(p.SolutionsFile("first").generic_string() == "base/analysis/solutions/first.json");
@@ -154,6 +153,12 @@ TEST_CASE("Unknown keys and bad references are rejected with the location in the
 	j = BaseConfig();
 	j["stages"] = json::array();
 	CHECK_THROWS_AS(parse(j), std::runtime_error);
+
+	// A stage writes no movies any more (the maintainer, 2026-12-07): a config that still
+	// asks for them is refused, not read past.
+	j = BaseConfig();
+	j["stages"][1]["export"] = true;
+	CHECK_THROWS_WITH_AS(parse(j), doctest::Contains("export"), std::runtime_error);
 
 	// Underscore keys are comments anywhere.
 	j = BaseConfig();

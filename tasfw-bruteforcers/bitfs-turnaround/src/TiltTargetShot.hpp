@@ -4,6 +4,7 @@
 #include <Scattershot.hpp>
 #include <BitFSPyramidOscillation.hpp>
 #include <MarioDeath.hpp>
+#include <MarioXzVelocity.hpp>
 #include <Sm64ActionNames.hpp>
 #include <cmath>
 #include <sm64/Camera.hpp>
@@ -671,7 +672,7 @@ public:
 
     std::string GetCsvLabels() override
     {
-        return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioAction,PlatNormX,PlatNormY,PlatNormZ,MarioYVel");
+        return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioXVel,MarioZVel,MarioXzSpd,MarioXzYaw,MarioAction,PlatNormX,PlatNormY,PlatNormZ,MarioYVel");
     }
 
     bool ForceAddToCsv() override
@@ -685,13 +686,19 @@ public:
         Object* objectPool = (Object*)(ReadState("gObjectPool"));
         Object* pyramid = &objectPool[84];
 
-        char line[256];
-        snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,0x%08X (%s),%f,%f,%f,%f", // the action in hex with its name, as the viewer shows it
+        char line[336];
+        snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,%f,%f,%f,%d,0x%08X (%s),%f,%f,%f,%f", // the action in hex with its name, as the viewer shows it
             marioState->pos[0],
             marioState->pos[1],
             marioState->pos[2],
             marioState->faceAngle[1],
             marioState->forwardVel,
+            // His velocity over the ground: its x and z, then its speed and its direction
+            // (MarioXzVelocity.hpp). The viewer draws its arrows from the last two.
+            marioState->vel[0],
+            marioState->vel[2],
+            MarioXzVelocity::Speed(*marioState),
+            MarioXzVelocity::Yaw(*marioState),
             unsigned(marioState->action),
             Sm64ActionName(marioState->action),
             pyramid->oTiltingPyramidNormalX,

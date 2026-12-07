@@ -133,15 +133,16 @@ the crouch slide beside a turnaround, a frame each, from that run, and what a st
 a stick with Z, a stick held back and a stick with B make of a landing stop's first frame.
 Two cases check the movies of the solutions database, from the same example's last
 crossing: a squish cancel's movie made from its row by `--export-row`, with a value
-changed in the row named and no movie written; and the ending run twice in the
+changed in the row named and no movie written, and with the solution's velocity over the
+ground the game's own on the row's last frame; and the ending run twice in the
 deterministic mode, both runs keeping the same squish cancels, with a solution's movie
 made by `--export-solution` the same file as the one `--export-row` makes from its row.
 The regime, the refusals and the first oscillation in every corner run on
 the uscz setup they were measured on, its target normal mirrored into each corner,
 whatever setup the config carries) and hands everything after it
 to doctest; neither CI nor the framework's suite runs them. A full
-run is not a smoke test: 16 threads, hours, thousands of exported `.m64` files, and the
-viewer's window with a tab per stage and per `dr` pass ("The viewer").
+run is not a smoke test: 16 threads, hours, and the viewer's window with a tab per stage
+and per `dr` pass ("The viewer").
 
 Each stage writes its solutions to `<outputDirectory>/solutions/<stage>.json` (input diffs
 plus named metrics). A stage run alone reads its input from the file its input stage wrote
@@ -149,16 +150,24 @@ last time, so a long pipeline can be advanced one stage at a time, and a search 
 more shots continues as a new stage entry of the same type with `input` set to the earlier
 one: its solutions become the new run's root blocks. The blocks themselves are never saved
 (ROADMAP 4.2), and solutions are written when a stage finishes, so an interrupted stage
-writes nothing (a cancellation that exports what was found is a Phase 5 item). Stages with
-`"export": true` also write one movie per solution under `<outputDirectory>/m64/<stage>/`.
-A movie's name starts with its solution's place in the solutions file, from `0000`. Then come
-the pyramid's normal (x, y, z), Mario's speed and his vertical speed at the end of its inputs.
-The folder is not emptied between runs, and each run numbers its movies from `0000` again,
-so of the files with one number the newest is the last run's. To find the movie of a squish
-cancel picked in the viewer, look in the ending's solutions file for the solution whose
-`squishFrame`, `marioX`, `marioY` and `marioZ` are the row's `Frame` and position. Each of
-the 778 squish-cancel rows of a run on 2026-11-25 matched one this way. Two solutions can
-share a frame and a position, and then both movies reach that squish cancel.
+writes nothing (a cancellation that exports what was found is a Phase 5 item).
+
+No stage writes a movie (the maintainer, 2026-12-07). Until then a stage with
+`"export": true` wrote one for every solution under `<outputDirectory>/m64/<stage>/`. A
+config that still names `export` is refused for an unknown key. A squish cancel's movie
+is made from the solutions database instead: in the database viewer, or with
+`sc_db.py m64` ("The database viewer", "The solutions database"). Both make it from the
+squish cancel's row and write it only if the game reaches the row's state. The database
+holds the official build's runs only. For a squish cancel of any other run, a local
+build's among them, write a solutions file that holds that one solution and give it to
+`--export-row` below. No command cuts that file out of a stage's solutions file yet
+(ROADMAP 4.44). To find the solution of a squish cancel picked in the viewer, look in the
+ending's solutions file for the solution whose `squishFrame`, `marioX`, `marioY` and
+`marioZ` are the row's `Frame` and position. Each of the 778 squish-cancel rows of a run
+on 2026-11-25 matched one this way. Two solutions can share a frame and a position, and
+then both reach that squish cancel.
+
+
 Scattershot CSVs and the `error.m64` dump go to `<outputDirectory>` as well, and a stage
 with a `visualize` block opens the viewer on its CSV as it is written ("The viewer"). A stage
 on the corner (`"resource": "corner"`) first prints which objects its corners were imported
@@ -182,12 +191,14 @@ solution gets the list of those that cancel the squish, `pushes`, and among its 
 `pushCount`, `pushShortest` and `pushLongest` (the distances, in units) and
 `placementsPlayed`. Each squish is first checked against the search's record. One that
 plays another way is a desync, and the run stops with an error (AGENTS.md, hard rule 1).
-On the ending above the pushes took 11.3 s on 16 corners. The stage
+On the ending above the pushes took 11.3 s on 16 corners. A stage on a corner with the
+track platform then prints how many of its squish cancels touch the platform (`track
+platform: ...`; "On the track movie"). The stage
 summary prints wall time and the frame advances, saves and loads summed over threads, which
 are the fixed-workload numbers a performance change has to report (AGENTS.md, hard rule 8).
 They count the stage's own resources only: for a corner stage, the corners' work (the
-search, the replay check's run on a corner, the pushes and, with `"export": true`, the
-export), not the replay check's run on the game. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
+search, the replay check's run on a corner and the pushes), not the replay check's run
+on the game. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
 evictions and pool reuses (what the per-thread memory cap is up against; ROADMAP 3.5), and
 where the threads' CPU time went: the resource's own advance, save and load as shares of
 the process CPU time over the stage, with the cost of each, and the share outside the
@@ -321,14 +332,13 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 	"outputDirectory": "../../analysis",
 	"visualizer": "../../analysis/visualizer.py",
 	"publish": "../../scripts/sc_db.py",
-	"visualize": { "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
+	"visualize": { "angle": "MarioXzYaw", "speed": "MarioXzSpd", "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
 	"scattershot": { "maxShots": 3000, "maxSolutions": 100, "seed": 6, "deterministic": false, "...": "any Configuration field" },
 	"targetNx": -0.1792, "targetNz": 0.3929998875,
 	"stages": [
 		{
 			"name": "are-fix", "type": "are-fixer", "startFrame": 3250,
-			"args": { "tolerance": 0, "quadrant": 4, "minXzSum": 0.5 },
-			"export": true
+			"args": { "tolerance": 0, "quadrant": 4, "minXzSum": 0.5 }
 		},
 		{
 			"name": "dr", "type": "dr-oscillations", "startFrame": 3250, "input": "are-fix",
@@ -337,8 +347,7 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 			          "maxOscillations": 5,
 			          "normalSpecs": { "startXzSum": 0.6, "minXzSum": 0.69, "minAxis": 0.05, "...": "see config.json" } },
 			"select": { "sortBy": ["fSpd"], "take": 10 },
-			"visualize": { "filters": [{ "column": "MarioFSpd", "max": 8 }] },
-			"export": true
+			"visualize": { "filters": [{ "column": "MarioFSpd", "max": 8 }] }
 		}
 	]
 }
@@ -367,7 +376,10 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   `bully`, `[]` for Mario alone. They are stated once here because the stages of one
   pipeline want the same ones (the maintainer, 2026-11-24), so a change of them is one
   line. A stage that names its own `objects` has that list instead of this one, whole. A
-  corner stage with no list, here or its own, is an error.
+  corner stage with no list, here or its own, is an error. With `trackPlatform` in the
+  list the corner has the track platform and moves it as the game does once Mario has
+  started it. It also records Mario's contacts with the platform, which an ending's
+  squish cancels then carry ("On the track movie").
 - `targetEdge`: the squish edge the setup targets, `"x"` or `"z"`: the axis the edge runs
   along (uscx, uscz). It is stated once here (the maintainer, 2026-11-24) and is the only
   setting that differs between the two ("Targeting the other edge"). The oscillation
@@ -397,7 +409,7 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   ("Publishing from the pipeline"). The committed config has it; a local build skips it.
 - A stage has a unique `name`, a `type` (`bitfs-turn --list`), a `startFrame`, optionally its
   own `m64`, an `input` (the name of an earlier stage), `args` for the stage type, a `select`
-  applied to its output, `export`, a `resource` (`game`, the default: the DLL, one copy per
+  applied to its output, a `resource` (`game`, the default: the DLL, one copy per
   thread; or `corner`: the BitFS corner of ROADMAP 4.13, one per thread, each imported from
   the game `lead` frames before the stage's start frame (default 16: the stage's scripts
   look a few frames back, the tilt target 12, and a corner cannot go before the frame it
@@ -409,14 +421,17 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   viewer on the
   stage's CSV: `title` (the stage's name unless given), `interpreter` (`pythonw` on Windows,
   `python3` elsewhere), the plot's columns `x`, `y`, `angle` and `speed` (`MarioZ`,
-  `MarioX`, `MarioFYaw`, `MarioFSpd`), its bin sizes `binX`, `binY`, `binAngle` and
+  `MarioX`, `MarioFYaw` and `MarioFSpd` unless named; the committed config names
+  `MarioXzYaw` and `MarioXzSpd` at its top level, so its arrows show Mario's velocity
+  over the ground, "The viewer"), its bin sizes `binX`, `binY`, `binAngle` and
   `binSpeed` (0.1, 0.1, 16, 0.1), `filters` (`[{ "column", "min", "max" }]`, either bound
   optional), `categorical` (a list of column names: the columns the viewer's filter panel
   offers by value, a checkbox each; every other column is a range; a name the CSV lacks is
   an error in the viewer, as a filter's is, so a stage whose CSV lacks a column named at
   the top level names its own list), `view` (`{ "x", "y", "width", "height" }`: a fixed window of the plot's units
-  centered on x, y, drawn square to its units and never rescaled; without one the plot
-  follows its data). An empty block takes every default; only a
+  centered on x, y, drawn square to its units. A tab shows it when it opens, and again at
+  every redraw while the viewer's Autoscale box is ticked; without a `view` the plot
+  follows its data in the same way). An empty block takes every default; only a
   stage with a `csvSamplePeriod` has a CSV to show.
 - Numeric `args` accept a number or `"input:<metric>"`, which takes that metric from the
   first solution of the input stage (for example the equilibrium frame the tilt search found).
@@ -832,22 +847,15 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   adds. After each pass the stage prints what it found and the
   roots it carries, their speed, tilt and oscillation, and each retry, which is what to
   read when a run stalls.
-- The stages before the ending keep clear of the BitFS track platform (the maintainer,
-  2026-11-24): `trackPlatformClearance` in the `args` of the `are-fixer` and
-  `dr-oscillations` stages, 50 when absent, 0 for no rule. The platform rides a track along
-  x at z = 0, past both pyramids, and its box reaches 306 units to the pyramids' side, so
-  its wall on that side is at z = -306 wherever it is. The rule refuses a state in which
-  Mario is within the clearance of that wall in z: at 50, any z above -356. A wall reaches
-  Mario from 50 units, so he can then neither touch the wall nor be over the platform's
-  top. Only his z is asked, not where the platform is on that frame, so the rule is the
-  same whether the platform waits (the pyramid movie) or moves (the track movie), and
-  whatever frame it passes at. The fixer asks it of its rest and its hand-over, an
-  oscillation stage of every state it keeps. In corner 3, the committed setup's, the rule
-  never applies: the pyramid's top ends 52 units short of the limit when flat, and further
-  when tilted that way. A pyramid tilted toward +z by 0.2 or more has its top's +z edge
-  inside the clearance, so in corners 1 and 4 the rule also refuses the part of the top
-  beside that edge. The ending has no such rule. Neither has the `tilt-target` stage type,
-  which the perf suite's Tier D workloads run with counts that are the baseline's.
+- No stage keeps clear of the BitFS track platform (the maintainer, 2026-12-06). The
+  platform rides a track along x at z = 0, past both pyramids, and its box reaches 306
+  units to the pyramids' side, so its wall on that side is at z = -306 wherever it is.
+  Until that day a rule kept the fixer and the oscillation stages 50 units in z from
+  that wall (`trackPlatformClearance` in their `args`), because the corner could not
+  move the platform. The corner moves it now and the rule is gone: a config that still
+  names the key is refused for an unknown key. A stage may touch the platform. An
+  ending's squish cancels say whether Mario did, and where along its track the platform
+  was ("On the track movie" below).
 
 The committed config is the pipeline as it stands: the ARE fixer (ROADMAP 4.8), which
 sets the adjusted remainder errors the setup needs on the pyramid's normal, one axis at a
@@ -859,8 +867,8 @@ from 3279, with
 a CSV and the viewer on every search stage (every tenth novel block). The config targets
 one squish edge, uscx from corner 3: `ending` starts from `dr-final`'s crossings, runs
 along the -x edge into corner 4 and squishes off the x-aligned +z edge. It found 19 to
-199 squish cancels a run on 2026-11-23 and 24. The stage stops at 1,000 squish cancels
-and exports a movie for each of them.
+199 squish cancels a run on 2026-11-23 and 24. The stage stops at 100,000 squish cancels
+(its `maxSolutions`).
 
 **Targeting the other edge.** The same four stages serve either squish edge, and one
 setting chooses it: the top level's `targetEdge`. No script and no stage is specific to
@@ -965,38 +973,85 @@ the committed one has them:
 
 - `"m64"` is `../../movies/bitfs-pyramid-track-jp.m64`;
 - every stage's `"startFrame"` is 3279, where the pyramid movie has 3250;
-- the top level's `"objects"` are `["pyramid", "otherPyramid", "bully"]`. The corner
-  refuses a moving track platform, and a stage that has it ends at once with "the track
-  platform moving (its track balls)".
+- the top level's `"objects"` are `["pyramid", "otherPyramid", "trackPlatform",
+  "bully"]`. The corner moves the platform as the game does (since 2026-12-06; until
+  then it refused a moving platform, and the list left the platform out).
 
-To go back to the pyramid movie, name it, set every `"startFrame"` to 3250 and put
-`trackPlatform` back among the `"objects"`. Solutions saved from one movie do not fit the
-other: their inputs are 29 frames apart. Start from the first stage, with another
-`outputDirectory` if the old results are to be kept.
+To go back to the pyramid movie, name it and set every `"startFrame"` to 3250. Solutions
+saved from one movie do not fit the other: their inputs are 29 frames apart. Start from
+the first stage, with another `outputDirectory` if the old results are to be kept.
 
-Two things to expect on the track movie (ROADMAP 4.28, measured 2026-11-24):
+**The track platform in a squish cancel.** Once started, the platform passes the
+pyramids again and again, and Mario can meet it there. No rule forbids that (the
+maintainer, 2026-12-06). An ending's solution carries two values about it instead
+(ROADMAP 4.28):
+
+- `trackPlatformIndex` is the platform's index on the frame before the squish, the
+  solution's last frame. The index is how many times the platform has updated since its
+  last frame at rest. It is 0 while the platform waits for Mario, as it does all through
+  the pyramid movie. It is 1 on the frame the platform starts and one more on every
+  frame after that. A frame the pause froze does not count. So the index says where
+  along its track the platform is: it moves 10 units a frame, and a lap takes 1,081
+  frames. It is taken to be the frame number of STROOP's track platform table, which
+  counts the same thing (ROADMAP 4.28). On the track movie the platform starts at frame
+  3116, and its index is 164 at the stages' start.
+- `trackPlatformContact` is 1 when Mario touched the platform after he started it, and 0
+  when he did not. A touch is one of his collision checks finding a triangle of the
+  platform: a wall that pushes him, or the floor or the ceiling a check finds under or
+  over him. A frame makes several such checks: before his action runs, where the game
+  pushes him out of walls and finds his floor and his ceiling, and then in each quarter
+  step of his movement. A punch and a bully's push make a wall check each as well. The
+  game keeps only what he touches when the frame ends. So the corner records each one as
+  it happens, whichever check it is, which the game cannot. The value covers every frame
+  the stage's corner played: from its import (frame 3263 on the committed config), through
+  the fixer's and the oscillations' inputs, to the frame before the squish. It also covers
+  the squish's own frame, under every bully push the solution lists. A touch at an index
+  under 100 does not count.
+  Mario starts the platform by standing on it, and in the track movie he last touches
+  it at index 18.
+
+A value is left out where the run cannot know it. The contact is left out by a stage on
+the game, and by a stage on a corner without `trackPlatform` among its objects. The
+index is left out on such a corner. After the bully pushes the stage prints how many
+squish cancels touch the platform (`track platform: Mario touches it in n of the m
+squish cancel(s), ...`). The solutions database stores both values, in columns of the
+same names ("The solutions database").
+
+Three things to expect on the track movie (ROADMAP 4.28):
 
 - The fixer finds another hand-over than on the pyramid movie, since its search is
   exact to the float and Mario starts 0.6 units off: it is taken a frame sooner after
   the rest, at frame 3365, and its normal is a step flatter on z. Until 2026-11-24 the
   first oscillation found nothing from it, and the run stopped there; the cause was the
   `legExitSpeed` setting ("The first oscillation's deadline" above). The committed
-  config now runs whole on the track movie (seed 6): 1,000 oscillation solutions; 100
-  final hand-overs in the usual cell, (-0.18, -0.49); and 19 squish cancels off the +z
-  edge, with 84 and 148 in two more runs of that stage from the same hand-overs.
-- Without the platform among its objects the corner cannot tell when Mario meets it.
-  Before the ending the rule above keeps him out of its reach. In the ending a squish
-  cancel that meets the platform on the game is dropped by the replay on the game. In
-  the runs of 2026-11-24 every squish cancel replayed on the game, so none had met it.
-  With the replay turned off (`"replayOnGame": false`) nothing drops such a squish
-  cancel: its movie fails the check on the game when it is made.
+  config then ran whole on the track movie (seed 6, measured 2026-11-24): 1,000
+  oscillation solutions; 100 final hand-overs in the usual cell, (-0.18, -0.49); and 19
+  squish cancels off the +z edge, with 84 and 148 in two more runs of that stage from
+  the same hand-overs.
+- On the committed setup no squish cancel touches the platform. An ending of 100,000
+  shots on 2026-12-06 kept 13,060 squish cancels. The game reproduced every one, and
+  none had a contact. The squish is off the pyramid's +z edge there, and on the frame
+  before it Mario was 177 to 204 units in z from the platform's wall, which reaches him
+  from 50. The platform's index on that frame was 496 to 523.
+- Without the platform among its objects the corner has no platform, and nothing keeps
+  Mario from where the game has it. A solution that meets the platform on the game is
+  then dropped by the replay on the game. With the replay turned off
+  (`"replayOnGame": false`) nothing drops such a solution: its movie fails the check on
+  the game when it is made.
 
 # The viewer
 
 `analysis/visualizer.py` plots a run's CSV live: an arrow per state bin at Mario's position,
-pointing along his facing yaw, its length set by his speed, colored from orange for the
-oldest shot to green for the newest (the CSV's `Shot` is each thread's own count, so the
-first minute of a run is one shot and all green) and fading with the frame. A stage with a
+pointing the way he moves over the ground, its length set by how fast, colored from orange
+for the oldest shot to green for the newest (the CSV's `Shot` is each thread's own count,
+so the first minute of a run is one shot and all green) and fading with the frame. The
+arrow's direction and length are two columns of the CSV, which the `visualize` block
+names as `angle` and `speed`. The committed config names `MarioXzYaw` and `MarioXzSpd`:
+the direction and the size of Mario's velocity over the ground (the maintainer,
+2026-12-07). Until then the arrows showed his facing and his forward speed, `MarioFYaw`
+and `MarioFSpd`, and a block that names neither column still draws those. The two differ
+in the air: a stick held across his facing moves him 10 units a frame sideways, which
+his forward speed does not show. A stage with a
 `visualize` block
 starts it when the run's CSV opens: the search writes the plot's parameters and the CSV's
 path to `<csv>.visualizer.json` beside the CSV and launches the viewer detached, so nothing
@@ -1004,10 +1059,14 @@ is run by hand. One window holds a tab per run: the first viewer owns a localhos
 later launch hands its run to it and exits, and a viewer left open collects the next
 pipeline's runs too. A tab closes with the "Close tab" button, Ctrl+W or a middle click on
 its header, and the window stays for the next run. A tab whose run configured a `view`
-keeps that window on every redraw, square to its units; the Autoscale box applies to the
-other tabs. They are square to their units too while the Equal scale box beside it is
-ticked, as it is at every start: a unit is as long across the plot as up it. Unticked,
-each axis stretches to fill the plot. A plot is redrawn once a resize of the window or of
+shows that window when it opens, square to its units; a tab without one is fitted to its
+arrows. While the Autoscale box is ticked, as it is at every start, every redraw sets the
+plot's scale that way again. Unticked, a redraw leaves the scale alone: a zoom or a pan
+stays through new rows, a filter change and a resize (the maintainer, 2026-12-07; until
+then a tab with a `view` went back to it at every redraw, whatever the box said). Ticking
+the box again sets the scale at once. A tab without a `view` is square to its units too
+while the Equal scale box beside Autoscale is ticked, as it is at every start: a unit is
+as long across the plot as up it. Unticked, each axis stretches to fill the plot. A plot is redrawn once a resize of the window or of
 a pane has ended, not at every step of it. Beside each tab's plot is its filter panel, in
 the manner of a shop's facets: a section per CSV column in the CSV's order (`Shot` and
 `Frame` included). Every column
@@ -1025,9 +1084,12 @@ filter on every other column, as a shop's facets do (the maintainer, 2026-10-13)
 `Phase == SWING` checked, every other column counts only the SWING rows. Phase's own
 values keep their counts, so each still shows how many of its rows the rest of the filter
 passes. A value stays listed at 0 when the rest of the filter passes none of its rows. A
-range column's "seen" follows the same rule: the least and greatest value among the rows
-the filter on every other column passes, so a column's own bounds leave it alone (the
-maintainer, 2026-10-17). Counts and ranges grow as the
+range column's "seen" is the least and greatest value among the rows the whole filter
+passes, the column's own bounds included (the maintainer, 2026-12-07): it says what is
+left to filter. With `MarioFSpd >= 10` set, the "seen" under `MarioFSpd` begins at 10 or
+above. From 2026-10-17 until then it followed the counts' rule, so a column's own bounds
+left its "seen" alone. When the filter passes no row, every "seen" is empty. Counts and
+ranges grow as the
 run does; a
 categorical column that passes 256 distinct values becomes a range, and its section says
 so. The filters in force are listed at the top of the panel, as the grammar reads them (a
@@ -1088,7 +1150,7 @@ type's own:
 
 | Stage type | Columns after the first three |
 |---|---|
-| every type | `MarioX`, `MarioY`, `MarioZ`, `MarioFYaw`, `MarioFSpd`, `MarioAction` (in hex with the action's name after it, `0x04000440 (ACT_WALKING)` for walking; a filter on it reads the hex), `PlatNormX`, `PlatNormY`, `PlatNormZ` |
+| every type | `MarioX`, `MarioY`, `MarioZ`, `MarioFYaw`, `MarioFSpd`, `MarioXVel`, `MarioZVel`, `MarioXzSpd`, `MarioXzYaw` (Mario's velocity over the ground: its x and z, its size, and its direction as a game angle like `MarioFYaw`, 0 toward +z and 16384 toward +x, 0 when he does not move; the committed config draws the arrows from the last two), `MarioAction` (in hex with the action's name after it, `0x04000440 (ACT_WALKING)` for walking; a filter on it reads the hex), `PlatNormX`, `PlatNormY`, `PlatNormZ` |
 | `tilt-target` | plus `MarioYVel` |
 | `dr-oscillations` | plus `Oscillation`, `Crossing`, `Phase` (the metric script's phase by name: `INITIAL`, `RUN_DOWNHILL`, `TURN_UPHILL`, `TURN_AROUND`, `RUN_DOWNHILL_PRE_CROSSING`, and two the search no longer reaches), `XzSum` (the tilt: the magnitudes of `PlatNormX` and `PlatNormZ` added) |
 | `sc-ending` | plus `Phase` (`SWING` the run, `DIVE`, `BRAKE`, `EDGE` stopped on the platform, and `SWING` again with no approach once he walks at over 16 of speed and is still gaining, as he does after an oscillation's dive recover turn, `AIR` after the departure; the dive recover is three moves, the dive, the rollout and the landing, and a row is written where a move ends in a new block, so a dive recover the search had not seen before has a `DIVE` row on the dive's slide, one in the rollout and an `EDGE` row at its landing stop, `ACT_DIVE_SLIDE`, `ACT_FORWARD_ROLLOUT` and `ACT_FREEFALL_LAND_STOP`, all forced and with `Approach` `DIVE_RECOVER`; the slide to the edge is two moves, the dive and the slide to the departure, with a `DIVE` row on the slide and `Approach` `DIVE_SLIDE`), `Approach` (`NONE`, `DIVE_RECOVER`, `BRAKE`, `DIVE_SLIDE`, `CROUCH_SLIDE`, `RUN_OFF`: a dive with the pause buffer's START on its frame, or with a rollout after it, is the dive recover's; a dive with neither is the slide to the edge's; a crouch slide, Z on a run, is a `BRAKE` phase with its own approach, and its first frame's row is forced; a run off is a leave from a run at over 16 of speed, named on the departure's row and from there on, whatever the approach was until then; after a boost the value has `BOOST_` before it, `BOOST_BRAKE`, `BOOST_CROUCH_SLIDE`, `BOOST_DIVE_RECOVER`, which is the second dive recover, `BOOST_DIVE_SLIDE` and `BOOST_RUN_OFF`, and it is `BOOST` alone while the boosted run has no approach yet; the approach is carried to every later row of the lineage, the squish cancel's included, so rows filtered on `SquishCancel` still say which way Mario came, where `Move` says only which move ended on that row), `StepsX`, `StepsZ` (the 0.01 steps from the normal to the target on each axis, signed; without a target, to the hand-over's normal), `Departed` and `SquishCancel` (`true` or `false`; the stage's solution is the squish cancel, so `SquishCancel` true marks exactly the solutions, and the search forces every such row; the row is the frame before the squish, so its `MarioAction` is `ACT_DIVE` where the fall dived, the dive in the fall of the glossary in AGENTS.md, and `ACT_FREEFALL` where it did not), `MarioYVel`, and on a probed frame what the probe's recorded placement made of Mario a frame on, `ProbeAction` (hex and name, `0x00000000 (-)` where the probe did not run), `ProbeSpeed`, `ProbeHeight`, `SquishEdgeDist` (Mario's distance inside the squish edge by the face as the game places it, negative outside it), `Catch` (whether the next frame's face squishes him where he is: -2 not looked at, -1 no, 0 a squish no push of the probe cancels, else how many of its pushes the geometry admits, of 130: 26 distances from the shortest push the game allows, just over 52 units, to the longest, 115, each in five directions; the probe plays them in the game, the shortest first, until one cancels the squish), `LeaveAction` (on a departed row, the action Mario left the platform from, hex and name; `0x00000000 (-)` before the departure), `Boosted` (`true` or `false`: the run carries a dive recover's speed, a stick on the recover's landing stop's first frame having turned the stop into a run, a crouch slide, a turnaround or a dive at the landing's speed; every such row is forced; with the boost off every row has `false`), `CeilingStop` (`true` or `false`: in the air after the departure, a side face of the pyramid has stopped Mario's fall at the squish edge and he has no speed, on this frame or since an earlier one; on a squish cancel's row it tells the squish cancels with no speed from those that kept theirs; the glossary in AGENTS.md, "Ceiling stop"), `Move` (the move that made the row, by its name in the stage, `BOOST_DIVE`, `SECOND_DIVE`, `CROUCH_SLIDE`, `RUN_OFF` and the rest of `Scattershot_BitfsScEnding::CustomMoves`; `NO_SCRIPT` is the random frame and `-` the first row, which no move made; a move of several frames has one row, on its last frame; `Boosted`, `CeilingStop` and `Move` hold text, so the stage's `visualize.categorical` has to list them, as the committed config does, or the viewer reads no row) |
@@ -1272,6 +1334,24 @@ stage's replay check. It is false where it was not. Rows published before the co
 existed read it as empty; every one of them was checked, since `publish` refused the
 others then. A movie is checked on the game when `m64` makes it, whatever the column says.
 
+Two columns are about the track platform (the maintainer, 2026-12-06; "On the track
+movie"). `trackPlatformContact` is true where Mario touched the platform after he
+started it: on a frame the stage played up to the squish, or on the squish's frame under
+one of the row's pushes. `trackPlatformIndex` is the platform's index on the frame
+before the squish, 0 for a platform that never started. Each is empty where the run
+could not know it, and in every row published before the columns existed. A run that
+has the values replaces the rows of the same squish cancels that lack them, by the rule
+for duplicates below.
+
+Four columns are Mario's velocity over the ground on the frame before the squish (the
+maintainer, 2026-12-07): `xSpeed` and `zSpeed`, its x and z; `xzSpeed`, its size; and
+`xzYaw`, its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x.
+In a fall they are not `fSpd` along `faceYaw`: the strain moves Mario sideways as well.
+The database viewer draws its arrows from the last two. They are empty in every row
+published before the columns existed, and the database viewer does not draw such a row
+("The database viewer"). A run that finds one of those squish cancels again replaces its
+row, by the same rule for duplicates.
+
 The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two squish
 cancels of one setup are duplicates when their state is the same: the squish frame,
 Mario's x, y and z, his forward and vertical speed, his facing, and the pyramid's normal,
@@ -1349,8 +1429,9 @@ run's own build: it downloads the official build of the run's commit from its re
 takes `--exe`, which has to be that same file. It writes the run's config into
 `analysis/reruns/<run>/` with three changes: this machine's copies of the game (where
 `--config` has them, else the config beside `build\Release\out`'s `bitfs-turn`, else the
-committed one), that folder for the output, and the viewer and the stage's movie export
-turned off. Nothing the search reads changes. The run's config and hand-overs come from
+committed one), that folder for the output, and the viewer turned off. A build from
+before 2026-12-07 could also write a movie for every solution, and that is turned off
+too where the run's config asks for it. Nothing the search reads changes. The run's config and hand-overs come from
 the store, and the hand-overs go into the same folder. Then it runs `bitfs-turn --stage
 <stage> --export-solution <ordinal>` there.
 That takes as long as the run took, and as many copies of the game as the run had
@@ -1410,8 +1491,8 @@ read the manifest before, still finds them. A `merge` run after that time delete
 # The database viewer
 
 `analysis/db_viewer.py` shows the squish cancels in the solutions database as arrows of
-Mario's position, facing and speed, as the viewer shows a run's CSV, beside the same filter
-panel. A result of more than 200,000 rows is binned, by a query you can read and change.
+Mario's position and of his velocity over the ground, as the viewer shows a run's CSV,
+beside the same filter panel. A result of more than 200,000 rows is binned, by a query you can read and change.
 It also makes movies of the squish cancels you pick (ROADMAP 4.7; the design is
 docs/solutions-database.md, "The database viewer", and the spec
 [docs/viewers.md](docs/viewers.md)).
@@ -1463,8 +1544,9 @@ checkbox can filter those. The other two are `approachName` and
 box for its least value and one for its greatest; in a text column, such as `run`, they
 take text. Each change rewrites the query in the box: `SELECT * FROM squish_cancels` with a
 `WHERE` for the filters. A Run of that query also counts the panel's values and ranges,
-each column's over the rows that pass every filter but its own, the way the viewer counts
-them.
+the way the viewer counts them: a checkbox column's values over the rows that pass every
+filter but its own, and a range column's least and greatest over the rows that pass the
+whole filter.
 
 The query box can be edited, or a query written in it from scratch: any DuckDB query over
 the views that `sc_db.py sql` opens (`squish_cancels`, `runs` and `inputs`). Run, or
@@ -1473,8 +1555,13 @@ so, and Run does not count the panel's values. A binning of the panel's query
 (below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states:
-along Mario's facing, `faceYaw`, from half his speed, `fSpd`, behind his position to one
-unit ahead of it, with `marioZ` across and `marioX` up. Every arrow has the same colour.
+along the direction Mario moves in over the ground, `xzYaw`, from half his speed over the
+ground, `xzSpeed`, behind his position to one unit ahead of it, with `marioZ` across and
+`marioX` up (the maintainer, 2026-12-07; until then the arrows showed his facing and his
+forward speed, `faceYaw` and `fSpd`). Every arrow has the same colour. A row published
+before those two columns existed has neither, and is not drawn: the status line says how
+many rows of a result are not drawn. To draw such rows by facing and forward speed, run
+`SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`.
 With Autoscale ticked, a Run fits the plot to its result; without it, a Run keeps the view.
 With Equal scale ticked, as it is at every start, a unit is as long across the plot as up
 it; unticked, each axis stretches to fill the plot. A zoom or a pan only magnifies or
@@ -1485,9 +1572,9 @@ columns; otherwise the plot names the ones it lacks.
 The plot draws 200,000 arrows at the most, as the viewer does. A result with more rows
 than that is binned by a query (the maintainer, 2026-12-04). The database viewer writes
 that query into the box and runs it. The query you ran is inside it, as `result`. It
-groups the rows by place, facing and speed, as the viewer bins a run's states, and each
+groups the rows by place, direction and speed, as the viewer bins a run's states, and each
 row it gives is a bin: the bin's centre, and `n`, how many rows are in it, the fullest
-bins first. The bins start from the viewer's smallest, 0.1 units of place, 16 of facing
+bins first. The bins start from the viewer's smallest, 0.1 units of place, 16 of direction
 and 0.1 of speed, and are doubled until there are 200,000 or fewer. Their sizes are on
 one line of the query, the one that begins with `size`. Change them and Run to bin the
 rows another way. If the sizes you give make more than 200,000 bins, the database viewer

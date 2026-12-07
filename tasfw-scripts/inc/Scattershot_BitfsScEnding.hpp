@@ -93,6 +93,21 @@ public:
     float squishMinSpeed = 50.0f;      // the squish cancel: Mario idle after the probe, at least this speed either way (the knockback can leave him moving backward),
     float squishMinClearance = 100.0f; // and at least this far above the lava
 
+    // Whether the resource records Mario's contacts with the track platform: the corner
+    // does when the platform is among its objects, under the symbol
+    // "trackPlatformContactIndex" (BitfsCornerMem.hpp). The game keeps only what Mario
+    // touches when a frame ends, so no record of it can be read there. The stage sets this
+    // from the resource it runs on. Where it is true the probe reads the record after each
+    // push it plays, so that a contact on the squish's own frame counts too. Where it is
+    // false nothing reads the symbol, and a solution's trackPlatformContact is left unknown.
+    //
+    // The record is of Mario's own collision checks. The probe's bully makes checks of its
+    // own, after Mario's update on the frame it is placed, and they are not recorded. With
+    // probeFrames at 1 nothing the bully met can reach Mario. With more, a bully that met
+    // the platform on one probe frame could push him differently on the next, with no
+    // contact recorded.
+    bool trackPlatformContacts = false;
+
     bool pauseBuffer = true; // the dive recover's pause between the dive and its rollout (PBDR): a dive that lands on its own frame needs it, since the rollout's B must be a press and the dive's B is still down
 
     // The moves' weights in the draw; 0 leaves an option out.
@@ -275,6 +290,7 @@ public:
         int probeCollisions = 0;  // objects the game found overlapping Mario on that frame
         bool probeBullyHit = false; // the bully among them
         int16_t probeInvincTimer = 0; // Mario's invincibility timer after it: the knockback sets it
+        int32_t probeTrackPlatformContact = -1; // the resource's record of Mario's last contact with the track platform after that frame, the squish's own (ProbeResult)
     };
     CustomScriptStatus CustomStatus = CustomScriptStatus();
 
@@ -894,6 +910,12 @@ protected:
         float normalX = 0;
         float normalZ = 0;
         int16_t faceYaw = 0; // Mario's facing: the knockback sets it from the line between him and the bully
+        // The resource's record of Mario's last contact with the track platform, read after
+        // the probe's frames: the platform's index at that contact, -1 for none. So a contact
+        // on the squish's own frame, which no frame of the solution's inputs plays, is in it.
+        // -1 as well where the resource keeps no record (BitfsScEndingArgs,
+        // trackPlatformContacts).
+        int32_t trackPlatformContact = -1;
     };
     ProbeResult ProbeOnce(MarioState* marioState, Object* bully, float offsetX, float offsetZ, int16_t pushYaw);
     bool Cancels(const ProbeResult& result) const;
@@ -987,12 +1009,33 @@ public:
     float marioZ = 0;
     int16_t faceYaw = 0;
     float ySpeed = 0;
+    // His velocity over the ground on that frame (MarioXzVelocity.hpp; the maintainer,
+    // 2026-12-07): its x and z as the game has them, then its speed and its direction. In a
+    // fall the strain moves him sideways, so this is where he goes, which his forward speed
+    // and facing do not say.
+    float xSpeed = 0;
+    float zSpeed = 0;
+    float xzSpeed = 0;
+    int16_t xzYaw = 0;
     float edgeAlong = 0;       // along the squish edge from the pyramid's home, positive away from the target corner
     float edgeOutside = 0;     // past the squish edge as it stands on that frame, by the face
     float heightAboveLava = 0;
     int16_t edgeFacing = 0;    // his facing from straight off the squish edge, positive turned away from the target corner
     int framesToSpare = 0;     // the frames after the squish's own on which the side would still have been steep: 0 is a squish cancel on the last frame the tilt allowed
     int ceilingStop = 0;       // his fall ended in a ceiling stop: a side face stopped him at the squish edge and he has no speed on this frame (the glossary)
+    // The track platform (BitFsObjects.hpp; the maintainer, 2026-12-06). Its index on this
+    // frame: how many times it has updated since its last frame at rest, 0 for one that has
+    // not started; -1 where the resource has no track platform, a corner without it among
+    // its objects. And whether Mario touched it, 1 or 0: whether one of his collision checks
+    // found one of its triangles with the platform's index at BitFsTrackPlatformContactFrom
+    // or more, so that standing on it to start it does not count. That covers every frame
+    // the resource played up to this one, and the squish's own frame, the next, under the
+    // push the probe found. The pipeline then plays the squish's frame under every other
+    // push that cancels it, and sets this to 1 where one of those touches the platform
+    // (Stages.cpp, WorkOutPushes). -1 where the resource keeps no record of his contacts
+    // (BitfsScEndingArgs, trackPlatformContacts).
+    int trackPlatformIndex = -1;
+    int trackPlatformContact = -1;
 };
 
 using Alias_ScattershotThread_BitfsScEnding = ScattershotThread<BinaryStateBin<16>, Sm64Resource, BitfsScEndingMetrics, BitfsScEndingSolution>;

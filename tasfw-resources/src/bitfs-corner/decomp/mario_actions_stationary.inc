@@ -218,7 +218,7 @@ s32 act_start_sleeping(struct MarioState *m) {
         m->actionState++;
     }
 
-#ifndef VERSION_JP
+    if (!gameIsJapanese) {
     if (m->actionState == 2 && animFrame == -1) {
         play_sound(SOUND_MARIO_YAWNING, m->marioObj->header.gfx.cameraToObject);
     }
@@ -226,11 +226,11 @@ s32 act_start_sleeping(struct MarioState *m) {
     if (m->actionState == 1 && animFrame == -1) {
         play_sound(SOUND_MARIO_IMA_TIRED, m->marioObj->header.gfx.cameraToObject);
     }
-#else
+    } else {
     if (m->actionState == 2) {
         play_sound_if_no_flag(m, SOUND_MARIO_YAWNING, MARIO_MARIO_SOUND_PLAYED);
     }
-#endif
+    }
 
     stationary_ground_step(m);
     return FALSE;
@@ -290,9 +290,9 @@ s32 act_sleeping(struct MarioState *m) {
 
         case 2:
             animFrame = set_mario_animation(m, MARIO_ANIM_SLEEP_LYING);
-#ifndef VERSION_JP
+            if (!gameIsJapanese) {
             play_sound_if_no_flag(m, SOUND_MARIO_SNORING3, MARIO_ACTION_SOUND_PLAYED);
-#else
+            } else {
             if (animFrame == 2) {
                 play_sound(SOUND_MARIO_SNORING2, m->marioObj->header.gfx.cameraToObject);
             }
@@ -300,7 +300,7 @@ s32 act_sleeping(struct MarioState *m) {
             if (animFrame == 25) {
                 play_sound(SOUND_MARIO_SNORING1, m->marioObj->header.gfx.cameraToObject);
             }
-#endif
+            }
             break;
     }
     return FALSE;

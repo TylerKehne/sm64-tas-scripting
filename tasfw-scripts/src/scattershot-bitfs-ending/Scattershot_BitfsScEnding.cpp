@@ -1,5 +1,7 @@
 #include <Scattershot_BitfsScEnding.hpp>
+#include <BitFsObjects.hpp>
 #include <MarioDeath.hpp>
+#include <MarioXzVelocity.hpp>
 #include <Sm64ActionNames.hpp>
 #include <ScriptMath.hpp>
 #include <algorithm>
@@ -780,7 +782,7 @@ float Scattershot_BitfsScEnding::GetStateFitness()
 
 std::string Scattershot_BitfsScEnding::GetCsvLabels()
 {
-    return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioAction,PlatNormX,PlatNormY,PlatNormZ,Phase,Approach,StepsX,StepsZ,Departed,SquishCancel,MarioYVel,ProbeAction,ProbeSpeed,ProbeHeight,SquishEdgeDist,Catch,LeaveAction,Boosted,CeilingStop,Move");
+    return std::string("MarioX,MarioY,MarioZ,MarioFYaw,MarioFSpd,MarioXVel,MarioZVel,MarioXzSpd,MarioXzYaw,MarioAction,PlatNormX,PlatNormY,PlatNormZ,Phase,Approach,StepsX,StepsZ,Departed,SquishCancel,MarioYVel,ProbeAction,ProbeSpeed,ProbeHeight,SquishEdgeDist,Catch,LeaveAction,Boosted,CeilingStop,Move");
 }
 
 bool Scattershot_BitfsScEnding::ForceAddToCsv()
@@ -815,13 +817,19 @@ std::string Scattershot_BitfsScEnding::GetCsvRow()
     // The action in hex with its name, the phase and approach by name and the flags as true
     // or false, as the viewer shows them: a categorical column is text where text makes
     // sense (the maintainer, 2026-10-06).
-    char line[540];
-    snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,0x%08X (%s),%f,%f,%f,%s,%s,%d,%d,%s,%s,%f,0x%08X (%s),%f,%f,%f,%d,0x%08X (%s),%s,%s,%s",
+    char line[620];
+    snprintf(line, sizeof(line), "%f,%f,%f,%d,%f,%f,%f,%f,%d,0x%08X (%s),%f,%f,%f,%s,%s,%d,%d,%s,%s,%f,0x%08X (%s),%f,%f,%f,%d,0x%08X (%s),%s,%s,%s",
         marioState->pos[0],
         marioState->pos[1],
         marioState->pos[2],
         marioState->faceAngle[1],
         marioState->forwardVel,
+        // His velocity over the ground: its x and z, then its speed and its direction
+        // (MarioXzVelocity.hpp). The viewer draws its arrows from the last two.
+        marioState->vel[0],
+        marioState->vel[2],
+        MarioXzVelocity::Speed(*marioState),
+        MarioXzVelocity::Yaw(*marioState),
         unsigned(marioState->action),
         Sm64ActionName(marioState->action),
         pyramid->oTiltingPyramidNormalX,
@@ -913,6 +921,10 @@ BitfsScEndingSolution Scattershot_BitfsScEnding::GetSolutionState()
     solution.marioZ = marioState->pos[2];
     solution.faceYaw = marioState->faceAngle[1];
     solution.ySpeed = marioState->vel[1];
+    solution.xSpeed = marioState->vel[0];
+    solution.zSpeed = marioState->vel[2];
+    solution.xzSpeed = MarioXzVelocity::Speed(*marioState);
+    solution.xzYaw = MarioXzVelocity::Yaw(*marioState);
     solution.edgeAlong = -runOutX * (marioState->pos[0] - pyramid->oPosX) - runOutZ * (marioState->pos[2] - pyramid->oPosZ);
     solution.edgeOutside = -SquishEdgeDistance(marioState, pyramid);
     solution.heightAboveLava = marioState->pos[1] - BitfsScEndingMetrics::LavaHeight;
@@ -921,6 +933,21 @@ BitfsScEndingSolution Scattershot_BitfsScEnding::GetSolutionState()
     // squish edge loses its steepness a step at a time after it.
     solution.framesToSpare = BitfsScEndingMetrics::SteepFramesAfter(BitfsScEndingMetrics::NextFace(pyramid), _args.squishEdgeX, _args.squishEdgeZ);
     solution.ceilingStop = state.ceilingStop ? 1 : 0;
+
+    // The track platform on this frame, where the resource has one (a corner run without it
+    // has an empty slot), and whether Mario touched it after its activation, where the
+    // resource keeps a record of his contacts (BitFsObjects.hpp). The record is the
+    // platform's index at his last contact. It is read here, for the frames up to this
+    // one, and the probe read it after the squish's own frame, under the push that cancels
+    // the squish. The index only grows, so the later of the two decides.
+    const Object& trackPlatform = static_cast<const Object*>(ReadState("gObjectPool"))[BitFsTrackPlatformSlot];
+    if (trackPlatform.activeFlags != 0)
+        solution.trackPlatformIndex = BitFsTrackPlatformIndex(trackPlatform);
+    if (_args.trackPlatformContacts)
+    {
+        const int32_t lastContact = std::max(*static_cast<const int32_t*>(ReadState("trackPlatformContactIndex")), state.probeTrackPlatformContact);
+        solution.trackPlatformContact = lastContact >= BitFsTrackPlatformContactFrom ? 1 : 0;
+    }
 
     return solution;
 }

@@ -487,9 +487,8 @@ namespace
 		std::printf("\nconfigured stages:\n");
 		for (const StageConfig& stage : pipeline.stages)
 		{
-			std::printf("  %-22s %-22s frame %lld%s%s%s\n", stage.name.c_str(), stage.type.c_str(), (long long)stage.startFrame,
+			std::printf("  %-22s %-22s frame %lld%s%s\n", stage.name.c_str(), stage.type.c_str(), (long long)stage.startFrame,
 				stage.input ? ("  input " + *stage.input).c_str() : "",
-				stage.exportM64 ? "  export" : "",
 				stage.m64 ? ("  m64 " + stage.m64->filename().string()).c_str() : "");
 		}
 	}
@@ -782,8 +781,6 @@ namespace
 				WorkOutPushes(context, output);
 			output.Select(stage.select, "stages[" + stage.name + "].select");
 			output.Save(pipeline.SolutionsFile(stage.name));
-			if (stage.exportM64)
-				ExportSolutionSet(context, output);
 
 			double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 			uint64_t tscElapsed = get_time() - tscStart;

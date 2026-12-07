@@ -2,8 +2,6 @@
 
 #include <cmath>
 
-#include <BitFsAreFixer.hpp>
-#include <BitFsObjects.hpp>
 #include <Scattershot_BitfsDr.hpp>
 #include <ScriptMath.hpp>
 #include <sm64/Trig.hpp>
@@ -440,23 +438,4 @@ TEST_CASE("dr-oscillations: under the window rule a tilt below the window floor 
 	CHECK(BitfsDrMetrics::TiltStepAllowed(t695, t675, 0.66f));
 	CHECK(BitfsDrMetrics::TiltStepAllowed(t655, t655, 0.66f));
 	CHECK_FALSE(BitfsDrMetrics::TiltStepAllowed(t655, t635, 0.66f));
-}
-
-// The stages before the ending keep clear of the track platform (the maintainer,
-// 2026-11-24; BitFsObjects.hpp): Mario may not come within the clearance, in z, of the
-// platform's wall on the pyramids' side. The wall is at z = -306, so at the default of 50
-// the limit is z = -356.
-TEST_CASE("the stages before the ending keep Mario out of the track platform's reach")
-{
-	CHECK_FALSE(BitFsNearTrackPlatform(-356.0f, 50.0f)); // 50 from the wall: allowed
-	CHECK(BitFsNearTrackPlatform(-355.9f, 50.0f));       // nearer: refused
-	CHECK(BitFsNearTrackPlatform(-300.0f, 50.0f));       // over the platform's top
-	CHECK(BitFsNearTrackPlatform(200.0f, 50.0f));        // and anywhere past the wall
-	CHECK_FALSE(BitFsNearTrackPlatform(-408.0f, 50.0f)); // the +z edge of a flat pyramid's top
-	CHECK(BitFsNearTrackPlatform(-380.0f, 100.0f));      // a wider clearance
-	CHECK_FALSE(BitFsNearTrackPlatform(-300.0f, 0.0f));  // 0 asks nothing
-
-	// On by default in the fixer and in the oscillations.
-	CHECK(NormalSpecsDto().trackPlatformClearance == 50.0f);
-	CHECK(BitFsAreFixer::Args().trackPlatformClearance == 50.0f);
 }

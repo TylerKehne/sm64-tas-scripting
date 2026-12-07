@@ -43,6 +43,7 @@ public:
         float speed = 0;
         float height = 0;
         int16_t faceYaw = 0;
+        int32_t trackPlatformContact = -1; // the resource's record of Mario's last contact with the track platform after the push's frame (ProbeResult); -1 for none, or where the resource keeps none
     };
 
     class CustomScriptStatus
