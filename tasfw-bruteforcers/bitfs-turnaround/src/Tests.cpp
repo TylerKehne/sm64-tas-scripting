@@ -612,8 +612,8 @@ TEST_CASE("dr-oscillations: the first oscillation comes from the fixer's hand-ov
 // to 30, and eight hand-overs of eleven gave the first oscillation nothing (2026-11-24).
 // With the leg ending as soon as Mario can turn around the search chooses the turnaround's
 // frame itself, and every one of them gives a first oscillation.
-// Here the fixer's tilt floor is varied for five hand-overs, taken 5 or 6 frames after the
-// rest at tilts of 0.525 to 0.585, and the config's own oscillation stage runs its leg and
+// Here the fixer's tilt floor is varied for five hand-overs, taken 5 frames after the
+// rest at tilts of 0.518 to 0.598, and the config's own oscillation stage runs its leg and
 // its first oscillation from each, on the resource the config names (the corner: each
 // hand-over and each first oscillation's pool is then replayed on the game). One thread,
 // deterministic, so a failure replays. The every-corner case above puts the measured setup
@@ -630,12 +630,28 @@ TEST_CASE("dr-oscillations: the first oscillation comes from each of five hand-o
 	const float minAxis = drTemplate.args.contains("normalSpecs") && drTemplate.args["normalSpecs"].contains("minAxis")
 		? drTemplate.args["normalSpecs"]["minAxis"].get<float>() : NormalSpecsDto().minAxis;
 	const int budget = 4000; // shots of the first oscillation's pass
-	// The least the pass must find within the budget: the 100 the next pass carries (the
-	// config's keepTop). Measured 2026-11-24 with the leg ending at 17.5: 1,000 (the pass's
-	// cap), 570, 356, 247 and 209 from the five hand-overs, in seven and a half minutes. A
-	// hand-over the first oscillation cannot use gives none: at 27.5 three of these five
+	// The least the pass must find within the budget. The config's pass has more shots than
+	// the budget, and it has to find the roots the next pass carries (keepTop). So the budget
+	// has to find its share of them: keepTop times the budget over the config's shots, 20 on
+	// the committed config (100 roots, 20,000 shots).
+	// Until 2026-12-07 the bar was the whole keepTop, 100, which the leg's exit speed of that
+	// day met: at 17.5 the five hand-overs gave 1,000 (the pass's cap), 570, 356, 247 and 209
+	// (2026-11-24). The config has had 22.5 since 2026-12-03, and a higher exit speed takes
+	// the earlier turnarounds away. Measured 2026-12-07, in five to six minutes: 175, 151,
+	// 139, 166 and 88 at 22.5; 956, 793, 469, 304 and 133 at 20; 1,000, 892, 598, 326 and
+	// 188 at 17.5. At 22.5 the config's own pass still fills keepTop four times over from the
+	// worst of them, which is what this case is there to show (ROADMAP 4.43). With the first
+	// oscillation's moves of later that day, the run up the axis on its run out and the
+	// planned crossing, the five give 603, 672, 548, 228 and 308 at 22.5 (ROADMAP 4.45).
+	// These five hand-overs are at tilts of 0.518 to 0.598. The committed config's own is
+	// higher, 0.678: in the config's 20,000 shots its first oscillation found 0 to 10 before
+	// those moves and finds 21 to 66 with them. From a hand-over above that one it still finds
+	// next to nothing (ROADMAP 4.47).
+	// A hand-over the first oscillation cannot use gives none: at 27.5 three of these five
 	// gave none in 20,000 shots on any seed, and the other two 0 to 23.
-	const int full = 100;
+	const int keepTop = drTemplate.args.contains("keepTop") ? drTemplate.args["keepTop"].get<int>() : 10;       // the stage's defaults
+	const int configShots = drTemplate.args.contains("shots") ? drTemplate.args["shots"].get<int>() : 30000;
+	const int full = std::max(1, int(int64_t(keepTop) * budget / std::max(configShots, budget)));
 	std::vector<LibSm64> games;
 	OneResource(pipeline, games);
 	std::shared_ptr<const BitfsCornerLevel> level;
@@ -701,20 +717,25 @@ TEST_CASE("dr-oscillations: the first oscillation comes from each of five hand-o
 	}
 }
 
-// ROADMAP 4.8: the regime the fixer works in, locked down (measured 2026-10-06; README, the
-// are-fixer bullet, states it): every corner (the measured uscz target normal mirrored into
-// each, whatever target the config carries) at the tilt floor
-// 0.5, exact and within 100 ULPs; within 100 at the floors 0.4 and 0.6 in every corner, and
-// exact there in the corners the movie's dive flies toward (0.4 in corners 3 and 4, 0.6 in
-// corners 1, 3 and 4: the far corners' rests at the floors' ends lie beyond the fine frames'
-// reach, or the turn leaves z a ULP off); the start on the run before the dive (every
-// corner, the fixer choosing the dive's yaw), in the dive (the dive's own corner, 3, with
-// its yaw given) and on the dive slide (corner 4, where the movie's dive lands); a hand-over
-// point named; two fine frames within 100 (exact needs three: two frames' combinations are
-// too sparse for the landing's cell); and the setup's former normal, -0.17944 and 0.3936,
-// at tolerance 1 (its x holds no error under 1). Each case is the stage run on one resource
-// with the cost model off, its hand-over checked for every invariant; the line per case is
-// what to compare when the regime moves. About twenty minutes; -tce="*regime*" skips it.
+// ROADMAP 4.8: the regime the fixer works in, locked down (README, the are-fixer bullet,
+// states it): every corner (the measured uscz target normal mirrored into each, whatever
+// target the config carries) at the tilt floors 0.4, 0.5 and 0.6, exact and within 100 ULPs;
+// the start on the run before the dive (every corner, the fixer choosing the dive's yaw), in
+// the dive (the dive's own corner, 3, with its yaw given) and on the dive slide (corner 4,
+// where the movie's dive lands); a hand-over point named; two fine frames within 100 (exact
+// needs three: with two the landing sets x, but the turn's two frames leave z a few ULPs off
+// in corners 1 and 2); and the setup's former normal, -0.17944 and 0.3936, at tolerance 1
+// (its x holds no error under 1). Each case is the stage run on one resource with the cost
+// model off, its hand-over checked for every invariant; the line per case is what to compare
+// when the regime moves. About nine minutes; -tce="*regime*" skips it.
+// The regime was first measured on 2026-10-06, on the pyramid movie, and was narrower: exact
+// at the floors 0.4 and 0.6 held in corners 3 and 4, and at 0.6 in corner 1. On the track
+// movie four of its cases then failed. The cause was the landing search, not the movie: it
+// asked for one point of the x curve, up to 30 units from the rest, which the fine frames
+// seldom reach, so each try was decided by where the aim happened to rest. Since 2026-12-07
+// the search treats the x curve as a line and places the rest along it for the turn, and the
+// regime is every corner at every floor, on both movies and from start frames two before the
+// stage's to three after it (ROADMAP 4.43).
 TEST_CASE("are-fixer: the regime: every corner, the tolerances, the tilt floors and the start frames")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -739,15 +760,9 @@ TEST_CASE("are-fixer: the regime: every corner, the tolerances, the tilt floors 
 	};
 	std::vector<Case> cases;
 	for (int quadrant = 1; quadrant <= 4; quadrant++)
-	{
-		cases.push_back({ quadrant, 0, 0.5, fixerTemplate.startFrame, "" });
 		for (double floor : { 0.4, 0.5, 0.6 })
-			cases.push_back({ quadrant, 100, floor, fixerTemplate.startFrame, "" });
-	}
-	for (int quadrant : { 3, 4 })
-		cases.push_back({ quadrant, 0, 0.4, fixerTemplate.startFrame, "" });
-	for (int quadrant : { 1, 3, 4 })
-		cases.push_back({ quadrant, 0, 0.6, fixerTemplate.startFrame, "" });
+			for (int tolerance : { 0, 100 })
+				cases.push_back({ quadrant, tolerance, floor, fixerTemplate.startFrame, "" });
 	// From the movie's own dive and dive slide, 12 and 19 frames after the stage's start
 	// (3262 and 3269 of the pyramid movie, 29 later in the track movie).
 	cases.push_back({ 3, 0, 0.5, fixerTemplate.startFrame + 12, ", from the dive" });
@@ -841,7 +856,11 @@ TEST_CASE("are-fixer: the refusals, before any frame")
 	CHECK(refused.fixer.leastError[0] == 1);
 	CHECK(refused.fixer.leastError[2] == 0);
 
-	auto rollout = TopLevelScriptBuilder<FixerRoot>::Build(m64).ImportResource(&resources[0]).Run(int64_t(3275), args);
+	// The rollout is 25 frames after the stage's start on either movie (3275 of the pyramid
+	// movie, 3304 of the track movie). The frame was the number 3275 until 2026-12-07, which
+	// in the track movie is still the run before the dive, a start the fixer accepts
+	// (ROADMAP 4.43).
+	auto rollout = TopLevelScriptBuilder<FixerRoot>::Build(m64).ImportResource(&resources[0]).Run(int64_t(stage.startFrame + 25), args);
 	CHECK(!rollout.fixer.validated);
 	REQUIRE(rollout.fixer.refusal != nullptr);
 	CHECK(std::string(rollout.fixer.refusal) == "the start frame is not the run before the dive, the dive or its slide");

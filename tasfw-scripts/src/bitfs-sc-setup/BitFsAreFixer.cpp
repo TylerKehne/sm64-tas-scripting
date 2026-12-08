@@ -55,11 +55,6 @@ void BitFsAreFixer::Solve(const double j[2][2], double bx, double bz, double& x,
 	z = (-j[1][0] * bx + j[0][0] * bz) / det;
 }
 
-uint64_t BitFsAreFixer::Bucket(int64_t ix, int64_t iz)
-{
-	return (uint64_t(uint32_t(ix)) << 32) | uint32_t(iz);
-}
-
 bool BitFsAreFixer::IsRollout(uint32_t action)
 {
 	return action == ACT_FORWARD_ROLLOUT || action == ACT_BACKWARD_ROLLOUT;
@@ -234,7 +229,8 @@ bool BitFsAreFixer::execution()
 	// Every way onto the platform, played once with a straight rollout to where it rests
 	// (Ways), nearest the rest asked for first. For each, the landing search for a rest that
 	// sets x (SearchLanding: the settle's rounding puts rests on a staircase coarser than the
-	// floats, and about one rest in five near the x curve lies on it), then from that rest the
+	// floats, and about one rest in five near the x curve lies on it; the rest is placed along
+	// the curve where the turn can set z, AimForTurn), then from that rest the
 	// run and turn that set z (SearchTurn); a way whose landing left idle fails is tried again
 	// with a walk after the landing, which settles onto another staircase. Each way's approach,
 	// landing search and turn search is one block, kept when the turn sets z and reverted
@@ -412,6 +408,8 @@ bool BitFsAreFixer::SearchLanding(float askX, float askZ)
 	AdhocScriptStatus<Play> aimed;
 	if (!AimAt(askX, askZ, aimed) || std::hypot(double(askX) - aimed.rest.pos[0], double(askZ) - aimed.rest.pos[2]) > NearAim)
 		return false; // out of the constant stick's reach: the fine frames move the rest by a unit or two
+	// The rest moved along z to where the turn from it can set z (AimForTurn), by the same aim.
+	AimForTurn(askX, askZ, aimed);
 	Landing landing = aimed.landing;
 	Rest rest = aimed.rest;
 	if (SolvedRest(rest))
@@ -425,42 +423,16 @@ bool BitFsAreFixer::SearchLanding(float askX, float askZ)
 	{
 		CustomStatus.rounds = round;
 
-		// The landing that rests on the x curve: its point nearest the rest (CurvePoint), the
-		// rest's own x and its z moved by the error over the goal's slope in z, a few float
-		// steps, through the response of the rest to the landing measured here (the platform
-		// tilts from near flat to the resting normal after the landing and carries Mario with
-		// it, by an amount that depends on where he landed). Beyond the fine frames' reach,
-		// the constant stick is aimed at the rest asked for again first.
+		// The fine frames' sticks whose landing rests on the x curve (Fine), through the
+		// response of the rest to the landing measured here (the platform tilts from near
+		// flat to the resting normal after the landing and carries Mario with it, by an
+		// amount that depends on where he landed).
 		double response[2][2];
 		if (!Response(landing, rest, response))
 			return false;
-		float curveX, curveZ;
-		CurvePoint(rest, curveX, curveZ);
-		double dx, dz;
-		Solve(response, double(curveX) - rest.pos[0], double(curveZ) - rest.pos[2], dx, dz);
-		if (std::fabs(dx) > 1.0 || std::fabs(dz) > 1.0)
-		{
-			_fine = Sticks();
-			if (!AimAt(askX, askZ, aimed))
-				return false;
-			landing = aimed.landing;
-			rest = aimed.rest;
-			if (SolvedRest(rest))
-			{
-				Apply(aimed.m64Diff);
-				RestFound(rest);
-				return true;
-			}
-			if (!Response(landing, rest, response))
-				return false;
-			CurvePoint(rest, curveX, curveZ);
-			Solve(response, double(curveX) - rest.pos[0], double(curveZ) - rest.pos[2], dx, dz);
-		}
-		const float x = float(landing.x + dx);
-		const float z = float(landing.z + dz);
 
 		const Rest previous = rest;
-		if (Fine(x, z, response, landing, rest))
+		if (Fine(response, landing, rest))
 		{
 			RestFound(rest);
 			return true;
@@ -468,8 +440,7 @@ bool BitFsAreFixer::SearchLanding(float askX, float askZ)
 		if (!rest.reached)
 			return false;
 		// The same rest as the round before: its nearest prediction was this play, and the
-		// rounds after would only replay it (the fine frames cannot move this way's rest onto
-		// the curve: near a steep tilt the rest jumps units for a landing moved a fraction).
+		// rounds after would only replay it.
 		if (rest.pos[0] == previous.pos[0] && rest.pos[2] == previous.pos[2])
 			return false;
 	}
@@ -728,23 +699,6 @@ bool BitFsAreFixer::SolvedRest(const Rest& rest) const
 		&& DistanceToAsked(rest.pos[0], rest.pos[2], false) <= NearRest;
 }
 
-void BitFsAreFixer::CurvePoint(const Rest& rest, float& x, float& z) const
-{
-	// The error is (target - value) in ULPs, and a rest's goal moved by that puts the chain on
-	// the target: along z the goal's x moves a fraction of an ULP per float step (sixteen along
-	// x), so the point is the rest's x with its z moved by the error over the slope; on an
-	// axis, where the slope in z vanishes, x moves instead.
-	double j[2][2];
-	Jacobian(rest.pos[0], rest.pos[2], j);
-	const double move = double(rest.error[0]) * Ulp(_args.targetNx);
-	x = rest.pos[0];
-	z = rest.pos[2];
-	if (std::fabs(j[0][1]) > 1e-6)
-		z = float(rest.pos[2] + move / j[0][1]);
-	else
-		x = float(rest.pos[0] + move / j[0][0]);
-}
-
 void BitFsAreFixer::RestFound(const Rest& rest)
 {
 	CustomStatus.restFrame = rest.frame;
@@ -866,6 +820,62 @@ bool BitFsAreFixer::AimAt(float x, float z, AdhocScriptStatus<Play>& play)
 	return true;
 }
 
+void BitFsAreFixer::AimForTurn(float askX, float& askZ, AdhocScriptStatus<Play>& aimed)
+{
+	// Any rest on the x curve sets x, so where along the curve the rest lies is free. It decides
+	// what the turn can do, though. The turn search moves the hand-over a unit or two, and a band
+	// of z (0.01 of the normal) is some six units wide. So the turn can set z only on the band
+	// the plain turn from the rest already leaves it nearest (the run straight along x, then the
+	// turn), and that band's step count must have the parity of x's.
+	// The ask starts where a reckoning from the goals puts the parities equal (ParityAsked).
+	// The reckoning is off by part of a band. Measured 2026-12-07 in corner 1 at the floor 0.5:
+	// the parity changed 0.6 units from the ask, and most rests found near the ask had the
+	// parities differ at either run length, so no turn was searched from them (ROADMAP 4.43).
+	// So the plain turn is played from the rest as aimed. Its z error says how far the normal's
+	// z is from the nearest band, and its steps say whether that band has the parity. The band
+	// asked for is that one, or the nearer of its neighbours. The goal's slope in z turns the
+	// difference into units, and the rest is aimed that far along z, until the plain turn leaves
+	// z within a quarter of a band.
+	Sticks straight;
+	straight.fill(StickToward(atan2s(0.0f, float(LegSignX()))));
+	_extraRun = 0;
+	for (int n = 0; n < 3; n++)
+	{
+		Turn plain;
+		const bool turned = ExecuteAdhoc([&]()
+			{
+				Apply(aimed.m64Diff);
+				return PlayTurn(straight, plain);
+			}).executed;
+		if (!turned)
+			return; // no turn from this rest to measure: the rest stays where it was aimed
+		// The error is the target less the value, so the normal's z has to rise by it.
+		double change = double(plain.error[2]) * Ulp(_args.targetNz);
+		if (std::abs(plain.steps[0]) % 2 != std::abs(plain.steps[2]) % 2)
+			change += change > 0.0 ? -0.01 : 0.01;
+		if (std::fabs(change) <= 0.0025)
+			return;
+		double j[2][2];
+		Jacobian(plain.posBefore[0], plain.posBefore[2], j);
+		const float z = float(double(aimed.rest.pos[2]) + change / j[1][1]);
+		const Aim aim = _aim;
+		const int rolloutFrames = _rolloutFrames;
+		AdhocScriptStatus<Play> moved;
+		if (!AimAt(askX, z, moved) || std::hypot(double(askX) - moved.rest.pos[0], double(z) - moved.rest.pos[2]) > NearAim)
+		{
+			// The aim does not bring this way's rest there: it stays where it was aimed.
+			_aim = aim;
+			_rolloutFrames = rolloutFrames;
+			return;
+		}
+		const bool same = moved.rest.pos[2] == aimed.rest.pos[2];
+		askZ = z;
+		aimed = moved;
+		if (same)
+			return;
+	}
+}
+
 bool BitFsAreFixer::Response(const Landing& landing, const Rest& rest, double response[2][2])
 {
 	// Two sticks near the current one on the last air frame, moving the landing a little
@@ -900,22 +910,33 @@ bool BitFsAreFixer::Response(const Landing& landing, const Rest& rest, double re
 
 // --- The fine frames: measure, predict, play ------------------------------------------------
 
-bool BitFsAreFixer::Fine(float x, float z, const double response[2][2], Landing& landing, Rest& rest)
+bool BitFsAreFixer::Fine(const double response[2][2], Landing& landing, Rest& rest)
 {
-	// Where the current sticks' landing misses the target, along the face yaw and to its right.
+	// How the x axis of the normal a landing rests at answers the landing: the goal's slope at
+	// the rest (Jacobian), through the response.
+	double g[2][2];
+	Jacobian(rest.pos[0], rest.pos[2], g);
+	const double slope[2] = { g[0][0] * response[0][0] + g[0][1] * response[1][0], g[0][0] * response[0][1] + g[0][1] * response[1][1] };
+	const double slope2 = slope[0] * slope[0] + slope[1] * slope[1];
+	if (slope2 == 0.0)
+		return false;
+
+	// The x curve is a line of landings, and any landing on it sets x. The landing asked for is
+	// the one on it nearest the current landing: the rest's error is the target less the value,
+	// in ULPs, so the normal has to move by that, and the shortest landing move that does it is
+	// along the slope. That is a move of three units at most, half a 0.01 band over the slope.
+	// The curve's point straight along z, which this search asked for until 2026-12-07, lies up
+	// to 30 units off, more than the fine frames reach (ROADMAP 4.43).
+	const double move = double(rest.error[0]) * Ulp(_args.targetNx);
+	const double x = landing.x + move * slope[0] / slope2;
+	const double z = landing.z + move * slope[1] / slope2;
+
+	// Where the current sticks' landing misses it, along the face yaw and to its right.
 	uint16_t faceYaw = uint16_t(_mario->faceAngle[1]);
 	double dirX = sins(faceYaw), dirZ = coss(faceYaw);
 	double perpX = sins(uint16_t(faceYaw + 0x4000)), perpZ = coss(uint16_t(faceYaw + 0x4000));
-	double missX = double(x) - landing.x, missZ = double(z) - landing.z;
+	double missX = x - landing.x, missZ = z - landing.z;
 	Miss miss = { missX * dirX + missZ * dirZ, missX * perpX + missZ * perpZ };
-
-	// d(normal) / d(landing): the model's Jacobian at the rest the target lands at, through the response.
-	double g[2][2], j[2][2];
-	Jacobian(landing.x + response[0][0] * (x - landing.x) + response[0][1] * (z - landing.z) + (rest.pos[0] - landing.x),
-		landing.z + response[1][0] * (x - landing.x) + response[1][1] * (z - landing.z) + (rest.pos[2] - landing.z), g);
-	for (int r = 0; r < 2; r++)
-		for (int c = 0; c < 2; c++)
-			j[r][c] = g[r][0] * response[0][c] + g[r][1] * response[1][c];
 
 	const Sticks current = _fine;
 	int played = 0;
@@ -924,10 +945,10 @@ bool BitFsAreFixer::Fine(float x, float z, const double response[2][2], Landing&
 		Lattices lattices;
 		if (!MeasureLattices(current, miss, double(1 << widen), lattices))
 			return false;
-		Predictions predictions = Predict(lattices, current, dirX, dirZ, j);
-		AdhocScriptStatus<Play> best = PlayCandidates(predictions, x, z, response, played);
+		Predictions predictions = Predict(lattices, current, dirX, dirZ, slope);
+		AdhocScriptStatus<Play> best = PlayCandidates(predictions, x, z, played);
 		if (!best.executed)
-			continue; // nothing predicted inside the cell: widen the boxes
+			continue; // nothing predicted on the curve: widen the boxes
 		_fine = best.sticks;
 		landing = best.landing;
 		rest = best.rest;
@@ -1045,21 +1066,18 @@ bool BitFsAreFixer::MeasureLattices(const Sticks& current, const Miss& miss, dou
 	}).executed;
 }
 
-BitFsAreFixer::Predictions BitFsAreFixer::Predict(const Lattices& lattices, const Sticks& current, double dirX, double dirZ, const double j[2][2]) const
+BitFsAreFixer::Predictions BitFsAreFixer::Predict(const Lattices& lattices, const Sticks& current, double dirX, double dirZ, const double slope[2]) const
 {
 	const int F = _args.fineFrames;
 	Predictions predictions;
 	predictions.last = F - 1;
 	predictions.tail = lattices.frames[size_t(F - 1)];
-	for (int r = 0; r < 2; r++)
-		for (int c = 0; c < 2; c++)
-			predictions.j[r][c] = j[r][c];
-	// The cell the predictions are looked up in: the tolerance, or the prediction's own
-	// resolution where the tolerance is finer than it (NoiseX, NoiseZ, through d(normal) / d(landing)).
-	predictions.tolX = std::max(double(_args.tolerance) * Ulp(_args.targetNx), NoiseX * std::fabs(j[0][0]));
-	predictions.tolZ = std::max(double(_args.tolerance) * Ulp(_args.targetNz), NoiseZ * std::fabs(j[1][1]));
-	predictions.bucketX = predictions.tolX / std::fabs(j[0][0]);
-	predictions.bucketZ = predictions.tolZ / std::fabs(j[1][1]);
+	predictions.slope[0] = slope[0];
+	predictions.slope[1] = slope[1];
+	// The window the predictions are looked up in, on the x axis of the normal: the tolerance,
+	// or the prediction's own resolution where the tolerance is finer than it (NoiseX and
+	// NoiseZ, through the slope).
+	predictions.window = std::max(double(_args.tolerance) * Ulp(_args.targetNx), NoiseX * std::fabs(slope[0]) + NoiseZ * std::fabs(slope[1]));
 
 	// The landing frame moves a fraction of its velocity: the quarter steps before the floor.
 	const Effect& tailRep = lattices.representative[size_t(F - 1)];
@@ -1098,72 +1116,79 @@ BitFsAreFixer::Predictions BitFsAreFixer::Predict(const Lattices& lattices, cons
 			}
 		}
 	}
-	predictions.grid.reserve(predictions.heads.size());
+	predictions.strips.reserve(predictions.heads.size());
 	for (uint32_t h = 0; h < predictions.heads.size(); h++)
 	{
 		const Predictions::Head& head = predictions.heads[h];
-		predictions.grid[Bucket(int64_t(std::floor(head.x / predictions.bucketX)), int64_t(std::floor(head.z / predictions.bucketZ)))].push_back(h);
+		predictions.strips[int64_t(std::floor(predictions.Along(head.x, head.z)))].push_back(h);
 	}
 	return predictions;
 }
 
-double BitFsAreFixer::Predictions::Distance(double px, double pz, double targetX, double targetZ) const
+double BitFsAreFixer::Predictions::Along(double x, double z) const
 {
-	double ex = px - targetX, ez = pz - targetZ;
-	return std::max(std::fabs(j[0][0] * ex + j[0][1] * ez) / tolX, std::fabs(j[1][0] * ex + j[1][1] * ez) / tolZ);
+	return (slope[0] * x + slope[1] * z) / window;
 }
 
 std::vector<BitFsAreFixer::Predictions::Candidate> BitFsAreFixer::Predictions::Nearest(double targetX, double targetZ, int count) const
 {
+	// The heads are in strips a window wide across the slope. A landing frame's effect moves a
+	// head along the slope by a known amount, so the heads it brings onto the target's curve
+	// are in the strip that much back from the target's, or in a neighbour of it. Of those,
+	// the ones landing within NearLanding of the target come first, and among them the one
+	// predicted nearest the curve. The target is the last play's landing, moved by what that
+	// play measured, and a prediction is off by nearly the same amount for a landing that near.
 	std::vector<Candidate> candidates;
+	const double target = Along(targetX, targetZ);
+	auto before = [](const Candidate& a, const Candidate& b) { return a.ring != b.ring ? a.ring < b.ring : a.off < b.off; };
 	for (const Effect& tailEffect : tail)
 	{
-		double wantX = targetX - tailEffect.dx, wantZ = targetZ - tailEffect.dz;
-		int64_t ix = int64_t(std::floor(wantX / bucketX)), iz = int64_t(std::floor(wantZ / bucketZ));
-		for (int64_t di = -1; di <= 1; di++)
+		const int64_t strip = int64_t(std::floor(target - Along(tailEffect.dx, tailEffect.dz)));
+		for (int64_t s = strip - 1; s <= strip + 1; s++)
 		{
-			for (int64_t dk = -1; dk <= 1; dk++)
+			auto it = strips.find(s);
+			if (it == strips.end())
+				continue;
+			for (uint32_t h : it->second)
 			{
-				auto it = grid.find(Bucket(ix + di, iz + dk));
-				if (it == grid.end())
+				const Head& head = heads[h];
+				const double px = head.x + tailEffect.dx;
+				const double pz = head.z + tailEffect.dz;
+				Candidate candidate;
+				candidate.off = std::fabs(Along(px, pz) - target);
+				if (candidate.off >= 1.0)
 					continue;
-				for (uint32_t h : it->second)
-				{
-					const Head& head = heads[h];
-					const double px = head.x + tailEffect.dx;
-					const double pz = head.z + tailEffect.dz;
-					double predicted = Distance(px, pz, targetX, targetZ);
-					if (predicted >= 1.0)
-						continue;
-					auto at = std::lower_bound(candidates.begin(), candidates.end(), predicted,
-						[](const Candidate& k, double p) { return k.predicted < p; });
-					if (at - candidates.begin() >= count)
-						continue;
-					// One candidate per predicted landing: another combination predicted to land
-					// on the same floats lands the same and would only be played again.
-					const float fx = float(px), fz = float(pz);
-					if (std::any_of(candidates.begin(), candidates.end(), [&](const Candidate& k) { return k.x == fx && k.z == fz; }))
-						continue;
-					Sticks sticks = head.sticks;
-					sticks[size_t(last)] = tailEffect.stick;
-					candidates.insert(at, { predicted, fx, fz, sticks });
-					if (candidates.size() > size_t(count))
-						candidates.pop_back();
-				}
+				candidate.ring = int64_t(std::hypot(px - targetX, pz - targetZ) / NearLanding);
+				auto at = std::lower_bound(candidates.begin(), candidates.end(), candidate, before);
+				if (at - candidates.begin() >= count)
+					continue;
+				// One candidate per predicted landing: another combination predicted to land
+				// on the same floats lands the same and would only be played again.
+				candidate.x = float(px);
+				candidate.z = float(pz);
+				if (std::any_of(candidates.begin(), candidates.end(), [&](const Candidate& k) { return k.x == candidate.x && k.z == candidate.z; }))
+					continue;
+				candidate.sticks = head.sticks;
+				candidate.sticks[size_t(last)] = tailEffect.stick;
+				candidates.insert(at, candidate);
+				if (candidates.size() > size_t(count))
+					candidates.pop_back();
 			}
 		}
 	}
 	return candidates;
 }
 
-AdhocScriptStatus<BitFsAreFixer::Play> BitFsAreFixer::PlayCandidates(const Predictions& predictions, double x, double z, const double response[2][2], int& played)
+AdhocScriptStatus<BitFsAreFixer::Play> BitFsAreFixer::PlayCandidates(const Predictions& predictions, double x, double z, int& played)
 {
 	// Play the nearest predictions out, the first whose rest sets x winning, else the nearest
-	// rest. Where a play rests says how far the landing target itself was off one that rests
-	// on the x curve (the curve's point nearest that rest), so the target moves by that and
-	// the next candidates come from the same predictions for the moved target; when the move
-	// is below the prediction's noise, the next-nearest predictions for the same target are
-	// played instead, each predicted landing once.
+	// rest. Where a play rests says how far its landing was from one that rests on the x
+	// curve: the target moves to the landing nearest that play's which the slope puts on the
+	// curve, and the next candidates come from the same predictions for the moved target. A
+	// rest within the tolerance that is refused all the same (it does not step reversibly, or
+	// lies too far from the rest asked for) moves no target: the next-nearest predictions for
+	// the same target are played instead, each predicted landing once.
+	const double slope2 = predictions.slope[0] * predictions.slope[0] + predictions.slope[1] * predictions.slope[1];
 	double targetX = x, targetZ = z;
 	std::vector<Predictions::Candidate> candidates;
 	std::set<std::pair<float, float>> playedLandings; // the landings predicted for the candidates played, over every retarget: a moved target brings the same combinations back
@@ -1195,14 +1220,11 @@ AdhocScriptStatus<BitFsAreFixer::Play> BitFsAreFixer::PlayCandidates(const Predi
 			if (!Rollout(play->landing, sticks) || !AdvanceToRest(play->rest))
 				return false;
 			play->distance = std::fabs(play->rest.error[0]);
-			float curveX, curveZ;
-			CurvePoint(play->rest, curveX, curveZ);
-			double dx, dz;
-			Solve(response, double(curveX) - play->rest.pos[0], double(curveZ) - play->rest.pos[2], dx, dz);
-			if (std::fabs(dx) > NoiseX || std::fabs(dz) > NoiseZ)
+			const double move = double(play->rest.error[0]) * Ulp(_args.targetNx);
+			if (std::fabs(play->rest.error[0]) > float(_args.tolerance))
 			{
-				targetX = double(play->landing.x) + dx;
-				targetZ = double(play->landing.z) + dz;
+				targetX = double(play->landing.x) + move * predictions.slope[0] / slope2;
+				targetZ = double(play->landing.z) + move * predictions.slope[1] / slope2;
 				retarget = true;
 			}
 			return true;
