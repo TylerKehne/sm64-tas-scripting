@@ -4,6 +4,33 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-08: both viewers set the length of their arrows, which end at Mario's position (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, through the code they share
+(`analysis/viewer_shared.py`; docs/viewers.md is their spec). An Arrow length box in each
+window sets how far behind Mario's position an arrow begins, as a share of his speed: 0.5
+at every start, where the arrows began before, 1 for his whole velocity, and 0 for the
+dots alone. Every arrow now ends at his position, with its dot there. Until then it went
+on one unit past it, so at every length each shaft is a unit shorter than before.
+
+A redraw at 0.5, `master` and this one taking turns, one process each, three rounds. Each
+time is the median of 20 after 3 to warm up: the update of the arrows that a redraw makes
+(`Arrows.draw`) and the Agg render, timed apart. The arrows are 200,000 like squish
+cancels, spread over 30 by 140 units, in a figure of 1,060 by 600 pixels, square to their
+units:
+
+| Setup | `master`: update, render | This one: update, render |
+|---|---|---|
+| A colour each, matplotlib 3.9.4 (the viewer's) | 371 to 375 ms, 652 to 757 ms | 372 to 377 ms, 643 to 708 ms |
+| One colour, matplotlib 3.11.2 (the database viewer's) | 287 to 288 ms, 626 ms | 284 to 288 ms, 605 to 609 ms |
+
+So a redraw at the length every window starts with takes as long as before, or a little
+less. The render with one colour, which varies least between rounds, is 3% shorter,
+since every shaft is a unit shorter. At the other lengths the render's time changes with
+the shafts' length on screen: at 1 it is a tenth to a fifth longer than at 0.5, and at 0
+no shaft is drawn (docs/viewers.md, "What a redraw costs"). Tier D was not run. Its
+viewer rows draw at 0.5, where a redraw costs no more than before.
+
 ## 2026-12-07: the first oscillation draws the run up the axis and ends its way back on the planned crossing (ROADMAP 4.45)
 
 Not a framework change: one search script changed (`tasfw-scripts`,

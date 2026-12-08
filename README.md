@@ -1161,8 +1161,14 @@ stays through new rows, a filter change and a resize (the maintainer, 2026-12-07
 then a tab with a `view` went back to it at every redraw, whatever the box said). Ticking
 the box again sets the scale at once. A tab without a `view` is square to its units too
 while the Equal scale box beside Autoscale is ticked, as it is at every start: a unit is
-as long across the plot as up it. Unticked, each axis stretches to fill the plot. A plot is redrawn once a resize of the window or of
-a pane has ended, not at every step of it. Beside each tab's plot is its filter panel, in
+as long across the plot as up it. Unticked, each axis stretches to fill the plot. The
+Arrow length box beside them sets how far behind Mario's position every tab's arrows
+begin, as a share of his speed. Every arrow ends at his position, with its dot there (the
+maintainer, 2026-12-08; until then it went on one unit past it). The length is 0.5 at
+every start, where the arrows always began. At 1 an arrow is as long as his velocity, the
+distance he moves in a frame, and at 0 only the dots are drawn. Its up and down buttons
+step it by 0.1, and a number typed in, 0 or more, is applied with Enter. A plot is
+redrawn once a resize of the window or of a pane has ended, not at every step of it. Beside each tab's plot is its filter panel, in
 the manner of a shop's facets: a section per CSV column in the CSV's order (`Shot` and
 `Frame` included). Every column
 is a range, a min and a max box, either one empty for an open bound, applied with Enter,
@@ -1650,10 +1656,16 @@ so, and Run does not count the panel's values. A binning of the panel's query
 (below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states:
-along the direction Mario moves in over the ground, `xzYaw`, from half his speed over the
-ground, `xzSpeed`, behind his position to one unit ahead of it, with `marioZ` across and
-`marioX` up (the maintainer, 2026-12-07; until then the arrows showed his facing and his
-forward speed, `faceYaw` and `fSpd`). Every arrow has the same colour. A row published
+along the direction Mario moves in over the ground, `xzYaw`, from behind his position to
+his position, where its dot is, with `marioZ` across and `marioX` up (the maintainer,
+2026-12-07; until then the arrows showed his facing and his forward speed, `faceYaw` and
+`fSpd`, and until 2026-12-08 they went on one unit past his position). How far behind is
+set by the Arrow length box, as a share of his speed over the ground, `xzSpeed` (the
+maintainer, 2026-12-08): half of it at every start, where the arrows always began, all of
+it at 1, and at 0 only the dots are drawn. Its up and down buttons step it
+by 0.1, and a number typed in, 0 or more, is applied with Enter. A change of the length
+fits the plot to the arrows again while Autoscale is ticked. Every arrow has the same
+colour. A row published
 before those two columns existed has neither, and is not drawn: the status line says how
 many rows of a result are not drawn. To draw such rows by facing and forward speed, run
 `SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`.
@@ -1688,9 +1700,9 @@ Three lines above the plot say what it shows:
 The status line at the bottom of the window says why a Run binned and how far the sizes
 were doubled.
 
-A click on an arrow shows its rows in the table: the row it is drawn for, or the rows of
-its bin. "Back to the result" shows the result again. While the toolbar's zoom or pan is
-on, a click picks nothing.
+A click on an arrow, on its shaft or its dot, shows its rows in the table: the row it is
+drawn for, or the rows of its bin. "Back to the result" shows the result again. While the
+toolbar's zoom or pan is on, a click picks nothing.
 
 The table shows the result's first 1,000 rows: of a binned result, its 1,000 fullest bins.
 A bin's rows are shown 1,000 at the most too.

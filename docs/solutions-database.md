@@ -1515,8 +1515,11 @@ spec of this app and of the viewer, and of the code they share.
 - The plot has Mario's position from the row's `marioZ` across and `marioX` up, as the
   viewer has them. Each row is an arrow, as the viewer draws a run's states: along the
   direction he moves in over the ground, `xzYaw`, from half his speed over the ground,
-  `xzSpeed`, behind the position to one unit ahead of it (the maintainer, 2026-12-07;
-  his facing and forward speed, `faceYaw` and `fSpd`, until then). Every arrow has one
+  `xzSpeed`, behind the position to the position, where its dot is (the maintainer,
+  2026-12-07; his facing and forward speed, `faceYaw` and `fSpd`, until then; until
+  2026-12-08 an arrow went on one unit past the position). Half is the share the
+  window starts with, and its Arrow length box changes it (the maintainer, 2026-12-08;
+  docs/viewers.md, "The arrows"). Every arrow has one
   colour. A row published before those two columns existed has neither and is not drawn
   (docs/viewers.md, "The plot, the cap and the binning").
 - The plot draws 200,000 arrows at the most, the viewer's cap. A result with more rows is

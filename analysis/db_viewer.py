@@ -33,17 +33,21 @@ values over the rows that pass every filter but its own, and its range over the 
 pass the whole filter.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states: along
-the direction Mario moves in over the ground (xzYaw), from half his speed over the ground
-(xzSpeed) behind his place (marioZ across, marioX up) to one unit ahead of it (the
-maintainer, 2026-12-07; until then his facing and forward speed). A row of a run made before
-that day has neither column and is not drawn. It draws 200,000 arrows at the most, as the
+the direction Mario moves in over the ground (xzYaw), from behind his place (marioZ across,
+marioX up) to his place, where its dot is (the maintainer, 2026-12-07; until then his facing
+and forward speed). How far behind is the Arrow length box times his speed over the ground
+(xzSpeed): half of it at start, all of it at 1, and at 0 only the dots are drawn (the
+maintainer, 2026-12-08, who also had the arrows end at his place: until then they went on
+one unit past it). A row of a run made before 2026-12-07 has neither column and is
+not drawn. It draws 200,000 arrows at the most, as the
 viewer does (the maintainer, 2026-12-04). A result with more rows than that is binned by a
 query. The database viewer writes that query into the box and runs it: it groups the rows by
 place, direction and speed, and each of its rows is a bin, with the bin's centre and its
 count. The bins start from the
 viewer's smallest and are doubled until there are 200,000 or fewer, and their sizes are on a
 line of their own in the query, to read and to change. Zooming only magnifies. Clicking an
-arrow shows its rows in the table: the row it is drawn for, or the rows of its bin. Above the
+arrow, its shaft or its dot, shows its rows in the table: the row it is drawn for, or the
+rows of its bin. Above the
 plot stand the base query's rows (of a binning in the box, the query it bins), the binned
 result's bins and the bins' size. With Equal scale ticked, as it is at start, a unit is as
 long across the plot as up it. A resize redraws the plot once, when it has ended.
@@ -72,8 +76,8 @@ sys.path.insert(0, str(SC_DB.parent))
 import sc_db  # noqa: E402  (its top imports the standard library only, so it loads before the bootstrap)
 del sys.path[0]
 
-from viewer_shared import (FACET_VALUES_CAP, Arrows, FilterPanel, format_number, number, redraw_when_resized,  # noqa: E402
-                           set_equal_scale)
+from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, FilterPanel, format_number, number,  # noqa: E402
+                           redraw_when_resized, set_equal_scale)
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
@@ -648,6 +652,8 @@ class DbViewer:
         tk.Checkbutton(bar, text="Autoscale", variable=self.autoscale).pack(side=tk.LEFT, padx=(12, 0))
         self.equal = tk.BooleanVar(value=True)
         tk.Checkbutton(bar, text="Equal scale", variable=self.equal, command=self.equal_changed).pack(side=tk.LEFT, padx=(8, 0))
+        self.arrow_length = ArrowLength(bar, self.length_changed, lambda text: self.say(text, error=True))  # 0.5 at every start
+        self.arrow_length.frame.pack(side=tk.LEFT, padx=(12, 0))
         tk.Label(bar, text="Ctrl+Enter runs it", fg="gray").pack(side=tk.LEFT, padx=(12, 0))
         self.text = tk.Text(box, height=6, font="TkFixedFont", undo=True, wrap=tk.NONE)
         lines = ttk.Scrollbar(box, orient=tk.VERTICAL, command=self.text.yview)
@@ -793,10 +799,23 @@ class DbViewer:
         self.show_sizes(sizes)
         self.axes.set_xlabel(columns[0])
         self.axes.set_ylabel(columns[1])
-        self.arrows.draw(arrays["z"], arrays["x"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get())
+        self.arrows.draw(arrays["z"], arrays["x"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(),
+                         self.arrow_length.value)
         if self.autoscale.get():
             self.toolbar.update()  # the toolbar's Home goes back to this view
         self.axes.set_title("")  # the sizes are above the plot
+        self.canvas.draw_idle()
+
+    def length_changed(self, length):
+        """The arrow length changed: the arrows drawn are drawn again at it. With Autoscale
+        ticked the plot is fitted to them again, as for a change of Equal scale; without it,
+        the view stays."""
+        if self.plot is None:
+            return
+        arrays = self.plot[1]
+        self.arrows.draw(arrays["z"], arrays["x"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(), length)
+        if self.autoscale.get():
+            self.toolbar.update()
         self.canvas.draw_idle()
 
     def equal_changed(self):
@@ -874,12 +893,16 @@ class DbViewer:
 
     def picked(self, event):
         """A click on an arrow: its rows in the table, the row it is drawn for or the rows of
-        its bin."""
+        its bin. A click near both a shaft and a dot sends a pick event for each: the first
+        lists the rows of the arrow nearest it, and busy turns the second away. matplotlib
+        sends a pick event for a turn of the mouse wheel too, which lists nothing."""
         mouse = event.mouseevent
-        if self.toolbar.mode or self.busy or self.plot is None or mouse.x is None:
-            return  # zooming or panning, or a query running
+        if mouse.name != "button_press_event" or self.toolbar.mode or self.busy or self.plot is None or mouse.x is None:
+            return  # the wheel, zooming or panning, or a query running
         columns, arrays, binning = self.plot
-        i = self.arrows.nearest(event.ind, mouse.x, mouse.y)
+        i = self.arrows.nearest(mouse)
+        if i is None:
+            return
         values = [float(arrays[key][i]) for key in ("z", "x", "yaw", "spd")]
         place = ", ".join(f"{columns[j]} {values[j]:.6g}" for j in (1, 0, 2, 3))
         self.busy = True
