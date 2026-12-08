@@ -2828,6 +2828,16 @@ goals are (status as stated by the maintainer, 2026-09-08):
       landing's cell is the prediction's noise, 0.0005 by 0.0003 units; within 100 they
       hand over (237,091 advances). A validation refusing two frames at an exact match
       would be a rule from one measurement; the header's comment says it instead.
+      Changed 2026-12-07 (4.43 has the cause and the measurements): the landing search
+      no longer asks for `CurvePoint`. The x curve is a line of landings, and the search
+      asks for the nearest landing on it. Before that it moves the rest along the curve
+      to a place from which the turn can set z (`AimForTurn`). The regime is wider since
+      then: every corner at the floors 0.4, 0.5 and 0.6, exact and within 100 ULPs, on
+      the pyramid movie and on the track movie. The boundary described above is gone
+      (corner 2 at 0.4 and 0.6, corner 1 at 0.4 exact). With two fine frames an exact
+      match is found in corners 3 and 4, in 9 of 12 runs, and in none of 12 in corners
+      1 and 2: the landing sets x there, and the turn's two frames leave z 1 to 26 ULPs
+      off.
       Counted 2026-10-13, at the maintainer's question how many error pairs the fixer can
       reach (a compiled copy of `StepsReversibly` and `AdjustedRemainderError`, not
       committed): each float within 0.005 of a target is one possible error on that axis,
@@ -6257,6 +6267,23 @@ goals are (status as stated by the maintainer, 2026-09-08):
       284 and 292. Each corner runs the same passes on both movies. So the hand-over
       decides which corner is under the bar, not the corner itself, and the bar of 200
       within 2,000 shots is near what a hand-over of this kind gives.
+      Measured 2026-12-07 on the committed config, with the fixer of 4.43: 12, 28, 14
+      and 25 in corners 1 to 4, so every corner is under the bar (45 minutes). The
+      config moved these, not the scripts. The case puts the measured setup over the
+      config's, but that setup does not name the fixer's tilt floor (`minXzSum` of the
+      `are-fix` stage), so the case takes the config's. The floor was 0.5 when the
+      numbers above were measured. It has been 0.63 since 2026-12-01 (the maintainer's
+      setting). The hand-overs are then at a tilt of 0.652 in corners 1, 2 and 4 and
+      0.672 in corner 3, where they were near 0.55, and the first oscillation finds
+      fewer the higher the hand-over's tilt (README.md, "The first oscillation's
+      deadline"). With the floor put back to 0.5 on a scratch config, corner 1 gave
+      261 from a hand-over at 0.532, where it gave 12; the run was stopped there, and
+      corners 2 to 4 were not run. The fixer before 4.43 did not finish the case on
+      the committed config at all: it gave 1 in corner 1 and no hand-over in corner 2,
+      where the case stops. Still to do, besides the above: run corners 2 to 4 with
+      the floor at 0.5, and then either name the floor in the measured setup
+      (`MeasuredFixerSetup` in `Tests.cpp`), so that the case holds whatever floor the
+      config carries, as its comment says it does, or let the bar follow the floor.
 - [x] **4.21 The dr stage's rewind under mixed tilts.** Done 2026-10-12, the maintainer's
       decision ("not a bad idea, and it should be minXzSum"): eligibility is the
       solution's (the exit tilt `minXzSum` and the step parity), the direction the pass's;
@@ -11089,7 +11116,7 @@ goals are (status as stated by the maintainer, 2026-09-08):
       regression, and docs/performance.md and the known problem in AGENTS.md no longer
       list the two rows.
 
-- [ ] **4.43 Three more cases of `bitfs-turn --test` fail on the committed config.**
+- [x] **4.43 Three more cases of `bitfs-turn --test` fail on the committed config.**
       Found 2026-12-07, running the cases for the track platform's contact record
       (4.28). AGENTS.md knew of one failing case, the every-corner one (4.20). The
       other 34 cases the suite had then take 39 minutes, and three of them fail (a
@@ -11135,6 +11162,103 @@ goals are (status as stated by the maintainer, 2026-09-08):
       again and written into the case with its reason. AGENTS.md's known problem then
       lists only what is left.
 
+      Done 2026-12-07. The first case was wrong, the second showed a fault in the
+      fixer, which is fixed, and the third has an expectation measured again.
+
+      **The refusals.** The case takes its frame from the stage's start now, 25 frames
+      after it: the rollout on either movie.
+
+      **The regime.** The fixer could reach those rests and did not. The track movie
+      only showed it: on the pyramid movie the same 26 sub-cases happened to pass. Two
+      causes, both in the landing search.
+
+      The first. The fixer sets the normal's x by where Mario rests, and the rests that
+      set it lie on a line across the platform, the x curve. The search asked for one
+      point of that line, the one straight along z from the aimed rest (`CurvePoint`).
+      That point was up to 30 units away. The last air frames' sticks move a landing a
+      unit or two, so a try reached the point only when the aim happened to rest near
+      it. The search now asks for the landing on the line nearest the one it has, at
+      most three units off. It keeps the candidates in strips across the line, plays
+      those predicted nearest the last landing first (`NearLanding`), and sets the
+      target again from every play that misses.
+
+      The second showed once the first was fixed. The turn can set z only when x and z
+      then need step counts of the same parity, and the fixer allows one extra run
+      frame to change x's. With the rest now staying where it was aimed, some asks had
+      the parities different at both run lengths, steps of (-5, 8) and (-6, 9), and no
+      turn was searched. The fixer reckons the parity from the ask before any frame
+      (`ParityAsked`), and that reckoning is off by part of a band: in corner 1 at the
+      floor 0.5 the parity changed 0.6 units from the ask. So the fixer now plays the
+      plain turn from the aimed rest, the run straight along x and then the turn, and
+      moves the rest along z until that turn leaves z within a quarter band of a band
+      with the right parity (`AimForTurn`). `ParityAsked` stays as the first guess:
+      without it 76 of the track movie's 84 exact runs below are solved, with it 78.
+
+      Measured on a grid, not on the case's sub-cases alone: every corner, the floors
+      0.4, 0.5 and 0.6, exact and within 100 ULPs, and seven start frames, from three
+      before the stage's to three after. That is 168 runs of the fixer on each movie.
+
+      | Movie | Fixer | Solved of 168 | Frame advances |
+      |---|---|---|---|
+      | track | before | 116 | 39.9M |
+      | track | now | 156 | 18.5M |
+      | pyramid | before | 128 | 39.9M |
+      | pyramid | now | 156 | 20.2M |
+
+      No run the old search solved is lost. The 12 left on each movie are one start
+      frame, three before the stage's, in corners 1 and 4: from it 58 ways rest, none
+      within 300 units of those asks, with either search. The case's 26 sub-cases all
+      pass on both movies, in 21.0M frame advances on the track movie where the old
+      search took 78.9M and left 4. The case now asks for the whole regime: every
+      corner at every floor, exact and within 100, 29 sub-cases
+      (docs/performance-changelog.md has the tables).
+
+      Two things the grid found and the code keeps as they are. `NearLanding` is 0.005
+      units by measurement: 78 of the 84 exact track runs, against 76 at 0.05 in twice
+      the frame advances and 72 at 0.001, where every candidate ends on the same few
+      rests. And two fine frames still give no exact match in corners 1 and 2: the
+      landing sets x with two, but the turn's two frames leave z 1 to 26 ULPs off
+      (none of 12 runs; 9 of 12 in corners 3 and 4; 24 of 24 within 100 ULPs).
+
+      The committed config's own hand-over is another one since the change, because
+      the rest is placed for the turn. On the track movie it is at frame 3370 with a
+      tilt of 0.678, where it was at 3368 with 0.658, in 71,211 frame advances where
+      it took 79,264. Over the grid the hand-over's tilt is steadier than it was: 0.03
+      above the floor asked in 305 of 312 solved runs, where the old search gave 0.01
+      to 0.07. The `dr` stage runs from the new hand-over (263 crossings handed on in
+      one run, 148 from the old hand-over in another). What the higher tilt costs the
+      first oscillation there is in 4.45.
+
+      **The five hand-overs.** The cause is one setting. The committed config has had
+      `legExitSpeed` at 22.5 since 2026-12-03 (`c492fa2`, the maintainer's), and the
+      case's 100 was set at 17.5. Measured with the new fixer, first oscillations
+      within 4,000 shots from the five hand-overs:
+
+      | `legExitSpeed` | First oscillations |
+      |---|---|
+      | 17.5 | 1,000, 892, 598, 326, 188 |
+      | 20 | 956, 793, 469, 304, 133 |
+      | 22.5 | 175, 151, 139, 166, 88 |
+
+      `maxDropBelowRest`, which also changed since the case was written, makes no
+      difference to these counts. The setting is the maintainer's to choose, and a
+      case that fails on his choice says nothing a run does not. What the case is
+      there to show is that every hand-over gives the next pass enough to start from.
+      So it now asks each hand-over for the share of `keepTop` that its shots are of
+      the config's pass: 20, at 100 roots and 20,000 shots. The case was written
+      against 27.5, and still fails there: three of the five hand-overs gave none in
+      20,000 shots at that value, and the other two 0 to 23 (2026-11-24). README.md,
+      "The first oscillation's deadline", has the table.
+
+      Checked: `bitfs-turn --test` without the every-corner case, on the committed
+      config, MSVC: 35 cases of 35 pass, 100,973 assertions, in 19.5 minutes, where
+      the code before took 34 and failed three. The regime case's 29 sub-cases took
+      27.6M frame advances and 557 s of that, with two other test processes running.
+      The every-corner case is not one of the three and still fails, for a reason in
+      the config: 12, 28, 14 and 25 first oscillations where it asks 200 (4.20). With
+      the fixer before this change it found 1 in corner 1 and stopped in corner 2,
+      where that fixer did not hand over.
+
 - [ ] **4.44 Movies that only the pipeline's export made.** Found 2026-12-07, when the
       pipeline's movie export was removed on the maintainer's ask (4.7). A movie is now
       made in the database viewer, or by `sc_db.py m64`, from a published squish
@@ -11161,6 +11285,370 @@ goals are (status as stated by the maintainer, 2026-09-08):
       file, checked on the game as `--export-row` checks a row where the solution has a
       squish cancel's state; and the docs name the one place the parity harness's movies
       come from. Or the maintainer decides that one of the three is not wanted.
+
+- [x] **4.45 The committed config's first oscillation finds a handful of crossings.**
+      Found 2026-12-07, checking the `dr` stage from the fixer's new hand-over (4.43).
+      On the committed config the first oscillation's pass finds 2 to 4 crossings in
+      its 20,000 shots, and found 1 to 7 from the hand-over the fixer gave before
+      4.43. The stage goes on from those: the second oscillation found 222 crossings
+      from 3 roots in one run and 416 from 1 in another. But a pass that finds none
+      stops the pipeline ("no solutions at target oscillation 1"), and the config's
+      `passRetries` is 0.
+
+      Measured on the corner at 16 threads, each run stopped once the first
+      oscillation's pass had ended. The first column of counts is from the hand-over
+      the fixer gives now, at a tilt of 0.678. The second is from the hand-over it
+      gave before 4.43, at 0.658. The fourth count at 22.5 is from a whole run of the
+      stage.
+
+      | `legExitSpeed` | From the hand-over at 0.678 | From the hand-over at 0.658 |
+      |---|---|---|
+      | 22.5 (the config's) | 3, 4, 2, 3 | 7, 4, 5, 1 |
+      | 20 | 8, 6, 10 | 18, 26, 24 |
+      | 17.5 | 21, 8, 17 | 13, 17, 19 |
+
+      Two settings leave the pass few crossings, and both are the maintainer's, set while he
+      swept the stages toward a higher tilt (2026-12-03 to 2026-12-07). One is the
+      hand-over's tilt: the fixer's floor is 0.63, and the hand-over is 0.02 to 0.05
+      above the floor asked. A hand-over at a higher tilt gives fewer first
+      oscillations whatever the leg does (README.md, "The first oscillation's
+      deadline": the pass's full 1,000 at 0.525, 180 to 358 at 0.605 and 0.625). The
+      other is `legExitSpeed` at 22.5. At 17.5 the hand-over at 0.658 already runs
+      faster than that, so the leg is over on its first frame and the pass starts
+      from two states. Not measured: how often the pass finds nothing, which takes
+      some fifty runs, and what `maxDropBelowRest` at 0 and `minFirstCrossingSpeed` at
+      17 take of it.
+
+      Done when: it is known how often the first oscillation's pass finds nothing on
+      the committed config, over fifty runs or more, and the maintainer has decided
+      what follows from it: the settings, a retry of the pass, or nothing.
+
+      Done 2026-12-07. The maintainer decided before the fifty runs were made: he had
+      seen the same in his own runs, the pass is to find many more crossings, and it
+      must never find none. The cause turned out to be in the stage's moves, not in
+      the two settings. Two changes to the first oscillation's moves fix it, and the
+      settings stay as they are. The pass now finds 21 to 66 crossings on the
+      committed config, over 55 runs. Before, 57 runs found 0 to 10, and one of them
+      found nothing. From a hand-over at a higher tilt the pass still finds few,
+      which is 4.47.
+
+      **The cause.** Counted on the committed setup, in one pass of 20,000 shots, by a
+      scratch build that logged every turnaround and every crossing.
+
+      A crossing is the frame on which both axes of the normal step the other way.
+      The pyramid steps each axis 0.01 a frame toward where Mario stands. A lead is
+      how far its goal still is from the normal on an axis: how far Mario is from the
+      equilibrium point there, in the normal's units. For a crossing, each lead has to
+      be a full step long on one frame and a full step long the other way on the next.
+      A frame that leaves a lead shorter than a step ends the lineage: the pyramid
+      would move the axis by less than a step and lose the adjusted remainder error
+      the fixer set. So the stick of one frame decides whether the next frame can
+      cross at all.
+
+      - The way back's moves each choose one frame by itself. About 92,000 turnarounds
+        were begun in the pass and 1,755 reached a crossing, 2 in 100. On 37 in 100 of
+        the way back's frames no stick kept both axes stepping.
+      - Of the 1,755 crossings, 870 were under the speed the first crossing must have
+        (`minFirstCrossingSpeed`, 17), 52 were in the lava and 833 passed every rule
+        of a frame. Of those 833, 10 passed the end clearance rule (`minEndClearance`,
+        20 units), and they were 2 to 5 different states.
+      - The end clearance took the rest because of the order the two axes reverse in.
+        The leg flattens the normal's z and grows its x. In 1,530 of the 1,755
+        crossings z reversed one or two frames before x. On such a frame both axes
+        grow: the tilt rises 0.02 and the platform's low corner sinks about 10 units.
+        From a hand-over at 0.678 that leaves the corner under the 20 units asked.
+        The order comes from the run out. The lead run keeps the two leads alike, and
+        the way back then uses up z's lead about twice as fast as x's.
+
+      The search's bins were not the cause: bins that held the two leads found the
+      same handful.
+
+      **What was built**, in `Scattershot_BitfsDr`, for the first oscillation only.
+
+      - The run out draws the run up the axis (`RunUpAxis_1f`) as often as the lead
+        run, whatever the config's `runUpAxis` is. That run makes z's lead the longer
+        one. Then x reverses first, or the two together, and the tilt holds or drops
+        at the crossing. The lead run stays in the draw, because from a hand-over at a
+        lower tilt its crossings are the ones that count (the table of pieces below).
+      - The planned crossing (`PlanCrossing`), a new move for the last frames of the
+        way back. It tries the sticks of up to four frames in the game: nine on each
+        frame, the facing turned by up to 2048 either way. It keeps the first run of
+        frames that ends on a crossing the pass counts, and fails where there is
+        none. Which stick is tried first is drawn, so two pellets from one state do
+        not keep the same crossing. The move is in the draw once both leads are short
+        enough for four frames to use them up (`CrossingInReach`). Until then the
+        one-frame moves run the way back as before.
+
+      **Measured.** The first oscillation's crossings in its 20,000 shots, on the
+      corner at 16 threads, seeds 21 to 25, each run stopped when the pass ended:
+
+      | Hand-over, `legExitSpeed` | Before | Now |
+      |---|---|---|
+      | 0.678, 22.5 (the committed config) | 2, 3, 3, 1, 4 | 46, 48, 50, 46, 47 |
+      | 0.678, 20 | 12, 10, 9, 8, 9 | 50, 45, 33, 49, 49 |
+      | 0.678, 17.5 | 22, 16, 21, 16, 16 | 64, 40, 50, 45, 35 |
+      | 0.658 (the fixer before 4.43), 22.5 | 10, 12, 6, 14, 10 | 44, 41, 46, 48, 27 |
+
+      How often the pass finds nothing was the item's own question. On the committed
+      config, 57 runs before the change found 0 to 10 crossings. 11 of them found 1
+      or 2. One found nothing: a whole run of the stage, which stopped there after 3
+      seconds. Three more runs on that run's seed found 3, 5 and 3. 55 runs with the
+      change found 21 to 66.
+
+      The fixer's floor at five other values, everything else the committed config,
+      five runs each. The committed hand-over's normal is (-0.285, -0.393); the one
+      the fixer gave before 4.43 was (-0.305, -0.353).
+
+      | Fixer's floor | Hand-over's normal (x, z) | Its tilt | Before | Now |
+      |---|---|---|---|---|
+      | 0.59 | (-0.285, -0.333) | 0.618 | 116, 100, 108, 102, 112 | 210, 248, 183, 162, 226 |
+      | 0.61 | (-0.285, -0.353) | 0.638 | 62, 72, 63, 44, 50 | 175, 168, 176, 187, 132 |
+      | 0.63 (the config's) | (-0.285, -0.393) | 0.678 | 0 to 10 | 21 to 66 |
+      | 0.65 | (-0.305, -0.373) | 0.678 | 0, 0, 0, 0, 0 | 7, 0, 6, 14, 10 |
+      | 0.67 | (-0.315, -0.383) | 0.698 | 0, 0, 0, 0, 0 | 1, 1, 4, 1, 1 |
+      | 0.69 | (-0.325, -0.393) | 0.718 | 0, 0, 0, 0, 0 | 0, 0, 0, 0, 0 |
+
+      So the pass is no longer close to finding nothing on the committed hand-over,
+      or on one at a lower tilt. One step of the fixer's floor higher it still is: at
+      0.65 one run in five found nothing. Before the change every run found nothing
+      from 0.65 up. What is known about those hand-overs is in 4.47.
+
+      The two changes one at a time, three runs each on the committed setup, and one
+      run each from the five hand-overs at lower tilts (the fixer's floor at 0.48 to
+      0.56, within 4,000 shots on one thread, the case of `bitfs-turn --test`). On
+      one thread a build gives the same counts every time. But the scratch build that
+      tried the changes one at a time draws its moves in another order than the built
+      code. With the same two moves it gave 437, 462, 91, 315 and 313 where the built
+      code gives 603, 672, 548, 228 and 308. So a difference of that size between two
+      rows of this table is not a finding:
+
+      | Moves | Committed setup | The five hand-overs |
+      |---|---|---|
+      | before | 1 to 4 | 227, 195, 163, 85, 64 |
+      | the run up the axis alone | 7 to 20 | 107, 127, 57, 83, 94 |
+      | the planned crossing alone | 11 to 13 | 877, 442, 288, 375, 257 |
+      | both (built) | 39 to 50 | 437, 462, 91, 315, 313 and 603, 672, 548, 228, 308 |
+
+      So neither change is enough on the committed setup without the other, and the
+      run up the axis costs the lower tilts part of what the planned crossing gains
+      them. It is kept in the draw at the lead run's weight, not in its place: the
+      stage is to work from any hand-over, and the committed one is the kind that
+      came close to finding nothing.
+
+      Tried and dropped: a rule in the planned crossing that refused a plan in which
+      z reverses first. On the committed setup it changed nothing, and from the five
+      hand-overs it left 75, 48, 10, 72 and 170.
+
+      The count does not grow with the shots as a count of tries would. It is a count
+      of different states, and the pass finds the same ones again: 22 to 39 at 5,000
+      shots, 46 to 50 at 20,000 and 67 to 69 at 60,000.
+
+      **The rest of the stage**, the whole committed config from the fixer's
+      hand-over, two seeds, the crossings each pass found:
+
+      | Pass | Before | Now |
+      |---|---|---|
+      | Oscillation 1 | 3, 5 | 61, 66 |
+      | Oscillation 2 | 180, 208 | 494, 553 |
+      | Oscillation 3 | 776, 824 | 749, 755 |
+      | Oscillation 4 | 731, 690 | 499, 467 |
+      | Oscillation 5 | 249, 236 | 177, 191 |
+      | `dr-final`'s hand-overs | 39, 37 | 32, 29 |
+      | their fastest crossing | 35.05, 35.94 | 35.89, 35.98 |
+      | their fastest probed run | 38.60, 38.52 | 38.61, 38.69 |
+
+      Three more runs of the `dr` stage each way, alone on the machine, gave the
+      same: 0, 4 and 3 first crossings before, 21, 44 and 55 now; 186 and 150 second
+      crossings before, 495, 428 and 541 now; 237 and 257 at the fifth oscillation
+      before, 173, 186 and 185 now.
+
+      Before, every lineage of a run came from 3 to 5 first crossings in one cell of
+      the normal. Now the first crossings are in 11 cells. The second oscillation
+      finds two and a half times as many, and its 100 fastest are faster: 23.3 to
+      29.1 where they were 19.7 to 25.4. The fourth and fifth oscillations find fewer.
+      The likely reason is the speed rule: a crossing has to be faster than the last
+      one the same way, and that one is now faster. What they keep is faster too: the
+      slowest of the fourth's 100 roots is at 30.1 to 30.2 where it was 29.2. That
+      reason is not measured (4.46).
+
+      The ending shows no difference. From `dr-final`'s hand-overs of one stage run
+      before and one now, 100,000 shots, two seeds: 24,355 and 19,985 squish cancels
+      before, 21,227 and 19,979 now. Their cells of the coverage
+      (`scripts/ending_coverage.py`): 1,538 and 1,322 before, 1,468 and 1,557 now.
+
+      The cost, the whole stage alone on the machine, three seeds: 127.3, 136.0
+      and 135.6 s now, where it took 114.7 to 117.6 s over five runs. It plays 304
+      to 316 million frames where it played 272 to 275 million. The first two
+      passes now have a pass's work to do: before, the second pass started from 3
+      to 5 roots (docs/performance-changelog.md, 2026-12-07).
+
+      Checked. MSVC and clang build with no warnings, warnings as errors, and
+      `scripts\test.ps1` passes on both (it does not play the scripts). `bitfs-turn
+      --test` without the every-corner case: 35 of 35 pass, in 32.5 minutes beside
+      other runs, where they took 19.5. The five hand-overs case is what takes
+      longer: it finds 603, 672, 548, 228 and 308 first oscillations where it found
+      175, 151, 139, 166 and 88. The every-corner case finds 28, 37, 37 and 39 where
+      it found 12, 28, 14 and 25, and still fails its 200 (4.20). Not run: GCC and
+      Linux, and the perf suite, which has no row that plays this script.
+
+- [ ] **4.46 The planned crossing on the later oscillations, and what the later passes
+      make of more first crossings.** Found 2026-12-07 with 4.45, which changed the
+      first oscillation only. Three things were left unmeasured.
+
+      The first. The later oscillations' way back is still made of one-frame moves.
+      What 4.45 found holds on any way back: one frame's stick decides whether the
+      next frame can cross. The later passes find hundreds of crossings, so none of
+      them fails. But 4.45 counted the first oscillation only. How many of a later
+      pass's turnarounds reach a crossing, and which of its rules refuses the
+      crossings they reach, is not known. If few reach one, the pass may be leaving
+      out kinds of crossing, the ones that need the last frames chosen together.
+
+      The second. With 4.45 the third to fifth oscillations find fewer crossings
+      than before. The third: 701 to 755 over five runs, against 776 to 824 over
+      four. The fourth: 467 to 548 against 690 to 739. The fifth: 173 to 191 against
+      236 to 257 over seven. `dr-final` handed over 32 and 29 against 39 and 37, in
+      two runs each. The crossings kept were as fast or faster. The likely reason is
+      the speed rule, which now compares with faster crossings; that is not
+      measured. Two runs of `dr-final` do not tell its difference from the
+      difference between any two runs. Nor does the ending: from the hand-overs
+      of one run each way it found 24,355 and 19,985 squish cancels before and 21,227
+      and 19,979 after, in 1,322 to 1,557 cells of the coverage either way.
+
+      The third. The first oscillation's count levels off as the shots grow: 22 to
+      39 at 5,000 shots, 46 to 50 at 20,000, 67 to 69 at 60,000. It counts different
+      states, in 11 cells of the normal on the committed hand-over. Whether there are
+      kinds of first crossing the pass still does not reach has not been looked at.
+
+      Done when: the counts of 4.45 are made on a later pass (turnarounds begun,
+      crossings reached, crossings refused by each rule); the planned crossing is
+      either offered on the later oscillations, behind a weight and judged by
+      `dr-final`'s hand-overs and the ending's squish cancels, or shown to gain
+      nothing there; and the second point is settled over ten runs or more of the
+      stage before and after 4.45.
+
+- [ ] **4.47 The first oscillation from a hand-over at a higher tilt.** Found
+      2026-12-07 with 4.45. With the moves of 4.45 the first oscillation's pass is no
+      longer close to finding nothing from the committed hand-over, or from one at a
+      lower tilt. One step of the fixer's floor higher it still is. Two steps higher
+      it finds next to nothing (the table of floors under 4.45: 0 to 14
+      crossings at a floor of 0.65, 1 to 4 at 0.67, none at 0.69; before 4.45, none
+      at all three). The maintainer sweeps the fixer's floor and the target normal,
+      so a run from such a hand-over is to be expected, and a pass that finds nothing
+      stops it.
+
+      Two things about a hand-over decide the count. One is its tilt: the higher,
+      the fewer first crossings. The other is where the normal is at that tilt. The
+      floors 0.63 and 0.65 both hand over at 0.678, the first at (-0.285, -0.393) and
+      the second at (-0.305, -0.373). The pass finds 21 to 66 crossings from the
+      first and 0 to 14 from the second.
+
+      **Which rule refuses the crossings.** Counted by the scratch build of 4.45: one
+      pass of 20,000 shots from each of three hand-overs, with the moves 4.45 built.
+      The pass reaches thousands of crossings, 45,495, 42,103 and 5,224. All but a
+      few hundred fail one of two rules: the first crossing's speed
+      (`minFirstCrossingSpeed`, 17) or the end clearance (`minEndClearance`, 20
+      units). Which of the two depends on the order the axes reverse in. Each cell
+      has the crossings reached and how many of them pass both rules; "none" is no
+      crossing of that kind:
+
+      | Which axis reverses first | Tilt at the crossing | Floor 0.63 (the config's) | Floor 0.65 | Floor 0.67 |
+      |---|---|---|---|---|
+      | z, by two frames | 0.04 above the hand-over's | 5,286, 4 pass | none | none |
+      | z, by one frame | 0.02 above | 3,760, 28 pass | 28,349, 23 pass | none |
+      | both on one frame | the hand-over's | 7,658, 462 pass | 1,993, 192 pass | 3,743, none passes |
+      | x, by one frame | 0.02 below | 9,591, 174 pass | 1,821, 47 pass | 1,436, none passes |
+      | x, by two frames | 0.04 below | 4,549, 110 pass | 5,482, none passes | none |
+      | x, by three frames | 0.06 below | 14,651, 2 pass | 4,458, none passes | 45, none passes |
+
+      The crossings that pass are many times the crossings the pass keeps, because
+      most are the same state reached again: 780 gave 46 on the committed
+      hand-over, and 262 gave 13 at the floor 0.65.
+
+      Where z reverses first, or both reverse on one frame, the tilt rises or holds,
+      and the crossing is too low over the lava. At the floor 0.67 the crossings with
+      both on one frame clear the lava by 13 units at the median. 180 of them clear
+      it by 20, and none of those is at 17 of speed.
+
+      Where x reverses first, the tilt drops and the crossing is higher over the
+      lava, 24 to 50 units at the median. Nearly all clear the 20 units; at the floor
+      0.67, three in four of those with x one frame first do. But they are slow:
+      14.2 to 15.9 at the median. At the floors 0.65 and 0.67 the fastest are at 17.6
+      and 15.9.
+
+      **Why a crossing with x first is slow.** Read off the frames of two lineages
+      from the floor 0.65. The way back starts at 8 of speed. A frame that faces
+      within 90 degrees of the slope's downhill gains 1.6 to 1.8, and any other
+      frame loses about 0.2. So five downhill frames reach 16.7 and six reach 18.3.
+
+      To reverse an axis, its lead has to go from a full step one way to a full step
+      the other way in one frame: a change of 0.02 or more. On a downhill frame near
+      the crossing, x's lead changes by about 0.015. Of that, 0.01 is the normal's
+      own step, and the rest is Mario's movement toward +x. That is not enough. A
+      frame turned toward +x changes it by 0.018 to 0.021, and such a frame runs
+      uphill. So the frame that reverses x runs uphill. The frame before it does
+      too: it brings the lead down to just one step, so that the next frame can take
+      it a full step past. And so does every frame after it until z reverses. Once x
+      has reversed, the equilibrium point follows Mario on x at about 6 units a
+      frame, and he has to stay a full step ahead of it.
+
+      So a crossing with both axes on one frame ends on three uphill frames, and
+      each frame that x is first adds one. Six downhill frames and three uphill ones
+      leave 17.5. Five downhill frames and four to six uphill ones leave 15.6 to
+      15.9, which is what most of the crossings with x first have.
+
+      No downhill facing moves Mario toward +x fast enough because of where the
+      normal is by then. Its x moves 0.01 further out on every frame until x
+      reverses. In both lineages that was 22 frames after the hand-over: 6 or 7 for
+      the leg to reach `legExitSpeed`, 3 to 5 for the run up the axis, 4 for the
+      turnaround and 7 or 8 of the way back. From the hand-over at -0.305 the
+      normal was then at (-0.525, -0.153). Downhill is nearly along -x there, and
+      the facings that still count as downhill move Mario mostly along z.
+
+      Why the second of the two hand-overs at 0.678 does so much worse than the
+      first is not worked out beyond this. Its crossings with both axes on one frame
+      are lower, 20 units over the lava at the median against 22. Its crossings with
+      x one frame first are slower, the fastest at 17.6 against 19.1. Both counts
+      were small on the committed hand-over, so a small shift takes most of them.
+
+      The pass also reaches few kinds of way back. At the floor 0.65, 29,000 of the
+      42,000 crossings began their way back with x's lead at 60 to 70 units and z's
+      at 60 to 100. From there z reverses first, and 23 of them pass. The way backs
+      that began with z's lead at 100 to 120 gave 8,300 crossings, and 237 pass.
+
+      **Tried.**
+
+      - A lower `legExitSpeed`, which shortens the leg. The first oscillation's
+        crossings now, three to five runs each, and before 4.45 in brackets:
+
+        | Fixer's floor | At 17.5 | At 20 | At 22.5 (the config's) |
+        |---|---|---|---|
+        | 0.65 | 13, 14, 10, 11 (2, 2, 3) | 12, 8, 14, 14 (7, 7, 5) | 7, 0, 6, 14, 10 (none) |
+        | 0.67 | none (none) | none (none) | 1, 1, 4, 1, 1 (none) |
+        | 0.69 | none (none) | none (none) | none (none) |
+
+        At the floor 0.65 the lower speeds gave 8 to 14 and no run found nothing,
+        in eight runs. At 0.67 they gave nothing, where 22.5 gives 1 to 4. So the
+        leg's speed is not what holds the pass back there.
+
+      - A run up the axis whose stick is chosen by the leads. Of nine sticks it took
+        the one that leaves z's lead longest while x's stays at 3 to 8 steps or
+        more, the number drawn on each frame. Four runs each at the config's
+        `legExitSpeed`: 54, 40, 48 and 47 on the committed hand-over, 7, 5, 11 and
+        16 at the floor 0.65, 5, 2, 1 and 0 at 0.67, none at 0.69. At 17.5 and 20 it
+        gave 10, 10, 10 and 22, 11, 13 at 0.65, and one crossing in six runs at
+        0.67. That is what the built moves give, so it was not kept.
+
+      Not tried: other weights for the run out's moves on the first oscillation. A
+      planned crossing of more than four frames, which is more search for the same
+      way backs. A first oscillation planned back from its crossing as a whole: the
+      turnaround's frame and facing chosen for the way back they leave, so that the
+      way back has six downhill frames before x has to reverse.
+
+      Done when: from the hand-overs of the fixer's floors 0.65 and 0.67 the first
+      oscillation finds 20 crossings or more in every run of ten, under the
+      committed rules. Or a search of the first oscillation that is not limited to
+      the stage's moves shows that no more such crossings exist there, and the
+      maintainer has decided what follows.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

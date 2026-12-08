@@ -435,9 +435,11 @@ Stage types, in the order the committed config uses them:
    distinct sticks (`StickEffects`), gives a way up whose aim ends over 4 units off, and
    then sweeps the last air frames' sticks for a landing whose rest lies on the x curve
    (the settle rounds rests onto a staircase coarser than the floats, and about one rest
-   in five near the curve lies on it); a way whose landing left idle fails is tried again
-   with a walk after the landing, a frame or two of stick before the settle, which rounds
-   onto another staircase (`Walks`). The turn search measures each run stick's effect on
+   in five near the curve lies on it). The x curve is a line of landings, any of which
+   sets x: the search asks for the nearest one, and before that it moves the rest along
+   the curve to where the turn from it can set z (`AimForTurn`; ROADMAP 4.43). A way
+   whose landing left idle fails is tried again with a walk after the landing, a frame or
+   two of stick before the settle, which rounds onto another staircase (`Walks`). The turn search measures each run stick's effect on
    the position that sets z end to end, through the turn, predicts every combination's z
    error by the goal's slope, computes it exactly on the predicted floats for the
    combinations within the slack, and plays the nearest, re-ranked by the median offset
@@ -480,7 +482,11 @@ Stage types, in the order the committed config uses them:
    turns 2048 a frame, round through the downhill until he faces the way he has to
    run back; and `DiveRecoverTurn`, ROADMAP 4.39, off in the same way: the reversal as
    a pause-buffered dive recover up the slope, a stop on its landing and a quickturn,
-   after which he leaves facing any way), the tilt kept
+   after which he leaves facing any way; and, on the first oscillation only and whatever
+   the config's weights, ROADMAP 4.45: `RunUpAxis_1f` drawn on the run out as often as
+   the lead run, and `PlanCrossing` at the end of the way back, the planned crossing: the
+   sticks of up to four frames tried in the game, the first run of frames that ends on a
+   crossing kept), the tilt kept
    in the corner's
    quadrant (`minAxis`), never more than `maxDropBelowRest` below the rest's own (0.05, a
    swing's amplitude; where `startXzSum` is lower than that floor, the tilt may fall as

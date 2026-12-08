@@ -4,6 +4,193 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-07: the first oscillation draws the run up the axis and ends its way back on the planned crossing (ROADMAP 4.45)
+
+Not a framework change: one search script changed (`tasfw-scripts`,
+`Scattershot_BitfsDr`), nothing under `tasfw-core`, `tasfw-scattershot` or
+`tasfw-resources`. No row of the perf suite plays that script: Tier C plays the frozen
+script copies and Tier D a `tilt-target` stage. So the suite was not run for this change.
+What is recorded here is the `dr` stage's own work on the committed config.
+
+What changed. The first oscillation's pass found 0 to 10 crossings in its 20,000 shots from
+the committed hand-over, and a pass that finds none stops the run. Two moves were added
+for the first oscillation only. Its run out draws the run up the axis as often as the lead
+run. And its way back ends on the planned crossing (`PlanCrossing`): the sticks of up to
+four frames are tried in the game, nine a frame, and the first run of frames that ends on
+a crossing the pass counts is kept. A call that finds none has played every stick that
+passed the stage's rules, so the move costs frame advances where the one-frame moves cost
+one.
+
+**The first oscillation's pass**, its crossings in 20,000 shots, the corner at 16 threads,
+each run stopped when the pass ended:
+
+| Hand-over's tilt, `legExitSpeed` | Runs | Before | Now |
+|---|---|---|---|
+| 0.678, 22.5 (the committed config) | 57 before, 55 now | 0 to 10 | 21 to 66 |
+| 0.678, 20 | 5 | 8 to 12 | 33 to 50 |
+| 0.678, 17.5 | 5 | 16 to 22 | 35 to 64 |
+| 0.658, 22.5 | 5 | 6 to 14 | 27 to 48 |
+
+The same from the hand-overs of other floors of the fixer, at the config's `legExitSpeed`,
+five runs each. The committed floor is 0.63.
+
+| Fixer's floor | Hand-over's normal (x, z), its tilt | Before | Now |
+|---|---|---|---|
+| 0.59 | (-0.285, -0.333), 0.618 | 100 to 116 | 162 to 248 |
+| 0.61 | (-0.285, -0.353), 0.638 | 44 to 72 | 132 to 187 |
+| 0.65 | (-0.305, -0.373), 0.678 | none | 0 to 14 |
+| 0.67 | (-0.315, -0.383), 0.698 | none | 1 to 4 |
+| 0.69 | (-0.325, -0.393), 0.718 | none | none |
+
+At the floor 0.65 one run of the five still found nothing. What is known about the
+hand-overs above the committed one is in ROADMAP 4.47.
+
+**The whole `dr` stage and `dr-final`**, the committed config from the fixer's hand-over,
+CSV off, two seeds, each before and now in turn, with two test processes running beside
+them:
+
+| | Before | Now |
+|---|---|---|
+| Oscillation 1's crossings; time | 3, 5; 2 s | 61, 66; 6 to 7 s |
+| Oscillation 2 | 180, 208; 11 s | 494, 553; 20 to 23 s |
+| Oscillation 3 | 776, 824; 29 to 31 s | 749, 755; 29 to 32 s |
+| Oscillation 4 | 731, 690; 32 s | 499, 467; 29 to 33 s |
+| Oscillation 5 | 249, 236; 34 to 35 s | 177, 191; 30 to 34 s |
+| The stage's time | 114.3 s, 114.7 s | 133.2 s, 118.8 s |
+| Frame advances | 270.9M, 267.9M | 314.7M, 315.5M |
+| Saves | 44.7M, 42.0M | 52.1M, 53.5M |
+| Loads | 114.6M, 111.9M | 135.8M, 136.5M |
+| `dr-final`'s hand-overs | 39, 37 | 32, 29 |
+| Their fastest crossing | 35.05, 35.94 | 35.89, 35.98 |
+
+In these two runs the stage plays about 17% more frames. That is the first two passes
+doing a pass's work.
+Before, the first oscillation's pass had next to nothing to search from after its
+turnarounds, and the second started from 3 to 5 roots: it made 123,000 blocks where the
+later passes make a million. Now the second pass starts from 61 to 66 roots and makes
+720,000 to 740,000. The third to fifth passes take what they took.
+
+**The `dr` stage alone on the machine**, the same config, three seeds, before and now in
+turn. The first run before found nothing at its first oscillation and stopped, so its
+seed was run three more times:
+
+| | Before | Now |
+|---|---|---|
+| Oscillation 1's crossings | 0, 4, 3, and 3, 5, 3 on the first seed again | 21, 44, 55 |
+| Oscillation 2 | 186, 150 | 495, 428, 541 |
+| Oscillation 3 | 802, 778 | 701, 715, 705 |
+| Oscillation 4 | 739, 733 | 518, 548, 534 |
+| Oscillation 5 | 237, 257, 252, 245, 241 | 173, 186, 185 |
+| The stage's time | 114.7, 114.9, 116.0, 117.6, 115.2 s | 127.3, 136.0, 135.6 s |
+| Frame advances | 274.7M, 271.7M | 303.8M, 314.3M, 315.7M |
+| Saves | 42.1M, 40.2M | 50.0M, 50.6M, 51.2M |
+| Loads | 114.7M, 111.6M | 130.0M, 134.2M, 135.2M |
+
+Alone, the stage takes 10% to 18% longer and plays 11% to 16% more frames. The third
+to fifth oscillations find fewer crossings than before, about a quarter fewer at the
+fifth, from roots that are faster (ROADMAP 4.46).
+
+**The ending** from `dr-final`'s hand-overs of one stage run before and one now, 100,000
+shots, two seeds: 24,355 and 19,985 squish cancels before, 21,227 and 19,979 now, in 356.7
+and 377.3 s before and 297.6 and 288.9 s now, with other runs beside them. Their cells of
+the coverage (`scripts/ending_coverage.py`): 1,538 and 1,322 before, 1,468 and 1,557 now.
+No difference beyond what two runs of one build differ by.
+
+**`bitfs-turn --test`** without the every-corner case: 35 of 35 pass, in 32.5 minutes
+beside other runs, where they took 19.5. The five hand-overs case takes most of the
+difference: its first oscillations find 603, 672, 548, 228 and 308 crossings where they
+found 175, 151, 139, 166 and 88. The 35 cases make 289,662 assertions where they made
+100,973.
+
+## 2026-12-07: the ARE fixer's landing search asks for the nearest landing on the x curve and places the rest for the turn (ROADMAP 4.43)
+
+Not a framework change, and not a search's hot path: the fixer is one script
+(`tasfw-scripts`, `BitFsAreFixer`), and the pipeline runs it once, before its searches. No
+row of the perf suite plays it: Tier C plays the frozen script copies and Tier D a
+`tilt-target` stage. So the suite was not run for this change. What is recorded here is
+the fixer's own work, in frame advances, on fixed cases.
+
+What changed. The fixer sets the normal's x by where Mario rests, and any rest on a
+certain line sets it (the x curve). The old search asked for one point of that line, the
+one straight along z from the aimed rest. That point was up to 30 units away, further
+than the last air frames' sticks move a landing, so each try hit or missed by chance. The
+search now asks for the landing on the line nearest the one it has. Before that it moves
+the rest along the line to a place from which the turn can set z (`AimForTurn`): the turn
+reaches only the band of z nearest the one the plain turn leaves, and that band has to
+have a step count of x's parity.
+
+**The grid.** Every corner, the tilt floors 0.4, 0.5 and 0.6, exact and within 100 ULPs,
+from seven start frames (three before the stage's to three after): 168 runs of the fixer
+on each movie, on the game, three fine frames. A run that is not solved plays its whole
+budget, so the old fixer's frame advances are mostly its failures.
+
+| Movie | Fixer | Solved of 168 | Frame advances |
+|---|---|---|---|
+| track | committed (`533d08c`) | 116 | 39.9M |
+| track | this change | 156 | 18.5M |
+| pyramid | committed | 128 | 39.9M |
+| pyramid | this change | 156 | 20.2M |
+
+No case the committed fixer solves is lost on either movie. The 12 left on each movie are
+the start three frames before the stage's, in corners 1 and 4: from that frame no way
+rests within 300 units of those asks, with either fixer.
+
+Mean frame advances of a run, on the track movie, by corner (all three floors, seven
+starts each; solved of 21 in brackets):
+
+| Corner | Exact, committed | Exact, this change | Within 100, committed | Within 100, this change |
+|---|---|---|---|---|
+| 1 | 281k (8) | 213k (18) | 157k (13) | 63k (18) |
+| 2 | 348k (6) | 197k (21) | 239k (15) | 57k (21) |
+| 3 | 396k (21) | 85k (21) | 74k (21) | 61k (21) |
+| 4 | 298k (14) | 135k (18) | 107k (18) | 72k (18) |
+
+**The regime case of `bitfs-turn --test`**, its 26 sub-cases of that day, seven test
+processes running at once:
+
+| Movie | Fixer | Not solved | Frame advances | Time |
+|---|---|---|---|---|
+| track | committed | 4 | 78.9M | 1,543 s |
+| track | this change | 0 | 21.0M | 400 s |
+| pyramid | committed | 0 | 69.9M | 1,312 s |
+| pyramid | this change | 0 | 30.4M | 570 s |
+
+The case has 29 sub-cases since this change: every corner at every floor, exact and
+within 100.
+
+**The committed config's fixer stage**, one run each (`bitfs-turn --stage are-fix`, the
+corner resource, replayed on the game; the frame advances are the fixer's own count):
+
+| Movie | Fixer | Frame advances | Hand-over frame | Normal at the hand-over (x, z) |
+|---|---|---|---|---|
+| track | committed | 79,264 | 3368 | (-0.305, -0.353) |
+| track | this change | 71,211 | 3370 | (-0.285, -0.393) |
+| pyramid | committed | 423,694 | 3338 | (-0.295, -0.343) |
+| pyramid | this change | 66,847 | 3339 | (-0.295, -0.363) |
+
+The hand-over is another one, since the rest is placed for the turn: on the track movie
+two frames later and a step of tilt higher (0.678 against 0.658). The `dr` stage of the
+committed config was run once from each (20,000 shots a pass): from the new hand-over it
+handed on 263 crossings in 101.6 s and 273.3M frame advances, from the committed fixer's
+148 in 106.4 s and 286.5M. One run each says only that the stage runs from the new
+hand-over; a stage's counts differ two- to threefold between runs.
+
+The higher tilt has a price in that stage's first oscillation, which finds few crossings
+on the committed config with either hand-over: 2 to 4 in its 20,000 shots from the new
+one, 1 to 7 from the committed fixer's (four runs each; ROADMAP 4.45).
+
+**The whole of `bitfs-turn --test`** on the committed config, the every-corner case left
+out, MSVC: 35 of 35 cases pass in 19.5 minutes. The committed code failed three of them
+and took 34 minutes. The regime case's 29 sub-cases took 27.6M frame advances and 557 s
+of that, with two other test processes running. The every-corner case, run beside it,
+took 45 minutes and fails as before, on its counts (ROADMAP 4.20).
+
+**One setting, measured.** `NearLanding` (0.005 units) is how near a played landing a
+candidate has to be to be tried first. The prediction of a candidate's rest is good to
+about 50 ULPs within 0.005 units of a landing already played, and to about 300 at 0.05.
+Much nearer, every candidate ends on the same few rests. On the track grid's 84 exact
+runs: 78 solved at 0.005, 76 at 0.05 in twice the frame advances, 72 at 0.001.
+
 ## 2026-12-07: four more values in the stages' CSV rows and the ending's solutions, the viewer's ranges over the whole filter, no movie export (ROADMAP 4.4, 4.7)
 
 Not a framework change. The BitFS scripts and stages (`tasfw-scripts`,

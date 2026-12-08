@@ -104,11 +104,11 @@ runs the executable's own optional tests on the config's game (the `are-fix` sta
 within its tolerance without an A press, twice and the same, with the fixer's float model
 reproducing the game's resting normal; the regime the fixer works in, every corner, the
 tolerances, the tilt floors and the start frames, each case a line of the output, about
-twenty minutes, `-tce="*regime*"` skips it; what the fixer refuses before any frame; the
+nine minutes, `-tce="*regime*"` skips it; what the fixer refuses before any frame; the
 least errors a target admits, no game needed; the `dr` stage's leg from its hand-over; the
 first oscillation coming full from the fixer's hand-over in every corner, one thread,
 deterministic; the first oscillation from each of five hand-overs on the config's own
-settings, the fixer's tilt floor varied from 0.48 to 0.56, about eight minutes ("The first
+settings, the fixer's tilt floor varied from 0.48 to 0.56, about six minutes ("The first
 oscillation's deadline"); the three oscillation moves of 2026-11-21 from the southwest example's
 fifth crossing; the rule that a turnaround is uphill on every frame, from its seventh
 crossing; the window rule on every frame of an oscillation, from the same crossing,
@@ -510,9 +510,9 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   of 16 without, 8 and 1 at 90; 60 cuts the turnaround's own overshoot of up to 90
   units, 3 of 16), so the table it starves the search of is not what the lineage that
   leaves was missing; the forward speed at which the leg from the rest ends and the first
-  swing begins, `legExitSpeed` (17.5 in the committed config; 16, the game's turnaround threshold, by
+  swing begins, `legExitSpeed` (22.5 in the committed config since 2026-12-03, 17.5 before; 16, the game's turnaround threshold, by
   default; it is the least speed the first oscillation may turn around at, and a higher
-  value leaves the first oscillation too few frames from most hand-overs, "The first
+  value leaves the first oscillation fewer frames, too few from most hand-overs at 27.5, "The first
   oscillation's deadline" below): the census of 2026-10-04 inside the first-oscillation pass found
   that the swing crosses only when it reverses within a frame or two of the leg's end, an
   uphill frame that costs about a unit of speed and then the turnaround the game refuses
@@ -602,7 +602,16 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   back, 100 degrees from the facing, on the downhill side; its weight is beside the way
   back's two moves, which weigh 1 each, so 0.67 is one turnaround in four. `keepFacing`
   (0.4, one frame in six) is a frame of the way back that does not turn. With all three at
-  0, their default, none of them is in the draw. What they change on
+  0, their default, none of them is in a later oscillation's draw. The first oscillation
+  has two moves that no weight changes (2026-12-07; ROADMAP 4.45). On its run out it draws
+  the run up the axis as often as the lead run. And its way back ends on the planned
+  crossing (`PlanCrossing`): the sticks of up to four frames are tried in the game, nine a
+  frame, and the first run of frames that ends on a crossing the pass counts is kept. A
+  crossing needs Mario a full step of the normal short of the equilibrium point on both
+  axes on one frame and a full step past it on the next, so one frame's stick decides
+  whether the next can cross. Moves that choose each frame by itself reached a crossing
+  from 2 turnarounds in 100, and from the committed hand-over the pass found 0 to 10
+  crossings; with the two moves it finds 21 to 66. What the three weights change on
   the corner 3 setup is in docs/performance-changelog.md (2026-11-21). They go with the
   tilt the last oscillation is asked for: their fastest crossings come at a tilt of 0.63
   to 0.69, so a `dr-final` window there suits them (the committed one is 0.65 to 0.67).
@@ -676,24 +685,30 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   the parities differ. The hand-over, the last frame z snapped on, is where the
   oscillation stage starts (`handoverFrame`), Mario running with both axes stepping in
   the leg's directions (z the steeper axis, so the leg runs x toward the corner and z
-  away): the config's targets hand over at frame 3337 in about 98,500 frame advances and 2
-  s, and of the 24 survivor pairs nearest them 24 hand over (ROADMAP 4.8, which also records what
-  was measured and dropped on the way: the lattice of positions a rest had to hit exactly,
-  and the dive slide to a stop, chaotic at the float scale). The hand-over is within 20
+  away): the committed config's targets hand over at frame 3370 of the track movie in
+  about 71,000 frame advances (2026-12-07), and of the 24 survivor pairs nearest the
+  targets of the setup of 2026-10-06, 24 handed over (ROADMAP 4.8, which also records
+  what was measured and dropped on the way: the lattice of positions a rest had to hit
+  exactly, and the dive slide to a stop, chaotic at the float scale). The hand-over is within 20
   units of the rest asked for, the corner's diagonal unless `restX`/`restZ` name a point,
   since the swings after the first do not cross from further off (measured 2026-10-05:
   through at its usual rate to about 20 units, slipping near 30, mostly failing at 40).
   The hand-over's normal is in the corner `quadrant` names (the signs of its x and z
   there, as the oscillation stage counts them; the target's own corner when absent, and
   the error matched is the target's wherever the hand-over lies), and its tilt at least
-  the fixer's `minXzSum` (stated, never derived: 0.5 in the config), so the oscillation
+  the fixer's `minXzSum` (stated, never derived: 0.63 in the committed config since
+  2026-12-01, 0.5 before; the hand-over is 0.02 to 0.05 above it), so the oscillation
   starts near its regime; from idle a stick
   gives 8 speed and the first frame must step both axes toward the chord's end, which the
   slope's own push allows only on the downhill side of the chord's perpendicular and for
   a few degrees past it, so a rest off the corner's diagonal has a first frame toward one
-  end only; and from any rest at a tilt of 0.65 or more the first oscillation is not found
-  at all, since a crossing has to come before the normal's steepness reaches the lava's
-  limit (ROADMAP 4.6 has the numbers). The way to
+  end only; and from a tilt of 0.65 or more the first oscillation is hard to find, since
+  a crossing has to come before the normal's steepness reaches the lava's limit: from a
+  rest at that tilt none was found (ROADMAP 4.6 has the numbers), and from the committed
+  config's hand-over at 0.678 a pass of 20,000 shots found 0 to 10. Since 2026-12-07 the
+  first oscillation has two moves of its own for such a hand-over, and the pass finds 21
+  to 66 (ROADMAP 4.45). With the floor at 0.65 or more it still finds next to nothing
+  (ROADMAP 4.47; the table under "The first oscillation's deadline"). The way to
   the rest is the fixer's own (the maintainer, 2026-09-23: the dive is never a limit, and
   the movement is not the config's to spell out): it asks for the corner's diagonal at the
   radius the tilt floor needs (`restX`, `restZ` override that), plays every way onto the
@@ -708,22 +723,35 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   (100 first oscillations in 3,000 shots) and one 20 units to either side does not
   (ROADMAP 4.6). From the movie's own dive slide (frame 3269) the rollout reaches tilts up
   to about 0.6 only; from the run before the dive (3250, the stages' start on the pyramid
-  movie; 3279 on the track movie) 0.67 and beyond. The regime the fixer works in, measured 2026-10-06 and locked by `bitfs-turn
+  movie; 3279 on the track movie) 0.67 and beyond. The regime the fixer works in is locked by `bitfs-turn
   --test` (one line per case; the case runs on the target it was measured with, the uscz
   setup's (-0.1792, 0.393), whatever target the config carries, and so do the first
-  oscillation's case and the refusals'): every corner at the tilt floor 0.5, exact and within 100
-  ULPs; within 100 at the floors 0.4 and 0.6 in every corner, and exact there in the
-  corners the movie's dive flies toward, 0.4 in corners 3 and 4, 0.6 in corners 1, 3 and 4
-  (at the far corners' floor ends the rests the fine frames reach jump units for a landing
-  moved a fraction, so corner 2 finds no rest on the x curve at 0.4 or 0.6, and corner 1
-  at 0.4 leaves z one ULP off after the turn's rounds). The start on the run before the
+  oscillation's case and the refusals'): every corner at the tilt floors 0.4, 0.5 and 0.6,
+  exact and within 100 ULPs. That holds on the pyramid movie and on the track movie, and
+  from start frames two before the stage's to three after it (measured 2026-12-07, 168
+  runs of the fixer a movie: four corners, three floors, two tolerances and seven start
+  frames; ROADMAP 4.43). From a start three frames before the stage's, corners 1 and 4
+  are out of reach: no way onto the platform from that frame rests within 300 units of
+  the rest asked for there.
+  How the landing search gets there. The rests that set x lie on a curve across the
+  platform, and any rest on it sets x. The fine frames move a landing only a unit or
+  two, so the search asks for the landing on the curve nearest the one it has, at most
+  three units off. Where along the curve the rest lies is chosen for the turn. The turn
+  can set z only where x and z then need step counts of the same parity, and whether
+  they do changes about every six units along the curve. So the plain turn from the
+  rest is played first (the run straight along x, then the turn), and the rest is moved
+  along z until that turn leaves z within a quarter of a 0.01 step of a value with the
+  right parity (`AimForTurn`). The search solves 156 of the 168 runs on either movie
+  (docs/performance-changelog.md has the search before it: 116 and 128, in twice the
+  frame advances). The start on the run before the
   dive reaches every corner, the fixer choosing the dive's yaw; in the dive (3262) the yaw
   is the movie's and the fixer chooses the remaining air frames' stick, which reaches the
   dive's own corner, 3, and not 4; on the dive slide (3269) the slide frames alone reach
   corner 4, where the movie's dive lands. A hand-over named lands within 20 units of it.
-  Three fine frames for an exact match: two frames' combinations (250,000 against three
-  frames' 125 million) are too sparse for the landing's cell, the prediction's noise of
-  0.0005 by 0.0003 units, and find no rest, where within 100 ULPs they hand over. The
+  Three fine frames for an exact match. With two, every corner hands over within 100
+  ULPs. At an exact match the landing still sets x with two, but the turn's two frames
+  leave z 1 to 26 ULPs off in corners 1 and 2 (none of 12 runs solved there, 9 of 12 in
+  corners 3 and 4; 2026-12-07). The
   final oscillation runs from the oscillation's corner along an
   edge to the adjacent corner, where the squish cancel is: `uscz` along a z edge, so the
   normal's x crosses the origin, `uscx` along an x edge, so z does; the committed setup
@@ -950,6 +978,25 @@ left 14 to 20. The six that left 18 or fewer gave no first oscillation. Three th
 19 or 20 gave 1 to 50 solutions in 20,000 shots. At 17.5 all eleven give one, 180 to
 1,000 solutions.
 
+The committed config has had 22.5 since 2026-12-03 (the maintainer's setting). Every
+hand-over still gives a first oscillation there, but fewer than at a lower value.
+Measured 2026-12-07 from five hand-overs, the fixer's tilt floor at 0.48, 0.50, 0.52,
+0.54 and 0.56, first oscillations within 4,000 shots on one thread (the five hand-overs
+case of `bitfs-turn --test`; ROADMAP 4.43):
+
+| `legExitSpeed` | First oscillations within 4,000 shots, from the five hand-overs |
+|---|---|
+| 17.5 | 1,000 (the pass's cap), 892, 598, 326, 188 |
+| 20 | 956, 793, 469, 304, 133 |
+| 22.5 | 175, 151, 139, 166, 88 |
+
+The case asks each hand-over for the share of `keepTop` that its 4,000 shots are of the
+config's pass: 20, at 100 roots and 20,000 shots.
+
+Both tables are from before the first oscillation's moves were changed later that day
+(below). With the change the five hand-overs give 603, 672, 548, 228 and 308 at 22.5.
+The other rows have not been measured again.
+
 The stage prints the number with the leg's result: "the first oscillation has 24 frames
 left where the leg ends soonest (the normal's z above minAxis 0.05)".
 
@@ -959,7 +1006,51 @@ x and z have a combined length of about 0.53 (ROADMAP 4.6). So a hand-over at a 
 tilt gives fewer first oscillations whatever the leg does. In 20,000 shots at 17.5: the
 pass's full 1,000 at a tilt of 0.525 or 0.545, 912 to 981 at 0.565, 378 to 765 at 0.585,
 180 to 358 at 0.605 and 0.625. At 27.5 the two hand-overs over 0.6 gave nothing with 19
-frames left.
+frames left. The committed config's own hand-over is higher still, 0.678, since its
+fixer's floor is 0.63. At its `legExitSpeed` of 22.5 the first oscillation's pass found 2
+to 4 crossings in 20,000 shots, 6 to 10 at 20 and 8 to 21 at 17.5 (three or four runs
+each, 2026-12-07). The stage went on from those, but a pass that finds none stops the
+run.
+
+That hand-over had the frames. What it showed were two faults in the first
+oscillation's moves (ROADMAP 4.45). The first: a crossing needs Mario a full step of the
+normal short of the equilibrium point on both axes on one frame, and a full step past it
+on the next. The way back's moves chose each frame by itself, and 2 turnarounds in 100
+reached a crossing. The second: in nearly every crossing they reached, the axis the leg
+flattens reversed a frame or two before the other one. On those frames the tilt rises,
+and the platform's low corner sinks under the 20 units above the lava that
+`minEndClearance` asks.
+
+Since 2026-12-07 the first oscillation has two moves for this. Its run out draws the run
+up the axis as often as the lead run, which makes the other axis reverse first. And its
+way back ends on the planned crossing: the sticks of the last frames, up to four, are
+tried in the game together, and the first run of frames that ends on a crossing is kept.
+On the committed config the pass now finds 21 to 66 crossings, over 55 runs. Before, 57
+runs found 0 to 10, and one of them found nothing, which stopped the run. At a `legExitSpeed` of 20 it finds 33 to 50 and at 17.5 35 to
+64 (five runs each). The count rises slowly with the shots, because it counts different
+states and the pass finds the same ones again: 22 to 39 at 5,000 shots, 46 to 50 at
+20,000, 67 to 69 at 60,000.
+
+The two moves help from every hand-over tried, but not enough from one above the
+committed one. The fixer's floor decides the hand-over. Five runs each, with everything
+else the committed config; the committed floor's row is from the runs above:
+
+| Fixer's floor | Hand-over's normal (x, z) | Its tilt | Before | Now |
+|---|---|---|---|---|
+| 0.59 | (-0.285, -0.333) | 0.618 | 100 to 116 | 162 to 248 |
+| 0.61 | (-0.285, -0.353) | 0.638 | 44 to 72 | 132 to 187 |
+| 0.63 (the config's) | (-0.285, -0.393) | 0.678 | 0 to 10 | 21 to 66 |
+| 0.65 | (-0.305, -0.373) | 0.678 | none | 0 to 14 |
+| 0.67 | (-0.315, -0.383) | 0.698 | none | 1 to 4 |
+| 0.69 | (-0.325, -0.393) | 0.718 | none | none |
+
+So with the floor above 0.63 a run can still stop at its first oscillation: at 0.65 one
+run in five found nothing. The pass reaches thousands of crossings there, and the
+stage's rules refuse them. A crossing that keeps the hand-over's tilt, or raises it, is
+too low over the lava for `minEndClearance`. A crossing that lowers the tilt is high
+enough, but slower than the 17 that `minFirstCrossingSpeed` asks, because the frames
+that reverse the growing axis run uphill. A lower `legExitSpeed` does not help there.
+ROADMAP 4.47 has the counts and what was tried.
 
 **On the track movie.** The pyramid movie crosses the BitFS track platform on its way to
 the pyramids without starting it. `movies/bitfs-pyramid-track-jp.m64` is the same movie
@@ -1020,8 +1111,11 @@ same names ("The solutions database").
 Three things to expect on the track movie (ROADMAP 4.28):
 
 - The fixer finds another hand-over than on the pyramid movie, since its search is
-  exact to the float and Mario starts 0.6 units off: it is taken a frame sooner after
-  the rest, at frame 3365, and its normal is a step flatter on z. Until 2026-11-24 the
+  exact to the float and Mario starts 0.6 units off. On the committed setup both are
+  taken five frames after the rest (2026-12-07): at frame 3370 on the track movie, with
+  the normal (-0.285, -0.393), and at frame 3339 on the pyramid movie, with (-0.295,
+  -0.363). On the setup of 2026-11-24 the track movie's was taken a frame sooner after
+  the rest, at frame 3365, with a normal a step flatter on z. Until that day the
   first oscillation found nothing from it, and the run stopped there; the cause was the
   `legExitSpeed` setting ("The first oscillation's deadline" above). The committed
   config then ran whole on the track movie (seed 6, measured 2026-11-24): 1,000

@@ -23,7 +23,9 @@
 // run, from a dive onto the platform (the movie's own way in, its air frames shedding
 // speed), the slide, then the rollout, whose air frames are steered and which rests where
 // it lands; at a rest both axes snap to the goal, and the rest only has to put the x goal
-// on the right float, a curve of positions rather than a point. The z axis is set by the
+// on the right float, a curve of positions rather than a point. Where along that curve the
+// rest lies decides which band of z the turn can reach, so the landing search places the rest
+// for the turn (AimForTurn). The z axis is set by the
 // turn out of a short run from that rest along x, during which z keeps snapping while x
 // steps: the frame z last snaps on, as Mario turns toward the chord the oscillation's
 // first leg runs, sets it from his position the frame before, which the run's last frames'
@@ -65,7 +67,7 @@ public:
 		// rollout.
 		float restX = 0;
 		float restZ = 0;
-		int fineFrames = 3;       // the rollout's last air frames, and the run's last frames before the turn, swept stick by stick (2 or 3; an exact match needs 3: two frames' combinations are too sparse for the landing's cell, measured 2026-10-06)
+		int fineFrames = 3;       // the rollout's last air frames, and the run's last frames before the turn, swept stick by stick (2 or 3; an exact match needs 3: with two the landing sets x, but the turn's two frames leave z a few ULPs off in corners 1 and 2, measured 2026-12-07)
 		int sticksPerFrame = 500; // sticks measured per fine frame
 		int verifyPerRound = 10;  // predicted landings played out per round, nearest first
 		int maxRounds = 5;
@@ -182,12 +184,19 @@ private:
 	static constexpr std::array<Walk, 8> Walks = { { { 0, 0 }, { 0, 1 }, { 0x4000, 1 }, { -0x4000, 1 }, { int16_t(0x8000), 1 }, { 0, 2 }, { 0x4000, 2 }, { -0x4000, 2 } } };
 	static constexpr int ObjectPoolCapacity = 240; // OBJECT_POOL_CAPACITY: the slots of gObjectPool
 	// Units of position: the landing prediction's resolution along x and z (a couple of float
-	// steps of x at the platform's radius). The cell the predictions are looked up in is never
+	// steps of x at the platform's radius). The window the predictions are looked up in is never
 	// finer than this, so at a tight tolerance the candidates within the noise are played and
-	// the one that rests exactly is found by play, not prediction; and a play whose rest asks
-	// a smaller correction does not move the target.
+	// the one that rests exactly is found by play, not prediction.
 	static constexpr double NoiseX = 0.0005;
 	static constexpr double NoiseZ = 0.0003;
+	// Units of position: how near the last play's landing the next candidates are taken from
+	// (Predictions::Nearest). A prediction is off by an amount that changes with the landing:
+	// within 0.005 of a landing played, by some 50 ULPs of the rest's x beyond that play's own
+	// error, at 0.05 by some 300. Much nearer than this the candidates all settle onto the same
+	// few rests, and none of those may hold the target's float. Measured 2026-12-07 on 84 exact
+	// cases of the track movie: 78 solved at 0.005, 76 at 0.05 in twice the frames, 72 at 0.001
+	// (ROADMAP 4.43).
+	static constexpr double NearLanding = 0.005;
 	using Sticks = std::array<std::pair<int8_t, int8_t>, MaxFineFrames>; // the fine frames' sticks
 
 	struct Rest
@@ -304,8 +313,10 @@ private:
 	};
 
 	// Where every combination of the leading fine frames leaves Mario, plus what the speed it
-	// leaves him with adds on the landing frame, in a grid of cell-sized buckets that the
-	// landing frame's effects are looked up against.
+	// leaves him with adds on the landing frame. The x curve is a line of landings: every
+	// landing on it rests with the same x axis of the normal, to first order. So the heads are
+	// kept in strips across that line's slope, a window wide, and the landing frame's effects
+	// are looked up against the strips.
 	struct Predictions
 	{
 		struct Head
@@ -316,24 +327,22 @@ private:
 		};
 		struct Candidate
 		{
-			double predicted = 0; // in windows (the tolerance, or the prediction's resolution)
-			float x = 0;          // the landing predicted, as the floats Mario's position takes: candidates predicting the same pair land the same and one of them is enough
+			int64_t ring = 0; // how far from the target the landing is predicted, in steps of NearLanding
+			double off = 0;   // how far from the curve through the target it is predicted to rest, in windows
+			float x = 0;      // the landing predicted, as the floats Mario's position takes: candidates predicting the same pair land the same and one of them is enough
 			float z = 0;
 			Sticks sticks = {};
 		};
 
 		std::vector<Head> heads;
 		std::vector<Effect> tail; // the landing frame's effects
-		std::unordered_map<uint64_t, std::vector<uint32_t>> grid;
-		double bucketX = 0;
-		double bucketZ = 0;
-		double j[2][2] = {}; // d(normal) / d(landing)
-		double tolX = 0;     // the window (the tolerance, or one ULP for an exact match) in the normal's units
-		double tolZ = 0;
-		int last = 0;        // the landing frame's index among the fine frames
+		std::unordered_map<int64_t, std::vector<uint32_t>> strips; // the heads by Along, rounded down
+		double slope[2] = {}; // d(the normal's x at the rest) / d(landing), along x and along z
+		double window = 0;    // the tolerance, or the prediction's resolution where the tolerance is finer, in the normal's units
+		int last = 0;         // the landing frame's index among the fine frames
 
-		double Distance(double px, double pz, double targetX, double targetZ) const;       // in windows, through the normal the landing would rest at
-		std::vector<Candidate> Nearest(double targetX, double targetZ, int count) const; // the sticks predicted nearest the target, at most count of them, one per predicted landing
+		double Along(double x, double z) const;                                          // the normal's x a landing there would rest at, in windows, less a constant
+		std::vector<Candidate> Nearest(double targetX, double targetZ, int count) const; // the sticks predicted to rest within a window of the curve through the target, those landing nearest the target first, at most count of them, one per predicted landing
 	};
 
 	// One stick's effect on the turn, end to end: the movement of the position that sets z
@@ -365,7 +374,6 @@ private:
 	static float Ulp(float target);
 	static float Drag(float forwardVel); // approach_f32(forwardVel, 0, 0.35, 0.35): the air drag at the start of an air frame
 	static void Solve(const double j[2][2], double bx, double bz, double& x, double& z);
-	static uint64_t Bucket(int64_t ix, int64_t iz);
 	static bool IsRollout(uint32_t action);
 	static float BandValue(float target, int band); // the normal that many steps of 0.01 from the target, stepped as the game steps
 	static bool Stepped(float before, float after); // the normal moved by the game's 0.01f step between the two frames, either way
@@ -384,23 +392,23 @@ private:
 	bool AdvanceToRest(Rest& rest);                                       // neutral frames until the pyramid and Mario stop changing
 	AdhocScriptStatus<Play> Measure(const Sticks& fine);                  // a rollout and its rest, reverted; the diff comes back
 	bool SolvedRest(const Rest& rest) const;                              // the rest sets x: its error within the tolerance, reversible, in the corner, near the rest asked for
-	void CurvePoint(const Rest& rest, float& x, float& z) const;          // the position nearest the rest whose goal has the x target's float exactly: the rest's x, its z moved by the error over the goal's slope in z
 	void RestFound(const Rest& rest);                                     // the status's rest: the one that set x
 
 	// The model: where the rest must be, and how it answers the landing.
 	void Jacobian(double x, double z, double j[2][2]) const;                        // d(normal) / d(rest position)
 	static void JacobianAt(double dx, double dz, double j[2][2]);                   // the same, dx and dz from the home
 	bool AimAt(float x, float z, AdhocScriptStatus<Play>& play);                    // Newton on the constant stick until the rest is within a unit of (x, z); the play at the aim found
+	void AimForTurn(float askX, float& askZ, AdhocScriptStatus<Play>& aimed);       // the rest aimed along z to where the plain turn from it leaves z near a band whose step count has x's parity; the z asked for and the play there, both unchanged where the aim cannot bring the rest there
 	bool Response(const Landing& landing, const Rest& rest, double response[2][2]); // d(rest) / d(landing), from two probes on the last air frame
 
 	// The fine frames: measure, predict, play.
-	bool Fine(float x, float z, const double response[2][2], Landing& landing, Rest& rest); // the fine frames' sticks whose landing, aimed at (x, z), rests on the x curve
+	bool Fine(const double response[2][2], Landing& landing, Rest& rest); // the fine frames' sticks whose landing rests on the x curve, the landings nearest the current one first
 	std::vector<std::pair<int8_t, int8_t>> SticksNear(double forwardCenter, double sidewaysCenter, double halfForward, double halfSideways,
 		std::pair<int8_t, int8_t> mustInclude) const;                                        // the distinct sticks whose effect on the speed lies in the box
 	std::vector<Effect> Lattice(bool last, const std::vector<std::pair<int8_t, int8_t>>& sticks); // each stick's one frame from the cursor's state, reverted
 	bool MeasureLattices(const Sticks& current, const Miss& miss, double scale, Lattices& lattices);
-	Predictions Predict(const Lattices& lattices, const Sticks& current, double dirX, double dirZ, const double j[2][2]) const;
-	AdhocScriptStatus<Play> PlayCandidates(const Predictions& predictions, double x, double z, const double response[2][2], int& played);
+	Predictions Predict(const Lattices& lattices, const Sticks& current, double dirX, double dirZ, const double slope[2]) const;
+	AdhocScriptStatus<Play> PlayCandidates(const Predictions& predictions, double x, double z, int& played);
 
 	// The turn: the run from the rest and the turn that sets z.
 	int LegSignX() const;                                                  // the direction the oscillation's first leg runs on each axis from this rest (Scattershot_BitfsDr::FirstLeg_1f: the tilt's steeper axis away from the corner, the other toward it)

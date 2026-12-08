@@ -89,6 +89,15 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                 // The run out up the axis (RunUpAxis_1f; the maintainer, 2026-11-21): from
                 // the crossing's own frame on, as the example movies turn uphill at once.
                 // Its first frame takes speed, which moves the phase on to the uphill one.
+                // The first oscillation draws it as often as the lead run (ROADMAP 4.45). The
+                // two set up different way backs. The lead run keeps the two leads alike,
+                // and on the way back the axis that is flattening reverses first, which
+                // raises the tilt for a frame or two. The run up the axis makes that axis's
+                // lead the longer one, so the other axis reverses first or with it, and the
+                // tilt holds or drops. From a hand-over at a tilt of 0.52 to 0.60 the first
+                // kind gives the most crossings. From the committed 0.68 a crossing at a
+                // higher tilt is too low over the lava for the end clearance rule, and
+                // nearly every crossing the pass keeps comes from the second kind.
                 // The dive recover turn (DiveRecoverTurn; the maintainer, 2026-12-02) from any
                 // walking frame at the dive's speed or more, the later oscillations only.
                 if (state.currentCrossing > 1 || !Handover())
@@ -99,7 +108,7 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                             {CustomMoves::TURN_UPHILL, marioState->forwardVel <= 16.0f ? 0 : (firstSwing ? 4 : _moves.turnUphill)},
                             {CustomMoves::TURN_AROUND, canTurnAround ? (firstSwing ? 4 : _moves.turnAround) : 0},
                             {CustomMoves::TARGET_CROSSING, canTarget ? _moves.targetCrossing : 0},
-                            {CustomMoves::RUN_UP_AXIS, firstSwing ? 0 : _moves.runUpAxis},
+                            {CustomMoves::RUN_UP_AXIS, firstSwing ? 4 : _moves.runUpAxis},
                             {CustomMoves::DIVE_RECOVER, canTarget && marioState->forwardVel >= DiveSpeed ? _moves.diveRecover : 0.0}
                         });
                 else
@@ -119,15 +128,20 @@ void Scattershot_BitfsDr::SelectMovementOptions()
             // (FaceDownSlope_1f), and a frame after it may keep his facing (KeepFacing_1f),
             // beside the two runs toward the chord's far end; the later swings only (the
             // maintainer, 2026-11-21). At weight 0 neither is in the draw.
+            // The first oscillation's way back ends on the planned crossing (PlanCrossing;
+            // ROADMAP 4.45): once both leads are within its reach it is drawn as often as
+            // the two runs together.
             bool laterSwing = state.currentCrossing > 1;
             bool stopping = marioState->action == ACT_TURNING_AROUND;
             bool running = marioState->action == ACT_FINISH_TURNING_AROUND || marioState->action == ACT_WALKING;
+            bool canPlanCrossing = state.currentCrossing == 1 && running && CrossingInReach(PlanCrossingFrames);
             AddRandomMovementOption(
                 {
                     {CustomMoves::RUN_DOWNHILL_MIN, 1},
                     {CustomMoves::RUN_DOWNHILL, 1},
                     {CustomMoves::FACE_DOWN_SLOPE, laterSwing && stopping ? _moves.faceDownSlope : 0.0},
-                    {CustomMoves::KEEP_FACING, laterSwing && running ? _moves.keepFacing : 0.0}
+                    {CustomMoves::KEEP_FACING, laterSwing && running ? _moves.keepFacing : 0.0},
+                    {CustomMoves::PLAN_CROSSING, canPlanCrossing ? 2.0 : 0.0}
                 });
             break;
         }
@@ -173,6 +187,7 @@ void Scattershot_BitfsDr::SelectMovementOptions()
                 AddRandomMovementOption(
                     {
                         {CustomMoves::LEAD_RUN, firstSwing ? 5 : 10},
+                        {CustomMoves::RUN_UP_AXIS, firstSwing ? 5 : 0}, // the first oscillation's run out up the axis, as often as its lead run (see RUN_DOWNHILL)
                         {CustomMoves::TURN_AROUND, canTurnAround ? (firstSwing ? 5 : 1) : 0},
                         {CustomMoves::TARGET_CROSSING, !firstSwing && state.marioAction == ACT_WALKING && marioState->forwardVel > 16.0f && !avoidDoubleTurnaround ? _moves.targetCrossing : 0},
                         {CustomMoves::RUNNING_LOOP, !firstSwing && canTurnAround && marioState->forwardVel > 16.0f ? _moves.runningLoop : 0.0},
@@ -270,6 +285,8 @@ bool Scattershot_BitfsDr::ApplyMovement()
             return FaceDownSlope_1f();
         else if (CheckMovementOptions(CustomMoves::KEEP_FACING))
             return KeepFacing_1f();
+        else if (CheckMovementOptions(CustomMoves::PLAN_CROSSING))
+            return PlanCrossing();
     }
 
     /*
@@ -1446,6 +1463,93 @@ bool Scattershot_BitfsDr::KeepFacing_1f()
     if (marioState->action != ACT_FINISH_TURNING_AROUND && marioState->action != ACT_WALKING)
         return false;
     return StepFrame(marioState->faceAngle[1], 32) && (marioState->action == ACT_FINISH_TURNING_AROUND || marioState->action == ACT_WALKING);
+}
+
+bool Scattershot_BitfsDr::PlanCrossing()
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    if (marioState->action != ACT_FINISH_TURNING_AROUND && marioState->action != ACT_WALKING)
+        return false;
+    auto state = GetMetrics(GetCurrentFrame());
+    if (!state.initialized)
+        return false;
+    return PlanCrossingFrame(PlanCrossingFrames, state.currentCrossing);
+}
+
+bool Scattershot_BitfsDr::PlanCrossingFrame(int framesLeft, int crossing)
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Camera* camera = *(Camera**)(ReadState("gCamera"));
+    Object* pyramid = Pyramid();
+
+    // One frame of the plan: the sticks are tried in their order from a drawn one on, each
+    // played in the game, and the first whose frame is the crossing, or has the crossing
+    // within the frames left after it, is kept with those frames. A stick whose frame the
+    // stage would refuse is passed over, and so is one that leaves a lead out of reach of
+    // the frames left, which saves trying the frames after it.
+    struct Kept {};
+    const int16_t faceYaw = marioState->faceAngle[1];
+    const int first = int(GetTempRng() % uint64_t(PlanCrossingSticks));
+    return ModifyCompareAdhoc<Kept, std::tuple<int>>(
+        [&](auto iteration, auto& params) //paramsGenerator
+        {
+            if (iteration >= PlanCrossingSticks)
+                return false;
+            params = std::tuple((first + int(iteration)) % PlanCrossingSticks);
+            return true;
+        },
+        [&](auto, int index) //script
+        {
+            const int16_t yaw = int16_t(faceYaw + (index - PlanCrossingSticks / 2) * 512);
+            auto stick = Inputs::GetClosestInputByYawHau(yaw, 32, camera->yaw);
+            AdvanceFrameWrite(Inputs(0, stick.first, stick.second));
+            if (marioState->action != ACT_FINISH_TURNING_AROUND && marioState->action != ACT_WALKING)
+                return false;
+            // The frame keeps the pyramid stepping and passes the stage's rules, as the
+            // frame a one-frame move ends on has to.
+            if (!Steps(marioState, pyramid) || !ValidateState())
+                return false;
+            if (GetMetrics(GetCurrentFrame()).currentCrossing > crossing)
+                return IsSolution(); // the crossing: kept when the pass counts it
+            if (framesLeft <= 1 || !CrossingInReach(framesLeft - 1))
+                return false;
+            return PlanCrossingFrame(framesLeft - 1, crossing);
+        },
+        [&](auto incumbent, auto) //comparator
+        {
+            return incumbent;
+        },
+        [&](auto) { return true; } //terminator: the first run of frames that ends on a crossing is the one
+    ).executed;
+}
+
+bool Scattershot_BitfsDr::CrossingInReach(int frames)
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    Object* pyramid = Pyramid();
+    auto state = GetMetrics(GetCurrentFrame());
+    if (!state.initialized || marioState->marioObj->platform != pyramid)
+        return false;
+
+    // The leads against the crossing's direction: how far the goal still is past the normal
+    // the way the normal steps now. An axis that has reversed already has none left.
+    const int stepX = ScriptMath::Sign(gSineTable[uint16_t(state.roughTargetAngle) >> 4]);
+    const int stepZ = ScriptMath::Sign(gCosineTable[uint16_t(state.roughTargetAngle) >> 4]);
+    float leadX, leadZ;
+    Leads(marioState, pyramid, -stepX, -stepZ, leadX, leadZ);
+
+    // What one frame can spend of a lead: the normal's own step, and Mario's movement over
+    // his distance from the point 500 under the pyramid's home, which is what a unit of
+    // his movement changes the goal by at the most (PyramidGoal). He moves his speed a
+    // frame, and a walk on the pyramid gains under 2 a frame.
+    const float dx = marioState->pos[0] - pyramid->oPosX;
+    const float dz = marioState->pos[2] - pyramid->oPosZ;
+    const float distance = std::sqrt(dx * dx + 500.0f * 500.0f + dz * dz);
+    const float perFrame = 0.01f + (marioState->forwardVel + 2.0f) / distance;
+    // The crossing is counted a frame after the leads are spent, and the frame that spends
+    // a lead has to take it a full step past.
+    const float reach = float(frames - 1) * perFrame - 0.01f;
+    return leadX <= reach && leadZ <= reach;
 }
 
 bool Scattershot_BitfsDr::RunningLoop()
