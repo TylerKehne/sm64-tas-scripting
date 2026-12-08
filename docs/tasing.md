@@ -672,10 +672,11 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   axis is set wherever the normal last snapped to the goal, so the oscillations need not
   start from a rest: the fixer sets x by a rest (the settle after a landing carries Mario by
   rounded amounts onto a staircase of rests about seven times coarser than the floats, and
-  with only x to set about one rest in five near the x curve lies on it) and z by the turn
-  out of a run from that rest, where Mario's own position sets it, and hands over within 20
-  units of the diagonal, since the swings after the first cross at their usual rate from
-  there and mostly not from 40.
+  with only x to set about one rest in five near the x curve lies on it; any rest on that
+  curve sets x, so the fixer picks the place along it from which the turn can set z) and z
+  by the turn out of a run from that rest, where Mario's own position sets it, and hands
+  over within 20 units of the diagonal, since the swings after the first cross at their
+  usual rate from there and mostly not from 40.
 - The first oscillation has a deadline. From the hand-over on, the axis of the normal
   that the leg runs against steps toward flat by 0.01 a frame, through the leg, the
   turnaround and the way back, until Mario is back past the equilibrium point on it, and

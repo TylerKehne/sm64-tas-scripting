@@ -472,38 +472,36 @@ the same procedure by hand at the end of every change.
   each unless told to ignore access violations; run with `"saveMode": "full"` when
   debugging, and expect test harnesses that install their own `SIGSEGV` handler to need
   the re-arming `LibSm64` already does (docs/libsm64.md, "Linux").
-- `bitfs-turn --test` has failing checks in four of its 36 cases on the committed
-  config. They are known, and a change is judged by whether it adds to them. The first
-  has failed since #110: the case "the first oscillation
-  comes from the fixer's hand-over in every corner" finds fewer than the 200
-  first-oscillation solutions it asks for in one corner. Which corner depends on the
-  movie, because the fixer hands over differently on each. On the committed config,
-  which runs on the track movie, it is corner 1: 149, 223, 284 and 264 in corners 1 to
-  4. On the pyramid movie it is corner 2: 253, 174, 292 and 265 (both measured
-  2026-11-24; #111's code gave 271, 142, 289 and 329 there). The case takes 50 to 90
-  minutes, depending on what else runs, and two copies of it must not run at once: the
-  cases write their pass files into one folder under the temp directory, and each then
-  reads the other's. ROADMAP 4.20 has what is known. Those counts are from before the
-  track platform rule was taken out of the stages (2026-12-06). The rule refused part
-  of the top in corners 1 and 4, and the case has not been run since.
-  Three more cases fail (found 2026-12-07; ROADMAP 4.43). The commit before the track
-  platform's contact record, `a73e1ad`, fails them with the same output line for line,
-  so they are older than that change. "are-fixer: the refusals, before any frame"
-  starts the fixer at frame 3275 and expects a refusal. That frame is the rollout in
-  the pyramid movie. In the track movie it is still the run before the dive, and the
-  fixer accepts it. "are-fixer: the regime ..." leaves 4 of its 26 sub-cases unsolved:
-  corner 1 at the tilt floor 0.60, exact and within 100, corner 2 at 0.60, and corner
-  4 at 0.50 with two fine frames. "dr-oscillations: the first oscillation comes from
-  each of five hand-overs ..." finds 378, 307, 78, 94 and 108 first oscillations and
-  asks for 100 from each. The suite had 35 cases that day, and the other 31 passed.
-  All but the every-corner case took 39 minutes (`-tce="*hand-over in every corner*"`
-  leaves that one out). The 36th case was added after that run: the push against the
-  track platform. It passes, in 11 seconds.
-  The committed target normal changed on 2026-12-07, to (-0.364964161, -0.193210417)
-  (the maintainer). The counts above are the old target's. At the new one the same
-  three cases fail, in the same checks, and the other 32 of the 35 pass (34 minutes,
-  the every-corner case left out). The five hand-overs give 256, 159, 126, 91 and 36.
-  The every-corner case has not been run at the new target.
+- `bitfs-turn --test` has failing checks in one of its 36 cases on the committed
+  config. That is known, and a change is judged by whether it adds to it. The case
+  is "the first oscillation comes from the fixer's hand-over in every corner". It asks
+  each corner for 200 first-oscillation solutions within 2,000 shots, and has failed
+  since #110. How many it finds follows the config, because the case takes the fixer's
+  tilt floor from it (`minXzSum` of the `are-fix` stage). With the floor at 0.5 one
+  corner was under 200: 149, 223, 284 and 264 in corners 1 to 4 on the track movie,
+  253, 174, 292 and 265 on the pyramid movie (both 2026-11-24). The committed config
+  has had the floor at 0.63 since 2026-12-01. The hand-overs are then at a tilt of
+  0.65 to 0.67, where the first oscillation finds far fewer, and every corner is under
+  200: 28, 37, 37 and 39 (2026-12-07, the track movie; 12, 28, 14 and 25 before that
+  day's moves for the first oscillation, ROADMAP 4.45). With the floor put back to 0.5
+  on a scratch config, corner 1 gave 261 that day; the other corners were not run.
+  Until that day's fixer (ROADMAP 4.43) the case did not get that far on the committed
+  config: it found 1 in corner 1 and stopped in corner 2, where the fixer did not hand
+  over. The case takes 45 to 90 minutes, depending on what else runs. Two copies of
+  the cases must not share a temp folder: they write their pass files into one folder
+  under the temp directory, and each then reads the other's. A copy started with its
+  own `TMP` and `TEMP` runs beside another. ROADMAP 4.20 has what is known.
+  The other 35 cases pass (2026-12-07; `-tce="*hand-over in every corner*"` leaves the
+  every-corner case out). They took 19.5 minutes before that day's moves for the first
+  oscillation and 32.5 with them, the second measured beside other runs. Three of
+  them failed until that day (ROADMAP 4.43). The refusals case named a frame of the
+  pyramid movie. The regime case showed a fault in the fixer's landing search, which
+  is fixed. The five hand-overs case asked for 100 first oscillations within 4,000
+  shots from each, set when the config's `legExitSpeed` was 17.5. At the config's 22.5
+  the five gave 175, 151, 139, 166 and 88, and the case now asks for 20: the share of
+  the config's `keepTop` that its shots are of the config's pass. With the first
+  oscillation's moves of later that day they give 603, 672, 548, 228 and 308 (ROADMAP
+  4.45).
 - `bitfs-turn --start dr-final` runs the final oscillation stage from a leg, as if the `dr`
   stage's crossings were rests, and finds nothing within seconds (ROADMAP 4.25). To rerun
   from that stage use `--stage dr-final` and then `--stage ending`, or `--start dr`.
@@ -763,7 +761,36 @@ the same procedure by hand at the end of every change.
   oscillation may turn around at, and the search picks the turnaround's frame from
   there. At 27.5 the first oscillation came from 3 hand-overs of 11, and the committed
   run stopped there; at 17.5 it comes from all of them (README.md, "The first
-  oscillation's deadline"; ROADMAP 4.28).
+  oscillation's deadline"; ROADMAP 4.28). The committed config has 22.5 since
+  2026-12-03 (the maintainer's setting). That gave a sixth to a half of what 17.5 gave,
+  until the change in the next entry: from the committed hand-over the two now give
+  about the same. The hand-over's tilt counts as well: the higher it is, the fewer
+  first oscillations.
+- A first oscillation that finds a handful of crossings where it has the frames is
+  another fault, in its moves, and it is fixed (2026-12-07; ROADMAP 4.45). On the
+  committed config the hand-over is at a tilt of 0.678 and leaves 27 frames, and the
+  pass found 0 to 10 crossings in its 20,000 shots, over 57 runs. A pass that finds
+  none stops the run, and one of the 57 did. The way back's moves chose each frame by itself, and 2
+  turnarounds in 100 reached a crossing. Nearly every crossing they reached was too
+  low over the lava for `minEndClearance`. The first oscillation now draws the run up
+  the axis on its run out, and ends its way back on the planned crossing (the
+  glossary). The pass finds 21 to 66 crossings, over 55 runs. A count near the old one
+  on another setup means the crossings are refused by one of the stage's rules. Count
+  them by the rule that refuses them before changing a move: 4.45 has how that was
+  done.
+- From a hand-over above the committed one the first oscillation is still close to
+  finding nothing, and that is open (ROADMAP 4.47). The committed hand-over's normal is
+  (-0.285, -0.393), from the fixer's floor at 0.63. With the floor at 0.65 the
+  hand-over is at the same tilt with the normal at (-0.305, -0.373), and the pass
+  finds 0 to 14 crossings: one run in five found nothing. At 0.67 it finds 1 to 4, at
+  0.69 none. Before 2026-12-07 it found none at all three. The pass reaches thousands
+  of crossings there, and two rules refuse them. A crossing in which z reverses first,
+  or both axes on one frame, is too low over the lava for `minEndClearance`. A
+  crossing in which x reverses first is high enough, and under the 17 of
+  `minFirstCrossingSpeed`: the frames that reverse x run uphill. A lower
+  `legExitSpeed` does not change this. So before a run with the fixer's floor above
+  0.63, or with another target normal, look at the hand-over's normal in the fixer's
+  log and at the first oscillation's count, and expect few.
 - An oscillation stage whose last pass finds nothing, after passes that each filled
   their cap ("no solutions at target oscillation 11"), has most likely been asked for a
   tilt its crossings do not have. Only the last pass has a tilt window: there a crossing
@@ -1050,6 +1077,22 @@ the same procedure by hand at the end of every change.
   frames left are the steps that axis can still take: 27 from the committed hand-over.
   The leg, the turnaround and the way back have to fit in them (README.md, "The first
   oscillation's deadline").
+- **Lead**: how far the pyramid's goal is from its normal on one axis. That is how far
+  Mario is from the equilibrium point on that axis, in the normal's units. The pyramid
+  steps each axis 0.01 a frame toward its goal. An oscillation stage keeps only frames
+  on which each lead is at least a full step long: a shorter step moves the normal off
+  the values the fixer set and loses the adjusted remainder error. A crossing needs
+  each lead a full step long one way on one frame and a full step the other way on the
+  next (`Leads` and `Steps` in `Scattershot_BitfsDr`).
+- **Planned crossing**: the move that ends the first oscillation's way back
+  (`PlanCrossing`; 2026-12-07, ROADMAP 4.45). One frame's stick decides whether the
+  next frame can cross, so the last frames have to be chosen together. The move tries
+  the sticks of up to four frames in the game, nine a frame, the facing turned by up to
+  2048 either way. It keeps the first run of frames that ends on a crossing the pass
+  counts, and fails where there is none. Which stick is tried first is drawn. It is in
+  the draw once both leads are short enough for four frames to use them up. The later
+  oscillations do not have it: their way back is still the one-frame moves' (ROADMAP
+  4.46).
 - **Rest (the fixer's hand-over)**: where the ARE fixer leaves Mario for the oscillation
   stages. It rests him on the pyramid and hands him over running a few frames later. The
   oscillation stages' tilt floors measure from the tilt at that hand-over and call it
