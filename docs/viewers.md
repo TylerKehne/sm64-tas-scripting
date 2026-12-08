@@ -627,9 +627,9 @@ lengths taken in turn (2026-12-08, the arrows ending at Mario's position):
 
 So a length of 1 makes a redraw a tenth to a fifth longer than 0.5, and at a length of 0 a
 redraw spends no time on shafts. The viewer stretches its interval so that a redraw takes
-at most 5% of the wait before it (above), so a longer length makes it redraw less often,
-not cost more. A change meant to make redraws faster should be measured against these
-tables.
+at most 5% of the wait before it (above). So at a longer length the viewer redraws less
+often, and its redraws take no larger share of its time. A change meant to make redraws
+faster should be measured against these tables.
 
 ## How the viewers are checked
 
