@@ -23,8 +23,10 @@ own `filters` and keeps a row that fails the filter out of the table; since the 
 are gone, a changed filter re-reads the CSV from its start, as an opening tab does. The
 filter panel, the arrows and the filter's text are in viewer_shared.py, which the database
 viewer (db_viewer.py) uses too. So are the plot's equal scale, ticked at start, under which a
-unit is as long across the plot as up it (a run's fixed view always is), and its redraw after
-a resize, which waits until the resize has ended. A redraw sets the plot's view only while
+unit is as long across the plot as up it (a run's fixed view always is), its redraw after
+a resize, which waits until the resize has ended, and the Arrow length box, which sets how
+far behind Mario's position every tab's arrows begin: 0.5 of the speed at start, 1 for
+the whole velocity, 0 for the dots alone. A redraw sets the plot's view only while
 Autoscale is ticked: to the run's fixed view, or fitted to the arrows. Unticked, a zoom or a
 pan stays through every redraw. docs/viewers.md is the two viewers' spec.
 
@@ -58,8 +60,8 @@ import threading
 import time
 from pathlib import Path
 
-from viewer_shared import (FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, Arrows, FilterPanel, format_filter, format_number,
-                           hex_number, number, parse_filter, redraw_when_resized, set_equal_scale)
+from viewer_shared import (ARROW_LENGTH, FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, ArrowLength, Arrows, FilterPanel,
+                           format_filter, format_number, hex_number, number, parse_filter, redraw_when_resized, set_equal_scale)
 
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
@@ -544,10 +546,10 @@ class RunData:
 class Plot:
     """The R script's vector field: an arrow per bin (viewer_shared.Arrows) from behind the
     block along the run's angle column, its length set by the speed column (Mario's velocity
-    over the ground in the pipeline's runs), its color the shot that found it (orange
-    for the oldest, green for the newest; one shot alone is all newest, so green) and its alpha
-    the frame (late frames fade). The plot is square to its units under the equal scale, and
-    always under a run's fixed view.
+    over the ground in the pipeline's runs) and the window's arrow length, its color the shot
+    that found it (orange for the oldest, green for the newest; one shot alone is all newest,
+    so green) and its alpha the frame (late frames fade). The plot is square to its units
+    under the equal scale, and always under a run's fixed view.
 
     The view is set at a plot's first draw, and after that only at a draw with autoscale (the
     maintainer, 2026-12-07): to the run's fixed view when it has one, else fitted to the
@@ -561,7 +563,7 @@ class Plot:
         from matplotlib.colors import LinearSegmentedColormap
         self.cmap = LinearSegmentedColormap.from_list("progress", ["darkorange", "darkgreen"])
 
-    def draw(self, data, autoscale=True, equal=True):
+    def draw(self, data, autoscale=True, equal=True, length=ARROW_LENGTH):
         arrays = data.arrays()
         self.axes.set_title(f"{data.title}\n{data.status()}", fontsize=9)
         self.axes.set_xlabel(data.columns[0])
@@ -585,7 +587,7 @@ class Plot:
         colors = self.cmap(1.0 - (shot.max() - shot) / shot_span)  # measured from the newest shot: one shot alone is green
         colors[:, 3] = 1.0 - 0.8 * (frame - frame.min()) / frame_span
         fit = rescale and data.view is None  # a fixed view is never fitted to the arrows
-        self.arrows.draw(x, y, angle, speed, colors, fit)
+        self.arrows.draw(x, y, angle, speed, colors, fit, length)
         self.scaled |= fit
 
 
@@ -727,9 +729,9 @@ class RunTab:
         self.drawn = False
         self.last_redraw = 0.0
 
-    def draw(self, autoscale, equal):
+    def draw(self, autoscale, equal, length):
         began = time.perf_counter()
-        self.plot.draw(self.data, autoscale, equal)
+        self.plot.draw(self.data, autoscale, equal, length)
         self.canvas.draw()
         self.last_redraw = time.perf_counter() - began
         self.data.dirty = False
@@ -765,6 +767,8 @@ class Viewer:
         tk.Checkbutton(bar, text="Autoscale", variable=self.autoscale, command=self.autoscale_changed).pack(side=tk.LEFT, padx=8)
         self.equal = tk.BooleanVar(value=True)  # ticked at every start, as Autoscale is
         tk.Checkbutton(bar, text="Equal scale", variable=self.equal, command=self.equal_changed).pack(side=tk.LEFT, padx=(0, 8))
+        self.arrow_length = ArrowLength(bar, self.length_changed, lambda text: self.status.config(text=text))  # 0.5 at every start
+        self.arrow_length.frame.pack(side=tk.LEFT, padx=(0, 8))
         self.show_filters = tk.BooleanVar(value=bool(settings["showFilters"]))
         tk.Checkbutton(bar, text="Filters", variable=self.show_filters, command=self.toggle_filters).pack(side=tk.LEFT, padx=(0, 8))
         tk.Button(bar, text="Close tab", command=self.close_tab).pack(side=tk.LEFT, padx=(0, 8))
@@ -836,7 +840,7 @@ class Viewer:
     def redraw_current(self):
         tab = self.current()
         if tab and (tab.data.dirty or not tab.drawn):
-            tab.draw(self.autoscale.get(), self.equal.get())
+            tab.draw(self.autoscale.get(), self.equal.get(), self.arrow_length.value)
         if tab:
             self.status.config(text=tab.data.status())
             if tab.data.stats_changed:
@@ -861,6 +865,13 @@ class Viewer:
     def equal_changed(self):
         """The Equal scale box changed: every tab is drawn again, the selected one now and each
         other one when it is selected."""
+        for tab in self.tabs:
+            tab.drawn = False
+        self.redraw_current()
+
+    def length_changed(self, length):
+        """The arrow length changed: every tab is drawn again at it, as for a change of Equal
+        scale. With Autoscale ticked the redraw sets the view, as every redraw does."""
         for tab in self.tabs:
             tab.drawn = False
         self.redraw_current()

@@ -602,10 +602,11 @@ Goal: finish the thing the framework was built for.
       2026-10-03). Later asks of the maintainer are built as well: text values in
       categorical columns (2026-10-06); counts and ranges that follow the filter (2026-10-13
       and 2026-10-17, the ranges changed 2026-12-07); an equal scale, and one redraw after a
-      resize (2026-12-04); and, since 2026-12-07, arrows drawn from Mario's velocity over
-      the ground, and a zoom that is kept while Autoscale is unticked. CI renders a sample
-      headless with `--once`. docs/viewers.md is the spec, and README.md ("The viewer")
-      lists the columns each stage writes.
+      resize (2026-12-04); since 2026-12-07, arrows drawn from Mario's velocity over the
+      ground, and a zoom that is kept while Autoscale is unticked; and, since 2026-12-08,
+      the arrows' length set in each window, in both viewers, with every arrow ending at
+      Mario's position. CI renders a sample headless with `--once`. docs/viewers.md is the
+      spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 
 - [x] **4.5 Base-block validation failures.** Done 2026-09-08. `ValidateBaseBlock` found

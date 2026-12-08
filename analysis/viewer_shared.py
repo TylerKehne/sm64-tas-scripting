@@ -1,5 +1,6 @@
-"""What the two viewers share: the filter panel, the arrows, the plot's equal scale, its
-redraw after a resize, and the filter's text (docs/viewers.md).
+"""What the two viewers share: the filter panel, the arrows and the box that sets their
+length, the plot's equal scale, its redraw after a resize, and the filter's text
+(docs/viewers.md).
 
 The viewer (visualizer.py) plots a run's CSV while the search writes it. The database viewer
 (db_viewer.py) plots the squish cancels of the solutions database. Both draw arrows of
@@ -19,7 +20,8 @@ import re
 
 ANGLE_TO_RADIANS = math.pi / 32768  # an SM64 angle unit
 FACET_VALUES_CAP = 256  # a categorical column with more distinct values than this becomes a range (its counts would grow without bound)
-SETTLE_MS = 200  # a plot is redrawn once its size has not changed for this long
+SETTLE_MS = 200  # a plot is redrawn once its size, or the arrow length, has not changed for this long
+ARROW_LENGTH = 0.5  # the arrow length every window starts with: an arrow begins half its speed behind Mario, as the R script drew it
 FILTER_GRAMMAR = ("a term is 'column >= low', 'column <= high', 'low <= column <= high', 'column == value' or "
                   "'column in value value ...' (ranges are inclusive; a value is a number, hex included, or a "
                   "text a categorical column holds, after the column), commas or 'and' between terms")
@@ -142,41 +144,49 @@ def redraw_when_resized(canvas):
 # ---------------------------------------------------------------------------------- the arrows
 
 class Arrows:
-    """The plot's arrows, as the R script drew them: each along a direction, from half a speed
-    behind Mario's position to one unit ahead of it, with a dot at its tip. The plot's x is
-    across and its y up; a direction of 0 points across. Which direction and speed is the
-    caller's: both viewers give Mario's velocity over the ground (the maintainer, 2026-12-07),
-    where the arrows once showed his facing and forward speed. The viewer draws one for each
-    bin of a run's states, the database viewer one for each row of a result, and finds the one
-    a click picked with nearest."""
+    """The plot's arrows: each along a direction, from behind Mario's position to his
+    position, with a dot at its tip there (the maintainer, 2026-12-08; the R script's arrows,
+    and these until then, went on one unit past him, with the dot there). How far behind is
+    the arrow length times the speed (ArrowLength, the maintainer, 2026-12-08): half the
+    speed at the 0.5 every window starts with, where the R script's arrows began; the whole
+    speed at 1, so that the arrow is as long as his velocity; at 0 no shaft is drawn, only
+    the dots. The plot's x is across and its y up; a direction of 0 points across. Which direction and
+    speed is the caller's: both viewers give Mario's velocity over the ground (the
+    maintainer, 2026-12-07), where the arrows once showed his facing and forward speed. The
+    viewer draws one for each bin of a run's states, the database viewer one for each row of
+    a result, and finds the one a click picked with nearest."""
 
     def __init__(self, axes, picker=None):
         self.axes = axes
-        self.picker = picker  # None: a click picks no arrow; True: it picks those within 5 points of it (matplotlib's reach)
+        self.picker = picker  # None: a click picks no arrow; True: it picks those whose shaft or dot is within 5 pixels of it (matplotlib's default for a collection)
         self.lines = None
         self.tips = None
-        self.segments = None  # the last arrows drawn, for the one a click picked
+        self.segments = None  # the last arrows drawn, for the one a click picked; at a length of 0, from the dot to the dot
 
-    def draw(self, x, y, angle, speed, colors, autoscale):
+    def draw(self, x, y, angle, speed, colors, autoscale, length=ARROW_LENGTH):
         """The arrows of these arrays, in place of the last: each with its colour, one for
-        all or one each; with autoscale, the axes fitted to them."""
+        all or one each, from length times its speed behind its position to the position;
+        with autoscale, the axes fitted to them."""
         import numpy as np
         from matplotlib.collections import LineCollection
-        radians = angle * ANGLE_TO_RADIANS
-        c, s = np.cos(radians), np.sin(radians)
-        x0, y0 = x - speed * c / 2, y - speed * s / 2
-        x1, y1 = x + c, y + s
-        segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x1, y1], axis=1)], axis=1)
-        tips = np.stack([x1, y1], axis=1)
+        if length > 0:
+            radians = angle * ANGLE_TO_RADIANS
+            c, s = np.cos(radians), np.sin(radians)
+            x0, y0 = x - speed * c * length, y - speed * s * length  # times 0.5 is exact: at 0.5 an arrow begins where it began before the box, bit for bit
+        else:
+            x0, y0 = x, y  # no shaft: an arrow is its dot, for fit and nearest
+        segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x, y], axis=1)], axis=1)
+        tips = segments[:, 1]
         if self.lines is None:
             self.lines = LineCollection(segments, colors=colors, linewidths=0.4, picker=self.picker)
             self.axes.add_collection(self.lines)
-            self.tips = self.axes.scatter(x1, y1, s=3, c=colors, linewidths=0)
+            self.tips = self.axes.scatter(tips[:, 0], tips[:, 1], s=3, c=colors, linewidths=0, picker=self.picker)
         else:
             self.lines.set_segments(segments)
             self.lines.set_color(colors)
             self.tips.set_offsets(tips)
             self.tips.set_facecolor(colors)
+        self.lines.set_visible(length > 0)  # hidden, the shafts take no time to draw, and a click cannot pick them
         self.segments = segments
         if autoscale:
             self.fit()
@@ -201,18 +211,71 @@ class Arrows:
             self.tips.set_offsets(np.empty((0, 2)))
         self.segments = None
 
-    def nearest(self, indices, x, y):
-        """Of the arrows a click reached (a pick event's indices), the one nearest the click by
-        its distance on screen; x and y are the click's pixels, as the mouse event has them."""
+    def nearest(self, mouse):
+        """The arrow a click picked, mouse being the click's mouse event: of the arrows the
+        click counts for, by their shaft or their dot, the one nearest the click on screen;
+        None when it counts for none. matplotlib counts a click for a shaft only beside it,
+        not past its ends, so a short shaft is hard to hit, and at a length of 0 no shaft is
+        drawn: then a click counts only for the dots."""
         import numpy as np
-        indices = np.asarray(indices)
+        reached = [artist.contains(mouse)[1].get("ind", []) for artist in (self.lines, self.tips)]
+        indices = np.union1d(reached[0], reached[1]).astype(int)
+        if not len(indices):
+            return None
         to_screen = self.axes.transData.transform
         a, b = to_screen(self.segments[indices, 0]), to_screen(self.segments[indices, 1])
         ab = b - a
-        point = np.array([x, y], dtype=float)
+        point = np.array([mouse.x, mouse.y], dtype=float)
         along = np.clip(((point - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0.0, 1.0)
         distance = ((a + along[:, None] * ab - point) ** 2).sum(axis=1)
         return int(indices[np.argmin(distance)])
+
+
+class ArrowLength:
+    """The Arrow length box in a window's bar: how far behind Mario's position an arrow
+    begins, as a share of his speed (Arrows; the maintainer, 2026-12-08: at 1 an arrow is as
+    long as his velocity, at 0 only the dots are drawn, and at the start an arrow begins where
+    it began before the box). It is ARROW_LENGTH at every start and is not saved, as
+    the Autoscale and Equal scale boxes are not. Its up and down buttons step it by 0.1 from 0
+    to 1, and a number typed in is applied with Enter: any number of 0 or more. A change is
+    passed to on_change(length) once the box has not changed for SETTLE_MS, so that a button
+    held down redraws the plot once, not at every step: a redraw of 200,000 arrows takes up
+    to 1.2 seconds. A typed entry that is not such a number is refused: say(text) gives the
+    reason, and the box goes back to the length the arrows are drawn at."""
+
+    def __init__(self, parent, on_change, say):
+        import tkinter as tk
+        self.on_change = on_change
+        self.say = say
+        self.value = ARROW_LENGTH  # the length the arrows are drawn at
+        self.pending = None  # the timer that applies the box's latest number, and that number
+        self.frame = tk.Frame(parent)  # the caller packs it
+        tk.Label(self.frame, text="Arrow length").pack(side=tk.LEFT, padx=(0, 2))
+        self.text = tk.StringVar(value=format_number(ARROW_LENGTH))
+        self.box = tk.Spinbox(self.frame, from_=0, to=1, increment=0.1, width=5, textvariable=self.text, command=self.changed)
+        self.box.pack(side=tk.LEFT)
+        self.box.bind("<Return>", lambda event: self.changed())
+
+    def changed(self):
+        """The box changed, by a button or by Enter: its number is applied once the box has
+        been still for SETTLE_MS."""
+        if self.pending is not None:
+            self.box.after_cancel(self.pending[0])
+            self.pending = None
+        text = self.text.get().strip()
+        value = number(text)
+        if value is None or not math.isfinite(value) or value < 0:
+            self.text.set(format_number(self.value))
+            self.say(f"The arrow length is a number of 0 or more, not '{text}'.")
+            return
+        self.pending = (self.box.after(SETTLE_MS, self.settle), value)
+
+    def settle(self):
+        value = self.pending[1]
+        self.pending = None
+        if value != self.value:
+            self.value = value
+            self.on_change(value)
 
 
 # ---------------------------------------------------------------------------- the filter panel

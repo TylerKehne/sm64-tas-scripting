@@ -45,10 +45,33 @@ and matplotlib 3.11.2). So the shared module has to work on both versions of mat
 ### The arrows
 
 An arrow stands for one of Mario's states. It points the way he moves over the ground,
-from half his speed over the ground behind his position to one unit ahead of it, with a
-dot at its tip. So a fast state has a long arrow, and the dot marks the way it moved. The
-direction is in the game's angle units, 65,536 to a turn, and a direction of 0 points
-across the plot. The shafts are 0.4 points wide and the dots 3 square points.
+from behind his position to his position, where it ends in a dot. So a fast state has a
+long arrow, and the dot marks where Mario is. A state with no speed has no shaft, only its
+dot. Until 2026-12-08 an arrow went on one unit past his position, and its dot was there
+(the maintainer moved the dot to his position, 2026-12-08). The direction is in the game's
+angle units, 65,536 to a turn, and a direction of 0 points across the plot. The shafts are
+0.4 points wide and the dots 3 square points.
+
+How far behind his position an arrow begins is the **arrow length** times his speed over
+the ground (the maintainer, 2026-12-08). On a dense plot long shafts cover one another,
+and short ones hide how fast a state moved, so each window sets the length in an **Arrow
+length** box beside Equal scale:
+
+- 0.5, the length at every start, begins an arrow half his speed behind him, where the
+  arrows began before the box.
+- At 1 an arrow is as long as his velocity, the distance he moves in a frame.
+- At 0 no shaft is drawn, only the dots.
+
+The box's up and down buttons step it by 0.1 from 0 to 1. Any number of 0 or more can be
+typed in, and Enter applies it. Anything else is refused with a message, and the box goes
+back to the length the arrows are drawn at. The plot is redrawn once the box has not
+changed for 200 ms
+(`SETTLE_MS`), so a button held down redraws it once, not at every step: a redraw of
+200,000 arrows takes up to 1.2 seconds ("What a redraw costs"). A change redraws the plot as a
+change of Equal scale does. With Autoscale ticked, the view is set again: fitted to the
+arrows, or a run's fixed view. With Autoscale unticked, the view stays. In the viewer the
+length applies to every tab. Like the Autoscale and Equal scale boxes, the length is not
+saved: it is 0.5 at every start.
 
 The direction and the speed are those of Mario's velocity over the ground, the x and z
 parts of his velocity (the maintainer, 2026-12-07). Until then the arrows showed his
@@ -63,12 +86,22 @@ size and the direction, for the CSVs and the solutions alike. The shared module 
 whichever direction and speed it is given. The viewer takes them from the two columns
 the run names (below), and the database viewer from `xzYaw` and `xzSpeed`.
 
-`Arrows` draws a set of them in one call, as one `LineCollection` for the shafts and one
-scatter for the dots. A colour is given for all of them or one for each. A later call
-replaces the arrows in place. `fit()` sets the view to the arrows with a margin of 3% of
-their extent on each side, one unit at the least. `nearest()` finds, among the arrows a
-click reached, the one nearest the click on screen. The database viewer makes its arrows
-clickable (within 5 points, matplotlib's default for a collection); the viewer does not.
+`Arrows` draws a set of them in one call, at a given length, as one `LineCollection` for
+the shafts and one scatter for the dots. A colour is given for all of them or one for each.
+A later call replaces the arrows in place. At a length of 0 the shafts are hidden, and a
+redraw spends no time on them. `fit()` sets the view to the arrows, the dots alone at a
+length of 0, with a margin of 3% of their extent on each side, one unit at the least.
+`ArrowLength` is the box. It gives the window the new length once the box has not changed
+for 200 ms.
+
+The database viewer makes its arrows clickable; the viewer does not. A click counts for an
+arrow when it is within 5 pixels of the arrow's shaft or dot (matplotlib's default for a
+collection), and `nearest()` finds, among the arrows a click counts for, the one nearest
+the click on screen. Since 2026-12-08 the dots can be clicked too. Around a shaft,
+matplotlib counts a click only in a band beside it that stops at the shaft's ends. So a
+shaft a few pixels long could be clicked only on those few pixels, and at a length of 0
+there is no shaft to click. A click near both a shaft and a dot is reported twice by
+matplotlib, once for each, and the window acts on the first.
 
 ### The scale of the plot
 
@@ -253,8 +286,9 @@ and the run's wall time at 10% over the same run without it (docs/performance.md
 ### Settings, log and first start
 
 `analysis/visualizer/visualizer_settings.json` keeps the refresh rate, the port, the cap
-(`maxSegments`) and whether the panels show. The Autoscale and Equal scale boxes are not
-saved; both are ticked at every start. The log is `analysis/visualizer/visualizer.log`.
+(`maxSegments`) and whether the panels show. The Autoscale and Equal scale boxes and the
+arrow length are not saved: at every start both boxes are ticked and the length is 0.5. The
+log is `analysis/visualizer/visualizer.log`.
 The viewer makes the folder when it starts.
 
 On its first start the viewer makes `analysis/.venv`, installs `requirements.txt` into it,
@@ -334,10 +368,11 @@ Along the top runs the store line: "Store", Change…, and the store's location;
 mirror also the store it copies, the setups or tables it holds when not all, and when it
 was last brought up to date. Under it, from left to right: the filter panel; then, from
 top to bottom, the three sizes, the plot and its toolbar, the query bar (Run, Reset,
-Autoscale, Equal scale), the query box, the table with its label and "Back to the result",
-and the movies' bar. The status line runs along the bottom and wraps at the window's
-width. The panes are separated by sashes. A query runs on a thread of its own, one at a
-time, so the window answers while DuckDB works; Run is greyed while one runs.
+Autoscale, Equal scale, Arrow length), the query box, the table with its label and "Back
+to the result", and the movies' bar. The status line runs along the bottom and wraps at
+the window's width. The panes are separated by sashes. A query runs on a thread of its
+own, one at a time, so the window answers while DuckDB works; Run is greyed while one
+runs.
 
 Change… opens the store window. A store it opens gets a new main window in this one's
 place, and this window's query thread and timers end with it. Change… is refused, with a
@@ -478,10 +513,13 @@ the query took, why the rows were binned, and that the box now holds the binning
 
 ### A click on an arrow, and the table
 
-A click on an arrow lists its rows in the table: the rows of the result with exactly its
-four values, or the rows of its bin, found with the binning's own expression for the
-centre, so they are the rows counted for it. "Back to the result" shows the result again.
-While the toolbar's zoom or pan is on, or a query runs, a click picks nothing.
+A click on an arrow, within 5 pixels of its shaft or its dot, lists its rows in the table:
+the rows of the result with exactly its four values, or the rows of its bin, found with
+the binning's own expression for the centre, so they are the rows counted for it. "Back
+to the result" shows the result again. While the toolbar's zoom or pan is on, or a query
+runs, a click picks nothing. Nor does a turn of the mouse wheel over an arrow, which
+matplotlib reports as a pick too. Until 2026-12-08 such a turn put the arrow's rows in the
+table in place of the result.
 
 The table shows the result's first 1,000 rows (`TABLE_ROWS`); of a binned result, its
 1,000 fullest bins. A bin's rows are shown 1,000 at the most too. A float is shown with
@@ -575,8 +613,23 @@ So the equal scale takes more than half off the render of a set as narrow as the
 database's. About 600 ms is a fixed cost of 200,000 shafts, however short they are. A
 colour for each arrow costs half a second, all of it in the dots. On an ending run's
 142,216 arrows in the viewer, spread over about 560 units across and 810 up, the equal
-scale made the redraw 2 to 4% shorter. A change meant to make redraws faster should be
-measured against these tables.
+scale made the redraw 2 to 4% shorter.
+
+The arrow length changes what the shafts cost. Measured the same way on 200,000 arrows
+square to their units, at 3.1 pixels a unit, the median of seven renders each, with the
+lengths taken in turn (2026-12-08, the arrows ending at Mario's position):
+
+| Arrow length | One colour for all | A colour each |
+|---|---|---|
+| 0, the dots alone | 45 ms | 551 ms |
+| 0.5, the length at start | 615 ms | 1,120 ms |
+| 1 | 727 ms | 1,229 ms |
+
+So a length of 1 makes a redraw a tenth to a fifth longer than 0.5, and at a length of 0 a
+redraw spends no time on shafts. The viewer stretches its interval so that a redraw takes
+at most 5% of the wait before it (above), so a longer length makes it redraw less often,
+not cost more. A change meant to make redraws faster should be measured against these
+tables.
 
 ## How the viewers are checked
 
@@ -591,6 +644,18 @@ measured against these tables.
   3.11.2: with and without a fixed view, and with the equal scale on and off, a zoom stays
   through redraws, new rows and a filter change while Autoscale is off, and the view is
   set again while it is on.
+- **The Arrow length box** has no test in CI either. It was checked by scripts outside
+  the repository on matplotlib 3.9.4 and 3.11.2 (2026-12-08). At every length an arrow
+  ends at Mario's position, with its dot there. At 0.5 it begins where it began before
+  the box, bit for bit, at 1 it is as long as his velocity, and at 0 only the dots are
+  drawn. A change of the length sets the view again only while Autoscale is ticked. At
+  every length a click picks the nearest arrow by its shaft or its dot, with one query
+  for one click, in a plain and in a binned result, and a turn of the wheel over a dot
+  picks nothing; without the window's check of the event, it listed the dot's row. The
+  box applies a step of its buttons, or a number typed in, once it has not changed for
+  200 ms, and refuses an entry that is not a number of 0 or more. Each window was driven
+  step by step: the viewer on CI's samples with three tabs, one with a fixed view, and
+  the database viewer on a made-up table in DuckDB.
 - **Tier D** gates the viewer's cost while it follows two runs (above).
 - **The database viewer** has no test in CI. It was checked by scripts outside the
   repository: its arrows and bins against plain SQL on the 100,000-row store and on
@@ -626,3 +691,4 @@ measured against these tables.
 | 2026-12-07 | A range column's "seen" follows the column's own filter too: it is over the rows the whole filter passes. A value's count keeps the rule of 2026-10-13. |
 | 2026-12-07 | With Autoscale unticked, no redraw or update of the viewer changes the plot's scale, on a tab with a fixed view as on any other. |
 | 2026-12-07 | The pipeline writes no movies. A squish cancel's movie is made in the database viewer. |
+| 2026-12-08 | Each window sets the arrows' length: at 1 an arrow is as long as Mario's velocity, at 0 only the dots are left, and at the length at start an arrow begins where it began before. Every arrow ends at Mario's position, with its dot there; until then it went on one unit past it. |
