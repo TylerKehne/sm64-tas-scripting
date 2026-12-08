@@ -8,7 +8,7 @@ Still very much a work in progress. Start with:
 
 - [AGENTS.md](AGENTS.md): rules and conventions for anyone (human or AI) changing the code.
 - [ARCHITECTURE.md](ARCHITECTURE.md): how scripts, savestates and scattershot fit together.
-- [ROADMAP.md](ROADMAP.md): what is planned and in what order.
+- [ROADMAP.md](ROADMAP.md): what is planned and in what order. Each long item's detail (what was measured, found and tried) is in a file of its own under [docs/roadmap/](docs/roadmap/).
 - [docs/libsm64.md](docs/libsm64.md): where the game DLL comes from and what depends on it.
 - [docs/decomp.md](docs/decomp.md): what was copied from the decompilation, at which revision, and how the copies and the DLL are checked against each other.
 - [docs/performance.md](docs/performance.md): performance is a correctness requirement; how it is measured and gated.
