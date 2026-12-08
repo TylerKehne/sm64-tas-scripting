@@ -649,14 +649,19 @@ goals are (status as stated by the maintainer, 2026-09-08):
       within 2,000 shots. The sweep over the hand-over's cells came here from 4.12 when it
       closed (2026-11-22). A setup has at most about 2,300 cells of the normal. Since
       2026-11-23 `oneCell` holds a run's hand-overs to one cell, the first whose difference
-      is `minCrossingAxisDiff` or more.
+      is `minCrossingAxisDiff` or more. Since 2026-12-08 `bitfs-turn` makes a sweep over
+      the tilt (the config's `sweep`; README.md, "Sweeps"): the whole pipeline once for
+      each tilt, each run a process with its own folder, config and log, published like
+      any run.
       *Open:* slot 83, the other pyramid, needs its own way in, and the stages other than
-      `dr` still read slot 84 when this was written; a way to run the pipeline over a list
-      of cells and collect each cell's hand-overs and the ending's squish cancels by
-      approach, which today takes a config edited by hand and about 13 minutes a cell; the
-      settings 4.12 left unmeasured (the moves' weights, `maxOscillations`, the rest's tilt,
-      the speed rule); and whether the error pair within a cell changes whether a squish
-      cancel happens there, to be measured on one working cell once the ending is stable.
+      `dr` still read slot 84 when this was written. For the sweep: the first one by an
+      official build, with its publishes; why `dr-final` found nothing in the windows
+      from 0.65 up in a local sweep; what it does not vary yet (`minCrossingAxisDiff`,
+      the seed, and the settings 4.12 left unmeasured: the moves' weights,
+      `maxOscillations`, the rest's tilt, the speed rule); picking up a stopped sweep; a
+      second try of a refused publish; the viewer's tabs in a long sweep; the squish
+      cancels by approach in its table. And whether the error pair within a cell changes
+      whether a squish cancel happens there.
       [Detail](docs/roadmap/4.6-enumerate-every-corner.md).
 - [ ] **4.7 A solutions database.** Store the squish cancels with numerical data about each,
       queryable and filterable. Taken up 2026-12-03 on the maintainer's word: a cloud store

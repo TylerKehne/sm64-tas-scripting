@@ -473,6 +473,23 @@ inside its own `if (x)` block without the warning. The form every compiler accep
 the value at once, `input ? input->Metric("pyraNormX").value_or(0.0) : 0.0`, with a value
 the data cannot have standing for an absent one.
 
+### GCC 14: `-Wformat-truncation` on a `snprintf` with a width given as an argument
+
+`std::snprintf(number, sizeof(number), "%0*zu", digits, i + 1)` into 24 bytes is valid,
+and `digits` was 2 or 3. GCC 14.2 at `-O3` cannot see the width's range, so it reports
+that the output "may be truncated writing between 2 and 2147483647 bytes", an error under
+`-Werror` (2026-12-08, where a sweep numbers its runs in `Sweep.cpp`). MSVC and clang-cl
+accepted it. The form every compiler accepts pads the number without `snprintf`:
+`std::to_string(i + 1)` with the zeros inserted in front.
+
+### Clang: `-Wdangling-gsl` on a reference into a temporary container
+
+`const SweepRun& last = PlanSweep(q).back();` binds a reference to an element of a vector
+that is gone at the end of the statement. That is a real bug, not a compiler difference:
+the test read freed memory. MSVC compiled it without a word and the test passed by
+chance; clang-cl 22.1 refused it under `-Werror` (2026-12-08, `test_pipeline.cpp`). Copy
+the element, or keep the container in a variable of its own.
+
 ### `static` function declarations in a header
 
 `sm64/Surface.hpp` declared the decomp's file-local helpers (`get_floor_class`, ...) as

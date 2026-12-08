@@ -1230,7 +1230,8 @@ One row for each published run:
 | `configSha256` | the whole config, kept once under `configs/` |
 | `inputSha256`, `inputRun`, `handOvers` | the hand-overs it started from, kept under `handovers/`, and the run that made them when that was published |
 | `solutions`, `replayedOnGame`, `checkedOnGame`, `seconds`, `frameAdvances` | what it found, whether it was checked on the game, and what it cost |
-| `sweep`, `mode` | the sweep it belongs to, and pipeline or targeted; empty until those exist |
+| `sweep`, `sweepRun` | the sweep it belongs to, by the sweep's name and start time, and its name in that sweep: its number, its window's floor and its tilt (`03-w0.63-t0.6432`). Both come from the run manifest, which a run of a sweep fills (README.md, "Sweeps"); empty for any other run, and absent from the files published before 2026-12-08, where the views give NULL |
+| `mode` | pipeline or targeted; empty until the targeted mode exists |
 | `publishedBy`, `publishedAt`, `retracted` | who published it and when; whether it was withdrawn |
 
 A run found to be wrong is withdrawn by marking it. The reader's view leaves its rows out
@@ -1615,9 +1616,12 @@ from its row ("Getting a row's movie").
   found it twice (the maintainer, 2026-12-05; "Duplicates").
 - The viewer does not read it. The database viewer does ("The database viewer").
 - It does not run the sweep. The pipeline publishes each ending stage's run itself
-  ("Publishing"), so a sweep driver (ROADMAP 4.6) only runs the pipeline. When another
-  publish to the same setup ran at the same time and the run's publish was refused, the
-  driver runs that publish again ("Duplicates").
+  ("Publishing"), so a sweep only runs the pipeline: `bitfs-turn` with the config's
+  `sweep` enabled, a process for each run (README.md, "Sweeps"; built 2026-12-08). Each
+  run's manifest names the sweep and the run, which the `runs` table keeps. When another
+  publish to the same setup ran at the same time and a run's publish was refused, that
+  publish is to be run again ("Duplicates"). The sweep does not do that yet: its table
+  shows the run as not published, and the run's log has the command (ROADMAP 4.6).
 
 ### Build order
 
@@ -2282,3 +2286,32 @@ replaced those rows. The store then had the columns as two 32-bit floats, a thir
 them, and its panel offered each as a range. `xzSpeed` was the square root of the two
 parts' squares to within 0.0000016. Not run: a publish by a real official build, the
 store on R2, the database viewer's window, a rerun of a run published before, and Linux.
+
+**A sweep's runs** (2026-12-08):
+
+- `bitfs-turn` makes sweeps: the whole pipeline once for each tilt in a list, a process
+  for each run (README.md, "Sweeps"; ROADMAP 4.6). Each run publishes its ending as any
+  run does, so nothing in `publish` changed for it.
+- A run manifest names the sweep and the run, `sweep` and `sweepRun`: `null` in a run
+  that is not a sweep's. `publish` copies both into the `runs` table ("A run"). `sweep`
+  was there, always empty; `sweepRun` is a new column at the table's end.
+- The config stored for a sweep's run is the run's own: the sweep's config with the
+  run's tilt in it and no `sweep` block. So a rerun (`sc_db.py m64`) makes that one run
+  again, not the sweep. The run's config names no output folder, and its
+  `baseDirectory` is left out as any config's is, so the stored text names no folder of
+  the publisher's machine.
+
+Checked with a script that is not in the repository, on stores in scratch folders, with
+the check for the official build stepped over. A local build made two sweeps, each
+ending cut to 30,000 shots. The first was the committed window at a spacing of 0.005,
+four runs. The second was four windows at their window targets, and two of its runs
+gave squish cancels. Two runs of the first sweep were published, and both of the
+second's that had squish cancels: 575 rows and 4,944, one duplicate left out. The first
+sweep's other two runs were refused, rightly: the binary had been built again after
+they were made, so it was no longer the one their manifests name. Each published run
+had `sweep` and `sweepRun` in its row of `runs`, with its own target normal, and a
+query that joins `squish_cancels` to `runs` on the sweep counted each run's squish
+cancels. The two configs stored for the second sweep's runs were read: neither has an
+`outputDirectory` or a `baseDirectory`, and neither names a folder of the machine. Not
+run: a publish of a sweep's run by a real official build, the store on R2, and a rerun
+of a sweep's run.

@@ -10,7 +10,7 @@ than necessary. Every design choice below is measured against that.
 ## Layers
 
 ```
-bitfs-turnaround/                config-selected pipeline stages (Stages.cpp) + m64 export
+bitfs-turnaround/                config-selected pipeline stages (Stages.cpp), sweeps of runs (Sweep.cpp) + m64 export
         |
 tasfw-scripts                    BitFS scripts, metric scripts, scattershot stages
         |
@@ -400,6 +400,18 @@ later stage (`start`); the oscillation stage also writes each pass's carried roo
 `"input:<metric>"` takes the value from the first input solution, which is how the equilibrium
 frame found by the tilt search reaches the oscillation stages. Solutions cross a stage
 boundary as diffs only; the new stage's solution data starts out default.
+
+With the config's `sweep` enabled, `bitfs-turn` runs no stage itself. It makes a sweep:
+the whole pipeline once for each tilt in a list (README.md, "Sweeps"). `Sweep.cpp` works
+out the runs from the config (`PlanSweep`: the windows, each window's target tilt, and
+the tilts a spacing apart from it) and writes each run's config (`SweepRunConfig`: the
+sweep's config with the run's tilt window in the named stages, the target normal moved
+for a tilt off the window target, and a `sweepRun` block that names the sweep and the
+run). The run's config names no output directory: `PipelineConfig` gives a config with
+`sweepRun` the folder its file is in, so each run writes into its own folder. `RunSweep`
+in `main.cpp` then starts `bitfs-turn` again on each run's config, one process a run,
+copies what the run prints into the run's `log.txt`, and keeps the table of the runs in
+`sweep.json`. A run is a single run like any other, so everything below holds for it.
 
 Stage types, in the order the committed config uses them:
 

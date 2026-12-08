@@ -48,6 +48,37 @@ struct StageConfig
 	int64_t ImportFrame() const { return startFrame - lead; }
 };
 
+// "sweep" at the top level (README.md, "Sweeps"; the maintainer, 2026-12-08): one start of
+// bitfs-turn as many runs of the pipeline, a run for each tilt in a range, everything else
+// in the config the same. A run has a window, 0.02 of tilt wide. The config's target normal
+// reaches one tilt in a window, the window target; the other tilts a window is tested at
+// lie `spacing` apart from it, and a run at one of them has its target normal moved on
+// `axis` by the difference. Sweep.hpp works the runs out; main.cpp makes them.
+struct SweepConfig
+{
+	bool enabled = false; // true: bitfs-turn runs the sweep; false: one run of the stages, as with no "sweep" at all
+	std::string name;     // the sweep's folder under <outputDirectory>/sweeps begins with it, and so does its name in the solutions database
+	double minWindow = 0; // the lowest window's floor
+	double maxWindow = 0; // the highest window's floor; the windows lie 0.02 apart from the lowest
+	double spacing = 0;   // the tilts tested in a window: the window target and every tilt this far apart from it inside the window; 0: the window target alone
+	std::string axis;     // "x" or "z": the axis of the target normal a run moves to test a tilt other than the window target
+	// The stages whose tilt the sweep sets, in the config's order, each with its offset from
+	// the run's window floor. An oscillation stage at offset o gets "startXzSum" and
+	// "minXzSum" at the floor plus o and "maxExitXzSum" 0.02 above them; the fixer gets its
+	// "minXzSum" there. A stage that is not named keeps the tilt the config gives it.
+	std::vector<std::pair<std::string, double>> windows;
+};
+
+// "sweepRun" at the top level: what a sweep writes into the config of each of its runs, so
+// that the run's manifests, and through them the solutions database, name the sweep and the
+// run. A config written by hand has none. A config with it that names no "outputDirectory"
+// writes into the folder its file is in: the run's folder.
+struct SweepRunLabel
+{
+	std::string sweep; // the sweep: its name and the time it started
+	std::string run;   // the run in it: its number, its window's floor and the tilt it tests
+};
+
 struct PipelineConfig
 {
 	std::filesystem::path baseDirectory;
@@ -67,6 +98,8 @@ struct PipelineConfig
 	std::optional<BitfsCornerObjects> objects; // "objects" at the top level: the corner's objects for every corner stage that names none of its own; absent when the config has none
 	std::optional<std::string> targetEdge;     // "targetEdge" at the top level: the squish edge the setup targets, "x" or "z", the axis the edge runs along (uscx, uscz). The oscillation stages name their crossings' directions by it and the ending takes its edge and its corner from it (Stages.cpp); absent when the config has none
 	std::optional<double> targetNx, targetNz;  // "targetNx" and "targetNz" at the top level: the setup's target normal, the one the squish cancel needs. The fixer and the oscillation stages read it when their own args name none (Stages.cpp); the ending does not, its own target being optional; absent when the config has none
+	std::optional<SweepConfig> sweep;          // "sweep" at the top level; absent when the config has none. Only an enabled one changes what bitfs-turn does
+	std::optional<SweepRunLabel> sweepRun;     // "sweepRun" at the top level: the sweep this config is a run of; absent in a config written by hand
 	std::vector<StageConfig> stages;
 	// "start" (ROADMAP 4.2): where a full run begins. The stage named, every earlier one
 	// skipped and its input read from the solutions file its input stage wrote; or, as
@@ -85,6 +118,7 @@ struct PipelineConfig
 	std::filesystem::path SolutionsFile(const std::string& stageName) const;
 	std::filesystem::path PassFile(const std::string& stageName, int pass) const; // <outputDirectory>/solutions/<stage>.oscillation<n>.json: the roots a dr-oscillations pass carried, written as the pass ends
 	std::filesystem::path RunsDirectory() const; // <outputDirectory>/runs: each search's CSV, the viewer's files beside it, and the error.m64 dump
+	std::filesystem::path SweepsDirectory() const; // <outputDirectory>/sweeps: a folder for each sweep, and in it a folder for each of its runs, which is that run's own outputDirectory
 	void SetStart(const std::string& spec); // "<stage>" or "<stage>:<n>"; a config error says what is wrong with it
 
 	// Defaults, then the pipeline's overrides, then the stage's; threads, movie, output and

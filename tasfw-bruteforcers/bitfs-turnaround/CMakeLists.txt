@@ -13,6 +13,8 @@ add_library(tasfw-bitfs-pipeline STATIC
 	"src/SolutionSet.hpp"
 	"src/StageArgs.cpp"
 	"src/StageArgs.hpp"
+	"src/Sweep.cpp"
+	"src/Sweep.hpp"
 )
 target_include_directories(tasfw-bitfs-pipeline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(tasfw-bitfs-pipeline PUBLIC tasfw::core tasfw::resources tasfw::scattershot nlohmann_json::nlohmann_json)

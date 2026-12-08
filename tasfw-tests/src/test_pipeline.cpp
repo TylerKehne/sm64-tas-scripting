@@ -4,6 +4,7 @@
 #include <Sha256.hpp>
 #include <SolutionSet.hpp>
 #include <StageArgs.hpp>
+#include <Sweep.hpp>
 
 #include <cmath>
 #include <fstream>
@@ -549,4 +550,273 @@ TEST_CASE("A corner stage replays its solutions on the game unless its replayOnG
 	config = BaseConfig();
 	config["stages"][0]["replayOnGame"] = false;
 	CHECK_THROWS_WITH_AS(parse(config), doctest::Contains("corner"), std::runtime_error);
+}
+
+// --- sweeps (README.md, "Sweeps"; the maintainer, 2026-12-08) ---------------------------------
+
+namespace
+{
+	// The committed pipeline's shape: the fixer, the two oscillation stages and the ending,
+	// with the committed target normal, whose tilt is 0.558174578.
+	nlohmann::ordered_json SweepConfigJson()
+	{
+		return nlohmann::ordered_json::parse(R"({
+			"resources": { "dllDirectory": "../res", "threads": 3 },
+			"m64": "../res/movie.m64",
+			"outputDirectory": "../analysis",
+			"visualizer": "../analysis/visualizer.py",
+			"targetNx": -0.364964161,
+			"targetNz": -0.193210417,
+			"sweep": { "enabled": true, "name": "tilt", "minWindow": 0.61, "maxWindow": 0.65, "spacing": 0.005, "axis": "z",
+			           "windows": { "dr-final": 0, "dr": -0.02 } },
+			"stages": [
+				{ "name": "are-fix", "type": "are-fixer", "startFrame": 3279, "args": { "minXzSum": 0.63, "tolerance": 2 } },
+				{ "name": "dr", "type": "dr-oscillations", "startFrame": 3279, "input": "are-fix",
+				  "args": { "normalSpecs": { "startXzSum": 0.61, "minXzSum": 0.61, "maxExitXzSum": 0.63, "minCrossingAxisDiff": 0.3 } },
+				  "visualize": { "categorical": ["Phase"] } },
+				{ "name": "dr-final", "type": "dr-oscillations", "startFrame": 3279, "input": "dr",
+				  "args": { "normalSpecs": { "minXzSum": 0.63, "maxExitXzSum": 0.65, "tiltRule": "window" } },
+				  "visualize": { "title": "the final oscillation" } },
+				{ "name": "ending", "type": "sc-ending", "startFrame": 3279, "input": "dr-final" }
+			]
+		})");
+	}
+
+	PipelineConfig ParseSweep(const nlohmann::ordered_json& config)
+	{
+		return PipelineConfig::Parse(json(config), fs::path("base/cfg"));
+	}
+}
+
+TEST_CASE("A sweep block is read whole, enabled or not, and what it cannot mean is refused")
+{
+	nlohmann::ordered_json config = SweepConfigJson();
+	PipelineConfig p = ParseSweep(config);
+	REQUIRE(p.sweep.has_value());
+	CHECK(p.sweep->enabled);
+	CHECK(p.sweep->name == "tilt");
+	CHECK(p.sweep->minWindow == 0.61);
+	CHECK(p.sweep->maxWindow == 0.65);
+	CHECK(p.sweep->spacing == 0.005);
+	CHECK(p.sweep->axis == "z");
+	// The stages in the config's order, whatever order the block names them in.
+	REQUIRE(p.sweep->windows.size() == 2);
+	CHECK(p.sweep->windows[0] == std::pair<std::string, double>("dr", -0.02));
+	CHECK(p.sweep->windows[1] == std::pair<std::string, double>("dr-final", 0.0));
+	CHECK_FALSE(p.sweepRun.has_value());
+	CHECK(p.SweepsDirectory().generic_string() == "base/analysis/sweeps");
+
+	// A config with no sweep is a single run, and so is one whose sweep is not enabled.
+	CHECK_FALSE(PipelineConfig::Parse(BaseConfig(), fs::path("base/cfg")).sweep.has_value());
+	config["sweep"]["enabled"] = false;
+	CHECK_FALSE(ParseSweep(config).sweep->enabled);
+
+	auto refused = [](const nlohmann::ordered_json& changed, const char* part)
+	{
+		CHECK_THROWS_WITH_AS(ParseSweep(changed), doctest::Contains(part), std::runtime_error);
+	};
+	nlohmann::ordered_json bad = SweepConfigJson();
+	bad["sweep"].erase("enabled"); // whether a sweep runs is always said
+	refused(bad, "enabled");
+	bad = SweepConfigJson();
+	bad["sweep"]["spacng"] = 0.005;
+	refused(bad, "spacng");
+	bad = SweepConfigJson();
+	bad["sweep"]["name"] = "a/b";
+	refused(bad, "folder name");
+	bad = SweepConfigJson();
+	bad["sweep"]["minWindow"] = 0.67; // above the highest
+	refused(bad, "minWindow");
+	bad = SweepConfigJson();
+	bad["sweep"].erase("axis"); // a spacing moves the target normal, and the axis is not guessed
+	refused(bad, "axis");
+	bad = SweepConfigJson();
+	bad["sweep"]["spacing"] = 1e-9;
+	refused(bad, "spacing");
+	bad = SweepConfigJson();
+	bad["sweep"]["windows"]["dr-fnal"] = 0;
+	refused(bad, "dr-fnal");
+	bad = SweepConfigJson();
+	bad["sweep"]["windows"]["ending"] = 0; // the ending has no tilt setting
+	refused(bad, "sc-ending");
+	bad = SweepConfigJson();
+	bad["sweep"]["windows"] = nlohmann::ordered_json::object();
+	refused(bad, "no stage");
+	bad = SweepConfigJson();
+	bad.erase("targetNx");
+	bad.erase("targetNz");
+	refused(bad, "targetNx");
+	bad = SweepConfigJson();
+	bad["start"] = "dr"; // a sweep's run has no earlier solutions to start from
+	refused(bad, "start");
+	bad["sweep"]["enabled"] = false;
+	CHECK_NOTHROW(ParseSweep(bad));
+
+	// Without a spacing no axis is needed: every run is at its window target.
+	nlohmann::ordered_json plain = SweepConfigJson();
+	plain["sweep"].erase("spacing");
+	plain["sweep"].erase("axis");
+	CHECK(ParseSweep(plain).sweep->spacing == 0);
+}
+
+TEST_CASE("A sweep's runs: a window every 0.02 of tilt, and in each the window target and the tilts a spacing apart from it")
+{
+	// The target's tilt is 0.558174578, so the windows 0.61, 0.63 and 0.65 hold 0.618174578,
+	// 0.638174578 and 0.658174578 of its lattice, and with a spacing of 0.005 four tilts each.
+	PipelineConfig p = ParseSweep(SweepConfigJson());
+	std::vector<SweepRun> runs = PlanSweep(p);
+	REQUIRE(runs.size() == 12);
+	for (size_t i = 0; i < runs.size(); i++)
+	{
+		const SweepRun& run = runs[i];
+		CAPTURE(run.name);
+		CHECK(run.window == doctest::Approx(0.61 + 0.02 * double(i / 4)).epsilon(1e-12));
+		CHECK(run.target == doctest::Approx(0.618174578 + 0.02 * double(i / 4)).epsilon(1e-9));
+		CHECK(run.tilt >= run.window);
+		CHECK(run.tilt <= run.window + SweepWindowWidth);
+		// The run's target normal reaches the run's tilt: its own tilt is a whole number of
+		// windows away.
+		const double reached = std::abs(run.targetNx) + std::abs(run.targetNz);
+		CHECK(std::abs(std::remainder(reached - run.tilt, SweepWindowWidth)) < 1e-9);
+		CHECK(run.targetNx == -0.364964161); // the sweep's axis is z
+		if (i > 0)
+			CHECK(run.tilt > runs[i - 1].tilt);
+	}
+	CHECK(runs[0].name == "01-w0.61-t0.6132");
+	CHECK(runs[0].tilt == doctest::Approx(0.613174578).epsilon(1e-9));
+	CHECK(runs[0].targetNz == -0.188210417); // 0.005 less tilt: the axis 0.005 nearer 0
+	CHECK(runs[5].name == "06-w0.63-t0.6382");
+	CHECK(runs[5].tilt == runs[5].target); // the window target itself
+	CHECK(runs[5].targetNz == -0.193210417); // with the config's own target normal
+	CHECK(runs[6].targetNz == -0.198210417); // 0.005 more tilt: the axis 0.005 further from 0
+	CHECK(runs[7].targetNz == -0.203210417);
+	CHECK(runs[11].name == "12-w0.65-t0.6682");
+
+	// What the stages the sweep names are set to: each one's floor, the window's plus its offset.
+	const std::vector<std::pair<std::string, double>> floors = SweepStageFloors(p, runs[5]);
+	REQUIRE(floors.size() == 2);
+	CHECK(floors[0] == std::pair<std::string, double>("dr", 0.61));
+	CHECK(floors[1] == std::pair<std::string, double>("dr-final", 0.63));
+
+	// The other axis.
+	nlohmann::ordered_json config = SweepConfigJson();
+	config["sweep"]["axis"] = "x";
+	runs = PlanSweep(ParseSweep(config));
+	CHECK(runs[6].targetNx == -0.369964161);
+	CHECK(runs[6].targetNz == -0.193210417);
+
+	// No spacing: a run a window, at the window target, with the config's target normal.
+	config = SweepConfigJson();
+	config["sweep"]["spacing"] = 0;
+	runs = PlanSweep(ParseSweep(config));
+	REQUIRE(runs.size() == 3);
+	CHECK(runs[1].name == "02-w0.63-t0.6382");
+	CHECK(runs[1].targetNz == -0.193210417);
+
+	// The highest window is the last whose floor is not above maxWindow.
+	config["sweep"]["maxWindow"] = 0.66;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 3);
+	config["sweep"]["maxWindow"] = 0.61;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 1);
+
+	// A spacing of half the window: two tilts a window.
+	config = SweepConfigJson();
+	config["sweep"]["spacing"] = 0.01;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 6);
+
+	// A tilt that is an end of its window is refused, not put on one side of it: a target of
+	// tilt 0.56 has 0.62 in its lattice, the floor of the window 0.62.
+	config = SweepConfigJson();
+	config["targetNx"] = -0.36;
+	config["targetNz"] = -0.2;
+	config["sweep"]["minWindow"] = 0.62;
+	config["sweep"]["maxWindow"] = 0.62;
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("end of its window"), std::runtime_error);
+	config["sweep"]["minWindow"] = 0.61;
+	config["sweep"]["maxWindow"] = 0.61;
+	config["sweep"]["spacing"] = 0;
+	REQUIRE(PlanSweep(ParseSweep(config)).size() == 1);
+	CHECK(PlanSweep(ParseSweep(config))[0].tilt == doctest::Approx(0.62).epsilon(1e-9));
+
+	// A stage's own target normal would not follow a moved target; with no spacing nothing moves.
+	config = SweepConfigJson();
+	config["stages"][3]["args"]["targetNx"] = -0.357264161;
+	config["stages"][3]["args"]["targetNz"] = -0.207810417;
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("ending"), std::runtime_error);
+	config["sweep"]["spacing"] = 0;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 3);
+}
+
+TEST_CASE("A sweep run's config is the sweep's config with the run's tilt in it, a single run in a folder of its own")
+{
+	const nlohmann::ordered_json root = SweepConfigJson();
+	PipelineConfig p = ParseSweep(root);
+	const std::vector<SweepRun> runs = PlanSweep(p);
+	const SweepRun& run = runs[6]; // the window 0.63, 0.005 above its target
+	const fs::path folder = fs::absolute("base/analysis/sweeps/tilt-20261208-201500") / run.name;
+	const nlohmann::ordered_json made = SweepRunConfig(root, p, run, "tilt-20261208-201500");
+
+	// The base directory comes first, as the build writes it into the copy beside the
+	// executable: scripts/sc_db.py leaves it out of the config it stores only there. No other
+	// folder of this machine is in the config, the run's own least of all.
+	CHECK(made.begin().key() == "baseDirectory");
+	CHECK_FALSE(made.contains("sweep"));
+	CHECK_FALSE(made.contains("outputDirectory"));
+
+	// It reads as a config of one run. Its paths are the sweep's, and its output goes into
+	// the folder its file is in: the run's folder, wherever that is.
+	PipelineConfig one = PipelineConfig::Parse(json(made), folder);
+	CHECK_FALSE(one.sweep.has_value());
+	REQUIRE(one.sweepRun.has_value());
+	CHECK(one.sweepRun->sweep == "tilt-20261208-201500");
+	CHECK(one.sweepRun->run == run.name);
+	CHECK(one.outputDirectory == folder.lexically_normal());
+	CHECK(one.m64 == fs::absolute("base/res/movie.m64").lexically_normal());
+	CHECK(one.dllDirectory == fs::absolute("base/res").lexically_normal());
+	CHECK(one.SolutionsFile("ending") == folder.lexically_normal() / "solutions" / "ending.json");
+	const fs::path moved = fs::absolute("somewhere/else");
+	CHECK(PipelineConfig::Parse(json(made), moved).outputDirectory == moved.lexically_normal()); // the folder moved, the output with it
+
+	// A run's config that names an output directory has that one, as any config does:
+	// scripts/sc_db.py writes one into the config of a run it makes again.
+	nlohmann::ordered_json named = made;
+	named["outputDirectory"] = "../analysis/reruns/one";
+	CHECK(PipelineConfig::Parse(json(named), folder).outputDirectory == fs::absolute("base/analysis/reruns/one").lexically_normal());
+	CHECK(*one.targetNx == -0.364964161);
+	CHECK(*one.targetNz == -0.198210417);
+
+	// The stages the sweep names have the run's window; the fixer, which it does not name, and
+	// every other setting are the config's.
+	REQUIRE(one.stages.size() == 4);
+	CHECK(one.stages[0].args.at("minXzSum") == 0.63);
+	CHECK(one.stages[0].args.at("tolerance") == 2);
+	const json& drSpecs = one.stages[1].args.at("normalSpecs");
+	CHECK(drSpecs.at("startXzSum") == 0.61);
+	CHECK(drSpecs.at("minXzSum") == 0.61);
+	CHECK(drSpecs.at("maxExitXzSum") == 0.63);
+	CHECK(drSpecs.at("minCrossingAxisDiff") == 0.3);
+	const json& finalSpecs = one.stages[2].args.at("normalSpecs");
+	CHECK(finalSpecs.at("startXzSum") == 0.63); // written though the config left it to its default
+	CHECK(finalSpecs.at("minXzSum") == 0.63);
+	CHECK(finalSpecs.at("maxExitXzSum") == 0.65);
+	CHECK(finalSpecs.at("tiltRule") == "window");
+	CHECK(one.stages[1].visualize->title == run.name + " dr"); // a viewer tab for each stage of each run
+	CHECK(one.stages[2].visualize->title == run.name + " the final oscillation");
+
+	// Another window moves both stages by as much; a fixer the sweep names moves too.
+	nlohmann::ordered_json withFixer = root;
+	withFixer["sweep"]["windows"]["are-fix"] = 0.01;
+	PipelineConfig q = ParseSweep(withFixer);
+	const SweepRun last = PlanSweep(q).back(); // the window 0.65
+	one = PipelineConfig::Parse(json(SweepRunConfig(withFixer, q, last, "s")), fs::path("x"));
+	CHECK(one.stages[0].args.at("minXzSum") == 0.66);
+	CHECK(one.stages[1].args.at("normalSpecs").at("minXzSum") == 0.63);
+	CHECK(one.stages[1].args.at("normalSpecs").at("maxExitXzSum") == 0.65);
+	CHECK(one.stages[2].args.at("normalSpecs").at("startXzSum") == 0.65);
+	CHECK(one.stages[2].args.at("normalSpecs").at("maxExitXzSum") == 0.67);
+
+	// A sweep's run does not start a sweep of its own.
+	nlohmann::ordered_json both = made;
+	both["sweep"] = root.at("sweep");
+	CHECK_THROWS_WITH_AS(PipelineConfig::Parse(json(both), fs::path("x")), doctest::Contains("sweepRun"), std::runtime_error);
 }
