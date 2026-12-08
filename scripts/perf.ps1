@@ -316,11 +316,11 @@ function Invoke-TierD([string]$Exe, [string]$ConfigPath, [string]$Log, [uint64]$
 }
 
 # The headless viewer's summary for a run that launched it (ROADMAP 4.10): written beside the
-# run's CSV in the config's output directory once the viewer has read the run's end, which is
-# a refresh interval or two after bitfs-turn exits.
+# run's CSV in the runs folder of the config's output directory once the viewer has read the
+# run's end, which is a refresh interval or two after bitfs-turn exits.
 function Wait-ViewerSummary([string]$ConfigPath, [datetime]$Since) {
     $cfg = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-    $outDir = Join-Path (Split-Path -Parent $ConfigPath) $cfg.outputDirectory
+    $outDir = Join-Path (Join-Path (Split-Path -Parent $ConfigPath) $cfg.outputDirectory) 'runs'
     $deadline = (Get-Date).AddSeconds(120)
     while ((Get-Date) -lt $deadline) {
         $summary = Get-ChildItem -Path $outDir -Filter '*.visualizer.summary.json' -ErrorAction SilentlyContinue |
@@ -328,7 +328,7 @@ function Wait-ViewerSummary([string]$ConfigPath, [datetime]$Since) {
         if ($summary) { return $summary.FullName }
         Start-Sleep -Seconds 2
     }
-    throw "the viewer wrote no summary under $outDir within 120 s of the run (see analysis\visualizer.log)"
+    throw "the viewer wrote no summary under $outDir within 120 s of the run (see analysis\visualizer\visualizer.log)"
 }
 
 # ------------------------------------------------------------------ Defender set-up

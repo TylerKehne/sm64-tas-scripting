@@ -661,9 +661,9 @@ namespace
 			return VerifyGame(one[0], pipeline, StartStage(pipeline)) ? 0 : 1;
 		}
 
-		// Scattershot writes CSVs and the error.m64 dump straight into the output directory from
+		// Scattershot writes CSVs and the error.m64 dump straight into the runs directory from
 		// inside its OpenMP region, where a failed write cannot be reported; make sure it exists.
-		fs::create_directories(pipeline.outputDirectory);
+		fs::create_directories(pipeline.RunsDirectory());
 		fs::create_directories(pipeline.outputDirectory / "solutions");
 
 		// The game: one DLL copy per thread when a stage runs on it; one copy, for the level,

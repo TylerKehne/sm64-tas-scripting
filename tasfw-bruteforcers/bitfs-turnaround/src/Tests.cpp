@@ -97,12 +97,13 @@ namespace
 		}
 	};
 
-	// Where a test's stages write their files (the oscillation stage's pass caches), away
-	// from the config's output directory, which a real run's caches live in.
+	// Where a test's stages write their files (the oscillation stage's pass caches, and in
+	// runs/ the CSV of a test that asks for one), away from the config's output directory,
+	// which a real run's files live in.
 	fs::path TestOutputDirectory()
 	{
 		fs::path directory = fs::temp_directory_path() / "tasfw-bitfs-turn-tests";
-		fs::create_directories(directory);
+		fs::create_directories(directory / "runs"); // PipelineConfig::RunsDirectory, where Scattershot opens its CSV
 		return directory;
 	}
 

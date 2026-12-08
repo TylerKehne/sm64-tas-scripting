@@ -80,6 +80,7 @@ TEST_CASE("Pipeline config resolves paths against its directory and expands the 
 	CHECK(p.FindStage("second") == &p.stages[1]);
 	CHECK(p.FindStage("third") == nullptr);
 	CHECK(p.SolutionsFile("first").generic_string() == "base/analysis/solutions/first.json");
+	CHECK(p.RunsDirectory().generic_string() == "base/analysis/runs");
 }
 
 TEST_CASE("baseDirectory in the file overrides the file's location")
@@ -110,6 +111,7 @@ TEST_CASE("Scattershot settings layer defaults, pipeline overrides and stage ove
 	CHECK(first.ResourcePaths.size() == 3);
 	CHECK(first.M64Path.generic_string() == "base/res/movie.m64");
 	CHECK(first.CsvOutputDirectory.back() == fs::path::preferred_separator);
+	CHECK(fs::path(first.CsvOutputDirectory).parent_path().generic_string() == "base/analysis/runs"); // each search's CSV goes in the runs folder
 
 	Configuration second = p.ScattershotConfiguration(p.stages[1]);
 	CHECK(second.Seed == 9);                 // pipeline, no stage override

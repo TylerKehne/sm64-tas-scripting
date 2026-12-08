@@ -25,6 +25,10 @@ Procedure:
      conversation settled (what something is for, how it behaves) are extensions too: write
      them into the doc that should have said so. Work you identify but leave for later (a
      missing test, a cleanup, a measurement) becomes a ROADMAP.md item, never an offer in chat.
+     A roadmap item stays short (AGENTS.md, "Documentation must match the repository"):
+     what it is, where it stands, what is left and its "Done when", in about twenty lines
+     at most. What was measured, found, tried or built goes into the item's file under
+     docs/roadmap/, which the item links to; make that file when an item needs one.
    - DEVIATION: the change contradicts, weakens, reinterprets or bypasses something
      documented (a hard rule in AGENTS.md, an invariant or the semantics table in
      ARCHITECTURE.md, a roadmap goal, ordering, scope or "Done when", a policy in docs/, a
@@ -48,4 +52,5 @@ Procedure:
 
 Never silently change a rule, requirement, goal or number. Never mark a roadmap item done
 unless this turn verified its "Done when". Documentation describes the current state, not
-the history; the change log in docs/performance-changelog.md is the only place for history.
+the history; the only places for history are the change log in docs/performance-changelog.md
+and the roadmap items' files under docs/roadmap/, which keep what was measured and tried.

@@ -8,7 +8,7 @@ Still very much a work in progress. Start with:
 
 - [AGENTS.md](AGENTS.md): rules and conventions for anyone (human or AI) changing the code.
 - [ARCHITECTURE.md](ARCHITECTURE.md): how scripts, savestates and scattershot fit together.
-- [ROADMAP.md](ROADMAP.md): what is planned and in what order.
+- [ROADMAP.md](ROADMAP.md): what is planned and in what order. Each long item's detail (what was measured, found and tried) is in a file of its own under [docs/roadmap/](docs/roadmap/).
 - [docs/libsm64.md](docs/libsm64.md): where the game DLL comes from and what depends on it.
 - [docs/decomp.md](docs/decomp.md): what was copied from the decompilation, at which revision, and how the copies and the DLL are checked against each other.
 - [docs/performance.md](docs/performance.md): performance is a correctness requirement; how it is measured and gated.
@@ -168,8 +168,9 @@ on 2026-11-25 matched one this way. Two solutions can share a frame and a positi
 then both reach that squish cancel.
 
 
-Scattershot CSVs and the `error.m64` dump go to `<outputDirectory>` as well, and a stage
-with a `visualize` block opens the viewer on its CSV as it is written ("The viewer"). A stage
+Scattershot CSVs, the viewer's files for each run and the `error.m64` dump go to
+`<outputDirectory>/runs/`, and a stage with a `visualize` block opens the viewer on its CSV
+as it is written ("The viewer"). A stage
 on the corner (`"resource": "corner"`) first prints which objects its corners were imported
 with and at which frame. The committed config puts every stage on the corner, each with
 every object, since 2026-10-12. After the search a corner stage checks its solutions: it
@@ -1201,8 +1202,8 @@ panel and plot sets its width. Every cell of the CSV is a number (hex included, 
 after the hex in parentheses allowed) or, in a column the stage names categorical, a text;
 a row with a cell that is neither counts as unreadable. The refresh rate is set in the
 window and kept in
-`analysis/visualizer_settings.json` with the port, the segment cap and whether the panels
-show, and next to it the
+`analysis/visualizer/visualizer_settings.json` with the port, the segment cap and whether
+the panels show, and next to it the
 window shows what the viewer costs: its own CPU time over the last 30 seconds as a share
 of one core and of the machine, from the process clock, which resolves to about 0.05% of
 one core over that window. The viewer reads
@@ -1220,7 +1221,7 @@ Setup is none beyond `python` on PATH (3.9 or newer; the unlock script and the d
 need it already): on first start the viewer creates `analysis/.venv`, installs
 `analysis/requirements.txt` (numpy, matplotlib) into it and re-executes itself from there;
 later starts skip the install until the requirements file changes.
-A small window says so while it installs, and `analysis/visualizer.log` has the details
+A small window says so while it installs, and `analysis/visualizer/visualizer.log` has the details
 when nothing appears (on Windows the viewer is two `pythonw` processes, the venv's launcher
 and the interpreter it runs). `TASFW_VISUALIZER_NO_BOOTSTRAP=1` disables the install,
 which is how CI runs it. On Linux the window needs `python3-tk`. Headless,

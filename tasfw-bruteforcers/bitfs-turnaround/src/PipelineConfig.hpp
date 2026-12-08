@@ -84,6 +84,7 @@ struct PipelineConfig
 	const StageConfig* FindStage(const std::string& name) const;
 	std::filesystem::path SolutionsFile(const std::string& stageName) const;
 	std::filesystem::path PassFile(const std::string& stageName, int pass) const; // <outputDirectory>/solutions/<stage>.oscillation<n>.json: the roots a dr-oscillations pass carried, written as the pass ends
+	std::filesystem::path RunsDirectory() const; // <outputDirectory>/runs: each search's CSV, the viewer's files beside it, and the error.m64 dump
 	void SetStart(const std::string& spec); // "<stage>" or "<stage>:<n>"; a config error says what is wrong with it
 
 	// Defaults, then the pipeline's overrides, then the stage's; threads, movie, output and
