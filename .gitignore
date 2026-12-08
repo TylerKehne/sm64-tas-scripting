@@ -59,6 +59,8 @@ analysis/solutions/
 analysis/m64/
 # a rerun of a published run, kept for the run's other movies (scripts/sc_db.py m64)
 analysis/reruns/
+# a sweep's folder: a folder for each of its runs, with the run's config, log and output
+analysis/sweeps/
 
 # clangd
 .cache

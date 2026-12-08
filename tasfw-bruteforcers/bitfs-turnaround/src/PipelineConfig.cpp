@@ -180,7 +180,7 @@ static BitfsCornerObjects ParseObjects(const json& parent, const std::string& wh
 
 PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDirectory)
 {
-	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "publish", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "stages", "start" }, "the top level");
+	RejectUnknownKeys(root, { "baseDirectory", "resources", "m64", "outputDirectory", "visualizer", "publish", "visualize", "scattershot", "objects", "targetEdge", "targetNx", "targetNz", "sweep", "sweepRun", "stages", "start" }, "the top level");
 
 	PipelineConfig pipeline;
 	pipeline.baseDirectory = root.contains("baseDirectory")
@@ -205,7 +205,13 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		ConfigError("\"dllPattern\" in resources needs a {} placeholder when threads > 1 (one DLL copy per thread)");
 
 	pipeline.m64 = pipeline.Resolve(Require<std::string>(root, "m64", "the top level"));
-	pipeline.outputDirectory = pipeline.Resolve(Optional<std::string>(root, "outputDirectory", ".", "the top level"));
+	// A sweep's run (a config with "sweepRun") that names no output directory writes into the
+	// folder its config is in. The sweep writes its runs' configs that way: a run's folder can
+	// then be moved or copied whole, and the config a run publishes names no folder of the
+	// machine that made it.
+	pipeline.outputDirectory = root.contains("sweepRun") && !root.contains("outputDirectory")
+		? configDirectory.lexically_normal()
+		: pipeline.Resolve(Optional<std::string>(root, "outputDirectory", ".", "the top level"));
 	if (root.contains("visualizer"))
 		pipeline.visualizer = pipeline.Resolve(Require<std::string>(root, "visualizer", "the top level"));
 	if (root.contains("publish"))
@@ -339,6 +345,67 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		pipeline.stages.push_back(std::move(stage));
 	}
 
+	// A sweep (README.md, "Sweeps"). The block is checked whole whether or not it is enabled,
+	// so a mistake in it shows before the day it is turned on.
+	if (root.contains("sweep"))
+	{
+		const json& block = RequireObject(root, "sweep", "the top level");
+		RejectUnknownKeys(block, { "enabled", "name", "minWindow", "maxWindow", "spacing", "axis", "windows" }, "sweep");
+		SweepConfig sweep;
+		sweep.enabled = Require<bool>(block, "enabled", "sweep");
+		sweep.name = Require<std::string>(block, "name", "sweep");
+		if (sweep.name.empty() || sweep.name.find_first_of("/\\:*?\"<>| ") != std::string::npos)
+			ConfigError("\"name\" in sweep, \"" + sweep.name + "\", is empty or not usable as a folder name");
+		sweep.minWindow = Require<double>(block, "minWindow", "sweep");
+		sweep.maxWindow = Require<double>(block, "maxWindow", "sweep");
+		if (!(sweep.minWindow > 0) || !(sweep.maxWindow >= sweep.minWindow) || !(sweep.maxWindow < 2))
+			ConfigError("\"minWindow\" and \"maxWindow\" in sweep are the floors of the lowest and the highest window, tilts between 0 and 2, the lowest first");
+		sweep.spacing = Optional<double>(block, "spacing", 0.0, "sweep");
+		if (sweep.spacing != 0 && !(sweep.spacing >= 1e-6))
+			ConfigError("\"spacing\" in sweep is a difference of tilt: 0 for the window target alone, or 0.000001 and more");
+		sweep.axis = Optional<std::string>(block, "axis", "", "sweep");
+		if (sweep.spacing != 0 && sweep.axis != "x" && sweep.axis != "z")
+			ConfigError("\"axis\" in sweep must be \"x\" or \"z\": with a \"spacing\", a run that tests another tilt than the window target moves the target normal on that axis");
+		if (sweep.spacing == 0 && !sweep.axis.empty() && sweep.axis != "x" && sweep.axis != "z")
+			ConfigError("\"axis\" in sweep must be \"x\" or \"z\"");
+
+		const json& windows = RequireObject(block, "windows", "sweep");
+		for (const auto& item : windows.items())
+		{
+			if (!item.key().empty() && item.key()[0] == '_')
+				continue;
+			if (!names.contains(item.key()))
+				ConfigError("\"windows\" in sweep names \"" + item.key() + "\", which is no stage of this config");
+			if (!item.value().is_number())
+				ConfigError("\"" + item.key() + "\" in sweep.windows must be a number: the stage's offset from the run's window floor");
+		}
+		for (const StageConfig& stage : pipeline.stages)
+		{
+			if (!windows.contains(stage.name))
+				continue;
+			if (stage.type != "dr-oscillations" && stage.type != "are-fixer")
+				ConfigError("\"windows\" in sweep names stage \"" + stage.name + "\", a " + stage.type + " stage: a sweep sets the tilt of oscillation stages (dr-oscillations) and of the fixer (are-fixer)");
+			sweep.windows.emplace_back(stage.name, windows.at(stage.name).get<double>());
+		}
+		if (sweep.windows.empty())
+			ConfigError("\"windows\" in sweep names no stage, so every run of the sweep would be the same");
+		if (!pipeline.targetNx)
+			ConfigError("a sweep needs \"targetNx\" and \"targetNz\" at the top level: the window target is the tilt that normal reaches in a window");
+		if (sweep.enabled && root.contains("start"))
+			ConfigError("\"start\" and an enabled sweep do not go together: every run of a sweep begins at the first stage, in a folder of its own, with no earlier solutions to start from");
+		pipeline.sweep = std::move(sweep);
+	}
+
+	// What a sweep wrote into this config, which is then one of its runs.
+	if (root.contains("sweepRun"))
+	{
+		const json& block = RequireObject(root, "sweepRun", "the top level");
+		RejectUnknownKeys(block, { "sweep", "run", "window", "tilt" }, "sweepRun");
+		pipeline.sweepRun = SweepRunLabel { Require<std::string>(block, "sweep", "sweepRun"), Require<std::string>(block, "run", "sweepRun") };
+		if (pipeline.sweep && pipeline.sweep->enabled)
+			ConfigError("the config has \"sweepRun\", so it is one run of a sweep, and an enabled \"sweep\" of its own: a sweep's run does not start another sweep");
+	}
+
 	if (root.contains("start"))
 		pipeline.SetStart(Require<std::string>(root, "start", "the top level"));
 	return pipeline;
@@ -397,6 +464,11 @@ fs::path PipelineConfig::PassFile(const std::string& stageName, int pass) const
 fs::path PipelineConfig::RunsDirectory() const
 {
 	return outputDirectory / "runs";
+}
+
+fs::path PipelineConfig::SweepsDirectory() const
+{
+	return outputDirectory / "sweeps";
 }
 
 void PipelineConfig::SetStart(const std::string& spec)

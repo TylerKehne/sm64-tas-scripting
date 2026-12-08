@@ -21,6 +21,12 @@
 // official build"). When the config names scripts/sc_db.py as "publish", the official build
 // publishes each ending stage's run as soon as the stage ends (README.md, "Publishing from
 // the pipeline").
+//
+// With an enabled "sweep" in the config (README.md, "Sweeps"), bitfs-turn with no stage
+// option makes the sweep: a run of the whole pipeline for each tilt the sweep asks for, one
+// after another. Each run is bitfs-turn started again on a config of the run's own, in the
+// run's own folder under <outputDirectory>/sweeps/<sweep>/, with what it prints in its log
+// there (RunSweep below; Sweep.hpp works out the runs and their configs).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -28,6 +34,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -52,7 +59,12 @@
 #include "SolutionSet.hpp"
 #include "StageArgs.hpp"
 #include "Stages.hpp"
+#include "Sweep.hpp"
 #include "Tests.hpp"
+
+#if !defined(_WIN32)
+#include <sys/wait.h> // the exit code of a sweep's run (RunLogged)
+#endif
 
 using nlohmann::json;
 namespace fs = std::filesystem;
@@ -121,7 +133,11 @@ namespace
 			"                   the stage runs as --stage runs it, then its solution <n> (from 0, in\n"
 			"                   the order of its solutions file) is played on the game, checked as\n"
 			"                   --export-row checks a row, and written to --out <m64>; a rerun of a\n"
-			"                   published run (scripts/sc_db.py m64)\n");
+			"                   published run (scripts/sc_db.py m64)\n"
+			"  A config whose \"sweep\" is enabled makes a sweep when no stage option is given: a\n"
+			"  run of the whole pipeline for each tilt the sweep asks for, each in a folder of its\n"
+			"  own under <outputDirectory>/sweeps/, with its own config and log. --list and\n"
+			"  --dry-run print the sweep's runs and make none (README.md, \"Sweeps\")\n");
 	}
 
 	bool ParseOptions(int argc, char** argv, Options& options)
@@ -443,10 +459,16 @@ namespace
 	// never waits for an answer; it exits 0 only when the run is in the store. The stage's
 	// solutions and run manifest are kept whatever sc_db.py says, and a run it did not
 	// publish can be published by hand.
+	// How a run says whether its ending was published. A sweep reads these two from the
+	// output of each of its runs, for its table of results (RunSweep).
+	constexpr std::string_view Published = "publish: the run is in the solutions database";
+	constexpr std::string_view NotPublished = "publish: not published";
+
 	void PublishRun(const PipelineConfig& pipeline, const fs::path& manifest, size_t count)
 	{
+		const int notPublished = int(NotPublished.size());
 		if constexpr (BuildCommit.empty())
-			std::printf("    publish: not published, since scripts/sc_db.py publish takes only the official build's runs (README.md, \"The official build\")\n");
+			std::printf("    %.*s, since scripts/sc_db.py publish takes only the official build's runs (README.md, \"The official build\")\n", notPublished, NotPublished.data());
 		else
 		{
 			const fs::path& script = *pipeline.publish;
@@ -457,7 +479,7 @@ namespace
 			}
 			if (!fs::exists(script))
 			{
-				std::printf("    publish: not published: %s, the config's \"publish\", does not exist\n", script.string().c_str());
+				std::printf("    %.*s: %s, the config's \"publish\", does not exist\n", notPublished, NotPublished.data(), script.string().c_str());
 				return;
 			}
 			// The Python's name, the shell's quotes and its null device are the one platform
@@ -472,9 +494,9 @@ namespace
 			std::printf("    publish: %s\n", command.c_str());
 			std::fflush(stdout); // sc_db.py writes to the same console or file
 			if (std::system(command.c_str()) == 0)
-				std::printf("    publish: the run is in the solutions database\n");
+				std::printf("    %.*s\n", int(Published.size()), Published.data());
 			else
-				std::printf("    publish: not published; sc_db.py says why above. To publish it by hand: %s\n", byHand.c_str());
+				std::printf("    %.*s; sc_db.py says why above. To publish it by hand: %s\n", notPublished, NotPublished.data(), byHand.c_str());
 		}
 	}
 
@@ -620,12 +642,275 @@ namespace
 		return 0;
 	}
 
+	// --- a sweep (README.md, "Sweeps") ---------------------------------------------------------
+
+	// The sweep's runs, a line each: what --list and --dry-run show of the config's sweep,
+	// enabled or not, and what a sweep prints before its first run.
+	void PrintSweepPlan(const PipelineConfig& pipeline, const std::vector<SweepRun>& runs)
+	{
+		const SweepConfig& sweep = *pipeline.sweep;
+		std::printf("sweep \"%s\"%s: %zu run(s) of the pipeline, a window of %.9g of tilt each, the windows' floors from %.9g to %.9g", sweep.name.c_str(),
+			sweep.enabled ? "" : " (not enabled: bitfs-turn makes the single run of the stages above)", runs.size(),
+			SweepWindowWidth, sweep.minWindow, runs.empty() ? sweep.minWindow : runs.back().window);
+		if (sweep.spacing > 0)
+			std::printf("; in a window, the tilts %.9g apart from the window target, the target normal moved on %s for each", sweep.spacing, sweep.axis.c_str());
+		std::printf("\n");
+		for (const SweepRun& run : runs)
+		{
+			std::printf("  %s: tilt %.9g", run.name.c_str(), run.tilt);
+			if (run.tilt == run.target)
+				std::printf(", the window target");
+			else
+				std::printf(", the window target %.9g %+.9g", run.target, run.tilt - run.target);
+			std::printf("; target normal (%.9g, %.9g)", run.targetNx, run.targetNz);
+			for (const auto& [stage, floor] : SweepStageFloors(pipeline, run))
+			{
+				if (pipeline.FindStage(stage)->type == "are-fixer")
+					std::printf("; %s from %.9g", stage.c_str(), floor);
+				else
+					std::printf("; %s %.9g to %.9g", stage.c_str(), floor, floor + SweepWindowWidth);
+			}
+			std::printf("\n");
+		}
+	}
+
+	// Runs a command through the shell and waits for it. What it prints, errors included,
+	// goes line by line to this process's output, to the file `log` and to `line`. Returns the
+	// command's exit code, or -1 when it did not start or did not end by itself. The shell's
+	// quoting and the names of the pipe's functions are the platform difference here.
+	int RunLogged(const std::string& command, const fs::path& log, const std::function<void(std::string_view)>& line)
+	{
+#if defined(_WIN32)
+		// cmd.exe takes one pair of quotes off a command that begins with a quote, so the
+		// whole command gets a pair of its own.
+		FILE* pipe = _popen(("\"" + command + " 2>&1\"").c_str(), "r");
+#else
+		FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+#endif
+		if (!pipe)
+			return -1;
+		std::ofstream file(log);
+		char text[4096];
+		while (std::fgets(text, sizeof(text), pipe))
+		{
+			std::fputs(text, stdout);
+			file << text << std::flush; // a log someone follows while the run goes on
+			line(text);
+		}
+#if defined(_WIN32)
+		return _pclose(pipe);
+#else
+		const int status = pclose(pipe);
+		return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+	}
+
+	// The time now, UTC, as 20261208-201500: the end of a sweep's name.
+	std::string UtcStamp()
+	{
+		std::string stamp = UtcNow(); // 2026-12-08T20:15:00Z
+		std::erase_if(stamp, [](char c) { return c == '-' || c == ':' || c == 'Z'; });
+		std::replace(stamp.begin(), stamp.end(), 'T', '-');
+		return stamp;
+	}
+
+	// What a sweep keeps of one of its runs.
+	struct SweepResult
+	{
+		const char* status = "pending"; // pending, running or done
+		int exitCode = 0;               // bitfs-turn's own: 0 every stage gave solutions, 1 a stage gave none, anything else an error
+		double seconds = 0;
+		std::vector<std::pair<std::string, long long>> solutions; // each stage the run finished, with the count its run manifest names
+		std::optional<bool> published;  // whether the run said its ending is in the solutions database; empty when it said neither
+	};
+
+	// The sweep (README.md, "Sweeps"): every run PlanSweep names, one after another. A run is
+	// this executable started again on the run's own config, which is the sweep's config
+	// with the run's tilt in it (SweepRunConfig), so a run is what `bitfs-turn --config
+	// <run>/config.json` makes by hand, and it publishes its ending as any run does. The
+	// run's folder is its output directory: its config, its log, and what a run writes
+	// (solutions/, runs/). A run that finds nothing, or fails, does not stop the sweep.
+	// sweep.json in the sweep's folder lists the runs and what came of each; it is written
+	// again after every run, so a sweep that is cut short still has it.
+	int RunSweep(const Options& options, const PipelineConfig& pipeline)
+	{
+		const std::vector<SweepRun> runs = PlanSweep(pipeline);
+		const SweepConfig& sweep = *pipeline.sweep;
+		const std::string name = sweep.name + "-" + UtcStamp();
+		const fs::path folder = fs::absolute(pipeline.SweepsDirectory() / name).lexically_normal();
+		const std::string configText = ReadFileText(options.config);
+		const nlohmann::ordered_json root = nlohmann::ordered_json::parse(configText, nullptr, true, true); // comments allowed, as PipelineConfig::Load reads it
+		const std::string startedAt = UtcNow();
+		const auto start = std::chrono::steady_clock::now();
+
+		PrintSweepPlan(pipeline, runs);
+		std::printf("sweep %s: its folder is %s\n", name.c_str(), folder.string().c_str());
+
+		// Every run's folder and config before the first run, so the whole sweep can be read
+		// while it goes on.
+		for (const SweepRun& run : runs)
+		{
+			fs::create_directories(folder / run.name);
+			const fs::path file = folder / run.name / "config.json";
+			std::ofstream stream(file, std::ios::binary);
+			stream << SweepRunConfig(root, pipeline, run, name).dump(1, '\t') << '\n';
+			if (!stream)
+				throw std::runtime_error("cannot write " + file.string());
+		}
+
+		std::vector<SweepResult> results(runs.size());
+		auto writeResults = [&](const std::string& endedAt)
+		{
+			// Ordered, so the file reads from the sweep's settings down to its runs, and a
+			// run from its tilt down to what came of it.
+			using ordered = nlohmann::ordered_json;
+			ordered list = ordered::array();
+			for (size_t i = 0; i < runs.size(); i++)
+			{
+				const SweepRun& run = runs[i];
+				const SweepResult& result = results[i];
+				ordered floors = ordered::object();
+				for (const auto& [stage, floor] : SweepStageFloors(pipeline, run))
+					floors[stage] = floor;
+				ordered solutions = ordered::object();
+				for (const auto& [stage, count] : result.solutions)
+					solutions[stage] = count;
+				const bool done = std::string_view(result.status) == "done";
+				ordered entry = ordered::object();
+				entry["run"] = run.name;
+				entry["window"] = run.window;
+				entry["windowTarget"] = run.target;
+				entry["tilt"] = run.tilt;
+				entry["targetNx"] = run.targetNx;
+				entry["targetNz"] = run.targetNz;
+				entry["floors"] = floors;
+				entry["status"] = result.status;
+				entry["exitCode"] = done ? ordered(result.exitCode) : ordered(nullptr);
+				entry["seconds"] = done ? ordered(result.seconds) : ordered(nullptr);
+				entry["solutions"] = solutions;
+				entry["published"] = result.published ? ordered(*result.published) : ordered(nullptr);
+				entry["config"] = (folder / run.name / "config.json").string();
+				entry["log"] = (folder / run.name / "log.txt").string();
+				list.push_back(std::move(entry));
+			}
+			ordered windows = ordered::object();
+			for (const auto& [stage, offset] : sweep.windows)
+				windows[stage] = offset;
+			ordered record = ordered::object();
+			record["sweep"] = name;
+			record["startedAt"] = startedAt;
+			record["endedAt"] = endedAt.empty() ? ordered(nullptr) : ordered(endedAt);
+			record["config"] = ordered::object();
+			record["config"]["path"] = fs::absolute(options.config).lexically_normal().string();
+			record["config"]["sha256"] = Sha256Hex(configText);
+			record["exe"] = getPathToSelf().string();
+			record["commit"] = BuildCommit.empty() ? ordered(nullptr) : ordered(std::string(BuildCommit));
+			record["targetNx"] = *pipeline.targetNx;
+			record["targetNz"] = *pipeline.targetNz;
+			record["minWindow"] = sweep.minWindow;
+			record["maxWindow"] = sweep.maxWindow;
+			record["spacing"] = sweep.spacing;
+			record["axis"] = sweep.axis;
+			record["windows"] = windows;
+			record["runs"] = list;
+			const fs::path file = folder / "sweep.json";
+			std::ofstream stream(file, std::ios::binary);
+			stream << record.dump(1, '\t') << '\n';
+			if (!stream)
+				throw std::runtime_error("cannot write " + file.string());
+		};
+
+#if defined(_WIN32)
+		const char quote = '"';
+#else
+		const char quote = '\'';
+#endif
+		for (size_t i = 0; i < runs.size(); i++)
+		{
+			const SweepRun& run = runs[i];
+			SweepResult& result = results[i];
+			const fs::path runFolder = folder / run.name;
+			const fs::path log = runFolder / "log.txt";
+			result.status = "running";
+			writeResults("");
+			std::printf("\n=== sweep %s, run %zu of %zu: %s ===\n    config: %s\n    log:    %s\n", name.c_str(), i + 1, runs.size(), run.name.c_str(),
+				(runFolder / "config.json").string().c_str(), log.string().c_str());
+			std::fflush(stdout); // the run writes to the same console or file
+
+			const std::string command = quote + getPathToSelf().string() + quote + " --config " + quote + (runFolder / "config.json").string() + quote;
+			const auto runStart = std::chrono::steady_clock::now();
+			result.exitCode = RunLogged(command, log, [&](std::string_view line)
+			{
+				if (line.find(Published) != std::string_view::npos)
+					result.published = true;
+				else if (line.find(NotPublished) != std::string_view::npos && !result.published)
+					result.published = false;
+			});
+			result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - runStart).count();
+			result.status = "done";
+
+			// How far the run came: each stage writes its run manifest as it ends, with the
+			// solutions it kept.
+			std::string counts;
+			for (const StageConfig& stage : pipeline.stages)
+			{
+				const fs::path manifest = runFolder / "solutions" / (stage.name + ".run.json");
+				if (!fs::exists(manifest))
+					continue;
+				const json read = json::parse(ReadFileText(manifest), nullptr, false);
+				if (!read.is_object() || !read.contains("solutions") || !read.at("solutions").contains("count"))
+					continue;
+				result.solutions.emplace_back(stage.name, read.at("solutions").at("count").get<long long>());
+				counts += (counts.empty() ? "" : ", ") + stage.name + " " + std::to_string(result.solutions.back().second);
+			}
+			writeResults("");
+			std::printf("=== sweep run %s: exit code %d in %.1f s; solutions: %s ===\n", run.name.c_str(), result.exitCode, result.seconds,
+				counts.empty() ? "no stage finished" : counts.c_str());
+		}
+		writeResults(UtcNow());
+
+		// The table of results: a line for each run, a column for each stage's solutions.
+		size_t width = 3;
+		for (const SweepRun& run : runs)
+			width = std::max(width, run.name.size());
+		size_t through = 0;
+		std::printf("\nsweep %s: %zu run(s) in %.0f s\n  %-*s", name.c_str(), runs.size(),
+			std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), int(width), "run");
+		for (const StageConfig& stage : pipeline.stages)
+			std::printf("  %*s", int(std::max<size_t>(stage.name.size(), 8)), stage.name.c_str());
+		std::printf("  published  exit code  seconds\n");
+		for (size_t i = 0; i < runs.size(); i++)
+		{
+			const SweepResult& result = results[i];
+			std::printf("  %-*s", int(width), runs[i].name.c_str());
+			for (const StageConfig& stage : pipeline.stages)
+			{
+				const auto found = std::find_if(result.solutions.begin(), result.solutions.end(), [&](const auto& entry) { return entry.first == stage.name; });
+				const std::string count = found == result.solutions.end() ? "-" : std::to_string(found->second);
+				std::printf("  %*s", int(std::max<size_t>(stage.name.size(), 8)), count.c_str());
+			}
+			std::printf("  %9s  %9d  %7.0f\n", !result.published ? "-" : *result.published ? "yes" : "no", result.exitCode, result.seconds);
+			through += result.exitCode == 0;
+		}
+		std::printf("%zu of %zu run(s) came through every stage with solutions. A run's own output is in its log.txt; the table is in %s\n", through, runs.size(),
+			(folder / "sweep.json").string().c_str());
+		return through > 0 ? 0 : 1;
+	}
+
 	int Run(const Options& options)
 	{
 		PipelineConfig pipeline = PipelineConfig::Load(options.config);
+		// An enabled sweep makes whole runs. One stage, a later start or one solution's movie
+		// is asked of one run, through that run's own config.
+		const bool sweeping = pipeline.sweep && pipeline.sweep->enabled;
+		if (sweeping && (!options.stage.empty() || !options.start.empty() || options.exportSolution))
+			ConfigError("the config's sweep is enabled, and --stage, --start and --export-solution each ask for one run. Give them a run's own config, "
+				"<the sweep's folder>/<run>/config.json, or set \"enabled\" in the config's \"sweep\" to false");
 		if (!options.start.empty())
 			pipeline.SetStart(options.start);
 		PrintBuild();
+		if (pipeline.sweepRun)
+			std::printf("sweep: this is run %s of sweep %s\n", pipeline.sweepRun->run.c_str(), pipeline.sweepRun->sweep.c_str());
 		if constexpr (!BuildCommit.empty())
 		{
 			if (pipeline.publish && !options.exportSolution)
@@ -634,6 +919,11 @@ namespace
 		if (options.list)
 		{
 			ListStages(pipeline);
+			if (pipeline.sweep) // enabled or not: what the sweep would run is worth seeing before it is turned on
+			{
+				std::printf("\n");
+				PrintSweepPlan(pipeline, PlanSweep(pipeline));
+			}
 			return 0;
 		}
 		if (options.exportSolution)
@@ -650,6 +940,11 @@ namespace
 				(pipeline.dllDirectory / pipeline.ResolvedDllPattern()).string().c_str(), pipeline.threads,
 				LibSm64::SaveModeName(pipeline.saveMode), pipeline.outputDirectory.string().c_str());
 			ListStages(pipeline);
+			if (pipeline.sweep)
+			{
+				std::printf("\n");
+				PrintSweepPlan(pipeline, PlanSweep(pipeline));
+			}
 
 			if (pipeline.stages.empty())
 			{
@@ -660,6 +955,10 @@ namespace
 			std::printf("\n");
 			return VerifyGame(one[0], pipeline, StartStage(pipeline)) ? 0 : 1;
 		}
+
+		// A sweep loads no game here: each of its runs is a process of its own.
+		if (sweeping)
+			return RunSweep(options, pipeline);
 
 		// Scattershot writes CSVs and the error.m64 dump straight into the runs directory from
 		// inside its OpenMP region, where a failed write cannot be reported; make sure it exists.
@@ -860,6 +1159,8 @@ namespace
 					{ "setup", setup },
 					{ "targetNx", pipeline.targetNx ? json(*pipeline.targetNx) : json(nullptr) },
 					{ "targetNz", pipeline.targetNz ? json(*pipeline.targetNz) : json(nullptr) },
+					{ "sweep", pipeline.sweepRun ? json(pipeline.sweepRun->sweep) : json(nullptr) }, // the sweep this run is one of, and its name in it; null for a run that is no sweep's (README.md, "Sweeps")
+					{ "sweepRun", pipeline.sweepRun ? json(pipeline.sweepRun->run) : json(nullptr) },
 					{ "input", inputRecord },
 					{ "solutions", { { "path", solutionsFile.string() }, { "sha256", Sha256File(solutionsFile) }, { "count", count } } },
 					{ "replayedOnGame", replayed },
@@ -881,6 +1182,10 @@ namespace
 			// movie (--export-solution, as scripts/sc_db.py m64 runs it).
 			if (stage.type == "sc-ending" && pipeline.publish && !options.exportSolution)
 				PublishRun(pipeline, fs::absolute(ManifestFile(pipeline, stage.name)).lexically_normal(), count);
+
+			// A caller that reads this output through a pipe or from a file, as a sweep reads
+			// its runs', then has every finished stage whole, whatever comes after.
+			std::fflush(stdout);
 
 			produced[stage.name] = std::move(output);
 			return count;

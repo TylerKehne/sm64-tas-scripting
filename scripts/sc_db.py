@@ -188,11 +188,13 @@ RUNS = [
     ("checkedOnGame", "bool", "", "whether the squish cancels were played on the game before they were kept: by a stage on the game, or by a corner stage's replay check", True),
     ("seconds", "float64", "s", "the stage's wall time", False),
     ("frameAdvances", "int64", "", "the frames the stage advanced, over every thread", False),
-    ("sweep", "string", "", "the sweep the run belongs to; empty until sweeps exist", False),
+    ("sweep", "string", "", "the sweep the run belongs to: the sweep's name and the time it started; empty for a run that is not a sweep's", False),
     ("mode", "string", "", "pipeline or targeted; empty until the targeted mode exists", False),
     ("publishedBy", "string", "", "who published it", False),
     ("publishedAt", "string", "", "when, UTC", False),
     ("retracted", "bool", "", "whether it was withdrawn", True),
+    ("sweepRun", "string", "", "the run's name in its sweep: its number, its window's floor and the tilt it tested, as 03-w0.63-t0.6432; empty for a "
+     "run that is not a sweep's (a new column goes at the end, as in the squish cancels' table)", False),
 ]
 
 # The input trees (docs/solutions-database.md, "The input tree's table").
@@ -1510,7 +1512,8 @@ def publish(args):
         "targetNz": manifest.get("targetNz"), "configSha256": config_sha, "inputSha256": record["sha256"] if record else None,
         "inputRun": None, "handOvers": record["count"] if record else None, "solutions": manifest["solutions"]["count"],
         "replayedOnGame": manifest["replayedOnGame"],
-        "checkedOnGame": checked, "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"], "sweep": None, "mode": None,
+        "checkedOnGame": checked, "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"],
+        "sweep": manifest.get("sweep"), "sweepRun": manifest.get("sweepRun"), "mode": None,  # a sweep's run names both in its manifest (bitfs-turn, "Sweeps")
         "publishedBy": args.by or git("config", "user.name") or "", "publishedAt": utc_now(), "retracted": False,
     }
 

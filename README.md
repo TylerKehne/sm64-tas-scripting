@@ -87,7 +87,8 @@ bitfs-turn [--config <file>] --stage <name> --export-solution <n> --out <out.m64
 
 `bitfs-turn.exe` runs the BitFS squish-cancel pipeline described by its config: every
 stage in order, from a chosen stage on with `start` or `--start` (below), or one stage
-with `--stage <name>`. Without `--config` it reads the
+with `--stage <name>`. With the config's `sweep` enabled it makes a sweep instead: the
+whole pipeline once for each tilt in a list ("Sweeps" below). Without `--config` it reads the
 `config.json` next to the executable, which the build writes from
 [tasfw-bruteforcers/bitfs-turnaround/config.json](tasfw-bruteforcers/bitfs-turnaround/config.json)
 whenever the executable target builds, so a Visual Studio play button, which builds only
@@ -220,7 +221,8 @@ replay dropped, whether the pushes were worked out (`pushesStored`), and the fra
 advances, saves and loads. Computing the SHA-256s adds a few seconds to a
 stage: 6 s for the 2.0 GB solutions file of an 18-minute ending that kept 100,000 squish
 cancels (2026-12-03). The official build writes its commit and branch there too, and a
-local build `null` for both ("The official build"). An ending's
+local build `null` for both ("The official build"). A run of a sweep names its sweep and
+itself there, `sweep` and `sweepRun`; in any other run both are `null` ("Sweeps"). An ending's
 solutions file names its setup too: `setup`, the pyramid's slot, the corner and the squish
 edge (`x` or `z`).
 
@@ -320,6 +322,153 @@ reads only the passes of its own stage. A stage that continues another's oscilla
 from, and a pool file under its name that an earlier run left is not read. `--stage` still
 runs one stage alone; a pass in `start` applies to that stage when it is the one run.
 
+**Sweeps.** A sweep runs the whole pipeline once for each tilt in a list, one run after
+another (ROADMAP 4.6). It is for finding out which tilts give squish cancels. Without it,
+each tilt is a config edited by hand. The config's `"sweep"` block describes it
+("Configuration"), and its `"enabled"` chooses between the two modes: `false`, as in the
+committed config, makes the single run the rest of the config describes, and `true` makes
+the sweep. Nothing else in the config changes between the two.
+
+```json
+"sweep": {
+	"enabled": true,
+	"name": "tilt",
+	"minWindow": 0.61, "maxWindow": 0.67,
+	"spacing": 0.005, "axis": "z",
+	"windows": { "dr": -0.02, "dr-final": 0 }
+}
+```
+
+That block makes 16 runs: four windows, with their floors at 0.61, 0.63, 0.65 and 0.67,
+and four tilts in each.
+
+What a run of a sweep changes is the tilt, and everything else stays the config's:
+
+- A **window** is 0.02 of tilt wide. The sweep runs the windows whose floors go from
+  `minWindow` to `maxWindow` in steps of 0.02. In a run, each oscillation stage that the
+  block's `windows` names gets the run's window: `startXzSum` and `minXzSum` at the
+  window's floor plus the stage's offset, and `maxExitXzSum` 0.02 above that. With
+  `"windows": { "dr": -0.02, "dr-final": 0 }` and the window from 0.63, `dr-final` has
+  0.63 to 0.65 and `dr` 0.61 to 0.63. A fixer named there gets its `minXzSum` the same
+  way. A stage that is not named keeps its own settings in every run.
+- The **window target** is the one tilt in a window that a crossing can have under the
+  config's target normal. A crossing's tilt is the target normal's own tilt plus a multiple
+  of 0.02. The committed target has a tilt of 0.558174578, so the window from 0.63 holds
+  0.638174578.
+- With a `spacing` the sweep also runs the tilts that are a multiple of the spacing away
+  from the window target, as far as the window goes. A spacing of 0.005 gives 0.633,
+  0.638, 0.643 and 0.648 in the window from 0.63: four runs a window. Such a tilt needs
+  another target normal, so the run moves the config's `targetNx` or `targetNz`, whichever
+  `axis` names, by the difference: away from 0 for a higher tilt. The other axis stays.
+  A tilt that would be an end of its window is refused: a stage compares the tilt with
+  the window's ends, and right at an end that comparison could go either way. A stage
+  with a target normal of its own in its `args` is refused too, since it would not
+  follow the moved one.
+
+`bitfs-turn --list` and `--dry-run` print the sweep's runs, a line each, and run none.
+They print them for a sweep that is not enabled too, so the runs can be looked at before
+the sweep is turned on:
+
+```
+sweep "tilt" (not enabled: bitfs-turn makes the single run of the stages above): 4 run(s) of the pipeline, a window of 0.02 of tilt each, the windows' floors from 0.63 to 0.63; in a window, the tilts 0.005 apart from the window target, the target normal moved on z for each
+  01-w0.63-t0.6332: tilt 0.633174578, the window target 0.638174578 -0.005; target normal (-0.364964161, -0.188210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
+  02-w0.63-t0.6382: tilt 0.638174578, the window target; target normal (-0.364964161, -0.193210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
+  03-w0.63-t0.6432: tilt 0.643174578, the window target 0.638174578 +0.005; target normal (-0.364964161, -0.198210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
+  04-w0.63-t0.6482: tilt 0.648174578, the window target 0.638174578 +0.01; target normal (-0.364964161, -0.203210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
+```
+
+That is the committed config's sweep. A run's name is its number, its window's floor and
+its tilt.
+
+Each run is a process of its own: `bitfs-turn` starts itself again on a config written
+for that run. So a run is exactly what `bitfs-turn --config <run>/config.json` makes by
+hand, a run that crashes does not take the sweep with it, and a run that finds nothing
+does not stop the sweep. The sweep's files are in one folder,
+`<outputDirectory>/sweeps/<name>-<the time it started, UTC>/`:
+
+- `sweep.json`: the sweep's settings and a row for each run: its tilt, its window, its
+  target normal, each named stage's floor, its status (`pending`, `running` or `done`),
+  its exit code, its seconds, the solutions each stage kept, whether its ending was
+  published, and the paths of its config and log. It is written again after every run,
+  so it is there for a sweep that is still running or was cut short.
+- `<run>/config.json`: the run's config. It is the sweep's config with the run's tilt
+  written into it, no `sweep` block, and a `sweepRun` block that names the sweep and the
+  run. It has no `outputDirectory`: a config with `sweepRun` writes into the folder its
+  file is in, so a run's folder can be moved or copied whole and still works. Its
+  `baseDirectory` is the only folder of the machine it names, and the solutions database
+  leaves that one out of the config it stores. Every run's config is written before the
+  first run starts.
+- `<run>/log.txt`: everything the run printed, errors included. The sweep prints the same
+  lines as they come.
+- `<run>/solutions/` and `<run>/runs/`: what any run writes ("Running the pipeline"
+  above): each stage's solutions, pass files and run manifest, and the CSVs.
+
+After each run the sweep prints one line, and at its end a table: a row for each run, a
+column for each stage's solutions, whether the ending was published, the exit code and
+the seconds. A `-` under a stage means the run did not get that far:
+
+```
+sweep tilt-20261208-192723: 4 run(s) in 1189 s
+  run                are-fix        dr  dr-final    ending  published  exit code  seconds
+  01-w0.63-t0.6332         1       179        73      8391         no          0      272
+  02-w0.63-t0.6382         1       168        38      6004         no          0      311
+  03-w0.63-t0.6432         1       202        64      7274         no          0      317
+  04-w0.63-t0.6482         1       217        18      3938         no          0      290
+4 of 4 run(s) came through every stage with solutions. ...
+```
+
+That table is from a local build, which publishes nothing, on a copy of the committed
+config with each ending cut to 30,000 shots (2026-12-08). A run in which a stage finds
+nothing has `0` under that stage, `-` under the stages after it and under `published`,
+and the exit code 1. This row is from a sweep over four windows made the same way, in
+which `dr-final` found nothing at the window from 0.65:
+
+```
+  03-w0.65-t0.6582         1       186         0         -          -          1      177
+```
+
+The exit code is the run's own: 0 when every stage gave solutions, 1 when a stage gave
+none, anything else an error. The sweep itself exits 0 when at least one run exited 0.
+
+To look into one run, read its `log.txt` first. Then work on it with its own config:
+`bitfs-turn --config <run>/config.json --stage dr-final` runs one of its stages again
+from the solutions in its folder, and `--start` begins it at a stage or a pass. With the
+sweep enabled, `--stage`, `--start` and `--export-solution` are refused on the sweep's
+config, since each asks for one run. A config with a `start` is refused for a sweep too.
+
+Every run publishes its ending as a single run does ("Publishing from the pipeline"):
+the official build runs `sc_db.py publish` as the run's ending stage ends, and a local
+build skips it. The run's manifests name the sweep and the run (`sweep`, `sweepRun`),
+and the database's `runs` table has both, so the squish cancels of one sweep, or of one
+tilt of it, can be queried together. In DuckDB, or in the database viewer's query box:
+
+```sql
+SELECT r.sweepRun, r.targetNx, r.targetNz, count(*) AS squishCancels
+FROM squish_cancels s JOIN runs r USING (run)
+WHERE r.sweep = 'tilt-20261208-201500'
+GROUP BY ALL ORDER BY 1;
+```
+
+A run that was not published has `no` in the sweep's table, and its log has the command
+that publishes it by hand. The sweep does not try a refused publish again.
+
+Three things to know:
+
+- A stage with a `visualize` block opens its tab in the viewer in every run, with the
+  run's name before the tab's title. A long sweep makes many tabs: close them as it goes,
+  or take the `visualize` blocks out of the sweep's config.
+- A run's ordinary output reaches `log.txt` when a stage ends and when the run's output
+  buffer fills. Errors are written at once. So the log of a run that was killed can lack
+  the last lines the run printed.
+- A sweep that is stopped is not picked up again: a new start makes every run again, in
+  a new folder. The runs that finished keep their folders, and those that were published
+  stay in the database. Ctrl+C in the sweep's console goes to the sweep and to the run it
+  is on, so it should stop both; that has not been tried. Ending only the sweep's own
+  process another way, as the Task Manager does, leaves that run going on Windows: it
+  finishes by itself, and the official build publishes it. Its `log.txt` stops where the
+  sweep ended, since the sweep writes the log, and `sweep.json` still calls the run
+  `running`.
+
 # Configuration
 
 One JSON file. Relative paths resolve against the file's own directory, unless the file has
@@ -400,6 +549,22 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 - `start`: optional, the stage a full run begins at, or `<stage>:<n>` for an oscillation
   pass of the `dr` stage, from the cached solutions, which must exist ("Running the
   pipeline"); `--start` on the command line overrides it.
+- `sweep`: optional, a sweep of whole runs over a list of tilts ("Sweeps"). `enabled`
+  (required) chooses the mode: `true` runs the sweep, `false` the single run, and the
+  block is checked either way. `name` is the start of the sweep's folder name, so it has
+  no space and none of the characters a file name cannot have. `minWindow` and
+  `maxWindow` are the floors of the lowest and
+  the highest tilt window, 0.02 apart. `spacing` is how far apart the tilts within a
+  window are, counted from the window target; 0 or absent runs the window target alone.
+  `axis`, `"x"` or `"z"`, is the axis of the target normal that a run moves for a tilt
+  other than the window target; it is needed only with a spacing. `windows` lists the
+  stages whose tilt settings follow a run's window, each with its offset from the
+  window's floor: `dr-oscillations` stages and `are-fixer` stages, at least one. A sweep
+  needs the top level's `targetNx` and `targetNz`, and no `start`.
+- `sweepRun`: written by a sweep into each run's config, never by hand: `sweep` and
+  `run`, the names the run's manifests carry, and `window` and `tilt` for the reader. A
+  config has `sweepRun` or an enabled `sweep`, not both. A config with `sweepRun` and no
+  `outputDirectory` writes into the folder the config file is in.
 - `visualizer`: the viewer's path (`analysis/visualizer.py`), which a stage's `visualize`
   needs ("The viewer"). `visualize` at the top level holds defaults for every stage's
   block, overridden key by key by the stage's own; it enables nothing on its own. The
