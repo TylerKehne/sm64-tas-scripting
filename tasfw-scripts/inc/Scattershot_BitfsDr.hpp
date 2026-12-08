@@ -370,7 +370,7 @@ class Scattershot_BitfsDr : public Alias_ScattershotThread_BitfsDr
 public:
     // This search's moves; the draw walks a list in this order.
     enum class CustomMoves { NO_SCRIPT, PBD, RUN_DOWNHILL, RUN_DOWNHILL_MIN, REWIND, TURN_UPHILL, RUN_FORWARD, TURN_AROUND, QUICKTURN, FIRST_LEG, LEAD_RUN, PROBE_RUN, TARGET_CROSSING,
-        RUN_UP_AXIS, FACE_DOWN_SLOPE, KEEP_FACING, RUNNING_LOOP, DIVE_RECOVER };
+        RUN_UP_AXIS, FACE_DOWN_SLOPE, KEEP_FACING, RUNNING_LOOP, DIVE_RECOVER, PLAN_CROSSING };
 
     // How far from the pyramid's home the search lets Mario be, on each axis: the platform's
     // half-width plus what the tilt and a fall past the edge add.
@@ -574,6 +574,28 @@ private:
     // other moves turn Mario toward the chord's far end from their first frame; a few
     // frames of this first gain speed without closing on the equilibrium point.
     bool KeepFacing_1f();
+
+    // The planned crossing (ROADMAP 4.45): the last frames of the first oscillation's way
+    // back, chosen together. A crossing is the frame on which both axes of the normal step
+    // the other way. For that, Mario has to be a full step short of the equilibrium point
+    // on each axis on one frame and a full step past it on the next; a frame that leaves
+    // him less than a step from it on either axis ends the lineage. So the stick of one
+    // frame decides whether the next can cross at all, and the way back's one-frame moves,
+    // which draw each frame by itself, reached a crossing from about 2 turnarounds in 100.
+    // This move tries the sticks of up to PlanCrossingFrames frames in the game, each
+    // turning Mario's facing by up to 2048 either way, and keeps the first run of frames
+    // that ends on a crossing the pass counts (IsSolution). The order the sticks are tried
+    // in is drawn, so two pellets from one state do not keep the same crossing. It is drawn
+    // on the first oscillation's way back once both leads are within reach of that many
+    // frames (CrossingInReach); from further out the one-frame moves run the way back.
+    static constexpr int PlanCrossingFrames = 4; // three to spend the leads, and the frame the crossing is counted on
+    static constexpr int PlanCrossingSticks = 9; // the facing turned by -2048 to 2048, in steps of 512
+    bool PlanCrossing();
+    bool PlanCrossingFrame(int framesLeft, int crossing); // one frame of it, and through itself the frames after: true when they end on a crossing past the count given
+    // Whether both leads can be spent within so many frames, the last of them the one the
+    // crossing is counted on. A frame spends at most a step of the normal and what Mario's
+    // own movement adds to it.
+    bool CrossingInReach(int frames);
 
     // The running loop (the maintainer, 2026-12-02): Mario reverses at the end of the run
     // out by running a loop, in the turnaround's place. A turnaround stops him, and the
