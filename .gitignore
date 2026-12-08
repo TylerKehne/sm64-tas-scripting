@@ -52,8 +52,9 @@ analysis/*.png
 analysis/*.visualizer.json
 analysis/*.visualizer.summary.json
 analysis/.venv/
-analysis/visualizer_settings.json
-analysis/visualizer.log
+# each run's CSV with the viewer's files beside it; the viewer's own settings and log
+analysis/runs/
+analysis/visualizer/
 analysis/solutions/
 analysis/m64/
 # a rerun of a published run, kept for the run's other movies (scripts/sc_db.py m64)

@@ -40,8 +40,8 @@ parameters file as <params stem>.summary.json, which the perf suite gates.
 First start: when numpy and matplotlib are missing it creates analysis/.venv, installs
 requirements.txt into it and re-executes itself from there (a tiny window says so).
 TASFW_VISUALIZER_NO_BOOTSTRAP=1 disables that; CI installs the packages itself. The
-refresh rate, port and segment cap live in analysis/visualizer_settings.json, the log in
-analysis/visualizer.log. README.md, "The viewer".
+refresh rate, port and segment cap live in analysis/visualizer/visualizer_settings.json, the
+log in analysis/visualizer/visualizer.log. README.md, "The viewer".
 """
 import argparse
 import collections
@@ -64,8 +64,8 @@ from viewer_shared import (FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, Arrows, F
 HERE = Path(__file__).resolve().parent
 VENV = HERE / ".venv"
 REQUIREMENTS = HERE / "requirements.txt"
-SETTINGS_FILE = HERE / "visualizer_settings.json"
-LOG_FILE = HERE / "visualizer.log"
+SETTINGS_FILE = HERE / "visualizer" / "visualizer_settings.json"  # the viewer's own files, in a folder of their own
+LOG_FILE = HERE / "visualizer" / "visualizer.log"
 DEFAULT_SETTINGS = {"refreshSeconds": 5.0, "port": 47323, "maxSegments": 200000, "showFilters": True}
 IDLE_LIMIT_SECONDS = 600  # headless: give up on a run that stopped growing without its finished flag
 REDRAW_SHARE = 0.05  # a redraw may take this share of the interval before it: the interval stretches to keep it
@@ -984,6 +984,7 @@ def main():
                              "file's categorical list; a column holding text must be one of them")
     args = parser.parse_args()
 
+    LOG_FILE.parent.mkdir(exist_ok=True)
     logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = load_settings()
     if args.once:

@@ -1306,7 +1306,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       cancel's row, in the database viewer or with `sc_db.py m64`. Three things had their
       movies from the export and have nothing in its place: a squish cancel of a run that is
       not published, a solution of a stage before the ending, and the parity harness's movie
-      set under `analysis/m64` (4.13).
+      set under `analysis/m64` (4.13). Since 2026-12-08 that folder holds only the movies of
+      one run's ending stage and 14 picked by hand.
       *Done when:* a command writes the movie of solution `n` of any stage's solutions file,
       checked on the game as `--export-row` checks a row where the solution has a squish
       cancel's state; and the docs name the one place the parity harness's movies come from.

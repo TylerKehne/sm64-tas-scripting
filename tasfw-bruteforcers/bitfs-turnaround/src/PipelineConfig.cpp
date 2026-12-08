@@ -394,6 +394,11 @@ fs::path PipelineConfig::PassFile(const std::string& stageName, int pass) const
 	return outputDirectory / "solutions" / (stageName + ".oscillation" + std::to_string(pass) + ".json");
 }
 
+fs::path PipelineConfig::RunsDirectory() const
+{
+	return outputDirectory / "runs";
+}
+
 void PipelineConfig::SetStart(const std::string& spec)
 {
 	std::string name = spec;
@@ -424,7 +429,7 @@ Configuration PipelineConfig::ScattershotConfiguration(const StageConfig& stage)
 	config.StartFrame = int(stage.startFrame);
 	config.TotalThreads = threads;
 	config.M64Path = stage.m64 ? *stage.m64 : m64;
-	config.CsvOutputDirectory = (outputDirectory / "").string(); // Scattershot appends the file name
+	config.CsvOutputDirectory = (RunsDirectory() / "").string(); // Scattershot appends the file name
 	config.ResourcePaths = DllPaths();
 	return config;
 }

@@ -252,9 +252,10 @@ and the run's wall time at 10% over the same run without it (docs/performance.md
 
 ### Settings, log and first start
 
-`analysis/visualizer_settings.json` keeps the refresh rate, the port, the cap
+`analysis/visualizer/visualizer_settings.json` keeps the refresh rate, the port, the cap
 (`maxSegments`) and whether the panels show. The Autoscale and Equal scale boxes are not
-saved; both are ticked at every start. The log is `analysis/visualizer.log`.
+saved; both are ticked at every start. The log is `analysis/visualizer/visualizer.log`.
+The viewer makes the folder when it starts.
 
 On its first start the viewer makes `analysis/.venv`, installs `requirements.txt` into it,
 and starts itself again from there; a small window says so meanwhile. It installs again
