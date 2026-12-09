@@ -32,6 +32,14 @@ float BitfsDrMetrics::TurnaroundClearance(float normalX, float normalY, float no
     return height - Scattershot_BitfsDr::LavaHeight;
 }
 
+float BitfsDrMetrics::EquilibriumClearance(float normalX, float normalZ, float pyramidY)
+{
+    // Where the goal (x, 500, z) over its length is the normal: x and z are 500 times the
+    // normal's over its y. Mario standing there, the turnaround's height with no speed.
+    const float normalY = std::sqrt(1.0f - normalX * normalX - normalZ * normalZ);
+    return TurnaroundClearance(normalX, normalY, normalZ, 500.0f * normalX / normalY, 500.0f * normalZ / normalY, 0, 0.0f, 0.0f, pyramidY, 0.0f);
+}
+
 // The pyramid's own step (approach_by_increment in the tilting pyramid's behavior): toward
 // the goal by the whole increment while the goal is at least that far, else onto it.
 float BitfsDrMetrics::StepToward(float goal, float value, float increment)

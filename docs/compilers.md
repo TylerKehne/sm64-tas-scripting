@@ -363,13 +363,17 @@ their optional inputs through one `tasfw::testing::Env`
 `_CRT_SECURE_NO_WARNINGS` for its consumers. Do not fork to `_dupenv_s`, and do not put the
 define in a header: it has to precede the first CRT include of the translation unit.
 
-### Windows headers: `near` and `far` are macros
+### Windows headers: `near`, `far` and `small` are macros
 
 `<windows.h>` (which `LibSm64.hpp` brings in on Windows) defines `near` and `far` as empty
 macros for 16-bit compatibility, so a variable or parameter of either name is a syntax
 error on MSVC and clang-cl (`BitFsAreFixer::execution` once had a `for (bool near : ...)`),
 while GCC and Clang on Linux accept it. Name such things something else (`farSide` in
-`BitFsAreFixer::StepsReversibly`).
+`BitFsAreFixer::StepsReversibly`). The same headers define `small` as `char` (in
+`rpcndr.h`), so `const double small = ...` reads as `const double char` and MSVC stops
+with C2632, "'double' followed by 'char' is illegal" (2026-12-08: the sweep's lava check in
+`Sweep.cpp`, which gets the headers through the scripts' headers; the variable is
+`lesser` there).
 
 ### CI's newer compilers warn inside dependency headers
 

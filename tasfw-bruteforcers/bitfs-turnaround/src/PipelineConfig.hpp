@@ -49,11 +49,13 @@ struct StageConfig
 };
 
 // "sweep" at the top level (README.md, "Sweeps"; the maintainer, 2026-12-08): one start of
-// bitfs-turn as many runs of the pipeline, a run for each tilt in a range, everything else
-// in the config the same. A run has a window, 0.02 of tilt wide. The config's target normal
-// reaches one tilt in a window, the window target; the other tilts a window is tested at
-// lie `spacing` apart from it, and a run at one of them has its target normal moved on
-// `axis` by the difference. Sweep.hpp works the runs out; main.cpp makes them.
+// bitfs-turn as many runs of the pipeline, a run for each tilt in a range, and for each
+// axis difference in a range when the block has one, everything else in the config the
+// same. A run has a window, 0.02 of tilt wide. The config's target normal reaches one tilt
+// in a window, the window target; the other tilts a window is tested at lie `spacing`
+// apart from it, and a run at one of them has both axes of its target normal moved by half
+// the difference, which leaves the axis differences a crossing can have where they were.
+// Sweep.hpp works the runs out; main.cpp makes them.
 struct SweepConfig
 {
 	bool enabled = false; // true: bitfs-turn runs the sweep; false: one run of the stages, as with no "sweep" at all
@@ -61,12 +63,23 @@ struct SweepConfig
 	double minWindow = 0; // the lowest window's floor
 	double maxWindow = 0; // the highest window's floor; the windows lie 0.02 apart from the lowest
 	double spacing = 0;   // the tilts tested in a window: the window target and every tilt this far apart from it inside the window; 0: the window target alone
-	std::string axis;     // "x" or "z": the axis of the target normal a run moves to test a tilt other than the window target
 	// The stages whose tilt the sweep sets, in the config's order, each with its offset from
 	// the run's window floor. An oscillation stage at offset o gets "startXzSum" and
 	// "minXzSum" at the floor plus o and "maxExitXzSum" 0.02 above them; the fixer gets its
 	// "minXzSum" there. A stage that is not named keeps the tilt the config gives it.
 	std::vector<std::pair<std::string, double>> windows;
+	// The axis differences each tilt is run at (optional, the three keys together): from
+	// minAxisDiff to maxAxisDiff, 0.02 apart. The oscillation stages named in axisDiffs, in
+	// the config's order, get "minCrossingAxisDiff" at the run's difference plus their
+	// offset. Without them a run is made at each tilt once, with the stages' own settings.
+	double minAxisDiff = 0;
+	double maxAxisDiff = 0;
+	std::vector<std::pair<std::string, double>> axisDiffs;
+	// A run is skipped, not made, when an oscillation stage it sets the window of cannot hand
+	// over above the lava: when the equilibrium point of the highest crossing the stage could
+	// hand over is more than this many units under the lava's surface (Sweep.hpp,
+	// SweepHandOverHeight). Absent: no run is skipped.
+	std::optional<double> skipUnderLava;
 };
 
 // "sweepRun" at the top level: what a sweep writes into the config of each of its runs, so
@@ -76,7 +89,7 @@ struct SweepConfig
 struct SweepRunLabel
 {
 	std::string sweep; // the sweep: its name and the time it started
-	std::string run;   // the run in it: its number, its window's floor and the tilt it tests
+	std::string run;   // the run in it: its number, its window's floor, the tilt it tests and, in a sweep with a range of axis differences, its difference
 };
 
 struct PipelineConfig

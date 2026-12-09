@@ -139,8 +139,7 @@ public:
 
 	bool execution() override
 	{
-		LongLoad(_startFrame);
-		Save(); // every replay below returns here by a load, not by playing the movie again
+		LongLoad(_startFrame); // leaves a save here (its own, or the run's start), to which every replay below returns by a load
 		CustomStatus.solutions.reserve(_diffs.size());
 		for (const M64Diff* diff : _diffs)
 		{

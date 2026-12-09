@@ -1009,6 +1009,7 @@ public:
     float marioZ = 0;
     int16_t faceYaw = 0;
     float ySpeed = 0;
+    uint32_t squishAction = 0; // his action on that frame, as leaveAction is his action before the departure
     // His velocity over the ground on that frame (MarioXzVelocity.hpp; the maintainer,
     // 2026-12-07): its x and z as the game has them, then its speed and its direction. In a
     // fall the strain moves him sideways, so this is where he goes, which his forward speed

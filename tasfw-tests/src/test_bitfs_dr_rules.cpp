@@ -44,6 +44,45 @@ TEST_CASE("dr-oscillations: the turnaround clearance refuses the roots whose end
 	CHECK(BitfsDrMetrics::TurnaroundClearance(-0.389f, 0.839f, 0.323f, px - 282.0f, pz + 166.0f, -25530, 0.0f, px, py, pz) == doctest::Approx(10.3f).epsilon(0.3));
 }
 
+// The face's height at a normal's equilibrium point, which the sweep's lava check measures a
+// crossing by (README.md, "Sweeps"). There Mario stands 500 times the normal's x and z over
+// its y from the pyramid's position, and the face's plane gives 346 + 307 / ny - 500 / ny^2
+// above the lava: the position is 154 under the lava, the top 307 above the position.
+TEST_CASE("dr-oscillations: the face's height at a normal's equilibrium point")
+{
+	const float py = -3225.0f;
+	const auto closedForm = [](double nx, double nz)
+	{
+		const double ny = std::sqrt(1 - nx * nx - nz * nz);
+		return 346 + 307 / ny - 500 / (ny * ny);
+	};
+
+	// Flat, the top is 153 above the lava, wherever Mario stands.
+	CHECK(BitfsDrMetrics::EquilibriumClearance(0.0f, 0.0f, py) == doctest::Approx(153.0f).epsilon(1e-5));
+
+	// The cells of the final oscillation at three window targets of the sweep of 2026-12-08,
+	// the tilts 0.638, 0.658 and 0.678 at the axis difference 0.408: the first is 8.3 above
+	// the lava and handed over 37 crossings, the other two are 1.3 and 11.6 under it and
+	// handed over none.
+	const float cells[][2] = {
+		{ -0.114964161f, -0.523210417f },
+		{ -0.124964161f, -0.533210417f },
+		{ -0.134964161f, -0.543210417f },
+	};
+	for (const auto& cell : cells)
+		CHECK(BitfsDrMetrics::EquilibriumClearance(cell[0], cell[1], py) == doctest::Approx(closedForm(cell[0], cell[1])).epsilon(1e-4));
+	CHECK(BitfsDrMetrics::EquilibriumClearance(cells[0][0], cells[0][1], py) == doctest::Approx(8.34f).epsilon(1e-3));
+
+	// The height depends on the normal's x and z through their squares alone: the signs and
+	// which axis is the larger do not change it.
+	const float h = BitfsDrMetrics::EquilibriumClearance(-0.2f, -0.45f, py);
+	CHECK(BitfsDrMetrics::EquilibriumClearance(0.2f, 0.45f, py) == doctest::Approx(h).epsilon(1e-4));
+	CHECK(BitfsDrMetrics::EquilibriumClearance(0.45f, -0.2f, py) == doctest::Approx(h).epsilon(1e-4));
+
+	// A steeper normal stands lower.
+	CHECK(BitfsDrMetrics::EquilibriumClearance(-0.2f, -0.46f, py) < h);
+}
+
 // The speed rule (the maintainer's form of 2026-10-10, held to the regime on 2026-10-18, the
 // scope a setting since 2026-10-19; ROADMAP 4.6 and 4.12): a crossing must beat the one two
 // before it, in speed and in its probed downhill peak, whatever the tilt did between, where

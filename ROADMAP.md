@@ -602,10 +602,13 @@ Goal: finish the thing the framework was built for.
       2026-10-03). Later asks of the maintainer are built as well: text values in
       categorical columns (2026-10-06); counts and ranges that follow the filter (2026-10-13
       and 2026-10-17, the ranges changed 2026-12-07); an equal scale, and one redraw after a
-      resize (2026-12-04); since 2026-12-07, arrows drawn from Mario's velocity over the
-      ground, and a zoom that is kept while Autoscale is unticked; and, since 2026-12-08,
-      the arrows' length set in each window, in both viewers, with every arrow ending at
-      Mario's position. CI renders a sample headless with `--once`. docs/viewers.md is the
+      resize (2026-12-04); since 2026-12-07, a zoom that is kept while Autoscale is
+      unticked; and, since 2026-12-08, the arrows' length set in each window, in both
+      viewers, with every arrow ending in a head whose tip is at Mario's position and
+      which is a third of its arrow, so it never hides the arrow's length, and
+      Arrows buttons in each window that draw Mario's facing and forward speed, at start,
+      or his velocity over the ground; and the panel's columns in groups that open and
+      close. CI renders a sample headless with `--once`. docs/viewers.md is the
       spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 
@@ -650,14 +653,19 @@ goals are (status as stated by the maintainer, 2026-09-08):
       closed (2026-11-22). A setup has at most about 2,300 cells of the normal. Since
       2026-11-23 `oneCell` holds a run's hand-overs to one cell, the first whose difference
       is `minCrossingAxisDiff` or more. Since 2026-12-08 `bitfs-turn` makes a sweep over
-      the tilt (the config's `sweep`; README.md, "Sweeps"): the whole pipeline once for
-      each tilt, each run a process with its own folder, config and log, published like
-      any run.
+      the tilt and the axis difference (the config's `sweep`; README.md, "Sweeps"): the
+      whole pipeline once for each pair, each run a process with its own folder, config
+      and log, published like any run. A run whose final oscillation could hand over only
+      under the lava is skipped (`skipUnderLava`): the tilt and the difference give the
+      crossing's normal, and with it the height of its equilibrium point. That height is
+      why `dr-final` found nothing from the tilt 0.653 up in the first official sweep.
       *Open:* slot 83, the other pyramid, needs its own way in, and the stages other than
       `dr` still read slot 84 when this was written. For the sweep: the first one by an
-      official build, with its publishes; why `dr-final` found nothing in the windows
-      from 0.65 up in a local sweep; what it does not vary yet (`minCrossingAxisDiff`,
-      the seed, and the settings 4.12 left unmeasured: the moves' weights,
+      official build, started 2026-12-08, to be checked once it has ended (which runs
+      gave solutions, and that every ending is in the store); the lava check's margin,
+      since `dr-final` handed over nothing where the point was 2.7 or less above the
+      lava, and the committed 20 skips only from 20 under; what it does not vary yet (the
+      seed, and the settings 4.12 left unmeasured: the moves' weights,
       `maxOscillations`, the rest's tilt, the speed rule); picking up a stopped sweep; a
       second try of a refused publish; the viewer's tabs in a long sweep; the squish
       cancels by approach in its table. And whether the error pair within a cell changes
@@ -674,14 +682,25 @@ goals are (status as stated by the maintainer, 2026-09-08):
       (`analysis/db_viewer.py`); the official build with the rerun; the store on Cloudflare
       R2 with `mirror`, `retract` and `merge`; and the bully pushes (4.31). Built after
       them: the viewer's launcher and store window, one copy of each squish cancel in the
-      store, the pipeline's own `publish` as an ending stage ends, and Mario's velocity over
-      the ground in the rows, with the pipeline's movie export removed (2026-12-07).
+      store, the pipeline's own `publish` as an ending stage ends, Mario's velocity over
+      the ground in the rows, with the pipeline's movie export removed (2026-12-07), and
+      no second copy of a published run: `publish` removes the run's solutions file once
+      the store has it (2026-12-08). The pipeline's own publish by a real official build
+      first worked in the sweep of that day, from its run 8 on; the runs before were
+      refused and published by hand. Since that day the viewer's panel also filters on a
+      push's distance and angle, and the `runs` table has each run's config as JSON,
+      without its comments, for queries on its settings. The pushes stay a list in the
+      row, not a table of their own (the maintainer, 2026-12-09), and the store has two
+      macros that give a push's distance and angle from its number, which the panel's
+      queries use since that day in place of a join to the table of pushes.
       *Open:* the check of a reader's key, which comes last; the rest of the week's test of
-      R2; tests in CI for `sc_db.py` and the database viewer; a first publish from the
-      pipeline by a real official build; the panel's ranges under a wide filter and the
-      stored rows that lack the velocity columns, both the maintainer's to decide; the
-      duplicate check read from a mirror; and Linux, where none of it has run. The file has
-      the rest under the "Open:" of each part.
+      R2; tests in CI for `sc_db.py` and the database viewer; `publish`'s refusal that
+      takes any failure of git for a missing commit; `scripts/ending_coverage.py` on a
+      published run, whose solutions file is gone, so it would have to read the store;
+      a band of push angles that goes round from 32767 to -32768, which the panel cannot
+      filter; the panel's ranges under a wide filter, the maintainer's to decide; the
+      duplicate check read from a mirror; and Linux, where none of it has run. The file
+      has the rest under the "Open:" of each part.
       [Detail](docs/roadmap/4.7-solutions-database.md).
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point
       precise target values from a sufficiently close starting movie. Taken up 2026-09-21,
@@ -921,30 +940,24 @@ goals are (status as stated by the maintainer, 2026-09-08):
       is exact against the game over a million frames with 37,522 START presses, and again
       with the bully on Mario. The ending's dive recover then lands on the corner (4.11).
       [Detail](docs/roadmap/4.22-corner-and-pause.md).
-- [ ] **4.23 The replay check on the game runs on one copy of it.** Found 2026-10-13
-      timing the dr stage's rewind, which the maintainer found slow next to the
-      oscillation passes. Gathering the rewind's solutions is not the cost: 0.004 s for
-      about 910 of them with the pools in memory, 0.23 s read back from the pool files.
-      The cost is what follows every corner stage with many solutions. `VerifyOnGame`
-      replays each one on the game and on a corner, one solution after another on one
-      copy of each, and the game's replay takes 2.2 s for 912 solutions (about 210
-      frames each at about 11 µs a frame), where the four oscillation passes before it
-      took about 7 s together. The export used to replay them on the game a second time
-      (3.0 s) and now replays them on the corner (1.2 s;
-      docs/performance-changelog.md). Still to do: split the game's replay check across
-      several copies of the game, which would take about 0.15 s with 16. An all-corner run
-      loads one copy (`main.cpp`, `BuildResources`).
-      Since 2026-12-04 a stage can turn the check off, `"replayOnGame": false` (the
-      maintainer, for the time it takes), and the solutions database records which
-      squish cancels were played on the game (`checkedOnGame`). The committed config
-      leaves it on. On an ending that kept 100,000 squish cancels the check took
-      668.4 s on one copy of the game and one corner, where the search took 352 s
-      and the bully pushes after the check 11.3 s on 16 corners (4.31). The pushes
-      were first worked out on a copy of the game for each thread, and those copies were
-      measured for this item: on 16 threads the 15 extra copies took about 106 MB of
-      memory, 7 MB each, and a small run started no slower with them (5.4 to 5.6 s,
-      against 5.1 to 5.7 s with one copy). The pushes now run on the stage's own
-      resources, so an all-corner run loads one copy again.
+- [ ] **4.23 The replay check on the game takes time.** Found 2026-10-13 timing the dr
+      stage's rewind. A corner stage's check plays every solution on the game and on a
+      corner before it counts (`VerifyOnGame`), on one copy of each. Played one solution
+      after another from the start frame, it took 668.4 s on an ending that kept 100,000
+      squish cancels, where the search took 352 s. Since 2026-12-04 a stage can turn it
+      off, `"replayOnGame": false` (the maintainer); the committed config leaves it on.
+      Since 2026-12-08 the check plays the solutions' inputs as a tree: a frame that
+      several solutions play alike is played once, and the check goes back, by a load,
+      only to where they part. On 37,928 squish cancels of one run it took 6.6 s where
+      the old check took 290 s, and every reading was the same as the old check's. The
+      check saves at those points itself: with the framework's saves alone it took 19 to
+      35% longer on the game, with the cost model on.
+      The Tier D corner row counts the check's run on a corner, which now makes 2 more
+      saves, 5 fewer frame advances and 2 fewer loads; the maintainer chose to re-baseline
+      it, and it was (2026-12-08). *Left:* the check is to be measured on a whole ending.
+      The first plan, the check split across copies of the game, would now gain little.
+      *Done when* a whole ending's check is measured.
+      [Detail](docs/roadmap/4.23-replay-check.md).
 - [ ] **4.24 A row forced into the CSV while the CSV is off prints a write error.** Found
       2026-11-20 running the ending with `csvSamplePeriod` 0. A script can force a row
       into the CSV (`ForceAddToCsv`; the ending forces its departures, its catches and
@@ -1415,8 +1428,9 @@ Not scheduled. Listed so decisions in earlier phases do not paint us into a corn
   kept as templates the generator fills in, not as strings in the script.
 - **A cancellation handler that exports solutions** (from 4.2's close, 2026-09-19). An
   interrupted stage writes nothing: solutions are saved when the stage returns
-  (`main.cpp`), and nothing handles Ctrl+C, so a million-shot stage killed with 900
-  solutions in memory loses them all. The design as discussed: a stop request on
+  (`main.cpp`), and a run does not handle Ctrl+C, so a million-shot stage killed with 900
+  solutions in memory loses them all. (A sweep catches Ctrl+C only to record the run it
+  was on as stopped: README.md, "Sweeps".) The design as discussed: a stop request on
   `Scattershot`, an atomic flag each thread reads in the per-shot stop check it already
   makes beside the shot and solution counts (in deterministic mode inside the queued turn,
   so every thread stops at the same round); the pipeline sets it from a SIGINT handler,

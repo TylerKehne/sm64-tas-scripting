@@ -18,6 +18,9 @@ add_library(tasfw-bitfs-pipeline STATIC
 )
 target_include_directories(tasfw-bitfs-pipeline PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(tasfw-bitfs-pipeline PUBLIC tasfw::core tasfw::resources tasfw::scattershot nlohmann_json::nlohmann_json)
+# The sweep's lava check takes its heights from the oscillation stage's own geometry
+# (BitfsDrMetrics::EquilibriumClearance) and the pyramid's position from BitFsObjects.hpp.
+target_link_libraries(tasfw-bitfs-pipeline PRIVATE tasfw::scripts_scattershot_bitfs_dr)
 target_compile_features(tasfw-bitfs-pipeline PUBLIC cxx_std_23)
 add_library(tasfw::bitfs_pipeline ALIAS tasfw-bitfs-pipeline)
 add_optimization_flags(tasfw-bitfs-pipeline)

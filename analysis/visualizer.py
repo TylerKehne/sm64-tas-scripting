@@ -26,7 +26,11 @@ viewer (db_viewer.py) uses too. So are the plot's equal scale, ticked at start, 
 unit is as long across the plot as up it (a run's fixed view always is), its redraw after
 a resize, which waits until the resize has ended, and the Arrow length box, which sets how
 far behind Mario's position every tab's arrows begin: 0.5 of the speed at start, 1 for
-the whole velocity, 0 for the dots alone. A redraw sets the plot's view only while
+the whole speed, 0 for the arrowheads alone. The Arrows buttons choose what every tab's arrows
+show: Facing, at start, draws the run's angle and speed columns, Mario's facing and forward
+speed unless the run names others; Velocity draws his velocity over the ground, MarioXzYaw
+and MarioXzSpd, and a state with no velocity by the way he faces. The bins are by those columns, so a change reads every tab's CSV again from
+its start, as a filter change reads its tab's. A redraw sets the plot's view only while
 Autoscale is ticked: to the run's fixed view, or fitted to the arrows. Unticked, a zoom or a
 pan stays through every redraw. docs/viewers.md is the two viewers' spec.
 
@@ -60,7 +64,7 @@ import threading
 import time
 from pathlib import Path
 
-from viewer_shared import (ARROW_LENGTH, FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, ArrowLength, Arrows, FilterPanel,
+from viewer_shared import (ARROW_LENGTH, FACET_VALUES_CAP, FILTER_GRAMMAR, HEX_CELL, ArrowLength, Arrows, ArrowSource, FilterPanel,
                            format_filter, format_number, hex_number, number, parse_filter, redraw_when_resized, set_equal_scale)
 
 HERE = Path(__file__).resolve().parent
@@ -72,6 +76,19 @@ DEFAULT_SETTINGS = {"refreshSeconds": 5.0, "port": 47323, "maxSegments": 200000,
 IDLE_LIMIT_SECONDS = 600  # headless: give up on a run that stopped growing without its finished flag
 REDRAW_SHARE = 0.05  # a redraw may take this share of the interval before it: the interval stretches to keep it
 COST_WINDOW_SECONDS = 30  # the window's CPU readout averages over this long
+VELOCITY_COLUMNS = ["MarioXzYaw", "MarioXzSpd"]  # the arrows' direction and speed under Velocity: Mario's velocity over the ground, as the stages write it
+# The filter panel's groups and their columns in order, as the stages' CSVs name them (the
+# maintainer, 2026-12-08). A tab shows the groups its CSV has columns of; a column named in none
+# goes into the panel's last group, "Other columns".
+FILTER_GROUPS = [
+    ("Search", ["Shot", "Frame", "Sampled", "Phase", "Move"]),
+    ("Mario", ["MarioX", "MarioY", "MarioZ", "MarioFYaw", "MarioFSpd", "MarioXzYaw", "MarioXzSpd", "MarioXVel", "MarioZVel", "MarioYVel",
+               "MarioAction"]),
+    ("Pyramid", ["PlatNormX", "PlatNormY", "PlatNormZ", "XzSum", "StepsX", "StepsZ"]),
+    ("Oscillation", ["Oscillation", "Crossing"]),
+    ("Approach, leave and fall", ["Approach", "Boosted", "LeaveAction", "Departed", "SquishEdgeDist", "CeilingStop"]),
+    ("Squish probe", ["SquishCancel", "Catch", "ProbeAction", "ProbeSpeed", "ProbeHeight"]),
+]
 
 
 def next_interval(refresh, redraw_seconds):
@@ -221,6 +238,7 @@ class RunData:
         self.csv_path = Path(self.params["csv"])
         self.title = self.params.get("title") or self.csv_path.name
         self.columns = [self.params.get(k, d) for k, d in (("x", "MarioZ"), ("y", "MarioX"), ("angle", "MarioFYaw"), ("speed", "MarioFSpd"))]
+        self.facing = self.columns[2:]  # the arrows' direction and speed under Facing, the run's own; set_arrows chooses
         self.base_bins = [float(self.params.get(k, d)) for k, d in (("binX", 0.1), ("binY", 0.1), ("binAngle", 16), ("binSpeed", 0.1))]
         self.filter = {}
         for f in self.params.get("filters", []):  # an open bound is an absent key
@@ -314,6 +332,19 @@ class RunData:
         self.reset()
         return None
 
+    def set_arrows(self, velocity):
+        """What the arrows show: Mario's velocity over the ground (VELOCITY_COLUMNS), or the
+        run's angle and speed columns, his facing and forward speed unless the run names
+        others. Under Velocity a state with no velocity is drawn and binned by the run's
+        angle column, so that his head points the way he faces (the maintainer, 2026-12-08).
+        The bins are by those columns, so a change re-reads the CSV from its start, as a
+        filter change does. A CSV without the columns is an error until the choice changes
+        back."""
+        columns = self.columns[:2] + (VELOCITY_COLUMNS if velocity else self.facing)
+        if columns != self.columns:
+            self.columns = columns
+            self.reset()
+
     def _read_params(self):
         with open(self.params_path, encoding="utf-8") as f:
             params = json.load(f)
@@ -365,8 +396,10 @@ class RunData:
         return changed
 
     def _index(self):
-        names = [self.header.index(c) if c in self.header else None for c in self.columns]
-        missing = [c for c, i in zip(self.columns, names) if i is None]
+        # Under Velocity a state with no velocity points the way he faces: the run's facing too.
+        wanted = self.columns + (self.facing[:1] if self.columns[2:] == VELOCITY_COLUMNS else [])
+        names = [self.header.index(c) if c in self.header else None for c in wanted]
+        missing = [c for c, i in zip(wanted, names) if i is None]
         filters = []  # (column index, least, greatest, the numbers allowed, the texts allowed; both empty: any)
         for column, part in self.filter.items():
             if column in self.header:
@@ -388,6 +421,7 @@ class RunData:
         self.indices = {
             "shot": self.header.index("Shot"), "frame": self.header.index("Frame"),
             "x": names[0], "y": names[1], "angle": names[2], "speed": names[3], "filters": filters,
+            "facing": names[4] if len(names) > 4 else None,  # under Velocity, the direction of a state with no velocity
         }
         self.lo = [None] * len(self.header)
         self.hi = [None] * len(self.header)
@@ -486,6 +520,8 @@ class RunData:
                 self.skipped += 1
                 continue
             x, y, angle, speed = values[i["x"]], values[i["y"]], values[i["angle"]], values[i["speed"]]
+            if speed == 0 and i["facing"] is not None:  # no velocity, so no direction of his own (the game gives 0)
+                angle = values[i["facing"]]  # his head points the way he faces (the maintainer, 2026-12-08)
             key = self._key(x, y, angle, speed)
             old = self.table.get(key)
             if old is None or shot >= old[0]:  # the newest shot keeps the bin, the later row within it
@@ -545,8 +581,9 @@ class RunData:
 
 class Plot:
     """The R script's vector field: an arrow per bin (viewer_shared.Arrows) from behind the
-    block along the run's angle column, its length set by the speed column (Mario's velocity
-    over the ground in the pipeline's runs) and the window's arrow length, its color the shot
+    block along the tab's angle column, its length set by the speed column (Mario's facing
+    and forward speed, or his velocity over the ground, as the window's Arrows buttons
+    choose) and the window's arrow length, its color the shot
     that found it (orange for the oldest, green for the newest; one shot alone is all newest,
     so green) and its alpha the frame (late frames fade). The plot is square to its units
     under the equal scale, and always under a run's fixed view.
@@ -574,6 +611,7 @@ class Plot:
                 view = data.view
                 self.axes.set_xlim(view["x"] - view["width"] / 2, view["x"] + view["width"] / 2)
                 self.axes.set_ylim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
+                self.arrows.view_set()  # the zoom is counted from it
                 self.scaled = True
             self.axes.set_aspect("equal", adjustable="box")
         else:
@@ -716,7 +754,7 @@ class RunTab:
         self.frame = tk.Frame(notebook)
         self.paned = ttk.PanedWindow(self.frame, orient=tk.HORIZONTAL)  # the panel beside the plot, a sash between
         self.paned.pack(fill=tk.BOTH, expand=True)
-        self.panel = FilterPanel(self.paned, data, lambda spec: on_filter(self, spec))
+        self.panel = FilterPanel(self.paned, data, lambda spec: on_filter(self, spec), FILTER_GROUPS)
         plot = tk.Frame(self.paned)
         self.paned.add(plot, weight=1)
         self.show_filters(show_filters)
@@ -769,6 +807,8 @@ class Viewer:
         tk.Checkbutton(bar, text="Equal scale", variable=self.equal, command=self.equal_changed).pack(side=tk.LEFT, padx=(0, 8))
         self.arrow_length = ArrowLength(bar, self.length_changed, lambda text: self.status.config(text=text))  # 0.5 at every start
         self.arrow_length.frame.pack(side=tk.LEFT, padx=(0, 8))
+        self.arrow_source = ArrowSource(bar, self.arrows_changed)  # Facing at every start
+        self.arrow_source.frame.pack(side=tk.LEFT, padx=(0, 8))
         self.show_filters = tk.BooleanVar(value=bool(settings["showFilters"]))
         tk.Checkbutton(bar, text="Filters", variable=self.show_filters, command=self.toggle_filters).pack(side=tk.LEFT, padx=(0, 8))
         tk.Button(bar, text="Close tab", command=self.close_tab).pack(side=tk.LEFT, padx=(0, 8))
@@ -799,6 +839,7 @@ class Viewer:
             log.error("cannot open %s: %s", params_path, e)
             self.status.config(text=f"cannot open {params_path}: {e}")
             return
+        data.set_arrows(self.arrow_source.velocity)  # nothing read yet: this only names the columns
         tab = RunTab(self.notebook, data, self.apply_filter, self.show_filters.get())
         self.tabs.append(tab)
         self.notebook.add(tab.frame, text=data.title)
@@ -854,13 +895,27 @@ class Viewer:
         if error:
             log.warning("%s: %s", tab.data.title, error)
             return error
-        self.status.config(text=f"reading {tab.data.csv_path.name} from its start under the filter")
+        self.read_again(tab, "under the filter")
+        log.info("%s: filter '%s'", tab.data.title, format_filter(tab.data.filter, tab.data.format))
+        return None
+
+    def arrows_changed(self, velocity):
+        """The Arrows buttons changed: every tab reads its CSV again, binned by the new
+        direction and speed. The selected tab reads it now, the others at the next tick."""
+        for tab in self.tabs:
+            tab.data.set_arrows(velocity)
+        tab = self.current()
+        if tab:
+            self.read_again(tab, "for its arrows by " + ("velocity" if velocity else "facing"))
+        log.info("arrows by %s", "velocity" if velocity else "facing")
+
+    def read_again(self, tab, why):
+        """Read a tab's CSV from its start now, after a change that reset it, and redraw it."""
+        self.status.config(text=f"reading {tab.data.csv_path.name} from its start {why}")
         self.root.update_idletasks()
         if tab.data.poll():
             tab.data.coarsen(int(self.settings["maxSegments"]))
         self.redraw_current()
-        log.info("%s: filter '%s'", tab.data.title, format_filter(tab.data.filter, tab.data.format))
-        return None
 
     def equal_changed(self):
         """The Equal scale box changed: every tab is drawn again, the selected one now and each
