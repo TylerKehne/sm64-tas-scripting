@@ -105,7 +105,7 @@ namespace
 			{ "probeNormX", data.probeNormalX }, { "probeNormZ", data.probeNormalZ },
 			// Mario on the frame before the squish, for the coverage report (scripts/ending_coverage.py).
 			{ "marioX", data.marioX }, { "marioY", data.marioY }, { "marioZ", data.marioZ },
-			{ "faceYaw", double(data.faceYaw) }, { "ySpeed", data.ySpeed },
+			{ "faceYaw", double(data.faceYaw) }, { "ySpeed", data.ySpeed }, { "squishAction", double(data.squishAction) },
 			// His velocity over the ground there: its x and z, its speed and its direction (MarioXzVelocity.hpp).
 			{ "xSpeed", data.xSpeed }, { "zSpeed", data.zSpeed }, { "xzSpeed", data.xzSpeed }, { "xzYaw", double(data.xzYaw) },
 			{ "edgeAlong", data.edgeAlong }, { "edgeOutside", data.edgeOutside },
@@ -229,8 +229,14 @@ namespace
 		std::shared_ptr<const BitfsCornerLevel> _level;
 	};
 
-	// Replays each solution from the start frame in a sandbox and reads, at its end, what the
-	// stages read: the same on either resource, so the two readings can be compared.
+	// Replays the solutions from the start frame and reads, at the end of each, what the stages
+	// read: the same on either resource, so the two readings can be compared.
+	//
+	// The solutions of a run share most of their inputs: they are the search's lineages, which
+	// part from each other a segment at a time. So the replay plays them as a tree (Tree below):
+	// a frame that several solutions play alike is played once, and the replay goes back, by a
+	// load, only to where they part. Replaying each solution from the start frame instead
+	// played 83 times the frames on 37,928 squish cancels of one run (ROADMAP 4.23).
 	class ReplayProbe : public TopLevelScript<Sm64Resource>
 	{
 	public:
@@ -246,49 +252,164 @@ namespace
 			float normal[3] = {};
 			bool operator==(const Probe&) const = default;
 		};
+
+		// The solutions' inputs as a tree. Each node is one frame's input. Its children are the
+		// inputs played on the next frame by the solutions that have played alike up to that
+		// node. Node 0 stands for the start frame itself and has no input. Built once, then
+		// walked on each resource.
+		struct Tree
+		{
+			struct Node
+			{
+				Inputs inputs;
+				uint32_t firstChild = 0;  // 0 for none: node 0 is never a child
+				uint32_t nextSibling = 0; // 0 for none
+				uint32_t firstEnd = 0;    // a solution whose inputs end on this node, plus 1; 0 for none
+				uint32_t solutions = 0;   // the solutions that play this node's input
+			};
+
+			int64_t startFrame = 0;
+			std::vector<Node> nodes;
+			std::vector<uint32_t> nextEnd; // for each solution: the next solution that ends on the same node, plus 1
+
+			// A solution plays its own input on every frame its diff has, and the movie's on the
+			// others, from the start frame to its diff's last frame, as Script::Apply plays it.
+			// The walk starts at the set's start frame, or at the first frame of a diff that
+			// begins before it.
+			Tree(const std::vector<SolutionRecord>& solutions, int64_t setStartFrame, const M64& m64)
+			{
+				startFrame = setStartFrame;
+				for (const SolutionRecord& solution : solutions)
+				{
+					if (!solution.m64Diff.frames.empty())
+						startFrame = std::min(startFrame, int64_t(solution.m64Diff.frames.begin()->first));
+				}
+				nodes.emplace_back();
+				nodes[0].solutions = uint32_t(solutions.size());
+				nextEnd.assign(solutions.size(), 0);
+				for (size_t i = 0; i < solutions.size(); i++)
+				{
+					const auto& frames = solutions[i].m64Diff.frames;
+					const int64_t end = frames.empty() ? setStartFrame : int64_t(frames.rbegin()->first) + 1;
+					auto own = frames.begin();
+					uint32_t node = 0;
+					for (int64_t frame = startFrame; frame < end; frame++)
+					{
+						Inputs inputs;
+						if (own != frames.end() && int64_t(own->first) == frame)
+							inputs = (own++)->second;
+						else
+						{
+							auto movie = m64.frames.find(uint64_t(frame));
+							inputs = movie != m64.frames.end() ? movie->second : Inputs(0, 0, 0); // TopLevelScript's default past the movie
+						}
+						uint32_t child = nodes[node].firstChild;
+						while (child != 0 && !(nodes[child].inputs == inputs))
+							child = nodes[child].nextSibling;
+						if (child == 0)
+						{
+							child = uint32_t(nodes.size());
+							Node added;
+							added.inputs = inputs;
+							added.nextSibling = nodes[node].firstChild;
+							nodes.push_back(added);
+							nodes[node].firstChild = child;
+						}
+						nodes[child].solutions++;
+						node = child;
+					}
+					nextEnd[i] = nodes[node].firstEnd;
+					nodes[node].firstEnd = uint32_t(i + 1);
+				}
+			}
+		};
+
 		class CustomScriptStatus
 		{
 		public:
-			std::vector<Probe> probes;
+			std::vector<Probe> probes; // by the solution's index
+			size_t read = 0;           // the solutions read
 		};
 		CustomScriptStatus CustomStatus = CustomScriptStatus();
 
-		ReplayProbe(int64_t startFrame, const std::vector<M64Diff>& diffs) : _startFrame(startFrame), _diffs(diffs) { }
+		ReplayProbe(const Tree& tree) : _tree(tree) { }
 		bool validation() override { return true; }
 		bool execution() override
 		{
-			MarioState* marioState = (MarioState*)(ReadState("gMarioStates"));
+			_marioState = (MarioState*)(ReadState("gMarioStates"));
 			Object* objectPool = (Object*)(ReadState("gObjectPool"));
-			Object* pyramid = &objectPool[84]; // level-specific index; AGENTS.md, known problems
-			LongLoad(_startFrame);
-			Save(); // every replay below returns here by a load, not by playing the movie again
-			for (const M64Diff& diff : _diffs)
-			{
-				ExecuteAdhoc([&]()
-					{
-						Apply(diff);
-						Probe probe;
-						probe.frame = GetCurrentFrame();
-						std::copy(marioState->pos, marioState->pos + 3, probe.pos);
-						std::copy(marioState->vel, marioState->vel + 3, probe.vel);
-						probe.forwardVel = marioState->forwardVel;
-						probe.action = marioState->action;
-						probe.faceYaw = marioState->faceAngle[1];
-						probe.floorHeight = marioState->floorHeight;
-						probe.normal[0] = pyramid->oTiltingPyramidNormalX;
-						probe.normal[1] = pyramid->oTiltingPyramidNormalY;
-						probe.normal[2] = pyramid->oTiltingPyramidNormalZ;
-						CustomStatus.probes.push_back(probe);
-						return true;
-					});
-			}
+			_pyramid = &objectPool[84]; // level-specific index; AGENTS.md, known problems
+			CustomStatus.probes.resize(_tree.nextEnd.size());
+			LongLoad(_tree.startFrame);
+			Walk(0);
 			return true;
 		}
-		bool assertion() override { return CustomStatus.probes.size() == _diffs.size(); }
+		bool assertion() override { return CustomStatus.read == _tree.nextEnd.size(); }
 
 	private:
-		int64_t _startFrame;
-		const std::vector<M64Diff>& _diffs;
+		const Tree& _tree;
+		MarioState* _marioState = nullptr;
+		Object* _pyramid = nullptr;
+
+		// Plays the tree on from `node`, whose input is the last one played. The solutions that
+		// end there are read; then each of its children is played once. Where it has several,
+		// every child but the one most solutions take is played in a sandbox, which returns to
+		// this frame by a load of the save made here; the most taken one goes on in place. A
+		// child played in a sandbox then has at most half its parent's solutions, so sandboxes
+		// inside sandboxes go at most log2(solutions) levels deep, however long the solutions are.
+		void Walk(uint32_t node)
+		{
+			while (true)
+			{
+				for (uint32_t end = _tree.nodes[node].firstEnd; end != 0; end = _tree.nextEnd[end - 1])
+					Read(end - 1);
+
+				uint32_t most = 0;
+				uint32_t children = 0;
+				for (uint32_t child = _tree.nodes[node].firstChild; child != 0; child = _tree.nodes[child].nextSibling)
+				{
+					children++;
+					if (most == 0 || _tree.nodes[child].solutions > _tree.nodes[most].solutions)
+						most = child;
+				}
+				if (children == 0)
+					return;
+				if (children > 1)
+				{
+					Save(); // the children part here: each sandbox below returns here by a load of it
+					for (uint32_t child = _tree.nodes[node].firstChild; child != 0; child = _tree.nodes[child].nextSibling)
+					{
+						if (child == most)
+							continue;
+						ExecuteAdhoc([&, child]()
+							{
+								AdvanceFrameWrite(_tree.nodes[child].inputs);
+								Walk(child);
+								return true;
+							});
+					}
+				}
+				AdvanceFrameWrite(_tree.nodes[most].inputs);
+				node = most;
+			}
+		}
+
+		// What the stages read, at the end of solution `index`.
+		void Read(size_t index)
+		{
+			Probe& probe = CustomStatus.probes[index];
+			probe.frame = GetCurrentFrame();
+			std::copy(_marioState->pos, _marioState->pos + 3, probe.pos);
+			std::copy(_marioState->vel, _marioState->vel + 3, probe.vel);
+			probe.forwardVel = _marioState->forwardVel;
+			probe.action = _marioState->action;
+			probe.faceYaw = _marioState->faceAngle[1];
+			probe.floorHeight = _marioState->floorHeight;
+			probe.normal[0] = _pyramid->oTiltingPyramidNormalX;
+			probe.normal[1] = _pyramid->oTiltingPyramidNormalY;
+			probe.normal[2] = _pyramid->oTiltingPyramidNormalZ;
+			CustomStatus.read++;
+		}
 	};
 
 	// --- tilt-target: TiltTargetShot, one pass ----------------------------------------------
@@ -1370,23 +1491,19 @@ size_t VerifyOnGame(const StageContext& context, SolutionSet& set)
 {
 	if (set.solutions.empty())
 		return 0;
-	std::vector<M64Diff> diffs;
-	diffs.reserve(set.solutions.size());
-	for (const SolutionRecord& record : set.solutions)
-		diffs.push_back(record.m64Diff);
-
 	Configuration config = context.pipeline.ScattershotConfiguration(context.stage);
 	M64 m64 = LoadMovie(config);
-	auto onGame = TopLevelScriptBuilder<ReplayProbe>::Build(m64).ImportResource(&context.game).Run(set.startFrame, diffs);
-	auto onCorner = TopLevelScriptBuilder<ReplayProbe>::Build(m64).ImportResource(context.resources[0]).Run(set.startFrame, diffs);
+	const ReplayProbe::Tree tree(set.solutions, set.startFrame, m64);
+	auto onGame = TopLevelScriptBuilder<ReplayProbe>::Build(m64).ImportResource(&context.game).Run(tree);
+	auto onCorner = TopLevelScriptBuilder<ReplayProbe>::Build(m64).ImportResource(context.resources[0]).Run(tree);
 	if (!onGame.asserted || !onCorner.asserted)
-		throw std::runtime_error("stage \"" + context.stage.name + "\": the replay check read " + std::to_string(onGame.probes.size()) + " solution(s) on the game and "
-			+ std::to_string(onCorner.probes.size()) + " on the corner, of " + std::to_string(diffs.size()));
+		throw std::runtime_error("stage \"" + context.stage.name + "\": the replay check read " + std::to_string(onGame.read) + " solution(s) on the game and "
+			+ std::to_string(onCorner.read) + " on the corner, of " + std::to_string(set.solutions.size()));
 
 	size_t dropped = 0;
 	std::vector<SolutionRecord> kept;
 	kept.reserve(set.solutions.size());
-	for (size_t i = 0; i < diffs.size(); i++)
+	for (size_t i = 0; i < set.solutions.size(); i++)
 	{
 		const ReplayProbe::Probe& g = onGame.probes[i];
 		const ReplayProbe::Probe& c = onCorner.probes[i];

@@ -57,7 +57,8 @@ ImportedCorner ImportCorner(LibSm64& game, const PipelineConfig& pipeline, const
 // A corner stage's solutions replayed on the game and on a corner, and what the stages
 // read compared at the end of each: Mario's position, speed, action, facing and floor
 // height, and the pyramid's normal. A solution that differs is dropped, with a line saying
-// which and how. Returns the number dropped.
+// which and how. Returns the number dropped. The solutions' inputs are played as a tree, so
+// a frame that several solutions play alike is played once (ROADMAP 4.23).
 size_t VerifyOnGame(const StageContext& context, SolutionSet& set);
 
 // The bully pushes that cancel each squish of an ending's solutions (ROADMAP 4.31; docs/

@@ -350,7 +350,7 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	if (root.contains("sweep"))
 	{
 		const json& block = RequireObject(root, "sweep", "the top level");
-		RejectUnknownKeys(block, { "enabled", "name", "minWindow", "maxWindow", "spacing", "axis", "windows" }, "sweep");
+		RejectUnknownKeys(block, { "enabled", "name", "minWindow", "maxWindow", "spacing", "windows", "minAxisDiff", "maxAxisDiff", "axisDiffs", "skipUnderLava" }, "sweep");
 		SweepConfig sweep;
 		sweep.enabled = Require<bool>(block, "enabled", "sweep");
 		sweep.name = Require<std::string>(block, "name", "sweep");
@@ -363,32 +363,46 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		sweep.spacing = Optional<double>(block, "spacing", 0.0, "sweep");
 		if (sweep.spacing != 0 && !(sweep.spacing >= 1e-6))
 			ConfigError("\"spacing\" in sweep is a difference of tilt: 0 for the window target alone, or 0.000001 and more");
-		sweep.axis = Optional<std::string>(block, "axis", "", "sweep");
-		if (sweep.spacing != 0 && sweep.axis != "x" && sweep.axis != "z")
-			ConfigError("\"axis\" in sweep must be \"x\" or \"z\": with a \"spacing\", a run that tests another tilt than the window target moves the target normal on that axis");
-		if (sweep.spacing == 0 && !sweep.axis.empty() && sweep.axis != "x" && sweep.axis != "z")
-			ConfigError("\"axis\" in sweep must be \"x\" or \"z\"");
+		// The stages a block of the sweep names, each with its offset, in the config's order.
+		auto namedStages = [&](const char* key, bool fixerToo, const char* what)
+		{
+			const json& listed = RequireObject(block, key, "sweep");
+			for (const auto& item : listed.items())
+			{
+				if (!item.key().empty() && item.key()[0] == '_')
+					continue;
+				if (!names.contains(item.key()))
+					ConfigError("\"" + std::string(key) + "\" in sweep names \"" + item.key() + "\", which is no stage of this config");
+				if (!item.value().is_number())
+					ConfigError("\"" + item.key() + "\" in sweep." + key + " must be a number: the stage's offset from the run's " + what);
+			}
+			std::vector<std::pair<std::string, double>> stages;
+			for (const StageConfig& stage : pipeline.stages)
+			{
+				if (!listed.contains(stage.name))
+					continue;
+				if (stage.type != "dr-oscillations" && !(fixerToo && stage.type == "are-fixer"))
+					ConfigError("\"" + std::string(key) + "\" in sweep names stage \"" + stage.name + "\", a " + stage.type + " stage: a sweep sets the " + what
+						+ " of oscillation stages (dr-oscillations)" + (fixerToo ? " and of the fixer (are-fixer)" : ""));
+				stages.emplace_back(stage.name, listed.at(stage.name).get<double>());
+			}
+			if (stages.empty())
+				ConfigError("\"" + std::string(key) + "\" in sweep names no stage, so every run of the sweep would be the same");
+			return stages;
+		};
+		sweep.windows = namedStages("windows", true, "window floor");
 
-		const json& windows = RequireObject(block, "windows", "sweep");
-		for (const auto& item : windows.items())
+		// A range of axis differences: the three keys together, or none of them.
+		if (block.contains("minAxisDiff") || block.contains("maxAxisDiff") || block.contains("axisDiffs"))
 		{
-			if (!item.key().empty() && item.key()[0] == '_')
-				continue;
-			if (!names.contains(item.key()))
-				ConfigError("\"windows\" in sweep names \"" + item.key() + "\", which is no stage of this config");
-			if (!item.value().is_number())
-				ConfigError("\"" + item.key() + "\" in sweep.windows must be a number: the stage's offset from the run's window floor");
+			sweep.minAxisDiff = Require<double>(block, "minAxisDiff", "sweep");
+			sweep.maxAxisDiff = Require<double>(block, "maxAxisDiff", "sweep");
+			if (!(sweep.minAxisDiff >= 0) || !(sweep.maxAxisDiff >= sweep.minAxisDiff) || !(sweep.maxAxisDiff < 1))
+				ConfigError("\"minAxisDiff\" and \"maxAxisDiff\" in sweep are the lowest and the highest axis difference the runs are made at, from 0 to under 1, the lowest first");
+			sweep.axisDiffs = namedStages("axisDiffs", false, "axis difference");
 		}
-		for (const StageConfig& stage : pipeline.stages)
-		{
-			if (!windows.contains(stage.name))
-				continue;
-			if (stage.type != "dr-oscillations" && stage.type != "are-fixer")
-				ConfigError("\"windows\" in sweep names stage \"" + stage.name + "\", a " + stage.type + " stage: a sweep sets the tilt of oscillation stages (dr-oscillations) and of the fixer (are-fixer)");
-			sweep.windows.emplace_back(stage.name, windows.at(stage.name).get<double>());
-		}
-		if (sweep.windows.empty())
-			ConfigError("\"windows\" in sweep names no stage, so every run of the sweep would be the same");
+		if (block.contains("skipUnderLava"))
+			sweep.skipUnderLava = Require<double>(block, "skipUnderLava", "sweep");
 		if (!pipeline.targetNx)
 			ConfigError("a sweep needs \"targetNx\" and \"targetNz\" at the top level: the window target is the tilt that normal reaches in a window");
 		if (sweep.enabled && root.contains("start"))
@@ -400,7 +414,7 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	if (root.contains("sweepRun"))
 	{
 		const json& block = RequireObject(root, "sweepRun", "the top level");
-		RejectUnknownKeys(block, { "sweep", "run", "window", "tilt" }, "sweepRun");
+		RejectUnknownKeys(block, { "sweep", "run", "window", "tilt", "axisDiff" }, "sweepRun");
 		pipeline.sweepRun = SweepRunLabel { Require<std::string>(block, "sweep", "sweepRun"), Require<std::string>(block, "run", "sweepRun") };
 		if (pipeline.sweep && pipeline.sweep->enabled)
 			ConfigError("the config has \"sweepRun\", so it is one run of a sweep, and an enabled \"sweep\" of its own: a sweep's run does not start another sweep");

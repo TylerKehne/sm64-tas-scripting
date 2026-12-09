@@ -4,6 +4,160 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-08: an arrowhead is a third of its arrow (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, through the code they share
+(`analysis/viewer_shared.py`). A head is a third as long as its arrow on the screen, 6
+points long at the most at every zoom, and 1 point times the zoom at the least. At the
+arrow length 0 every head is 6 points long (docs/viewers.md, "The arrows"). For a few
+hours before that, a head was 6 points long at the view the window sets, times the zoom,
+and the maintainer found the heads much too big. The table has that form too.
+
+The Agg render of 200,000 arrows like squish cancels, spread over 30 by 140 units, in a
+figure of 1,060 by 600 pixels, square to their units, fitted to them and then zoomed about
+the plot's middle. Each time is the median of seven renders. Three forms took turns in one
+session (2026-12-09): heads 6 points long at every zoom, as they were at first; 6 points
+times the zoom; and a third of the arrow. The scripts were exempt from Windows' power
+throttling (performance.md, "Noise control").
+
+| The zoom, at the arrow length 0.5 unless named | One colour, matplotlib 3.11.2 (the database viewer's): 6 points, times the zoom, a third | A colour each, matplotlib 3.9.4 (the viewer's): 6 points, times the zoom, a third |
+|---|---|---|
+| No zoom: the view the window sets | 782, 778, 740 ms | 585, 570, 549 ms |
+| 4 times in | 656, 830, 650 ms | 492, 634, 503 ms |
+| 50 times in | 413, 558, 422 ms | 251, 549, 260 ms |
+| 4 times out | 651, 517, 518 ms | 396, 342, 356 ms |
+| 50 times out | 685, 436, 444 ms | 388, 273, 283 ms |
+| No zoom, the arrow length 0 | 315, 314, 314 ms | 286, 286, 282 ms |
+| No zoom, the arrow length 1 | 918, 923, 890 ms | 656, 661, 648 ms |
+
+Against heads 6 points long at every zoom, a head a third of its arrow makes the render
+about 5% shorter at the view the window sets. Zoomed in it takes what it took, within 4%,
+and zoomed out it is 9 to 35% shorter. Heads 6 points times the zoom took 0.14 to 0.3 s
+longer zoomed in, and more than twice as long zoomed in 50 times on 3.9.4. Working out
+each head's length takes about 3 ms more at every draw of 200,000 arrows than placing
+heads of one size: 19 to 21 ms for both parts, which the times above include. Tier D was
+not run: its viewer rows follow two runs headless at the view the window sets, where the
+render is shorter than before.
+
+## 2026-12-08: under Velocity, a Mario with no velocity points the way he faces (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only. Under Velocity a state with no velocity
+takes its direction from his facing, in place of the 0 the game gives it, and is binned
+by it (docs/viewers.md, "The arrows").
+
+The viewer makes one more comparison for each row it reads. A whole read of a CSV of
+400,000 rows (116 MB, the first rows of an ending run of the sweep of 2026-12-08), before
+and after taking turns, five times each, median: under Facing 1.786 s before and 1.776 s
+after, under Velocity 1.839 s and 1.809 s. So no change shows.
+
+The database viewer's queries under Velocity take the direction from a `CASE` for every
+row. A Run of 2 million made-up rows in DuckDB's memory, binned, before and after taking
+turns, eleven times each: under Velocity a median of 0.164 s before and 0.188 s after,
+under Facing, whose SQL is the same text as before, 0.161 s and 0.169 s. Over R2 a query
+takes a second or more, and the store's 440,980 rows are about a fifth of those. Tier D was not
+run: its viewer rows read CSVs, and the read did not change.
+
+## 2026-12-08: the arrows end in a head in place of a dot (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, through the code they share
+(`analysis/viewer_shared.py`; docs/viewers.md is their spec). An arrow now ends in an
+arrowhead whose tip is exactly on Mario's position, in place of the dot that was there.
+The shafts and the heads are two matplotlib collections of one shape each. At every draw
+each arrow's shape is turned and placed from the plot's scale (docs/viewers.md, "The
+arrows"). In one colour the heads are filled as one shape.
+
+The Agg render of 200,000 arrows like squish cancels, spread over 30 by 140 units, in a
+figure of 1,060 by 600 pixels, square to their units and fitted to them. Each time is the
+median of seven renders, the dots and the heads taking turns in one session:
+
+| Arrow length | One colour, matplotlib 3.11.2 (the database viewer's): dots, heads | A colour each, matplotlib 3.9.4 (the viewer's): dots, heads |
+|---|---|---|
+| 0 | 45 ms, 314 ms | 289 ms, 279 ms |
+| 0.5, the length at start | 615 ms, 792 ms | 622 ms, 548 ms |
+| 1 | 709 ms, 901 ms | 703 ms, 635 ms |
+
+So the database viewer's render takes 0.18 to 0.21 s longer at the lengths 0.5 and 1, in
+each of the five views measured, and 0.27 s longer at 0. At the length at start that is
+29%. matplotlib drew a dot once and copied that picture to every position, so the dots
+cost next to nothing. The heads are each turned their own way. Filled one at a time they
+took 0.5 s, and filled as one shape they take 0.3 s. The viewer's render is 3 to 12%
+shorter. docs/viewers.md, "What a redraw costs", has the tables for the five views and
+both versions.
+
+A redraw with new arrows, or at a new length, first updates them (`Arrows.draw`). That
+takes about 25 ms now on both versions, where it took 0.3 s on 3.11.2 and 0.35 to 0.4 s
+on 3.9.4: each shaft was made as a path of its own. In the database viewer a Run or a
+change of the length is about 0.1 s shorter than before. A zoom, a pan, a resize and a
+change of Equal scale render the same arrows again with no update, and take the 0.2 s
+more. The viewer updates the arrows at every redraw, so its redraw at the length at start
+takes about 0.57 s where it took about 1 s. Tier D was not run. Its viewer rows gate the
+viewer's cost, and the viewer's redraw is shorter in every case measured.
+
+## 2026-12-08: a corner stage's replay check on the game plays the solutions as a tree (ROADMAP 4.23)
+
+Not a framework change; the pipeline only (`ReplayProbe` and `VerifyOnGame` in
+`Stages.cpp`, the replay line in `main.cpp`), nothing under `tasfw-core`,
+`tasfw-scattershot` or `tasfw-resources`. The check played each solution from the start
+frame, on the game and on a corner. It now plays the solutions' inputs as a tree: a frame
+that several solutions play alike is played once, a save is made where they part, and
+each child but the one most solutions take is played in a sandbox that comes back to
+that save by a load (ROADMAP 4.23, "The check plays the solutions as a tree"). Two saves
+that did nothing went with it: the bully pushes' replay (`ExportPushes`) and a test's
+replay each made a save right after `LongLoad`, which ends with a save of its own.
+
+Measured with a temporary test case that played both checks on the same squish cancels,
+one after the other in one process, on one core, beside the official build's sweep on 16
+threads. The squish cancels are every tenth (7,586) and every second (37,928) of the
+75,855 that the ending of 2026-12-06 kept:
+
+| What was measured | 7,586: old check | 7,586: the tree | 37,928: old check | 37,928: the tree |
+|---|---|---|---|---|
+| Frames played on the game | 2,624,074 | 53,338 | 13,105,778 | 160,952 |
+| Saves, loads on the game | 1, 7,587 | 4,205, 7,585 | 1, 37,929 | 18,923, 37,927 |
+| Time on the game | 46.99 s | 1.45 s | 253.50 s | 6.05 s |
+| Frames played on the corner | 2,620,811 | 50,075 | 13,102,515 | 157,689 |
+| Time on the corner | 6.36 s | 0.13 s | 36.57 s | 0.53 s |
+| The whole check | 53.4 s | 1.60 s | 290.1 s | 6.56 s |
+| Most saves held at once on the game | 1 | 27, 38 MB | 1 | 29, 41 MB |
+
+The old check's whole time is its time on the game and on the corner together. The
+tree's is `VerifyOnGame` as the build has it, timed on its own. No save was dropped for
+the memory cap in any of the four.
+
+Every reading of the tree was the old check's, on the game and on the corner, for every
+squish cancel. A deterministic ending of 2,000 shots on four threads, from the
+`dr-final` hand-overs of 2026-12-06, wrote the same solutions file with either build,
+byte for byte. Its CSV differed in which blocks it sampled, as two runs of the old build
+did between themselves.
+
+Only one gated row plays the check: `TierD_DeterministicCorner`, whose stage is on the
+corner. Its counts with each build, exact (the row's own config, run outside the suite):
+
+| Build | Frame advances | Saves | Loads | Solutions |
+|---|---|---|---|---|
+| Before (the baseline's counts) | 17,748,596 | 609 | 1,045,147 | 52 |
+| The tree | 17,748,591 | 611 | 1,045,145 | 52, the same file |
+
+Its 52 solutions are short and share little, so the tree plays 5 fewer frames, and
+makes 2 saves where the solutions part. The gate fails on a count that goes up, so this row fails on the
+saves. The maintainer chose to re-baseline the row, and it was re-baselined the same
+day, once the sweep had ended: `scripts\perf.ps1 -TierDOnly -SaveBaseline` on MSVC,
+which saves the five Tier D rows of `perf/baselines/tyler-desktop/TierD.json` again. The
+corner row now has the tree's counts and its time is 19.6 s, against 20.1 s before. The
+other rows' counts did not change. That run's counts gate clean against the new file,
+and against the old one only the corner row fails, on its saves. The two throughput rows
+were saved at 71.1 s and 69.5 s, against 62.3 s and 63.5 s before: 16 threads on no
+fixed cores, just after the sweep. While the reference binaries are there, no gate reads
+those two times: the plain row's time is gated against the reference build in the same
+session, and the viewer row's against the plain row. The clang-cl baseline has no corner
+row. The rest of the suite was not run. No other row plays a corner stage's check.
+
+The saves where the solutions part are the walk's own, not the framework's. With the
+cost model on, as in normal use, the same walk with only the framework's saves took 35%
+longer on the game for the 7,586 squish cancels and 19% longer for the 37,928. With the
+cost model off, as in this row, it played the old check's frames again (ROADMAP 4.23,
+"Why the walk saves by hand").
+
 ## 2026-12-08: both viewers set the length of their arrows, which end at Mario's position (ROADMAP 4.4, 4.7)
 
 Not a framework change; the two viewers only, through the code they share

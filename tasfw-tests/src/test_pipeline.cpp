@@ -6,6 +6,7 @@
 #include <StageArgs.hpp>
 #include <Sweep.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -567,7 +568,7 @@ namespace
 			"visualizer": "../analysis/visualizer.py",
 			"targetNx": -0.364964161,
 			"targetNz": -0.193210417,
-			"sweep": { "enabled": true, "name": "tilt", "minWindow": 0.61, "maxWindow": 0.65, "spacing": 0.005, "axis": "z",
+			"sweep": { "enabled": true, "name": "tilt", "minWindow": 0.61, "maxWindow": 0.65, "spacing": 0.005,
 			           "windows": { "dr-final": 0, "dr": -0.02 } },
 			"stages": [
 				{ "name": "are-fix", "type": "are-fixer", "startFrame": 3279, "args": { "minXzSum": 0.63, "tolerance": 2 } },
@@ -598,7 +599,8 @@ TEST_CASE("A sweep block is read whole, enabled or not, and what it cannot mean 
 	CHECK(p.sweep->minWindow == 0.61);
 	CHECK(p.sweep->maxWindow == 0.65);
 	CHECK(p.sweep->spacing == 0.005);
-	CHECK(p.sweep->axis == "z");
+	CHECK(p.sweep->axisDiffs.empty()); // no range of axis differences: the stages keep their own
+	CHECK_FALSE(p.sweep->skipUnderLava.has_value()); // no lava check: every run is made
 	// The stages in the config's order, whatever order the block names them in.
 	REQUIRE(p.sweep->windows.size() == 2);
 	CHECK(p.sweep->windows[0] == std::pair<std::string, double>("dr", -0.02));
@@ -628,7 +630,7 @@ TEST_CASE("A sweep block is read whole, enabled or not, and what it cannot mean 
 	bad["sweep"]["minWindow"] = 0.67; // above the highest
 	refused(bad, "minWindow");
 	bad = SweepConfigJson();
-	bad["sweep"].erase("axis"); // a spacing moves the target normal, and the axis is not guessed
+	bad["sweep"]["axis"] = "z"; // the setting is gone: a run moves both axes (the maintainer, 2026-12-08)
 	refused(bad, "axis");
 	bad = SweepConfigJson();
 	bad["sweep"]["spacing"] = 1e-9;
@@ -652,11 +654,45 @@ TEST_CASE("A sweep block is read whole, enabled or not, and what it cannot mean 
 	bad["sweep"]["enabled"] = false;
 	CHECK_NOTHROW(ParseSweep(bad));
 
-	// Without a spacing no axis is needed: every run is at its window target.
+	// Without a spacing every run is at its window target.
 	nlohmann::ordered_json plain = SweepConfigJson();
 	plain["sweep"].erase("spacing");
-	plain["sweep"].erase("axis");
 	CHECK(ParseSweep(plain).sweep->spacing == 0);
+
+	// A range of axis differences: the three keys together, the oscillation stages in the
+	// config's order.
+	nlohmann::ordered_json diffs = SweepConfigJson();
+	diffs["sweep"]["minAxisDiff"] = 0.33;
+	diffs["sweep"]["maxAxisDiff"] = 0.39;
+	diffs["sweep"]["axisDiffs"] = { { "dr-final", 0 }, { "dr", -0.09 } };
+	p = ParseSweep(diffs);
+	CHECK(p.sweep->minAxisDiff == 0.33);
+	CHECK(p.sweep->maxAxisDiff == 0.39);
+	REQUIRE(p.sweep->axisDiffs.size() == 2);
+	CHECK(p.sweep->axisDiffs[0] == std::pair<std::string, double>("dr", -0.09));
+	CHECK(p.sweep->axisDiffs[1] == std::pair<std::string, double>("dr-final", 0.0));
+	bad = diffs;
+	bad["sweep"].erase("maxAxisDiff");
+	refused(bad, "maxAxisDiff");
+	bad = diffs;
+	bad["sweep"].erase("axisDiffs");
+	refused(bad, "axisDiffs");
+	bad = diffs;
+	bad["sweep"]["minAxisDiff"] = 0.41; // above the highest
+	refused(bad, "minAxisDiff");
+	bad = diffs;
+	bad["sweep"]["axisDiffs"]["are-fix"] = 0; // the fixer has no axis difference
+	refused(bad, "are-fixer");
+	bad = diffs;
+	bad["sweep"]["axisDiffs"] = nlohmann::ordered_json::object();
+	refused(bad, "no stage");
+
+	// The lava check's margin, a number of units under the lava.
+	nlohmann::ordered_json lava = SweepConfigJson();
+	lava["sweep"]["skipUnderLava"] = 20;
+	CHECK(ParseSweep(lava).sweep->skipUnderLava == 20.0);
+	lava["sweep"]["skipUnderLava"] = "20";
+	refused(lava, "skipUnderLava");
 }
 
 TEST_CASE("A sweep's runs: a window every 0.02 of tilt, and in each the window target and the tilts a spacing apart from it")
@@ -678,18 +714,26 @@ TEST_CASE("A sweep's runs: a window every 0.02 of tilt, and in each the window t
 		// windows away.
 		const double reached = std::abs(run.targetNx) + std::abs(run.targetNz);
 		CHECK(std::abs(std::remainder(reached - run.tilt, SweepWindowWidth)) < 1e-9);
-		CHECK(run.targetNx == -0.364964161); // the sweep's axis is z
+		// Both axes move alike, so the difference between them is the config's in every run,
+		// and so are the axis differences a crossing can have.
+		CHECK(std::abs((std::abs(run.targetNz) - std::abs(run.targetNx)) - (0.193210417 - 0.364964161)) < 1e-12);
+		CHECK_FALSE(run.axisDiff.has_value());
+		CHECK(SweepStageAxisDiffs(p, run).empty());
 		if (i > 0)
 			CHECK(run.tilt > runs[i - 1].tilt);
 	}
 	CHECK(runs[0].name == "01-w0.61-t0.6132");
 	CHECK(runs[0].tilt == doctest::Approx(0.613174578).epsilon(1e-9));
-	CHECK(runs[0].targetNz == -0.188210417); // 0.005 less tilt: the axis 0.005 nearer 0
+	CHECK(runs[0].targetNx == -0.362464161); // 0.005 less tilt: each axis 0.0025 nearer 0
+	CHECK(runs[0].targetNz == -0.190710417);
 	CHECK(runs[5].name == "06-w0.63-t0.6382");
 	CHECK(runs[5].tilt == runs[5].target); // the window target itself
-	CHECK(runs[5].targetNz == -0.193210417); // with the config's own target normal
-	CHECK(runs[6].targetNz == -0.198210417); // 0.005 more tilt: the axis 0.005 further from 0
-	CHECK(runs[7].targetNz == -0.203210417);
+	CHECK(runs[5].targetNx == -0.364964161); // with the config's own target normal
+	CHECK(runs[5].targetNz == -0.193210417);
+	CHECK(runs[6].targetNx == -0.367464161); // 0.005 more tilt: each axis 0.0025 further from 0
+	CHECK(runs[6].targetNz == -0.195710417);
+	CHECK(runs[7].targetNx == -0.369964161);
+	CHECK(runs[7].targetNz == -0.198210417);
 	CHECK(runs[11].name == "12-w0.65-t0.6682");
 
 	// What the stages the sweep names are set to: each one's floor, the window's plus its offset.
@@ -698,15 +742,8 @@ TEST_CASE("A sweep's runs: a window every 0.02 of tilt, and in each the window t
 	CHECK(floors[0] == std::pair<std::string, double>("dr", 0.61));
 	CHECK(floors[1] == std::pair<std::string, double>("dr-final", 0.63));
 
-	// The other axis.
-	nlohmann::ordered_json config = SweepConfigJson();
-	config["sweep"]["axis"] = "x";
-	runs = PlanSweep(ParseSweep(config));
-	CHECK(runs[6].targetNx == -0.369964161);
-	CHECK(runs[6].targetNz == -0.193210417);
-
 	// No spacing: a run a window, at the window target, with the config's target normal.
-	config = SweepConfigJson();
+	nlohmann::ordered_json config = SweepConfigJson();
 	config["sweep"]["spacing"] = 0;
 	runs = PlanSweep(ParseSweep(config));
 	REQUIRE(runs.size() == 3);
@@ -747,6 +784,163 @@ TEST_CASE("A sweep's runs: a window every 0.02 of tilt, and in each the window t
 	CHECK(PlanSweep(ParseSweep(config)).size() == 3);
 }
 
+TEST_CASE("A sweep over the axis difference too: every difference at every tilt, 0.02 apart")
+{
+	// The differences a crossing can have under the committed target normal: 0.008246256
+	// plus a multiple of 0.02 where |nZ| is the larger axis (0.388246256, 0.408246256),
+	// 0.011753744 plus one where |nX| is (0.391753744).
+	nlohmann::ordered_json config = SweepConfigJson();
+	config["sweep"]["minAxisDiff"] = 0.33;
+	config["sweep"]["maxAxisDiff"] = 0.39;
+	config["sweep"]["axisDiffs"] = { { "dr-final", 0 }, { "dr", -0.09 } };
+	PipelineConfig p = ParseSweep(config);
+	std::vector<SweepRun> runs = PlanSweep(p);
+	REQUIRE(runs.size() == 48); // the 12 tilts, each at 0.33, 0.35, 0.37 and 0.39
+	for (size_t i = 0; i < runs.size(); i++)
+	{
+		CAPTURE(runs[i].name);
+		REQUIRE(runs[i].axisDiff.has_value());
+		CHECK(*runs[i].axisDiff == doctest::Approx(0.33 + 0.02 * double(i % 4)).epsilon(1e-12));
+		if (i % 4 != 0) // at a tilt, the differences from the lowest up, with the tilt's own target normal
+		{
+			CHECK(runs[i].tilt == runs[i - 1].tilt);
+			CHECK(runs[i].targetNz == runs[i - 1].targetNz);
+		}
+		else if (i > 0)
+			CHECK(runs[i].tilt > runs[i - 1].tilt);
+	}
+	CHECK(runs[0].name == "01-w0.61-t0.6132-d0.33");
+	CHECK(runs[3].name == "04-w0.61-t0.6132-d0.39");
+	CHECK(runs[4].name == "05-w0.61-t0.6182-d0.33");
+	CHECK(runs[47].name == "48-w0.65-t0.6682-d0.39");
+
+	// What the stages the block names are set to: the run's difference plus each one's offset.
+	const std::vector<std::pair<std::string, double>> diffs = SweepStageAxisDiffs(p, runs[3]);
+	REQUIRE(diffs.size() == 2);
+	CHECK(diffs[0] == std::pair<std::string, double>("dr", 0.3));
+	CHECK(diffs[1] == std::pair<std::string, double>("dr-final", 0.39));
+
+	// The highest difference is the last that is not above maxAxisDiff.
+	config["sweep"]["maxAxisDiff"] = 0.38;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 36);
+	config["sweep"]["maxAxisDiff"] = 0.33;
+	CHECK(PlanSweep(ParseSweep(config)).size() == 12);
+
+	// A setting that is a difference a crossing can have is refused, either way round and
+	// whichever stage would get it: there a float comparison could go either way.
+	config["sweep"]["minAxisDiff"] = 0.388246256;
+	config["sweep"]["maxAxisDiff"] = 0.388246256;
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("a difference a crossing can have"), std::runtime_error);
+	config["sweep"]["minAxisDiff"] = 0.391753744;
+	config["sweep"]["maxAxisDiff"] = 0.391753744;
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("a difference a crossing can have"), std::runtime_error);
+	config["sweep"]["minAxisDiff"] = 0.40;
+	config["sweep"]["maxAxisDiff"] = 0.40;
+	config["sweep"]["axisDiffs"]["dr"] = -0.091753744; // dr would get 0.308246256
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("\"dr\""), std::runtime_error);
+	config["sweep"]["axisDiffs"]["dr"] = -0.41; // under 0
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("under 0"), std::runtime_error);
+}
+
+TEST_CASE("A sweep's lava check skips a run whose final oscillation can only hand over under the lava")
+{
+	// The windows 0.61 to 0.75, four tilts each, at the axis difference 0.39 for dr-final. Its
+	// crossings can have 0.391753744 the one way round (|nX| the larger) and 0.408246256 the
+	// other, and the check takes the lower, whose crossing is the higher. The face at a
+	// crossing's equilibrium point is 346 + 307 / ny - 500 / ny^2 above the lava, where the
+	// squares of the normal's x and z add up to half of the tilt's square and the
+	// difference's.
+	nlohmann::ordered_json config = SweepConfigJson();
+	config["sweep"]["maxWindow"] = 0.75;
+	config["sweep"]["minAxisDiff"] = 0.39;
+	config["sweep"]["maxAxisDiff"] = 0.39;
+	config["sweep"]["axisDiffs"] = { { "dr-final", 0 } };
+	const auto closedForm = [](double tilt, double difference)
+	{
+		const double ny = std::sqrt(1 - (tilt * tilt + difference * difference) / 2);
+		return 346 + 307 / ny - 500 / (ny * ny);
+	};
+
+	// Without "skipUnderLava" no run is checked or skipped.
+	std::vector<SweepRun> runs = PlanSweep(ParseSweep(config));
+	REQUIRE(runs.size() == 32);
+	for (const SweepRun& run : runs)
+	{
+		CHECK(run.heights.empty());
+		CHECK_FALSE(run.skipped);
+	}
+
+	config["sweep"]["skipUnderLava"] = 20;
+	runs = PlanSweep(ParseSweep(config));
+	REQUIRE(runs.size() == 32); // a skipped run keeps its place and its number
+	size_t skipped = 0;
+	for (const SweepRun& run : runs)
+	{
+		CAPTURE(run.name);
+		// dr-final alone: dr starts from the fixer, and its first crossing has no difference rule.
+		REQUIRE(run.heights.size() == 1);
+		const SweepHandOverHeight& check = run.heights[0];
+		CHECK(check.stage == "dr-final");
+		CHECK(check.tilt == doctest::Approx(run.tilt).epsilon(1e-12)); // its window is the run's
+		CHECK(check.difference == doctest::Approx(0.391753744).epsilon(1e-12));
+		REQUIRE(check.height.has_value());
+		CHECK(std::abs(*check.height - closedForm(run.tilt, 0.391753744)) < 0.01);
+		CHECK(run.skipped == (*check.height < -20));
+		skipped += run.skipped ? 1 : 0;
+	}
+	// 17.4 under the lava at the tilt 0.698 is made, 20.2 under at 0.703 is not.
+	CHECK(*runs[17].heights[0].height == doctest::Approx(-17.373).epsilon(1e-3));
+	CHECK_FALSE(runs[17].skipped);
+	CHECK(runs[18].name == "19-w0.69-t0.7032-d0.39");
+	CHECK(*runs[18].heights[0].height == doctest::Approx(-20.222).epsilon(1e-3));
+	CHECK(runs[18].skipped);
+	CHECK(skipped == 14);
+
+	// A margin of 0 skips every run whose highest hand-over is under the lava at all.
+	config["sweep"]["skipUnderLava"] = 0;
+	runs = PlanSweep(ParseSweep(config));
+	CHECK(std::count_if(runs.begin(), runs.end(), [](const SweepRun& run) { return run.skipped; }) == 21);
+	CHECK_FALSE(runs[10].skipped); // the tilt 0.663, 1.2 above
+	CHECK(runs[11].skipped);       // the tilt 0.668, 1.3 under
+
+	// Without a range of differences the stage's own setting counts, and none is the lowest
+	// difference a crossing can have, 0.008246256: the highest crossing of all.
+	nlohmann::ordered_json own = config;
+	own["sweep"].erase("minAxisDiff");
+	own["sweep"].erase("maxAxisDiff");
+	own["sweep"].erase("axisDiffs");
+	own["sweep"]["skipUnderLava"] = 20;
+	runs = PlanSweep(ParseSweep(own));
+	REQUIRE(runs.size() == 32);
+	CHECK(runs.back().heights[0].difference == doctest::Approx(0.008246256).epsilon(1e-12));
+	CHECK(*runs.back().heights[0].height > 0);
+	own["stages"][2]["args"]["normalSpecs"]["minCrossingAxisDiff"] = 0.39;
+	runs = PlanSweep(ParseSweep(own));
+	CHECK(runs[18].heights[0].difference == doctest::Approx(0.391753744).epsilon(1e-12));
+	CHECK(runs[18].skipped);
+
+	// A setting the stage reads from its input is not known before the run: no check.
+	own["stages"][2]["args"]["normalSpecs"]["minCrossingAxisDiff"] = "input:minCrossingAxisDiff";
+	runs = PlanSweep(ParseSweep(own));
+	CHECK(runs[18].heights.empty());
+	CHECK_FALSE(runs[18].skipped);
+
+	// The other pyramid is at the same height; a slot that is no tilting pyramid's is refused.
+	config["sweep"]["skipUnderLava"] = 20;
+	config["stages"][2]["args"]["platform"] = 83;
+	CHECK(*PlanSweep(ParseSweep(config))[18].heights[0].height == doctest::Approx(-20.222).epsilon(1e-3));
+	config["stages"][2]["args"]["platform"] = 27;
+	CHECK_THROWS_WITH_AS(PlanSweep(ParseSweep(config)), doctest::Contains("\"platform\" 27"), std::runtime_error);
+	config["stages"][2]["args"]["platform"] = "input:platform";
+	CHECK(PlanSweep(ParseSweep(config))[18].heights.empty());
+
+	// A stage the sweep's windows do not name keeps its own tilt in every run: no check.
+	config["stages"][2]["args"].erase("platform");
+	config["sweep"]["windows"].erase("dr-final");
+	runs = PlanSweep(ParseSweep(config));
+	CHECK(std::none_of(runs.begin(), runs.end(), [](const SweepRun& run) { return run.skipped || !run.heights.empty(); }));
+}
+
 TEST_CASE("A sweep run's config is the sweep's config with the run's tilt in it, a single run in a folder of its own")
 {
 	const nlohmann::ordered_json root = SweepConfigJson();
@@ -782,8 +976,8 @@ TEST_CASE("A sweep run's config is the sweep's config with the run's tilt in it,
 	nlohmann::ordered_json named = made;
 	named["outputDirectory"] = "../analysis/reruns/one";
 	CHECK(PipelineConfig::Parse(json(named), folder).outputDirectory == fs::absolute("base/analysis/reruns/one").lexically_normal());
-	CHECK(*one.targetNx == -0.364964161);
-	CHECK(*one.targetNz == -0.198210417);
+	CHECK(*one.targetNx == -0.367464161);
+	CHECK(*one.targetNz == -0.195710417);
 
 	// The stages the sweep names have the run's window; the fixer, which it does not name, and
 	// every other setting are the config's.
@@ -814,6 +1008,22 @@ TEST_CASE("A sweep run's config is the sweep's config with the run's tilt in it,
 	CHECK(one.stages[1].args.at("normalSpecs").at("maxExitXzSum") == 0.65);
 	CHECK(one.stages[2].args.at("normalSpecs").at("startXzSum") == 0.65);
 	CHECK(one.stages[2].args.at("normalSpecs").at("maxExitXzSum") == 0.67);
+
+	// A sweep over the axis difference too: the stages it names get the run's difference, a
+	// stage it does not name keeps its own, and the run's label says which difference it is.
+	nlohmann::ordered_json withDiffs = root;
+	withDiffs["sweep"]["minAxisDiff"] = 0.35;
+	withDiffs["sweep"]["maxAxisDiff"] = 0.39;
+	withDiffs["sweep"]["axisDiffs"] = { { "dr-final", 0 } };
+	PipelineConfig d = ParseSweep(withDiffs);
+	const SweepRun second = PlanSweep(d)[1]; // the lowest tilt at 0.37
+	const nlohmann::ordered_json madeWithDiff = SweepRunConfig(withDiffs, d, second, "s");
+	CHECK(madeWithDiff.at("sweepRun").at("axisDiff") == 0.37);
+	one = PipelineConfig::Parse(json(madeWithDiff), fs::path("x"));
+	CHECK(one.sweepRun->run == "02-w0.61-t0.6132-d0.37");
+	CHECK(one.stages[1].args.at("normalSpecs").at("minCrossingAxisDiff") == 0.3);
+	CHECK(one.stages[2].args.at("normalSpecs").at("minCrossingAxisDiff") == 0.37); // written though the config left it to its default
+	CHECK_FALSE(made.at("sweepRun").contains("axisDiff")); // a sweep without the range labels no difference
 
 	// A sweep's run does not start a sweep of its own.
 	nlohmann::ordered_json both = made;

@@ -25,7 +25,7 @@ what a person learns in one carries over to the other.
 
 | File | What it holds |
 |---|---|
-| `analysis/viewer_shared.py` | What both use: the arrows, the scale of the plot, the redraw after a resize, the filter panel, and the filter's text. |
+| `analysis/viewer_shared.py` | What both use: the arrows, the box that sets their length and the buttons that choose what they show, the scale of the plot, the redraw after a resize, the filter panel, and the filter's text. |
 | `analysis/visualizer.py` | The viewer: reading a run's CSV as it grows, its bins, its tabs, the port through which the search hands it a run, its settings, its first start, and its headless modes. |
 | `analysis/db_viewer.py` | The database viewer: the store's columns as the panel shows them, the queries it writes, DuckDB, the binning of a large result, the table and the movies. |
 
@@ -44,63 +44,156 @@ and matplotlib 3.11.2). So the shared module has to work on both versions of mat
 
 ### The arrows
 
-An arrow stands for one of Mario's states. It points the way he moves over the ground,
-from behind his position to his position, where it ends in a dot. So a fast state has a
-long arrow, and the dot marks where Mario is. A state with no speed has no shaft, only its
-dot. Until 2026-12-08 an arrow went on one unit past his position, and its dot was there
-(the maintainer moved the dot to his position, 2026-12-08). The direction is in the game's
-angle units, 65,536 to a turn, and a direction of 0 points across the plot. The shafts are
-0.4 points wide and the dots 3 square points.
+An arrow stands for one of Mario's states. It points the way he faces, or the way he moves
+over the ground, as the window's Arrows buttons choose (below). It goes from behind his
+position to his position, where it ends in an arrowhead: a triangle whose tip is exactly
+on his position (the maintainer, 2026-12-08). So a fast state has a long arrow, its head
+shows which way it points, and the tip marks where Mario is. A state with no speed has no
+shaft, only its head, which still points along the direction. The shafts are 0.4 points
+wide at every zoom.
 
-How far behind his position an arrow begins is the **arrow length** times his speed over
-the ground (the maintainer, 2026-12-08). On a dense plot long shafts cover one another,
+A head never hides how long its arrow is (the maintainer, 2026-12-08): it is a third as
+long as its arrow on the screen. At the most it is 6 points long and 4.5 points across its
+base, and a shorter head has the same shape. So a long arrow ends in a head of the usual
+size, and a short arrow in a small one. The shortest a head can be is 1 point long at the
+view the window sets, fitted to the arrows or a run's fixed view. From there that shortest
+length grows and shrinks with the plot as it is zoomed: it is 4 points zoomed in 4 times,
+and half a point zoomed out 2 times. So a state with no speed, which has no arrow to
+measure against, still has a head that shows its direction, and the head grows as the plot
+is zoomed in, as an arrow does. A short arrow's head grows the same way, since its arrow
+does, until it is 6 points long. Zoomed in far, every head is 6 points long, and the
+arrows move apart. At the arrow length 0 there are no arrows to measure against, and every
+head is 6 points long at every zoom. A change of the window's size is not a zoom: the
+shortest length stays what it was. The third, the 6 points and the 1 point are the agent's
+choices, not yet reviewed (ROADMAP 4.4).
+
+Until 2026-12-08 an arrow went on one unit past his position and ended in a dot there.
+That day the maintainer moved the dot to his position, and then asked for a head in its
+place, since a dot shows no direction. The dot was 3 square points, about 2 pixels across.
+At first every head was 6 points long at every zoom. Then he asked for the heads to grow
+and shrink with the plot, and for a few hours a head was 6 points long at the view the
+window sets, times the zoom: 24 points zoomed in 4 times. He found them much too big. At
+the view the window sets they hid the arrows' lengths, since most arrows of a dense plot
+are a few pixels long there, and zoomed in it was worse. So the same day a head became a
+third of its arrow, as above.
+
+The direction is in the game's angle units, 65,536 to a turn, and a direction of 0 points
+across the plot. Under Velocity a Mario who does not move has no direction of his own: the
+game gives him 0, which would point his head across the plot. So his head points the way
+he faces instead, as under Facing (the maintainer, 2026-12-08). Each viewer makes that
+change where it reads the direction, before it bins: such a state is binned by his facing
+too, so two of them at one place that face two ways are two arrows. A negative speed, as
+a forward speed backward is, begins the arrow ahead of him, and its head points back to
+him: the way he moves.
+
+How far behind his position an arrow begins is the **arrow length** times his speed, the
+speed the Arrows buttons choose (the maintainer, 2026-12-08). On a dense plot long shafts cover one another,
 and short ones hide how fast a state moved, so each window sets the length in an **Arrow
 length** box beside Equal scale:
 
 - 0.5, the length at every start, begins an arrow half his speed behind him, where the
   arrows began before the box.
-- At 1 an arrow is as long as his velocity, the distance he moves in a frame.
-- At 0 no shaft is drawn, only the dots.
+- At 1 an arrow is as long as the speed: his forward speed under Facing, and under
+  Velocity the distance he moves in a frame.
+- At 0 no shaft is drawn, only the heads.
 
 The box's up and down buttons step it by 0.1 from 0 to 1. Any number of 0 or more can be
 typed in, and Enter applies it. Anything else is refused with a message, and the box goes
 back to the length the arrows are drawn at. The plot is redrawn once the box has not
 changed for 200 ms
 (`SETTLE_MS`), so a button held down redraws it once, not at every step: a redraw of
-200,000 arrows takes up to 1.2 seconds ("What a redraw costs"). A change redraws the plot as a
+200,000 arrows takes about a second ("What a redraw costs"). A change redraws the plot as a
 change of Equal scale does. With Autoscale ticked, the view is set again: fitted to the
 arrows, or a run's fixed view. With Autoscale unticked, the view stays. In the viewer the
 length applies to every tab. Like the Autoscale and Equal scale boxes, the length is not
 saved: it is 0.5 at every start.
 
-The direction and the speed are those of Mario's velocity over the ground, the x and z
-parts of his velocity (the maintainer, 2026-12-07). Until then the arrows showed his
-facing and his forward speed. On the ground the two are nearly the same. In the air they
-are not: a stick held across his facing moves him 10 units a frame sideways, and his
-forward speed leaves that out. So an arrow by facing did not show where a falling Mario
-was going. The CSVs have the velocity as `MarioXVel`, `MarioZVel`, `MarioXzSpd` (its
-size) and `MarioXzYaw` (its direction), and the database as `xSpeed`, `zSpeed`, `xzSpeed`
-and `xzYaw`. The direction is the game's own `atan2s` of the two parts: 0 toward +z,
-16384 toward +x, and 0 for a Mario who does not move. `MarioXzVelocity.hpp` works out the
-size and the direction, for the CSVs and the solutions alike. The shared module draws
-whichever direction and speed it is given. The viewer takes them from the two columns
-the run names (below), and the database viewer from `xzYaw` and `xzSpeed`.
+What the arrows show is chosen with two **Arrows** buttons beside the Arrow length box
+(the maintainer, 2026-12-08):
 
-`Arrows` draws a set of them in one call, at a given length, as one `LineCollection` for
-the shafts and one scatter for the dots. A colour is given for all of them or one for each.
-A later call replaces the arrows in place. At a length of 0 the shafts are hidden, and a
-redraw spends no time on them. `fit()` sets the view to the arrows, the dots alone at a
-length of 0, with a margin of 3% of their extent on each side, one unit at the least.
-`ArrowLength` is the box. It gives the window the new length once the box has not changed
-for 200 ms.
+- **Facing**, the choice at every start: the way Mario faces, and his forward speed
+  along it.
+- **Velocity**: his velocity over the ground, the x and z parts of his velocity. That is
+  the way he goes and how fast.
+
+On the ground the two are nearly the same. In the air they are not: a stick held across
+his facing moves him 10 units a frame sideways, and his forward speed leaves that out. So
+only Velocity shows where a falling Mario is going. Before the buttons, the arrows showed
+the velocity alone from 2026-12-07, and the facing alone until then. Like the Arrow length
+box, the choice is not saved. In the viewer it applies to every tab.
+
+The CSVs have the facing and the forward speed as `MarioFYaw` and `MarioFSpd`, and the
+velocity as `MarioXVel`, `MarioZVel`, `MarioXzSpd` (its size) and `MarioXzYaw` (its
+direction). The database has them as `faceYaw`, `fSpd`, `xSpeed`, `zSpeed`, `xzSpeed` and
+`xzYaw`. The velocity's direction is the game's own `atan2s` of its two parts: 0 toward
++z, 16384 toward +x, and 0 for a Mario who does not move. `MarioXzVelocity.hpp` works out
+its size and its direction, for the CSVs and the solutions alike.
+
+A change of the choice is not a plain redraw. Both viewers group states into bins by their
+direction and speed, among other things, so new columns need new bins. The viewer reads
+every tab's CSV again from its start, as a filter change reads its tab's. The database
+viewer runs the last Run's query again. Each viewer's section below has the details.
+
+The shared module draws whichever direction and speed it is given. `ArrowSource` is the
+buttons. It tells the window when the choice changes, and a click on the choice already in
+force tells it nothing. A window greys the buttons while it cannot act on a change.
+
+`Arrows` draws a set of them in one call, at a given length. A colour is given for all of
+them or one for each. A later call replaces the arrows in place. The shafts and the heads
+are two matplotlib collections, `ArrowPart`. Each has one shape, a line for the shafts and
+a triangle for the heads. At every draw, each arrow gets a transform of its own, worked out
+from the plot's scale at that moment: it turns the shape the way the arrow points on the
+screen and moves it to the arrow's place there. So a head points along its shaft and its
+tip is on the position at any zoom, with Equal scale unticked and with an axis inverted
+too. A shaft ends at its head's base. The viewer fades the
+arrows of old frames, and a shaft that went on to the tip would show as a darker line
+inside a faded head. A shaft along an axis is not moved to the nearest pixel, as
+matplotlib would move it, so it stays on its head's middle line.
+
+Each head's length on the screen is worked out at every draw too: a third of its arrow's
+length on the screen (`HEAD_SHARE`), at least `HEAD_LEAST`, 1 point, times the **zoom**,
+and at most `HEAD_LENGTH`, 6 points (`ArrowPart.place`). The head's transform scales the
+triangle to that length, and the shaft's begins the shaft at that head's base. The two
+parts work the length out alike from the same arrows, so a shaft always ends at its own
+head's base. At the arrow length 0 the heads are given no arrows' lengths, and every head
+is 6 points long.
+
+The zoom is how many times the plot is zoomed in since the view the window set last.
+`view_set()` marks such a view. `fit()` calls it, and the viewer calls it when it sets a
+run's fixed view. At the plot's first draw after that call, the plot's scale, in pixels per
+unit, is taken as a zoom of 1. A later draw's zoom is its own scale divided by that one.
+With Equal scale unticked one axis can be zoomed alone. The zoom is then the mean of the
+two axes' zooms (the square root of their product): a head is scaled as much along as
+across, so it keeps its shape. A change of the room the plot has in the window is not a
+zoom: a resize of the window or of the plot's pane, the toolbar's Configure subplots, or a
+move to a screen with another number of dots per inch. Through such a change the zoom
+stays what it was. A zoom and a resize between the same two draws would count as the
+resize alone; in a window each is drawn as it happens.
+
+In one colour, as in the database viewer, the heads are filled as one shape. matplotlib
+fills the shapes of a collection one at a time unless they are all the same, as the dots
+were, and the heads are each turned their own way. Filled as one, 200,000 heads 6 points
+long take 0.3 s where one at a time they take 0.5 s on matplotlib 3.11.2 (on 3.9.4 both
+take 0.3 s; measured when every head was 6 points long, "The arrows"). In an
+opaque colour the picture is the same, but for a few pixels where the edges of two heads
+overlap: with 300 arrows in a figure of 600 by 600 pixels, 418 pixels differed, by 66 of
+255 at the most. A colour for each arrow draws them one at a time.
+
+At a length of 0 the shafts are hidden, and a redraw spends no time on them. `fit()` sets
+the view to the arrows, their positions alone at a length of 0, with a margin of 3% of
+their extent on each side, one unit at the least. `ArrowLength` is the box. It gives the
+window the new length once the box has not changed for 200 ms.
 
 The database viewer makes its arrows clickable; the viewer does not. A click counts for an
-arrow when it is within 5 pixels of the arrow's shaft or dot (matplotlib's default for a
-collection), and `nearest()` finds, among the arrows a click counts for, the one nearest
-the click on screen. Since 2026-12-08 the dots can be clicked too. Around a shaft,
-matplotlib counts a click only in a band beside it that stops at the shaft's ends. So a
-shaft a few pixels long could be clicked only on those few pixels, and at a length of 0
-there is no shaft to click. A click near both a shaft and a dot is reported twice by
+arrow when it is within 5 pixels of the arrow's shaft or head (matplotlib's default for a
+collection). `nearest()` finds, among the arrows a click counts for, the one whose line on
+the screen is nearest the click: the line from where the arrow begins to its tip, or from
+its head's base for an arrow shorter than its head. The line goes on through the head,
+where the shaft stops at the head's base, so a click inside a head is measured to the
+head's middle, not to the end of its shaft. Since 2026-12-08 the dots, and then the heads, can be clicked too. Around a
+shaft, matplotlib counts a click only in a band beside it that stops at the shaft's ends.
+So a shaft a few pixels long could be clicked only on those few pixels, and at a length
+of 0 there is no shaft to click. A click near both a shaft and a head is reported twice by
 matplotlib, once for each, and the window acts on the first.
 
 ### The scale of the plot
@@ -152,7 +245,25 @@ fires. A tab closed before then is left alone.
 ### The filter panel
 
 The panel sits on the left of the plot and works like a shop's filters (the maintainer,
-2026-10-03). It has a section for each column, in the data's order:
+2026-10-03). It has a section for each column. The sections are in groups of related
+columns, each under a header that opens and closes the group on a click (the maintainer,
+2026-12-08). The database viewer's panel has 57 columns, and in one long list a column
+was hard to find. Every group starts closed, so the panel opens on the list of groups. A
+header counts the group's columns, and says how many of them are filtered, so a filter in
+a closed group is not hidden.
+
+Each viewer names its groups and their columns in order, `FILTER_GROUPS` in its own
+file. The panel shows the groups that have a column in the data, in that order. A column
+that no group names goes into a last group, "Other columns", in the data's order. So a
+column added to a stage's CSV, or to `sc_db.py`, is still shown before anyone gives it a
+group.
+
+| Viewer | Groups |
+|---|---|
+| The viewer | Search (`Shot`, `Frame`, `Sampled`, `Phase`, `Move`); Mario (his position, facing, speeds and action); Pyramid (the normal, `XzSum`, `StepsX`, `StepsZ`); Oscillation (`Oscillation`, `Crossing`); Approach, leave and fall (`Approach`, `Boosted`, `LeaveAction`, `Departed`, `SquishEdgeDist`, `CeilingStop`); Squish probe (`SquishCancel`, `Catch` and the probe's action, speed and height) |
+| The database viewer | Setup (`pyramid`, `corner`, `edge`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform; Run (`run`, `ordinal`, how it was checked and made, and where its inputs are) |
+
+What the sections show, and the list above them:
 
 - A **categorical** column has a checkbox for each value, with the number of rows that
   hold it. Checked values pass; with none checked, every row passes. Which columns are
@@ -179,7 +290,7 @@ The panel sits on the left of the plot and works like a shop's filters (the main
   Clear all drops them all. A min above its max, or a bound that is not a number, is
   refused with a message in the panel, and nothing changes.
 
-The panel does not read data itself. It is given an object with the filter in force and
+The panel does not read data itself. It is given its groups, and an object with the filter in force and
 these: `facets()`, each column's counts or range; `facet_order(name)`, the order of a
 column's values; `format(name, value)`, a value as the column shows it;
 `parse_bound(name, text)`, a typed bound as a value; `describe(name, part)`, a column's
@@ -206,9 +317,9 @@ A stage with a `visualize` block in the pipeline's config starts the viewer when
 CSV opens. The search writes `<csv>.visualizer.json` beside the CSV and launches the
 viewer, detached, with that file as its one argument (`Visualization.hpp`). The file has
 the CSV's path, a `title`, the plot's four columns (`x`, `y`, `angle`, `speed`; by default
-`MarioZ`, `MarioX`, `MarioFYaw`, `MarioFSpd`; the pipeline's committed config names
-`MarioXzYaw` and `MarioXzSpd` for the last two, so its arrows show the velocity over the
-ground), the bin sizes (`binX`, `binY`, `binAngle`,
+`MarioZ`, `MarioX`, `MarioFYaw`, `MarioFSpd`, which the pipeline's committed config keeps;
+the last two are what Facing draws, and Velocity draws `MarioXzYaw` and `MarioXzSpd` in
+their place), the bin sizes (`binX`, `binY`, `binAngle`,
 `binSpeed`; by default 0.1, 0.1, 16, 0.1), the starting `filters`, the `categorical`
 columns, an optional fixed `view` (`x`, `y`, `width`, `height`), and, rewritten at the
 run's end, `finished` and `rows`.
@@ -239,10 +350,30 @@ search forced (the maintainer, 2026-10-13).
 
 Rows are not kept. Each row that passes the filter goes into a bin by its four plotted
 values, `floor(value / size)` on each, and a bin keeps one row: the newest shot's, and
-within a shot the later row. So memory is bounded by the bins, not the rows. A table of
+within a shot the later row. Under Velocity the plotted direction of a row with no
+velocity, `MarioXzSpd` 0, is the run's facing column, `MarioFYaw` unless the run names
+another (the arrows, above). So memory is bounded by the bins, not the rows. A table of
 more than 200,000 bins (`maxSegments`) has its bin sizes doubled until it fits, and the
 status says so (`bins x4`). Since the rows are gone, a changed filter reads the CSV again
 from its start, at the configured sizes, as an opening tab does.
+
+A change of the Arrows buttons also reads every tab's CSV again from its start, since the
+bins are by the plotted direction and speed. The selected tab reads its CSV at once, and
+the others at the next refresh. A tab opened later takes the choice in force. Under
+Velocity a CSV without `MarioXzYaw` and `MarioXzSpd`, from a run made before 2026-12-07,
+is missing columns: the tab says which and stays empty until Facing is chosen again. So
+is one without the facing column, which Velocity reads too; every stage writes it.
+Reading costs what it cost when the tab opened, and the window does not answer meanwhile.
+Measured on 2026-12-08: 0.13 s for a CSV of 4 MB and 21,159 rows, and 3.9 s for one of
+100 MB and 351,541 rows. The largest CSVs in `analysis/runs` that day were 350 MB, about
+13 s. Keeping a second set of bins
+for the other choice would make a change instant, at the price of more work on every row
+the viewer reads while the run goes on. The viewer's first rule is to take no compute from
+the brute forcer, so it reads again instead.
+
+A run's parameters file names the arrows' columns for Facing. A run started from a config
+that names the velocity columns as `angle` and `speed`, as the committed config did from
+2026-12-07 to 2026-12-08, draws its velocity under both choices.
 
 ### The plot
 
@@ -368,11 +499,12 @@ Along the top runs the store line: "Store", Change…, and the store's location;
 mirror also the store it copies, the setups or tables it holds when not all, and when it
 was last brought up to date. Under it, from left to right: the filter panel; then, from
 top to bottom, the three sizes, the plot and its toolbar, the query bar (Run, Reset,
-Autoscale, Equal scale, Arrow length), the query box, the table with its label and "Back
+Autoscale, Equal scale, Arrow length, Arrows), the query box, the table with its label and "Back
 to the result", and the movies' bar. The status line runs along the bottom and wraps at
 the window's width. The panes are separated by sashes. A query runs on a thread of its
-own, one at a time, so the window answers while DuckDB works; Run is greyed while one
-runs.
+own, one at a time, so the window answers while DuckDB works. Run and the Arrows buttons
+are greyed while a Run's query runs, and the Arrows buttons also while a click's rows are
+listed.
 
 Change… opens the store window. A store it opens gets a new main window in this one's
 place, and this window's query thread and timers end with it. Change… is refused, with a
@@ -382,21 +514,59 @@ Open on the same store open it again with what was published since.
 
 ### The filter panel and the query it writes
 
-The panel lists the columns of `squish_cancels` but four: the `pushes` list and
-`inputsTail`'s bytes, which neither a range nor a checkbox can filter, and `approachName`
-and `leaveActionName`. Those two names stand beside the numbers instead: `1
-(DIVE_RECOVER)`, and Mario's action in hex as the stages' CSVs write it, `0x04000440
-(ACT_WALKING)`. The columns `schema.json` marks categorical, and the setup's `pyramid`,
+The panel lists the columns of `squish_cancels` but five: the `pushes` list and
+`inputsTail`'s bytes, which neither a range nor a checkbox can filter, and `approachName`,
+`leaveActionName` and `squishActionName`. Those three names stand beside the numbers
+instead: `1 (DIVE_RECOVER)`, and Mario's action in hex as the stages' CSVs write it,
+`0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex as well, by their
+columns' names, `leaveAction` and `squishAction` (`ACTION_COLUMNS` in `sc_db.py`). The columns `schema.json` marks categorical, and the setup's `pyramid`,
 `corner` and `edge`, have checkboxes; every other column has a min and a max, which take
 text in a text column such as `run`.
 
+In its Bully pushes group, after `pushLongest`, the panel lists two columns that are not in `squish_cancels`: the
+push columns, `push_distance` and `push_angle` (the maintainer, 2026-12-08). They are a
+push's values in the table of pushes, which has a row for every bully push the probe can
+make (docs/solutions-database.md, "The bully's angle: a table of every distance and
+angle"). The panel names them as its query does: by the two macros of the store that give
+those values from a push's number (below). Until 2026-12-09 the query joined the pushes to
+the table, and the panel named them as the table's columns, `bully_pushes.distance` and
+`bully_pushes.angle`. The distance is how far the push moves Mario, 52.1 to 114.9 units. The angle
+is the angle of collision, the direction from the bully to Mario, in the game's angle units
+as `faceYaw` counts them. Each has a min and a max. A squish cancel passes them when one of
+the pushes that cancel its squish is within both ranges: the distance and the angle are
+the same push's. Its row is in the result once, however many of its pushes pass. A row
+that lists no pushes, from a run that did not work them out, passes no filter on them. A
+range of angles cannot go round from 32767 to -32768, which is the direction of -z: the
+panel refuses a min above its max. `faceYaw` and `xzYaw` have the same limit.
+
 Each change writes the panel's query into the box: `SELECT * FROM squish_cancels` with a
 `WHERE` that has a condition for each column filtered (`BETWEEN`, `>=`, `<=`, `=`, `IN`,
-and `IS NULL` for a checked NULL). Nothing is queried until Run, since over R2 a query
-takes a second or more.
+and `IS NULL` for a checked NULL). A filter on the push columns adds one condition for
+both of them. It keeps the pushes of the squish cancel's list, `pushes`, that meet every
+push condition (`list_filter`), and passes the squish cancel when it keeps one:
+
+```sql
+SELECT *
+FROM squish_cancels
+WHERE corner = 3
+  AND len(list_filter(pushes, lambda push:
+              push_distance(push) >= 100
+              AND push_angle(push) BETWEEN -16500 AND -16000)) > 0
+```
+
+`push_distance` and `push_angle` are macros, DuckDB's functions written as an SQL
+expression. `sc_db.py` makes them with the views (`push_macros`), and `sc_db.py sql`
+prints them. They give a push's distance and angle from its number, the values of its row
+in the table of pushes: the distance from a list of the 26 distances, the angle from the
+number's HAU. Until 2026-12-09 the condition joined the list
+to the table: `EXISTS (SELECT 1 FROM unnest(squish_cancels.pushes) AS listed(push) JOIN
+bully_pushes USING (push) WHERE ...)`. That found the same rows, and DuckDB runs it as a
+join on the lists themselves, whose time grows faster than the rows ("What it costs").
+
+Nothing is queried until Run, since over R2 a query takes a second or more.
 
 The box can be edited, or a query written from scratch over the views `sc_db.py sql`
-opens. While it holds a query the panel did not write, the panel says so, a change in the
+opens, with its two macros. While it holds a query the panel did not write, the panel says so, a change in the
 panel no longer replaces it, and Reset puts the panel's query back. A binning of the
 panel's query (below) counts as the panel's, whatever its sizes.
 
@@ -409,11 +579,24 @@ skipping matters most there (below, "What it costs").
 - A categorical column's values are listed once a session, with their counts over every
   row. The store does not change while it is open, so the list holds for the session.
   When a filter names other columns, a second query counts the values under that filter,
-  and a value it finds no row of stays listed at 0.
+  and a value it finds no row of stays listed at 0. The columns counted under the same
+  filter share that query, with a grouping set for each (`GROUP BY GROUPING SETS`): every
+  column the filter does not name is counted under the whole filter, so one query counts
+  them all, and each filtered column has a query of its own. Until 2026-12-09 every
+  column had its query, and each query read the filter's columns again. Under a filter
+  that skips no row group, such as one on the pushes, that was most of a Run's time
+  ("What it costs").
 - Every column's range comes from one query over the rows the whole filter passes. Until
   2026-12-07 a filtered column's range came from a query of its own, over the rows the
   other columns' filters pass. A Run now makes one query fewer for each filtered column.
   That has not been timed over R2.
+- The push columns' range comes from a query of its own. It is over the pushes that pass
+  the push columns' filter, in the squish cancels that pass the rest of the filter. It
+  keeps those squish cancels first, then unnests their lists, a row for each push, and
+  filters the pushes with the macros. So it reads the list of pushes of every row the
+  rest of the filter passes, and of every row when there is no filter ("What it costs").
+  Until 2026-12-09 it unnested every list and filtered after, with a join to the table
+  of pushes, which DuckDB also runs as a join on the lists themselves.
 - A range over every row, which is what every column has while there is no filter, is
   read from the statistics in the files' footers for the number and flag
   columns. DuckDB has those footers already, so nothing more is fetched. A text column
@@ -430,23 +613,37 @@ filter's columns for every row, since nothing can be skipped.
 
 ### The plot, the cap and the binning
 
-The plot draws an arrow for each row of the result, with `marioZ` across, `marioX` up,
-`xzYaw` the direction and `xzSpeed` the speed: Mario's velocity over the ground on the
-frame before the squish (the maintainer, 2026-12-07; his facing and forward speed,
-`faceYaw` and `fSpd`, from 2026-12-03 until then). Every arrow has the same colour. The
+The plot draws an arrow for each row of the result, with `marioZ` across and `marioX` up,
+on the frame before the squish. The direction and the speed are those the Arrows buttons
+choose: under Facing, the choice at start, `faceYaw` and `fSpd`, his facing and forward
+speed; under Velocity, `xzYaw` and `xzSpeed`, his velocity over the ground (the
+maintainer, 2026-12-08). Under Velocity a row with `xzSpeed` 0 takes its direction from
+`faceYaw`, so that his head points the way he faces (the arrows, above). The SQL that
+reads the direction does that for every query the plot makes: the plain result, the
+binning, its estimate, and the rows of a clicked arrow or bin (`plotted` in
+`db_viewer.py`). Every arrow has the same colour. The
 columns are found in the result whatever the case of their letters, as DuckDB matches
 them. A row with one of them NULL is not drawn. A result without all four draws nothing
-and the plot's title names those it lacks.
+and the plot's title names those it lacks. Under Velocity a result also needs `faceYaw`,
+and without it the title says so.
 
-The rows published before 2026-12-07 have no `xzYaw` and no `xzSpeed`, so they are not
-drawn. The app does not draw them by their facing instead. An arrow would then show the
-velocity for some rows and the facing for the others, with nothing on the plot to tell
-them apart. The status line says how many rows of a result are not drawn, and gives the
-query that draws such rows by facing and forward speed:
-`SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`. A run that
-finds one of those squish cancels again replaces its row with one that has the two
-columns (docs/solutions-database.md, "Duplicates"). Whether to fill the columns in for
-the rows already stored is open in ROADMAP 4.7.
+A change of the buttons draws the last Run's result again, and that takes a query: the
+arrows come from the result's rows, and a binned result's bins are by direction and
+speed. The query whose result is on the plot runs again, with the new columns, without
+the panel's counts and ranges, which it does not change. A binning is made again by the new columns,
+from its own sizes (below). Before the first Run a change draws nothing, and the first
+Run draws by the choice in force.
+
+The rows published before 2026-12-07 have no `xzYaw` and no `xzSpeed`, so under Velocity
+they are not drawn. The app does not draw them by their facing and forward speed instead.
+Their arrows would look like any other, each with a shaft, and nothing on the plot would
+tell the velocity's arrows from the facing's. A row with no velocity is not that case: its
+speed is known to be 0, only its direction is missing, and in a plain result its arrow is
+a head with no shaft. Under Velocity the status line says how many rows of a result are
+not drawn, and that Facing draws them. A run that finds one of those squish cancels again
+replaces its row with one that has the two columns (docs/solutions-database.md,
+"Duplicates"). Whether to fill the columns in for the rows already stored is open in
+ROADMAP 4.7.
 
 Autoscale fits the plot to
 a Run's arrows; unticked, a Run keeps the view. A zoom or a pan only magnifies or moves
@@ -457,21 +654,25 @@ more rows is binned by a query, not in the app (the maintainer, 2026-12-04), so 
 can read and change how. The app writes the binning into the box and runs it. It groups
 the result's rows by place, direction and speed, as the viewer bins a run's states, and each
 of its rows is a bin: the bin's centre on each of the four columns, and `n`, how many rows
-are in it, the fullest first. It has this form, under a few comment lines that say what it
-does:
+are in it, the fullest first. Under Facing it has this form, under a few comment lines that
+say what it does. Under Velocity `xzYaw` and `xzSpeed` stand in place of `faceYaw` and
+`fSpd`, and the direction's line bins a row with no velocity by his facing:
+`(floor((CASE WHEN result.xzSpeed = 0 THEN result.faceYaw ELSE result.xzYaw END)::DOUBLE /
+size.xzYaw) + 0.5) * size.xzYaw AS xzYaw`. So in the table of bins, the column named `xzYaw`
+holds the direction the bin's arrow is drawn by.
 
 ```sql
 WITH result AS (
 <the query that was run>
 ),
-size AS (SELECT 0.8 AS marioZ, 0.8 AS marioX, 128 AS xzYaw, 0.8 AS xzSpeed)
+size AS (SELECT 0.8 AS marioZ, 0.8 AS marioX, 128 AS faceYaw, 0.8 AS fSpd)
 SELECT (floor(result.marioZ::DOUBLE / size.marioZ) + 0.5) * size.marioZ AS marioZ,
-       ... the same for marioX, xzYaw and xzSpeed ...,
+       ... the same for marioX, faceYaw and fSpd ...,
        count(*) AS n
 FROM result, size
-WHERE result.marioZ IS NOT NULL AND ... AND result.xzSpeed IS NOT NULL
+WHERE result.marioZ IS NOT NULL AND ... AND result.fSpd IS NOT NULL
 GROUP BY ALL
-ORDER BY n DESC, marioZ, marioX, xzYaw, xzSpeed
+ORDER BY n DESC, marioZ, marioX, faceYaw, fSpd
 ```
 
 - The sizes start from the viewer's smallest bins, 0.1 units of place, 16 of direction and
@@ -487,6 +688,10 @@ ORDER BY n DESC, marioZ, marioX, xzYaw, xzSpeed
   change the sizes on the line that begins with `size` and Run. Sizes that make more than
   200,000 bins are doubled until they fit, and the app says so. An edit anywhere else
   makes it a query of the reader's own.
+- A binning by the other choice's columns is read as a binning too. A Run makes it again
+  by the columns in force, from its sizes, doubled if the new bins are more than 200,000.
+  The new binning goes into the box if the box still holds the old one, and the status
+  line says it was made again. That is how a change of the Arrows buttons bins anew.
 - A binning of a result with fewer rows than the cap runs as written.
 - The table lists the bins, and a click on a bin's arrow lists its rows (below). A bin has
   no movie; the rows in it do.
@@ -513,7 +718,7 @@ the query took, why the rows were binned, and that the box now holds the binning
 
 ### A click on an arrow, and the table
 
-A click on an arrow, within 5 pixels of its shaft or its dot, lists its rows in the table:
+A click on an arrow, within 5 pixels of its shaft or its head, lists its rows in the table:
 the rows of the result with exactly its four values, or the rows of its bin, found with
 the binning's own expression for the centre, so they are the rows counted for it. "Back
 to the result" shows the result again. While the toolbar's zoom or pan is on, or a query
@@ -581,55 +786,161 @@ At the planning size one setup has about nine times these rows (docs/solutions-d
 "Filtering"). The reads that nothing skips grow with the rows. Whether the ranges under a
 wide filter are worth what they cost over R2 is open in ROADMAP 4.7.
 
+The push columns were measured over R2 on 2026-12-08, on the store as it was that day:
+440,980 squish cancels, with 12.1 million pushes in their lists. With no filter, the push
+columns' range took 0.39 s when a Run was the first to read the pushes, and 0.06 s after
+that. The other columns' ranges took 0.16 s. The panel's query with a push of 100 units
+or more at an angle from -16500 to -16000 found its 39,867 squish cancels in 0.30 s. On a
+local disk, on a made-up table of 2 million squish cancels with about 25 pushes each, the
+join took 0.49 s. The same filter worked out from the push numbers, with no join, took
+0.09 s and found the same rows: a push's number is its distance's step times 4096 plus
+the angle's HAU (docs/solutions-database.md, "The bully's angle: a table of every
+distance and angle"). The panel wrote the join all the same, so that its query showed a
+push's distance and angle as they are, not as arithmetic on push numbers. On 50 copies of
+the store's rows, 22 million squish cancels on a local disk, a count under that push
+filter took 33 s, and the push columns' range under a filter on the speed 29 s: the time
+of these joins grows faster than the rows (2026-12-09).
+
+Since 2026-12-09 the panel writes the push filter with the two macros and `list_filter`,
+which still show the distance and the angle as they are, and counts its categorical
+columns with grouping sets. Measured that day with scripts outside the repository, on 50
+copies of the store's rows on a local disk, with the files in memory: 22,049,000 squish
+cancels and 607.3 million pushes. The push filter is the one above, a push of 100 units or
+more at an angle from -16500 to -16000, which 1,993,350 of them pass; with it, a filter on
+the speed from 2 to 4 leaves 20,000. The new forms are the best of three, the old ones
+were run once, and every answer was the same in both:
+
+| what was timed | until 2026-12-09 | since |
+|---|---|---|
+| a count under the push filter | 40.7 s | 0.94 s |
+| a Run's first pass over the rows (the count and the bins' estimate) under the push filter | 31.4 s | 2.3 s |
+| a count under the push filter and the speed filter | 19.6 s | 0.61 s |
+| the push columns' range under the speed filter | 40.2 s | 0.63 s |
+| the push columns' range under both filters | 36.1 s | 0.62 s |
+| the push columns' range under the push filter alone | 1.31 s | 1.55 s |
+| the push columns' range with no filter | 2.22 s | 2.14 s |
+| the 17 categorical columns' counts under the push filter | 34.0 s | 2.2 s |
+| the same counts under the speed filter | 1.2 s | 0.22 s |
+
+The push columns' range under the push filter alone is the one query the old form did as
+fast: with no other filter, DuckDB matched the unnested pushes against the few rows of the
+table of pushes that pass. A Run's counts and ranges together took 4.7 to 6.7 s under the
+push filter alone and 2.9 to 3.2 s with the speed filter, where they took 50 s and 16 s
+with the new push forms and a count query for each column. Under the speed filter alone
+they took 2.4 to 2.7 s, and with no filter 2.0 to 3.3 s. Two other forms were slower: the
+filter as `list_bool_or(list_transform(...))` took 2.7 s for the count, and the distance's
+list written as numbers rather than as text took twice as long as the macro's.
+
+Over R2 the same day, read only, on the store as it was (the 440,980 squish cancels
+above), each form in a connection of its own, twice: the push filter's count took 0.2 s
+where the join took 1.0 to 1.9 s on its first read, and a Run's counts and ranges under
+the push filter took 1.7 to 1.8 s, and 0.9 to 1.1 s on a second Run, where they took 7.6
+to 8.8 s. With no filter, nothing changed: the same queries run.
+
 ## What a redraw costs
 
 Both viewers spend most of a redraw drawing the arrows' shafts, and that cost grows with
-how long the shafts are on screen. Measured on matplotlib 3.11.2 with 200,000 arrows like
-squish cancels (spread over 30 by 140 units, every facing, speeds 0 to 30) in a figure of
-1,060 by 600 pixels, the Agg render alone, one colour for all. First the same arrows
-under different views:
+how long the shafts are on screen. The heads add a cost of their own that does not depend
+on the view. Measured on matplotlib 3.11.2 with 200,000 arrows like squish cancels (spread
+over 30 by 140 units, every facing, speeds 0 to 30) in a figure of 1,060 by 600 pixels,
+the Agg render alone, the median of seven renders. Every row was measured twice in one
+session (2026-12-08): with the heads, and with the dots they replaced, the two in turn.
+First the same arrows under different views, one colour for all, at the arrow length 0.5:
 
-| The view | Render |
-|---|---|
-| Stretched to fill the plot, 25.7 pixels a unit across and 3.2 up | 1,475 ms |
-| The same, widened 2 times, 12.8 across and 1.6 up | 1,035 ms |
-| Widened 4 times, 6.4 across and 0.8 up | 767 ms |
-| Widened 8 times, 3.2 across and 0.4 up | 600 ms |
-| Square to their units, 3.2 pixels a unit both ways | 664 ms |
-
-Then the parts of a redraw, in a stretched view fitted to the arrows, where the whole
-takes 1,075 ms:
-
-| What is drawn | Render |
-|---|---|
-| The shafts alone | 1,057 ms |
-| The dots alone | 47 ms |
-| The dots alone, a colour each, as the viewer colours them | 538 ms |
-| Everything, a colour each | 1,577 ms |
-| Everything, without antialiasing | 994 ms |
-| Everything, the shafts as one path with gaps in place of a collection | 1,324 ms |
-
-So the equal scale takes more than half off the render of a set as narrow as the
-database's. About 600 ms is a fixed cost of 200,000 shafts, however short they are. A
-colour for each arrow costs half a second, all of it in the dots. On an ending run's
-142,216 arrows in the viewer, spread over about 560 units across and 810 up, the equal
-scale made the redraw 2 to 4% shorter.
-
-The arrow length changes what the shafts cost. Measured the same way on 200,000 arrows
-square to their units, at 3.1 pixels a unit, the median of seven renders each, with the
-lengths taken in turn (2026-12-08, the arrows ending at Mario's position):
-
-| Arrow length | One colour for all | A colour each |
+| The view | Dots | Heads |
 |---|---|---|
-| 0, the dots alone | 45 ms | 551 ms |
-| 0.5, the length at start | 615 ms | 1,120 ms |
-| 1 | 727 ms | 1,229 ms |
+| Stretched to fill the plot, fitted to the arrows: 13.1 pixels a unit across and 2.6 up | 987 ms | 1,175 ms |
+| The same, widened 2 times, 6.5 across and 1.3 up | 744 ms | 930 ms |
+| Widened 4 times, 3.3 across and 0.6 up | 594 ms | 786 ms |
+| Widened 8 times, 1.6 across and 0.3 up | 527 ms | 723 ms |
+| Square to their units, 2.6 pixels a unit both ways | 622 ms | 809 ms |
 
-So a length of 1 makes a redraw a tenth to a fifth longer than 0.5, and at a length of 0 a
-redraw spends no time on shafts. The viewer stretches its interval so that a redraw takes
-at most 5% of the wait before it (above). So at a longer length the viewer redraws less
-often, and its redraws take no larger share of its time. A change meant to make redraws
-faster should be measured against these tables.
+Then the parts of a redraw, in the stretched view:
+
+| What is drawn | Dots | Heads |
+|---|---|---|
+| Everything, one colour | 1,012 ms | 1,220 ms |
+| The shafts alone | 981 ms | 914 ms |
+| The dots or the heads alone, one colour | 45 ms | 319 ms |
+| The dots or the heads alone, a colour each, as the viewer colours them | 549 ms | 552 ms |
+| Everything, a colour each | 1,513 ms | 1,415 ms |
+
+Two other ways to draw the shafts were measured on 2026-12-04, with the dots, against
+1,075 ms for the whole: without antialiasing it took 994 ms, and with the shafts as one
+path with gaps in place of a collection, 1,324 ms.
+
+The arrow length changes what the shafts cost. Measured the same way, square to the
+arrows' units and fitted to them at each length (3.1 pixels a unit at 0, 2.6 at 0.5 and 2.2
+at 1), on both versions of matplotlib the viewers run on:
+
+| Arrow length | 3.11.2, one colour: dots, heads | 3.11.2, a colour each: dots, heads | 3.9.4, one colour: dots, heads | 3.9.4, a colour each: dots, heads |
+|---|---|---|---|---|
+| 0, the dots or the heads alone | 45 ms, 314 ms | 543 ms, 543 ms | 44 ms, 284 ms | 289 ms, 279 ms |
+| 0.5, the length at start | 615 ms, 792 ms | 1,076 ms, 988 ms | 381 ms, 553 ms | 622 ms, 548 ms |
+| 1 | 709 ms, 901 ms | 1,184 ms, 1,106 ms | 487 ms, 668 ms | 703 ms, 635 ms |
+
+The database viewer draws every arrow in one colour, and on the maintainer's machine it
+runs on matplotlib 3.11.2. There the heads make a redraw of 200,000 arrows 0.18 to 0.21 s
+longer at the lengths 0.5 and 1, in every view, and 0.27 s longer at 0: 792 ms in place of
+615 at the length at start. matplotlib drew a dot once and copied that picture to every
+position, so the dots cost next to nothing. The heads are each turned their own way, and
+are filled as one shape ("The arrows" above). The viewer gives each arrow a colour of its
+own, and runs on matplotlib 3.9.4. There the heads cost what the dots cost, and the
+shafts alone take 8% less time than before. So its redraw is 8 to 12% shorter at the
+lengths 0.5 and 1, and 3% shorter at 0.
+
+A redraw with new arrows, or at a new length, first sets them up. That takes about 25 ms
+for 200,000 arrows. Before the heads it took 0.3 s on matplotlib 3.11.2 and 0.35 to 0.4 s
+on 3.9.4, since each shaft was made as a path of its own. So in the database viewer a Run
+or a change of the length is about 0.1 s shorter than before. A zoom, a pan, a resize and
+a change of Equal scale render the same arrows again with no set-up, and take the 0.2 s
+more.
+
+The tables above were measured with every head 6 points long, as every head was at first
+("The arrows"). A head is now a third of its arrow, 6 points long at the most, so most
+heads are smaller, and how small depends on the zoom. Measured as above, square to the
+arrows' units, fitted to them and then zoomed about the plot's middle, with every head 6
+points long and with the heads as they are now, the two in turn in one session
+(2026-12-09):
+
+| The zoom, at the arrow length 0.5 unless named | The database viewer (3.11.2, one colour): 6 points, now | The viewer (3.9.4, a colour each): 6 points, now |
+|---|---|---|
+| No zoom: the view the window sets | 782 ms, 740 ms | 585 ms, 549 ms |
+| 4 times in | 656 ms, 650 ms | 492 ms, 503 ms |
+| 50 times in | 413 ms, 422 ms | 251 ms, 260 ms |
+| 4 times out | 651 ms, 518 ms | 396 ms, 356 ms |
+| 50 times out | 685 ms, 444 ms | 388 ms, 283 ms |
+| No zoom, the arrow length 0 | 315 ms, 314 ms | 286 ms, 282 ms |
+| No zoom, the arrow length 1 | 918 ms, 890 ms | 656 ms, 648 ms |
+
+At the view the window sets a redraw is about 5% shorter than with 6-point heads. Zoomed
+in it takes what it took, within 4%: there most heads are 6 points long again. Zoomed out
+the heads are smaller, and a redraw is 9 to 35% shorter. At the arrow length 0 every head
+is 6 points long, as before. Working out each head's length takes about 3 ms more at
+every draw of 200,000 arrows than placing heads of one size: 19 to 21 ms in all for the
+two collections, the shafts and the heads. The times above include it.
+
+For a few hours of 2026-12-08 a head was 6 points long at the view the window sets, times
+the zoom. Measured the same way that day and again in the session above, a redraw then
+took what it took with 6-point heads at the view the window sets, 0.14 to 0.3 s more
+zoomed in, and on 3.9.4 more than twice as long zoomed in 50 times (549 ms in place of
+251): the heads grew with no limit and filled more pixels.
+
+The scripts that took these times ran as processes with no window of their own. Under the
+Balanced power plan Windows slowed such a process to half its speed a second or two after
+it began, and every render took about 1.7 times as long, both versions alike. The times of
+2026-12-09 were taken with the process exempt from that (docs/performance.md, "Noise
+control").
+
+The equal scale takes about a third off the render of a set as narrow as the database's.
+About half a second is a fixed cost of 200,000 shafts, however short they are. On an
+ending run's 142,216 arrows in the viewer, spread over about 560 units across and 810 up,
+the equal scale made the redraw 2 to 4% shorter (measured with the dots). A length of 1
+makes a redraw a tenth to a fifth longer than 0.5, and at a length of 0 a redraw spends no
+time on shafts. The viewer stretches its interval so that a redraw takes at most 5% of the
+wait before it (above). So at a longer length the viewer redraws less often, and its
+redraws take no larger share of its time. A change meant to make redraws faster should be
+measured against these tables.
 
 ## How the viewers are checked
 
@@ -637,15 +948,20 @@ faster should be measured against these tables.
   sample plain and under a filter (`146 drawn, 453 filtered`), the text sample under two
   filters (`3 drawn, 5 filtered`, `1 drawn, 7 filtered`), the panel's counts on the text
   sample, the panel's ranges on the 600-row sample (under `MarioFSpd >= 10` the speed's
-  "seen" begins at 10.019637, and at 0 with no filter), and the headless follow with its
-  summary. The images are checked to exist, not compared.
+  "seen" begins at 10.019637, and at 0 with no filter), the Arrows choice on the 600-row
+  sample (under Velocity the tab names the two columns the sample lacks and draws nothing,
+  and Facing again gives the bins it gave before), a CSV of three rows that the step
+  writes, with the velocity's columns (under Velocity the two states with no velocity,
+  at one place and facing two ways, are two arrows with the facings' directions), and
+  the headless follow with its summary. The images are checked to exist, not compared.
 - **The Autoscale box** has no test in CI: nothing there opens a window. It was checked by
   a script outside the repository that draws a `Plot` off screen, on matplotlib 3.9.4 and
   3.11.2: with and without a fixed view, and with the equal scale on and off, a zoom stays
   through redraws, new rows and a filter change while Autoscale is off, and the view is
   set again while it is on.
 - **The Arrow length box** has no test in CI either. It was checked by scripts outside
-  the repository on matplotlib 3.9.4 and 3.11.2 (2026-12-08). At every length an arrow
+  the repository on matplotlib 3.9.4 and 3.11.2 (2026-12-08), with the dots that the
+  heads replaced later that day (the next point). At every length an arrow
   ends at Mario's position, with its dot there. At 0.5 it begins where it began before
   the box, bit for bit, at 1 it is as long as his velocity, and at 0 only the dots are
   drawn. A change of the length sets the view again only while Autoscale is ticked. At
@@ -656,6 +972,74 @@ faster should be measured against these tables.
   200 ms, and refuses an entry that is not a number of 0 or more. Each window was driven
   step by step: the viewer on CI's samples with three tabs, one with a fixed view, and
   the database viewer on a made-up table in DuckDB.
+- **The arrowheads** (2026-12-08) have no test in CI beyond its renders. They were checked
+  by scripts outside the repository, on matplotlib 3.9.4 and 3.11.2, in one colour and in
+  a colour each. A blunt head 83 pixels long was drawn in seven directions: with Equal
+  scale ticked and unticked, with an axis inverted, one arrow and two on one spot (which
+  matplotlib draws in different ways), with no shaft, and with no speed. In every case the
+  furthest pixel with ink along the arrow was within about half a pixel of Mario's
+  position (-0.53 to +0.45 pixels), and the tip was at most 0.23 pixels off the arrow's
+  line. With
+  Equal scale and Autoscale each ticked and unticked, the view and the plot's data limits
+  were the same as with the dots: after the first arrows, after new arrows with Autoscale
+  unticked, and after a clear. In a grid of 60 arrows 10 units apart, a click 3 points
+  inside a head picked that arrow 59 times at the length 0.5 and 60 times at 0, and a
+  click on a shaft's middle 59 times. The other click, put on a whole pixel as a mouse's
+  is, was nearer a neighbour's shaft than its own arrow's line. Among 400 arrows at
+  random, which overlap, a click inside a head picked its own arrow 374 times, and a click
+  in the figure's corner picked none. The heads filled as one shape were compared with
+  the same heads filled one at a time ("The arrows"). CI's headless renders of the viewer
+  passed on both versions. Neither window was opened with the heads.
+- **The heads' size** (2026-12-09) has no test in CI: nothing there zooms a plot or
+  measures a head. It was checked by scripts outside the repository, on matplotlib 3.9.4
+  and 3.11.2, with Equal scale ticked and unticked, on 400 arrows at random, some with no
+  speed and some with a negative one. Every head's length was compared with the rule
+  worked out apart from the viewers' code, from the plot's transform: a third of its
+  arrow's length on the screen, from 1 point times the zoom to 6 points, and 6 points at
+  the arrow length 0. Over all the steps below, 2,670 heads were at the shortest length,
+  2,378 a third of their arrow and 7,029 at the longest. The rule held at a fit, zoomed in
+  4 and 12 times, after a pan, zoomed out to half the fit's scale, after a resize, at the
+  arrow lengths 1, 0 and 0.5, after a new fit, with x alone zoomed in 4 times, in a
+  picture saved at 200 dots per inch, after a change of the subplot's settings, and under
+  a run's fixed view. There the
+  plot keeps a unit as long across as up by changing the size of its frame, so a zoom to
+  a rectangle of other proportions changes the frame. The zoom was what each step makes
+  it: 4 zoomed in 4 times, the same after a pan or a resize, 2 with x alone zoomed in 4
+  times, 1 after a new fit. At every step each tip was on its position, each head kept
+  its shape, each shaft began where its arrow begins and ended at its head's base, and no
+  head was longer than a third of its arrow unless the least made it so. The viewer's
+  `Plot`, at a fixed view and fitted: every head followed the rule at the start, zoomed
+  in 5 times, after a redraw or a change of the length with Autoscale unticked, at the
+  length 0, and after a redraw with it ticked. Drawn zoomed in 2 times, a blunt head's
+  furthest ink was within about half a pixel of the position, as before. In a grid of 60
+  arrows 40 units apart, some with no speed, a click inside a head picked its arrow every
+  time at the zooms 0.5, 1, 3 and 12, at the lengths 0.5 and 0, and so did a click on the
+  middle of every shaft longer than its head. CI's headless renders of the viewer passed
+  on both versions. Neither window was opened.
+- **A Mario with no velocity under Velocity** (2026-12-08). CI checks the viewer, above.
+  The database viewer was checked by a script outside the repository, with no window, on
+  a made-up table of 3,000 rows in DuckDB: a fifth of them with no velocity, and one in
+  twenty with no velocity columns. Under Velocity the plain result drew each row with no
+  velocity by its `faceYaw` and every other row by its `xzYaw`, and a click on such an
+  arrow listed its row. With the cap lowered to 300, the binning in the box had the
+  facing's `CASE` and was read back as a binning. A click on each bin listed its `n` rows.
+  The bins held every row with the velocity's columns, and they were the bins worked out
+  by hand. A result without `faceYaw` drew nothing, and the title named it. Under Facing
+  the binning and its estimate were the same text as before. On the store on R2 the
+  binning of all 440,980 rows ran, and its 158,153 bins held them all. Its 6,626 rows with
+  no velocity were in 3,310 cells of place and facing; before, all of them were in the one
+  direction bin that holds 0. The window was not opened.
+- **The Arrows buttons** were checked the same way (2026-12-08), beyond CI's check. The
+  viewer on a sweep's CSV of 21,159 rows: Facing bins by `MarioFYaw` and `MarioFSpd`,
+  Velocity by `MarioXzYaw` and `MarioXzSpd`, each bin's speed one of its own column's
+  values; a click on the choice in force reads nothing again; a tab opened under Velocity
+  takes it; and Facing again draws the same arrows as at first. The database viewer's
+  window on a made-up table of 1,000 rows, a third of them without velocity, with the cap
+  lowered to 300: a Run bins by `faceYaw` and `fSpd`; Velocity makes the binning again by
+  `xzYaw` and `xzSpeed` from its sizes, puts it into the box, counts the 334 rows without
+  velocity and draws the other 666; Facing makes it back; the buttons are greyed while the
+  query runs; and a binning of a query without the velocity columns, run under Velocity,
+  draws nothing and counts the rows of the query inside it.
 - **Tier D** gates the viewer's cost while it follows two runs (above).
 - **The database viewer** has no test in CI. It was checked by scripts outside the
   repository: its arrows and bins against plain SQL on the 100,000-row store and on
@@ -666,9 +1050,44 @@ faster should be measured against these tables.
   counts and ranges, value for value ("What it costs"). The changes of 2026-12-07 were
   checked by a script on a made-up table in DuckDB, with no window: the arrows come from
   `xzYaw` and `xzSpeed`, rows without them are counted and not drawn, the ranges come from
-  one query under the whole filter, the counts still list every value, the
-  `SELECT * REPLACE` query draws the older rows, and a binning with the new columns is
-  still read as one. Bringing those checks into the repository is open in ROADMAP 4.7.
+  one query under the whole filter, the counts still list every value, a
+  `SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed)` query, which the status line
+  offered until the Arrows buttons, draws the older rows, and a binning with the new
+  columns is still read as one. Bringing those checks into the repository is open in ROADMAP 4.7.
+- **The push columns** (2026-12-08) were checked by scripts outside the repository. On a
+  made-up table of 300,000 squish cancels in DuckDB, some with no pushes, the panel's
+  query, its counts and its ranges matched plain Python under seven filters: none, the
+  distance alone, the angle alone, both, both with a checkbox and a range of the squish
+  cancels' own columns, those two alone, and a distance that no push has. No squish
+  cancel came back twice. A binning of the panel's query with a push filter was read back
+  as the panel's. On the store on R2 the join found the same squish cancels as the same
+  filter worked out from the push numbers, under a filter on the distance alone and on
+  both. The window was driven with both filters set: the box held the join, the two
+  sections their "seen" ranges, and a screenshot showed them after `pushLongest`.
+- **The push queries and the grouped counts of 2026-12-09** were checked by scripts outside
+  the repository, through `sc_db.py`'s own views and the viewer's own `StoreData` and
+  `Queries`, against the forms they replaced. On a copy of the store of that day in a
+  folder, 440,980 squish cancels, both found the same rows, the same counts and the same
+  ranges under ten filters: none, the distance alone, the angle as a range and as a max
+  alone, both, both with a range of the speed and a checkbox, those two alone, the speed
+  alone, a distance that no push has, and a narrow filter with a distance. No squish
+  cancel came back twice, and a binning of the panel's query was read back as the
+  panel's. On a made-up table, a row with no list of pushes or an empty one passed no
+  filter on them in either form, and the grouped counts kept a NULL value apart from
+  the grouping's own. The macros gave the table's distance and angle for all 106,496
+  pushes. On 50 copies of the store's rows and over R2 the two forms gave the same
+  answers ("What it costs"). The window was driven on the folder copy: with the push
+  filter typed into its two sections, the box held the `list_filter` condition, the
+  filters in force read `push_distance(push) >= 100` and `push_angle(push) BETWEEN -16500
+  AND -16000`, the sections showed their "seen" ranges, and a screenshot showed them
+  after `pushLongest` with the 39,867 arrows drawn.
+- **The groups** (2026-12-08) were checked by scripts outside the repository. Every
+  column of each stage's CSV header, and every column the database viewer's panel lists,
+  is in exactly one group, so none falls into "Other columns". The viewer was driven on
+  20,000 rows of an ending run: the groups came in their order, closed, with their
+  counts; opened, a filter in two of them counted 1 each in their headers; closing one
+  left the others in place. The database viewer's panel was built on its real columns
+  with no store open, and showed its eight groups and the push columns in Bully pushes.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -687,8 +1106,15 @@ faster should be measured against these tables.
 | 2026-12-04 | The database viewer shows the base query's size, the binned result's size and the bin size explicitly. Both plots are square to their units by default; an Equal scale box, unticked, stretches each axis to fill the plot. A resize redraws the plot once, when it has ended. |
 | 2026-12-04 | The database viewer opens a mirror with `--store <folder>`, as it opens any store; there is no `--mirror`. |
 | 2026-12-05 | The database viewer starts with a double click and no argument, on Windows and Linux alike. The store is chosen in the app and kept for the next start. The store window waits for the reader at the start, with the store chosen last in its box: a first window that opened that store by itself closed before he could choose another. Updating a mirror from the app is not built: the maintainer is thinking about how partial updates will work. |
-| 2026-12-07 | The arrows show Mario's velocity over the ground, not his facing and forward speed. The CSVs and the database have its x and z parts, its size and its direction. |
+| 2026-12-07 | The arrows show Mario's velocity over the ground, not his facing and forward speed. The CSVs and the database have its x and z parts, its size and its direction. Replaced on 2026-12-08 by a choice between the two. |
 | 2026-12-07 | A range column's "seen" follows the column's own filter too: it is over the rows the whole filter passes. A value's count keeps the rule of 2026-10-13. |
 | 2026-12-07 | With Autoscale unticked, no redraw or update of the viewer changes the plot's scale, on a tab with a fixed view as on any other. |
 | 2026-12-07 | The pipeline writes no movies. A squish cancel's movie is made in the database viewer. |
-| 2026-12-08 | Each window sets the arrows' length: at 1 an arrow is as long as Mario's velocity, at 0 only the dots are left, and at the length at start an arrow begins where it began before. Every arrow ends at Mario's position, with its dot there; until then it went on one unit past it. |
+| 2026-12-08 | Each window sets the arrows' length: at 1 an arrow is as long as Mario's velocity, at 0 only the dots are left, and at the length at start an arrow begins where it began before. Every arrow ends at Mario's position, with its dot there; until then it went on one unit past it. The dot was replaced by an arrowhead the same day. |
+| 2026-12-08 | Each window has Arrows buttons that switch the arrows between Mario's facing and forward speed and his velocity over the ground. Facing is the choice at every start. The pipeline's config no longer names the velocity's columns. In the database viewer a switch runs the query of the result on the plot again by itself, without waiting for Run. |
+| 2026-12-08 | The database viewer's table shows Mario's actions in hex, as its panel does. The rows have his action on the frame before the squish, `squishAction`, with its name beside it in the panel. |
+| 2026-12-08 | The database viewer's panel filters on a push's distance and angle. When a filter names them, the panel's query joins the squish cancels' pushes to the table of pushes. |
+| 2026-12-08 | An arrow ends in an arrowhead in place of the dot: its direction is clear, and the very tip is exactly at Mario's position. |
+| 2026-12-08 | Under Velocity a Mario with no velocity, whom the game gives the direction 0, has his head point the way he faces. Each viewer bins such a state by his facing as well. |
+| 2026-12-08 | The filter panel's columns are in groups that open and close, in both viewers. |
+| 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). |

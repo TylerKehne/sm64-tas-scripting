@@ -2049,8 +2049,7 @@ namespace
 		bool validation() override { return true; }
 		bool execution() override
 		{
-			LongLoad(_startFrame);
-			Save(); // every replay below returns here by a load
+			LongLoad(_startFrame); // leaves a save here (its own, or the run's start), to which every replay below returns by a load
 			CustomStatus.records.reserve(_diffs.size());
 			for (const M64Diff* diff : _diffs)
 			{
@@ -3322,6 +3321,7 @@ TEST_CASE("sc-ending: a leave along the edge and a dive in the fall end in a squ
 		const BitfsScEndingSolution& solution = cancel.data;
 		CHECK(std::fabs(solution.fSpd) < BitfsScEndingMetrics::DiveAttackSpeed);
 		CHECK((solution.leaveAction == ACT_WALKING || solution.leaveAction == ACT_IDLE));
+		CHECK(solution.squishAction == ACT_DIVE); // the solution carries the action of the frame before the squish, which the search's IsSolution asked for
 		CHECK(std::abs(int(solution.edgeFacing)) >= 8192);
 		if (!cancel.m64Diff.frames.empty())
 			diffs.push_back(cancel.m64Diff);

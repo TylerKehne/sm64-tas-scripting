@@ -22,7 +22,10 @@ row has none replaces that row instead. It builds the run's input tree, writes t
 rows, tree and run row as Parquet, shows what it is about to add and asks, then adds the
 files to the store's manifest. It exits 0 only when the run is in the store; the pipeline,
 which runs publish itself after each ending stage of the official build when its config
-names it, goes by that. sql prints the
+names it, goes by that. Once the run is in the store with its inputs, publish removes the
+run's solutions file: the store has all of it, and no second copy of that size is kept.
+Given a run that is in the store already, it removes that run's file and then refuses the
+run. sql prints the
 statements that open the store in DuckDB, or runs a query after them. m64 makes a row's
 movie: from a run that stores its inputs it joins the row's inputs from the run's tree and
 has bitfs-turn play them on the game, compare the state with the row's and write the movie
@@ -34,7 +37,8 @@ date when run again. It puts the folder on this machine's list of mirrors, and p
 brings every mirror on the list of the store it publishes to up to date. retract withdraws
 runs: their rows are left out from then on. merge merges small files into large ones and
 drops the retracted runs' rows, the replaced rows, and any repeats of a squish cancel among
-the files it merges.
+the files it merges. It fills in the runs table's config for the runs published before
+that column, from their files under configs/.
 Neither brings a mirror up to date: the next publish does, or mirror run again.
 
 The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
@@ -150,6 +154,8 @@ SQUISH_CANCELS = [
      "fall it is not fSpd, since a stick held across his facing moves him sideways", False),
     ("xzYaw", "int16", "angle units", "the direction Mario moves in over the ground on the frame before the squish, counted as faceYaw is: the "
      "game's atan2s of zSpeed and xSpeed, 0 with no velocity", False),
+    ("squishAction", "uint32", "", "Mario's action on the frame before the squish, squishFrame; the names are in schema.json. Empty in a row "
+     "of a run made before 2026-12-08", True),
 ]
 
 # The runs table (docs/solutions-database.md, "A run"): one row for each published run.
@@ -193,8 +199,16 @@ RUNS = [
     ("publishedBy", "string", "", "who published it", False),
     ("publishedAt", "string", "", "when, UTC", False),
     ("retracted", "bool", "", "whether it was withdrawn", True),
-    ("sweepRun", "string", "", "the run's name in its sweep: its number, its window's floor and the tilt it tested, as 03-w0.63-t0.6432; empty for a "
-     "run that is not a sweep's (a new column goes at the end, as in the squish cancels' table)", False),
+    ("sweepRun", "string", "", "the run's name in its sweep: its number, its window's floor, the tilt it tested and, in a sweep over the axis "
+     "difference too, the difference it set, as 03-w0.63-t0.6432 or 03-w0.63-t0.6432-d0.39; empty for a run that is not a sweep's (a new column "
+     "goes at the end, as in the squish cancels' table)", False),
+    ("minCrossingAxisDiff", "float64", "", "the least difference between |nX| and |nZ| at a crossing, in the oscillation stage that made the "
+     "hand-overs (the config's minCrossingAxisDiff of the ending's input stage; 0: none). The differences a crossing can have lie 0.02 apart, "
+     "so the hand-overs have the first of them at or above it, or more. Empty for a run whose manifest does not have it: a run made by a "
+     "bitfs-turn from before the column, the first official sweep's (2026-12-08) among them", False),
+    ("config", "json", "", "the run's config as JSON, for filters on its settings: the file under configs/ without its comments, // and /* */, "
+     "and without its keys that start with _, which bitfs-turn ignores. Empty in a run published before the column until a merge "
+     "rewrites the run's row", False),
 ]
 
 # The input trees (docs/solutions-database.md, "The input tree's table").
@@ -229,13 +243,16 @@ BULLY_PUSHES_FILE = "bully_pushes.parquet"
 # The columns the squish_cancels view adds to the table's own. The setup's come from the
 # names of the folders its files are in, and the database viewer lists them as categories.
 # Each numbered kind gets a column with its names beside it, <column>Name, from schema.json.
+# Mario's actions are stored as their numbers, and shown in hex, as the game's header and
+# the stages' CSVs write them.
 SETUP_COLUMNS = {"pyramid": "SMALLINT", "corner": "TINYINT", "edge": "VARCHAR"}
-NAMED_COLUMNS = ["approach", "leaveAction"]
+ACTION_COLUMNS = ["leaveAction", "squishAction"]
+NAMED_COLUMNS = ["approach"] + ACTION_COLUMNS
 
 # The columns' types as DuckDB names them.
 DUCKDB_TYPES = {"string": "VARCHAR", "binary": "BLOB", "bool": "BOOLEAN", "int8": "TINYINT", "int16": "SMALLINT", "int32": "INTEGER",
                 "int64": "BIGINT", "uint16": "USMALLINT", "uint32": "UINTEGER", "float32": "FLOAT", "float64": "DOUBLE",
-                "list<uint32>": "UINTEGER[]"}
+                "list<uint32>": "UINTEGER[]", "json": "JSON"}
 
 # The row's state: what bitfs-turn --export-row compares with the game's, bit for bit. Two
 # squish cancels of one setup with the same state are duplicates, and the store keeps one of
@@ -253,6 +270,23 @@ def push_distances():
     farthest = longest - shortest - margin
     nearest = margin
     return [longest - (farthest - (farthest - nearest) * f(step) / f(PUSH_STEPS - 1)) for step in range(PUSH_STEPS)]
+
+
+def push_macros():
+    """Two DuckDB macros that give a push's distance and angle from its number, the values the
+    table of pushes has for it: push_distance(push), a FLOAT, and push_angle(push), a SMALLINT.
+    A query can then filter a row's list of pushes with list_filter, with no join to the table
+    (the maintainer, 2026-12-09). DuckDB runs a join on unnest(pushes) as a join on the lists
+    themselves, and on 22 million squish cancels that took about 40 times as long (ROADMAP
+    4.7). The
+    distances are push_distances()'s, each written as the shortest text that is the same 32-bit
+    float, which DuckDB reads to that float exactly."""
+    import numpy as np
+    texts = ", ".join(sql_text(np.format_float_positional(np.float32(d), unique=True, trim="-")) for d in push_distances())
+    hau = f"push::INTEGER % {ANGLES_PER_STEP}"
+    return [f"CREATE OR REPLACE MACRO push_distance(push) AS (CAST([{texts}] AS FLOAT[]))[push // {ANGLES_PER_STEP} + 1];",
+            f"CREATE OR REPLACE MACRO push_angle(push) AS CAST({hau} * 16 - CASE WHEN {hau} >= {ANGLES_PER_STEP // 2} THEN 65536 ELSE 0 END"
+            " AS SMALLINT);"]
 
 
 def bully_pushes_rows():
@@ -740,7 +774,8 @@ class Store:
 
     def open_statements(self, printable=False, missing=None):
         """What opens the store in DuckDB: the key and the settings for R2 (printable puts
-        placeholders where the key goes), and a view over each table's live files. The views
+        placeholders where the key goes), a view over each table's live files, and the two
+        macros on the pushes (push_macros). The views
         leave out the rows of the retracted runs, and the runs view marks those runs. The
         squish cancels' view also leaves out the rows the manifest lists as replaced
         (replacedRows; publish). missing
@@ -790,6 +825,7 @@ class Store:
             + keep_rows + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {source('inputs')}{keep};",
             f"CREATE OR REPLACE VIEW bully_pushes AS SELECT * FROM {source('bully_pushes')};",
+            *push_macros(),
         ]
         return "\n".join(statements)
 
@@ -1117,8 +1153,11 @@ def check_run(manifest, inputs_mode, solutions, handovers):
         refuse(f"stage \"{manifest.get('stage')}\" is a {manifest.get('stageType')} stage; only an ending's squish cancels are published")
     if not manifest.get("setup"):
         refuse("the run manifest has no setup (pyramid, corner, edge)")
-    if not solutions.exists() or sha256_file(solutions) != manifest["solutions"]["sha256"]:
-        refuse(f"{solutions} is not the solutions file the run wrote: it is gone or has changed since")
+    if not solutions.exists():
+        refuse(f"{solutions}, the run's solutions file, is gone. publish removes it once the run is in a store with its inputs, so the "
+               "run may be in another store than this one")
+    if sha256_file(solutions) != manifest["solutions"]["sha256"]:
+        refuse(f"{solutions} is not the solutions file the run wrote: it has changed since")
     if manifest["solutions"]["count"] == 0:
         refuse("the run kept no squish cancel")
     if handovers and (not handovers.exists() or sha256_file(handovers) != manifest["input"]["sha256"]):
@@ -1301,18 +1340,20 @@ def arrow_type(kind):
     import pyarrow as pa
     return {"string": pa.string(), "binary": pa.binary(), "bool": pa.bool_(), "int8": pa.int8(), "int16": pa.int16(), "int32": pa.int32(),
             "int64": pa.int64(), "uint16": pa.uint16(), "uint32": pa.uint32(), "float32": pa.float32(), "float64": pa.float64(),
-            "list<uint32>": pa.list_(pa.uint32())}[kind]
+            "list<uint32>": pa.list_(pa.uint32()), "json": pa.string()}[kind]
 
 
 def write_table(path, table, data, runs):
     """A table's file from the rows publish gathered, as lists of the columns' values: typed by
-    the table's columns, in the store's order."""
+    the table's columns, in the store's order. A JSON column is text to Arrow, and DuckDB
+    writes it with Parquet's JSON type, so a reader gets it as JSON."""
     import duckdb
     import pyarrow as pa
     staged = pa.table({name: pa.array(data[name], type=arrow_type(kind)) for name, kind, _, _, _ in TABLES[table]})
     connection = duckdb.connect()
     connection.register("staged", staged)
-    return copy_to_parquet(connection, ordered(table, "staged"), path, runs)
+    casts = ", ".join(f'CAST("{name}" AS JSON) AS "{name}"' for name, kind, _, _, _ in TABLES[table] if kind == "json")
+    return copy_to_parquet(connection, ordered(table, f"(SELECT * REPLACE ({casts}) FROM staged)" if casts else "staged"), path, runs)
 
 
 def column_bytes(path, names):
@@ -1333,6 +1374,21 @@ def stored_config(text):
     copy beside the executable (cmake/StampConfig.cmake), which names a folder on the
     publisher's machine. For the committed config that leaves the committed file's text."""
     return re.sub(r'^(\s*\{)\s*"baseDirectory"\s*:\s*"(?:[^"\\]|\\.)*"\s*,', r"\1", text, count=1)
+
+
+def config_column(text):
+    """The runs table's config, from the config as the store keeps it (stored_config): its
+    settings alone, as compact JSON, for filters on them. Its comments go, // and /* */, and
+    so do its keys that start with _, such as the stages' _comment, which bitfs-turn ignores
+    too (README.md, "Configuration"). The file under configs/ keeps all of it."""
+    def settings(value):
+        if isinstance(value, dict):
+            return {key: settings(item) for key, item in value.items() if not key.startswith("_")}
+        if isinstance(value, list):
+            return [settings(item) for item in value]
+        return value
+
+    return json.dumps(settings(json.loads(strip_comments(text))), separators=(",", ":"))
 
 
 def setup_folder(setup):
@@ -1452,9 +1508,11 @@ def publish(args):
     manifest_bytes = manifest_path.read_bytes()
     manifest = json.loads(manifest_bytes)
     run = run_id(manifest["startedAt"], manifest_bytes)
-    if run in store.published_runs():
-        refuse(f"run {run} is already in the store")
     solutions_file, handovers_file = run_files(manifest_path, manifest)
+    listed = store.manifest()
+    if any(run in entry["runs"] for entry in listed["tables"].get("runs", [])):
+        remove_solutions(listed, run, manifest, solutions_file)  # a publish before this rule, or one stopped before it got here
+        refuse(f"run {run} is already in the store")
     movie = check_run(manifest, args.inputs, solutions_file, handovers_file)
     print(f"run {run}: stage {manifest['stage']} of {manifest['startedAt']}, {manifest['solutions']['count']:,} squish cancels, "
           f"by the official build of commit {manifest['commit'][:12]} on {manifest['branch']}. Its files, its build and its settings "
@@ -1514,7 +1572,9 @@ def publish(args):
         "replayedOnGame": manifest["replayedOnGame"],
         "checkedOnGame": checked, "seconds": manifest["seconds"], "frameAdvances": manifest["frameAdvances"],
         "sweep": manifest.get("sweep"), "sweepRun": manifest.get("sweepRun"), "mode": None,  # a sweep's run names both in its manifest (bitfs-turn, "Sweeps")
+        "minCrossingAxisDiff": manifest.get("minCrossingAxisDiff"),  # the hand-overs' stage's, which bitfs-turn writes into the manifest
         "publishedBy": args.by or git("config", "user.name") or "", "publishedAt": utc_now(), "retracted": False,
+        "config": config_column(config_text),
     }
 
     # Everything is written to a folder of its own first, then shown, then added to the store.
@@ -1601,9 +1661,41 @@ def publish(args):
             {"run": other, "ordinals": ordinals, "by": run, "at": at} for other, ordinals in sorted(replaced.items())]
         return manifest
 
-    store.change_json("manifest.json", add_entries)
+    listed = store.change_json("manifest.json", add_entries)
     print(f"published run {run} to {store.location}")
+    remove_solutions(listed, run, manifest, solutions_file)
     update_mirrors(store)
+
+
+def remove_solutions(listed, run, manifest, solutions_file):
+    """Removes a published run's solutions file when the store has all of it (the maintainer,
+    2026-12-08; docs/solutions-database.md, "No second copy of a published run"). The file is
+    the largest a run writes, and its squish cancels and their inputs are in the store by
+    then, so it would be a second copy of the same size. `listed` is the store's manifest
+    with the run in it. The file stays, and this says why, when the store has not got the
+    run's inputs (--inputs none), when the run was retracted, and when the file is not the
+    one the run wrote. The run manifest and the hand-overs stay too: they are small, and the
+    stage is run again from them."""
+    if not solutions_file.exists():
+        return
+    if any(entry["run"] == run for entry in listed.get("retracted", [])):
+        print(f"{solutions_file} stays: run {run} was retracted, so the store's rows of it are left out")
+    elif not any(run in entry["runs"] for entry in listed["tables"].get("inputs", [])):
+        print(f"{solutions_file} stays: the store has not got the run's inputs (--inputs none), so the file is their only copy")
+    else:
+        # A file another program holds cannot be read or deleted. The run is in the store
+        # all the same, so that is said and publish ends as it would have.
+        try:
+            if sha256_file(solutions_file) != manifest["solutions"]["sha256"]:
+                print(f"{solutions_file} stays: it is not the solutions file the run wrote, it has changed since")
+                return
+            size = solutions_file.stat().st_size
+            solutions_file.unlink()
+        except OSError as error:
+            print(f"{solutions_file} could not be removed ({error}). The store has all of it, so it can be deleted by hand")
+            return
+        print(f"removed {solutions_file}, {size:,} bytes: the store has its squish cancels and their inputs, and no second copy "
+              "is kept (docs/solutions-database.md, \"No second copy of a published run\")")
 
 
 def r2_price(stored_bytes):
@@ -1668,8 +1760,9 @@ def update_schema(store, data):
         names = schema.setdefault("names", {})
         for value in {v for v in data["approach"] if v is not None}:
             names.setdefault("approach", {})[str(value)] = approaches.get(value, "?")
-        for value in {v for v in data["leaveAction"] if v is not None}:
-            names.setdefault("leaveAction", {})[str(value)] = actions.get(value, "?")
+        for column in ACTION_COLUMNS:
+            for value in {v for v in data[column] if v is not None}:
+                names.setdefault(column, {})[str(value)] = actions.get(value, "?")
         return schema
 
     store.change_json("schema.json", add)
@@ -1694,19 +1787,33 @@ def sql(args):
         print(f"(the first {args.rows} rows; --rows shows more)")
 
 
+def is_action(column):
+    """Whether a result's column is one of Mario's actions, by its name as DuckDB matches it
+    (case aside)."""
+    return column.lower() in {name.lower() for name in ACTION_COLUMNS}
+
+
+def action_text(value):
+    """One of Mario's actions in hex, as the game's header writes it: 0x0C400201."""
+    return f"0x{value:08X}"
+
+
 def print_table(names, rows):
     """A query's result as plain text, which any console prints. A 32-bit float is shown
-    with the 9 digits that tell it from its neighbours."""
-    def text(value):
+    with the 9 digits that tell it from its neighbours, and Mario's actions in hex."""
+    def text(value, action):
         if value is None:
             return "NULL"
+        if action and isinstance(value, int):
+            return action_text(value)
         if isinstance(value, float):
             return f"{value:.9g}"
         if isinstance(value, (bytes, bytearray)):
             return f"<{len(value)} bytes>"
         return str(value)
 
-    cells = [[text(v) for v in row] for row in rows]
+    actions = [is_action(name) for name in names]
+    cells = [[text(v, action) for v, action in zip(row, actions)] for row in rows]
     widths = [max([len(name)] + [len(row[i]) for row in cells]) for i, name in enumerate(names)]
     print("  ".join(name.ljust(w) for name, w in zip(names, widths)))
     print("  ".join("-" * w for w in widths))
@@ -2212,6 +2319,8 @@ def merge(args):
                 refuse(f"files of {folder} have columns this sc_db.py does not know, {', '.join(sorted(unknown))}: a later version "
                        "published them. Merge with that version")
             selected = merge_select(table, available, retracted, source, replaced_rows)
+            if table == "runs":
+                selected = with_configs(connection, store, selected)
             connection.execute(f"CREATE TABLE merged AS {ordered(table, f'({selected})')}")
             total = connection.execute("SELECT count(*) FROM merged").fetchone()[0]
             before = sum(entry["rows"] for entry in entries)
@@ -2299,6 +2408,26 @@ def merge_select(table, available, retracted, source, replaced_rows=()):
                 f"QUALIFY row_number() OVER (PARTITION BY {state} ORDER BY run, ordinal) = 1 OR {partial}")
     where = f" WHERE run NOT IN ({listed})" if retracted and table != "runs" else ""
     return f"SELECT {', '.join(columns)} FROM {source}{where}"
+
+
+def with_configs(connection, store, selected):
+    """The runs' rows of a merge, with the config column filled in for the runs published
+    before it: each from its run's file under configs/, as publish makes it (config_column).
+    A run whose file the store has not got keeps an empty config."""
+    lacking = [sha for (sha,) in connection.execute(f"SELECT DISTINCT configSha256 FROM ({selected}) WHERE config IS NULL AND configSha256 IS NOT NULL").fetchall()]
+    configs = {}
+    for sha in lacking:
+        text = store.read(f"configs/{sha}.json")[0]
+        if text is not None:
+            configs[sha] = config_column(text.decode("utf-8"))
+    if not configs:
+        return selected
+    filled = connection.execute(f"SELECT count(*) FROM ({selected}) WHERE config IS NULL AND configSha256 IN ({', '.join(sql_text(sha) for sha in configs)})").fetchone()[0]
+    print(f"runs: the config column filled in for {filled} run(s) published before it, from {len(configs)} file(s) under configs/")
+    connection.execute("CREATE TABLE stored_configs (sha VARCHAR, config VARCHAR)")
+    connection.executemany("INSERT INTO stored_configs VALUES (?, ?)", list(configs.items()))
+    return (f"SELECT r.* REPLACE (coalesce(r.config, CAST(c.config AS JSON)) AS config) FROM ({selected}) r "
+            "LEFT JOIN stored_configs c ON c.sha = r.configSha256")
 
 
 def delete_replaced(store, hours):

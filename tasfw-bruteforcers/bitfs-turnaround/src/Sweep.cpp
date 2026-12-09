@@ -1,6 +1,9 @@
 #include "Sweep.hpp"
 #include "StageArgs.hpp"
 
+#include <BitFsObjects.hpp>
+#include <Scattershot_BitfsDr.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -36,6 +39,74 @@ namespace
 		}
 		return number;
 	}
+
+	// The first axis difference a crossing can have at or above `setting`, whichever axis is
+	// the larger: the target normal's own |nZ| - |nX| plus a multiple of the step, or the
+	// same with the sign turned. A setting that is one of them counts as at it.
+	double LowestDifference(double setting, double targetDiff)
+	{
+		double lowest = 2;
+		for (const double lattice : { targetDiff, -targetDiff })
+			lowest = std::min(lowest, lattice + SweepAxisDiffStep * std::ceil((setting - lattice) / SweepAxisDiffStep - EdgeTolerance));
+		return lowest;
+	}
+
+	// The lava check of one run (SweepHandOverHeight): the highest hand-over of each stage it
+	// applies to, and whether the run is skipped.
+	void CheckLava(const PipelineConfig& pipeline, SweepRun& run)
+	{
+		const double targetDiff = std::abs(*pipeline.targetNz) - std::abs(*pipeline.targetNx); // the same in every run: both axes move alike
+		const std::vector<std::pair<std::string, double>> diffs = SweepStageAxisDiffs(pipeline, run);
+		// Not a structured binding: a lambda below captures the stage's name, which Clang 18
+		// refuses with -fopenmp (docs/compilers.md).
+		for (const auto& entry : SweepStageFloors(pipeline, run))
+		{
+			const std::string& name = entry.first;
+			const double floor = entry.second;
+			const StageConfig& stage = *pipeline.FindStage(name);
+			const StageConfig* input = stage.input ? pipeline.FindStage(*stage.input) : nullptr;
+			if (stage.type != "dr-oscillations" || !input || input->type != "dr-oscillations")
+				continue;
+
+			// The stage's difference: the run's, when the sweep sets it, or its own (0: none). A
+			// setting the stage reads from its input at run time ("input:<metric>") is not
+			// known before the run, and the stage is then not checked; the same for its pyramid.
+			// A setting of the wrong kind is left to the stage, which refuses it when it starts.
+			nlohmann::json setting = 0;
+			const auto swept = std::find_if(diffs.begin(), diffs.end(), [&](const auto& entry) { return entry.first == name; });
+			if (swept != diffs.end())
+				setting = swept->second;
+			else
+			{
+				const nlohmann::json specs = stage.args.value("normalSpecs", nlohmann::json::object());
+				if (specs.is_object() && specs.contains("minCrossingAxisDiff"))
+					setting = specs.at("minCrossingAxisDiff");
+			}
+			const nlohmann::json platformArg = stage.args.value("platform", nlohmann::json(84));
+			if (!setting.is_number() || !platformArg.is_number())
+				continue;
+
+			// The pyramid the stage works on.
+			const int platform = platformArg.get<int>();
+			const auto pyramid = std::find_if(BitFsExpectedObjects.begin(), BitFsExpectedObjects.end(),
+				[&](const ExpectedObject& object) { return object.slot == platform && std::string_view(object.behavior) == "bhvBitfsTiltingInvertedPyramid"; });
+			if (pyramid == BitFsExpectedObjects.end())
+				ConfigError("stage \"" + name + "\" names \"platform\" " + std::to_string(platform) + ", which is no tilting pyramid's slot (BitFsObjects.hpp), so the sweep's lava check has no pyramid to measure");
+
+			SweepHandOverHeight check;
+			check.stage = name;
+			check.tilt = Rounded(run.tilt + SweepWindowWidth * std::ceil((floor - run.tilt) / SweepWindowWidth - EdgeTolerance)); // the one tilt the stage's window holds
+			check.difference = Rounded(LowestDifference(setting.get<double>(), targetDiff));
+			// |nX| and |nZ| are half the tilt less and plus half the difference, the one way
+			// round or the other: the squares add up to the same.
+			const double lesser = (check.tilt - check.difference) / 2; // not "small": the Windows headers define that
+			if (lesser > 0)
+				check.height = std::round(1000.0 * BitfsDrMetrics::EquilibriumClearance(float(lesser), float(check.tilt - lesser), pyramid->homeY)) / 1000.0;
+			if (!check.height || *check.height < -*pipeline.sweep->skipUnderLava)
+				run.skipped = true;
+			run.heights.push_back(std::move(check));
+		}
+	}
 }
 
 std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
@@ -44,6 +115,38 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 		ConfigError("the config has no \"sweep\"");
 	const SweepConfig& sweep = *pipeline.sweep;
 	const double targetTilt = std::abs(*pipeline.targetNx) + std::abs(*pipeline.targetNz); // Parse checked the target is there
+
+	// The axis differences each tilt is run at, from the lowest up; one run with the stages'
+	// own settings when the sweep has no range of them.
+	std::vector<std::optional<double>> diffs;
+	if (sweep.axisDiffs.empty())
+		diffs.emplace_back();
+	for (int j = 0; !sweep.axisDiffs.empty(); j++)
+	{
+		const double diff = Rounded(sweep.minAxisDiff + j * SweepAxisDiffStep);
+		if (diff > sweep.maxAxisDiff + EdgeTolerance)
+			break;
+		// The differences a crossing can have are the target normal's own, |nZ| - |nX|, plus
+		// a multiple of 0.02 where |nZ| is the larger axis, and the same with the sign turned
+		// where |nX| is. A run at another tilt moves both axes alike, so they are the same in
+		// every run. A stage compares a crossing's difference with its setting as floats, so
+		// a setting on one of them could count that crossing in or out.
+		const double targetDiff = std::abs(*pipeline.targetNz) - std::abs(*pipeline.targetNx);
+		for (const auto& [stage, offset] : sweep.axisDiffs)
+		{
+			const double value = Rounded(diff + offset);
+			if (value < 0)
+				ConfigError("the sweep would set \"minCrossingAxisDiff\" of stage \"" + stage + "\" to " + Number(value, 9, true) + ", under 0. Raise \"minAxisDiff\" or the stage's offset in \"axisDiffs\"");
+			for (const double lattice : { targetDiff, -targetDiff })
+			{
+				if (std::abs(std::remainder(value - lattice, SweepAxisDiffStep)) < EdgeTolerance)
+					ConfigError("the sweep would set \"minCrossingAxisDiff\" of stage \"" + stage + "\" to " + Number(value, 9, true)
+						+ ", which is a difference a crossing can have under the target normal. The stage compares a crossing's difference with its setting as floats, "
+						+ "so there a crossing could count as at the setting or under it. Move \"minAxisDiff\" or the stage's offset in \"axisDiffs\" off it");
+			}
+		}
+		diffs.emplace_back(diff);
+	}
 
 	std::vector<SweepRun> runs;
 	bool anyMoved = false;
@@ -76,15 +179,25 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 			run.targetNz = *pipeline.targetNz;
 			if (k != 0)
 			{
-				// A higher tilt moves the axis away from 0, a lower one toward it.
-				double& moved = sweep.axis == "x" ? run.targetNx : run.targetNz;
-				if (!(std::abs(moved) + shift > 0))
-					ConfigError("the sweep would move \"targetN" + sweep.axis + "\" by " + Number(shift, 9, true) + " to test the tilt " + Number(tilt, 9, true)
-						+ ", which takes that axis of the target normal to 0 or past it");
-				moved = Rounded(moved < 0 ? moved - shift : moved + shift);
+				// Both axes by half the shift (the maintainer, 2026-12-08): the tilt moves by the
+				// shift, and the difference between the axes does not, so a difference setting
+				// asks for the same crossings at every tilt. A higher tilt moves the axes away
+				// from 0, a lower one toward it.
+				for (const char axis : { 'x', 'z' })
+				{
+					double& moved = axis == 'x' ? run.targetNx : run.targetNz;
+					if (!(std::abs(moved) + shift / 2 > 0))
+						ConfigError(std::string("the sweep would move \"targetN") + axis + "\" by " + Number(shift / 2, 9, true) + " to test the tilt " + Number(tilt, 9, true)
+							+ ", which takes that axis of the target normal to 0 or past it");
+					moved = Rounded(moved < 0 ? moved - shift / 2 : moved + shift / 2);
+				}
 				anyMoved = true;
 			}
-			runs.push_back(std::move(run));
+			for (const std::optional<double>& diff : diffs)
+			{
+				run.axisDiff = diff;
+				runs.push_back(run);
+			}
 		}
 	}
 
@@ -101,7 +214,7 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 	}
 
 	// A run's name: its number, with zeros in front so the folders sort in the runs' order,
-	// its window's floor and its tilt.
+	// its window's floor, its tilt and its axis difference.
 	const size_t digits = std::max<size_t>(2, std::to_string(runs.size()).size());
 	const int tiltDecimals = sweep.spacing > 0 && sweep.spacing < 1e-4 ? 6 : 4;
 	for (size_t i = 0; i < runs.size(); i++)
@@ -110,6 +223,15 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 		std::string number = std::to_string(i + 1);
 		number.insert(0, digits - number.size(), '0');
 		runs[i].name = number + "-w" + Number(runs[i].window, 6, true) + "-t" + Number(runs[i].tilt, tiltDecimals, false);
+		if (runs[i].axisDiff)
+			runs[i].name += "-d" + Number(*runs[i].axisDiff, 6, true);
+	}
+
+	// The lava check (README.md, "Sweeps"): which runs cannot hand over above the lava.
+	if (sweep.skipUnderLava)
+	{
+		for (SweepRun& run : runs)
+			CheckLava(pipeline, run);
 	}
 	return runs;
 }
@@ -120,6 +242,17 @@ std::vector<std::pair<std::string, double>> SweepStageFloors(const PipelineConfi
 	for (const auto& [stage, offset] : pipeline.sweep->windows)
 		floors.emplace_back(stage, Rounded(run.window + offset));
 	return floors;
+}
+
+std::vector<std::pair<std::string, double>> SweepStageAxisDiffs(const PipelineConfig& pipeline, const SweepRun& run)
+{
+	std::vector<std::pair<std::string, double>> diffs;
+	if (run.axisDiff)
+	{
+		for (const auto& [stage, offset] : pipeline.sweep->axisDiffs)
+			diffs.emplace_back(stage, Rounded(*run.axisDiff + offset));
+	}
+	return diffs;
 }
 
 ordered_json SweepRunConfig(const ordered_json& root, const PipelineConfig& pipeline, const SweepRun& run, const std::string& sweep)
@@ -139,6 +272,7 @@ ordered_json SweepRunConfig(const ordered_json& root, const PipelineConfig& pipe
 	config["targetNz"] = run.targetNz;
 
 	const std::vector<std::pair<std::string, double>> floors = SweepStageFloors(pipeline, run);
+	const std::vector<std::pair<std::string, double>> diffs = SweepStageAxisDiffs(pipeline, run);
 	for (ordered_json& stage : config["stages"])
 	{
 		const std::string name = stage.at("name").get<std::string>();
@@ -156,11 +290,18 @@ ordered_json SweepRunConfig(const ordered_json& root, const PipelineConfig& pipe
 				specs["maxExitXzSum"] = Rounded(floor + SweepWindowWidth);
 			}
 		}
+		for (const auto& [swept, diff] : diffs)
+		{
+			if (swept == name)
+				stage["args"]["normalSpecs"]["minCrossingAxisDiff"] = diff;
+		}
 		// The viewer has a tab for each stage of each run; the run's name tells them apart.
 		if (stage.contains("visualize"))
 			stage["visualize"]["title"] = run.name + " " + stage["visualize"].value("title", name);
 	}
 
 	config["sweepRun"] = { { "sweep", sweep }, { "run", run.name }, { "window", run.window }, { "tilt", Rounded(run.tilt) } };
+	if (run.axisDiff)
+		config["sweepRun"]["axisDiff"] = *run.axisDiff;
 	return config;
 }

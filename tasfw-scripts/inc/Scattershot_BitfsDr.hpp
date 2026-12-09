@@ -311,6 +311,15 @@ public:
     static float StepToward(float goal, float value, float increment); // the pyramid's 0.01 step
     static float TurnaroundClearance(float normalX, float normalY, float normalZ,
         float marioX, float marioZ, int16_t faceYaw, float speed, float pyramidX, float pyramidY, float pyramidZ);
+    // The height above the lava of the face at a normal's equilibrium point: the spot where
+    // the pyramid's goal is that normal, so that the tilt would stop if Mario stood there
+    // (500 times the normal's x and z over its y, from the pyramid's position; the goal is a
+    // unit vector, so its y is what is left of the length). A crossing's normal is the
+    // equilibrium point he has just passed, so a crossing with that normal happens near this
+    // height: in the sweep of 2026-12-08 Mario was from 47 units below it to 16.5 above it on
+    // the frames just after a crossing (README.md, "Sweeps"). The face is TurnaroundClearance's.
+    // Game-free, as the sweep needs it before any run.
+    static float EquilibriumClearance(float normalX, float normalZ, float pyramidY);
 
     BitfsDrMetrics() = default;
     // runningLoop: whether the search draws the running loop (BitfsDrMoveWeights). The loop

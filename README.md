@@ -175,14 +175,17 @@ as it is written ("The viewer"). A stage
 on the corner (`"resource": "corner"`) first prints which objects its corners were imported
 with and at which frame. The committed config puts every stage on the corner, each with
 every object, since 2026-10-12. After the search a corner stage checks its solutions: it
-replays them on the game, and prints how many the game reproduces and how long that took
-(`replayed on the game: n of m solution(s) match, in t s`). The others are dropped, each
-with a line saying how it differed. The check plays one solution after another on one
-copy of the game, and it takes time: 668.4 s on an ending that kept 100,000 squish
-cancels, where the search took 352 s (ROADMAP 4.23). So a stage can turn it off:
-with `"replayOnGame": false` it prints `not replayed on the game` instead (the
-maintainer, 2026-12-04). The check is on unless a stage turns it off, and the committed
-config leaves it on. Without it nothing in the run plays the solutions on the game. The
+replays them on the game, and prints how many the game reproduces, how long that took and
+what the game played for it (`replayed on the game: n of m solution(s) match, in t s (the
+game played f frames, with s saves and l loads)`). The others are dropped, each with a
+line saying how it differed. The solutions share most of their inputs, so the check plays
+them as a tree: a frame that several solutions play alike is played once, and the check
+goes back, by a load, only to where they part (since 2026-12-08). Played one solution
+after another, the check took 668.4 s on an ending that kept 100,000 squish cancels, where
+the search took 352 s; as a tree it took 6.6 s on 37,928 squish cancels where it had
+taken 290 s (ROADMAP 4.23). A stage can turn it off: with `"replayOnGame": false` it prints
+`not replayed on the game` instead (the maintainer, 2026-12-04). The check is on unless a
+stage turns it off, and the committed config leaves it on. Without it nothing in the run plays the solutions on the game. The
 corner is exact against the game (ROADMAP 4.13), and the solutions database records which
 squish cancels were played on the game (`checkedOnGame`, "The solutions database").
 An ending stage then works out the bully pushes that cancel each squish (`bully pushes:
@@ -200,7 +203,7 @@ summary prints wall time and the frame advances, saves and loads summed over thr
 are the fixed-workload numbers a performance change has to report (AGENTS.md, hard rule 8).
 They count the stage's own resources only: for a corner stage, the corners' work (the
 search, the replay check's run on a corner and the pushes), not the replay check's run
-on the game. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
+on the game, which its own line counts. Then come the slot manager's line: the most savestates and bytes any thread held at once, and the
 evictions and pool reuses (what the per-thread memory cap is up against; ROADMAP 3.5), and
 where the threads' CPU time went: the resource's own advance, save and load as shares of
 the process CPU time over the stage, with the cost of each, and the share outside the
@@ -215,7 +218,11 @@ text too), the hand-overs the stage read and the solutions it wrote. With them c
 the stage started (UTC) and how long it took, the compiler, the platform and the game's
 version, the stage's name, type, start frame and resource, the search's seed, threads and
 deterministic mode, its `maxShots` and `maxSolutions`, the setup and the config's target
-normal, whether the solutions were replayed on the game (`replayedOnGame`, false for a
+normal, the least axis difference the crossings behind its solutions were held to
+(`minCrossingAxisDiff`: an oscillation stage's own, the input's for a stage whose input is
+an oscillation stage, as the ending's is, 0 for none, and `null` for the other stages
+and for a setting read from the input),
+whether the solutions were replayed on the game (`replayedOnGame`, false for a
 stage on the game and for a corner stage with `"replayOnGame": false`) and how many the
 replay dropped, whether the pushes were worked out (`pushesStored`), and the frame
 advances, saves and loads. Computing the SHA-256s adds a few seconds to a
@@ -236,8 +243,11 @@ solutions database"). From the pipeline nobody answers, so such an upload is not
 `publish` exits 0 only when the run is in the store, and the run then says so. Otherwise
 the run says the stage was not published, and prints the command that publishes it by
 hand. When `publish` refused because another publish to the same setup ran at the same
-time, running that command is all it takes. The stage's solutions and run manifest are
-kept either way, and the run goes on. A local build
+time, running that command is all it takes. The run goes on either way. Once the run is
+in the store, `publish` removes the stage's solutions file, `solutions/<stage>.json`:
+the store has all of it by then, and no second copy of that size is kept (the maintainer,
+2026-12-08; "The solutions database"). The run manifest stays. A stage that was not
+published keeps its solutions file, which the command by hand needs. A local build
 skips the step and says why: `publish` takes only the official build's runs ("The
 official build"). A stage run again only to make a movie (`--export-solution`, as
 `sc_db.py m64` runs it) publishes nothing, nor do `--test`, `--dry-run` and
@@ -284,6 +294,10 @@ What an ending's squish cancels cover is read from its solutions file (ROADMAP 4
 python scripts/ending_coverage.py analysis/solutions/ending.json
 ```
 
+That works for a run that was not published, a local build's among them. A published
+run's solutions file is removed ("Publishing from the pipeline"), and what such a run
+covers is read from the database, with `sc_db.py sql` or in the database viewer.
+
 It prints, for Mario on the frame before the squish, the range of his facing (from straight
 off the squish edge), his speed, his place along and outside the edge and his height above
 the lava, the normals at the squish, and how many frames of tilt each squish cancel had to
@@ -323,26 +337,32 @@ from, and a pool file under its name that an earlier run left is not read. `--st
 runs one stage alone; a pass in `start` applies to that stage when it is the one run.
 
 **Sweeps.** A sweep runs the whole pipeline once for each tilt in a list, one run after
-another (ROADMAP 4.6). It is for finding out which tilts give squish cancels. Without it,
-each tilt is a config edited by hand. The config's `"sweep"` block describes it
-("Configuration"), and its `"enabled"` chooses between the two modes: `false`, as in the
-committed config, makes the single run the rest of the config describes, and `true` makes
-the sweep. Nothing else in the config changes between the two.
+another (ROADMAP 4.6). With a list of axis differences as well, it runs each tilt once
+for each difference. It is for finding out which tilts and differences give squish
+cancels. Without it, each of them is a config edited by hand. The config's `"sweep"`
+block describes it ("Configuration"), and its `"enabled"` chooses between the two modes:
+`false`, as in the committed config, makes the single run the rest of the config
+describes, and `true` makes the sweep. Nothing else in the config changes between the
+two.
 
 ```json
 "sweep": {
 	"enabled": true,
 	"name": "tilt",
 	"minWindow": 0.61, "maxWindow": 0.67,
-	"spacing": 0.005, "axis": "z",
-	"windows": { "dr": -0.02, "dr-final": 0 }
+	"spacing": 0.005,
+	"windows": { "dr": -0.02, "dr-final": 0 },
+	"minAxisDiff": 0.35, "maxAxisDiff": 0.39,
+	"axisDiffs": { "dr-final": 0 },
+	"skipUnderLava": 20
 }
 ```
 
-That block makes 16 runs: four windows, with their floors at 0.61, 0.63, 0.65 and 0.67,
-and four tilts in each.
+That block makes 48 runs: four windows, with their floors at 0.61, 0.63, 0.65 and 0.67,
+four tilts in each, and at each tilt the axis differences 0.35, 0.37 and 0.39.
 
-What a run of a sweep changes is the tilt, and everything else stays the config's:
+What a run of a sweep changes is the tilt, and with a list of differences the axis
+difference. Everything else stays the config's:
 
 - A **window** is 0.02 of tilt wide. The sweep runs the windows whose floors go from
   `minWindow` to `maxWindow` in steps of 0.02. In a run, each oscillation stage that the
@@ -358,27 +378,73 @@ What a run of a sweep changes is the tilt, and everything else stays the config'
 - With a `spacing` the sweep also runs the tilts that are a multiple of the spacing away
   from the window target, as far as the window goes. A spacing of 0.005 gives 0.633,
   0.638, 0.643 and 0.648 in the window from 0.63: four runs a window. Such a tilt needs
-  another target normal, so the run moves the config's `targetNx` or `targetNz`, whichever
-  `axis` names, by the difference: away from 0 for a higher tilt. The other axis stays.
-  A tilt that would be an end of its window is refused: a stage compares the tilt with
-  the window's ends, and right at an end that comparison could go either way. A stage
-  with a target normal of its own in its `args` is refused too, since it would not
-  follow the moved one.
+  another target normal, so the run moves both of the config's `targetNx` and `targetNz`
+  by half the difference, away from 0 for a higher tilt (the maintainer, 2026-12-08). The
+  difference between the two axes stays as it is, and with it the axis differences a
+  crossing can have (next item), so a difference setting asks for the same crossings at
+  every tilt. A tilt that would be an end of its window is refused: a stage compares the
+  tilt with the window's ends, and right at an end that comparison could go either way.
+  A stage with a target normal of its own in its `args` is refused too, since it would
+  not follow the moved one.
+- With `minAxisDiff`, `maxAxisDiff` and `axisDiffs` the sweep runs each tilt at several
+  **axis differences**, from `minAxisDiff` to `maxAxisDiff` in steps of 0.02, the lowest
+  first. A crossing's axis difference is how far apart |nX| and |nZ| are, and an
+  oscillation stage keeps only the crossings whose difference is at least its
+  `minCrossingAxisDiff`. Each stage that `axisDiffs` names gets the run's difference plus
+  its offset there. The steps are 0.02 because each axis of the normal steps 0.01 on every
+  frame, so the difference at a crossing moves 0.02 at a time, as the tilt does. Under the
+  committed target normal a crossing can have 0.008246256 plus a multiple of 0.02 where
+  |nZ| is the larger axis, and 0.011753744 plus a multiple of 0.02 where |nX| is. A
+  setting asks for the first of these at or above it: 0.39 asks 0.408246256 of
+  `dr-final`, whose crossings have |nZ| the larger. A setting that is one of these values
+  is refused, for the reason a tilt at a window's end is. The sweep does not touch a
+  stage's `oneCell`: with it off, as in the committed `dr-final`, a run's hand-overs have
+  the run's difference or a higher one.
+- With `skipUnderLava` the sweep **skips the runs that cannot hand over above the lava**.
+  A crossing happens near the equilibrium point of its normal: the spot where the pyramid
+  would stop tilting if Mario stood there (the glossary in AGENTS.md). A stage's window
+  fixes the tilt of its crossings, and its `minCrossingAxisDiff` their least difference.
+  Together they give the normal's x and z, so the height of the pyramid's top at that
+  point is known before the run: 346 + 307 / ny - 500 / ny² above the lava, where ny is
+  the normal's y.
+  It is lower for a higher tilt and for a higher difference, so the least difference gives
+  the highest crossing the stage could make. The check takes the least difference a
+  crossing can have at or above the setting, either way round. For `dr-final`'s 0.39 that
+  is 0.391753744, where its crossings have 0.408246256, so its height is about 5 units
+  above that of the stage's own crossings. When the height is more than `skipUnderLava`
+  units under the lava, the run is skipped. Mario is not exactly at the point's height
+  when he crosses: in the sweep of 2026-12-08 he was from 47 units below it to 16.5 above
+  it on the frames just after a crossing. So the committed 20 skips only runs whose
+  crossings would all be under the lava, and 0 skips every run whose point is under the
+  lava at all. In that sweep `dr-final` handed over crossings only where the point was
+  6.6 or more above the lava, and none where it was 2.7 or less. Only an oscillation stage
+  that the block's `windows` names and that continues another oscillation stage is
+  checked: `dr-final` in the committed config. A stage that starts from the fixer, as
+  `dr` does, can hand over its first crossing when a later pass finds nothing, and the
+  first crossing has no difference rule. A stage that reads its difference or its pyramid
+  from its input when it starts is not checked either. A skipped run keeps its number,
+  and its folder has its config, so it can still be made by hand.
 
 `bitfs-turn --list` and `--dry-run` print the sweep's runs, a line each, and run none.
 They print them for a sweep that is not enabled too, so the runs can be looked at before
 the sweep is turned on:
 
 ```
-sweep "tilt" (not enabled: bitfs-turn makes the single run of the stages above): 4 run(s) of the pipeline, a window of 0.02 of tilt each, the windows' floors from 0.63 to 0.63; in a window, the tilts 0.005 apart from the window target, the target normal moved on z for each
-  01-w0.63-t0.6332: tilt 0.633174578, the window target 0.638174578 -0.005; target normal (-0.364964161, -0.188210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
-  02-w0.63-t0.6382: tilt 0.638174578, the window target; target normal (-0.364964161, -0.193210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
-  03-w0.63-t0.6432: tilt 0.643174578, the window target 0.638174578 +0.005; target normal (-0.364964161, -0.198210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
-  04-w0.63-t0.6482: tilt 0.648174578, the window target 0.638174578 +0.01; target normal (-0.364964161, -0.203210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65
+sweep "tilt" (not enabled: bitfs-turn makes the single run of the stages above): 4 run(s) of the pipeline, a window of 0.02 of tilt each, the windows' floors from 0.63 to 0.63; in a window, the tilts 0.005 apart from the window target, both axes of the target normal moved by half the difference for each; at each tilt, the axis differences 0.39 to 0.39, 0.02 apart (a crossing can have 0.0082 plus a multiple of 0.02 where |nZ| is the larger axis, 0.0118 plus one where |nX| is); a run is skipped where the equilibrium point of a stage's highest hand-over is more than 20 under the lava: 0 run(s) here
+  01-w0.63-t0.6332-d0.39: tilt 0.633174578, the window target 0.638174578 -0.005; target normal (-0.362464161, -0.190710417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.633174578, difference 0.391753744) 15.4 above the lava
+  02-w0.63-t0.6382-d0.39: tilt 0.638174578, the window target; target normal (-0.364964161, -0.193210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.638174578, difference 0.391753744) 13.1 above the lava
+  03-w0.63-t0.6432-d0.39: tilt 0.643174578, the window target 0.638174578 +0.005; target normal (-0.367464161, -0.195710417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.643174578, difference 0.391753744) 10.8 above the lava
+  04-w0.63-t0.6482-d0.39: tilt 0.648174578, the window target 0.638174578 +0.01; target normal (-0.369964161, -0.198210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.648174578, difference 0.391753744) 8.5 above the lava
 ```
 
 That is the committed config's sweep. A run's name is its number, its window's floor and
-its tilt.
+its tilt, and with a list of differences its difference. A run the lava check skips has
+`: skipped` at the end of its line, as in this line of a sweep over the windows from 0.58
+to 0.74:
+
+```
+  25-w0.7-t0.7032-d0.39: tilt 0.703174578, the window target 0.718174578 -0.015; target normal (-0.357464161, -0.185710417); dr 0.68 to 0.7; dr-final 0.7 to 0.72; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.703174578, difference 0.391753744) 20.2 under the lava: skipped
+```
 
 Each run is a process of its own: `bitfs-turn` starts itself again on a config written
 for that run. So a run is exactly what `bitfs-turn --config <run>/config.json` makes by
@@ -387,21 +453,29 @@ does not stop the sweep. The sweep's files are in one folder,
 `<outputDirectory>/sweeps/<name>-<the time it started, UTC>/`:
 
 - `sweep.json`: the sweep's settings and a row for each run: its tilt, its window, its
-  target normal, each named stage's floor, its status (`pending`, `running` or `done`),
-  its exit code, its seconds, the solutions each stage kept, whether its ending was
-  published, and the paths of its config and log. It is written again after every run,
-  so it is there for a sweep that is still running or was cut short.
+  target normal, each named stage's floor, its axis difference and each named stage's
+  (`axisDiff`, `axisDiffs`), the highest hand-over of each stage the lava check measured
+  (`highestHandOvers`: its tilt, its difference and its height above the lava), its
+  status (`pending`, `running`, `done`, `stopped` by Ctrl+C, or `skipped` by the lava
+  check), its exit code, its seconds, the solutions each stage kept, whether its ending
+  was published, and the paths of its config and log. A stopped run has its seconds up
+  to the stop and no exit code. The file is written again after every run, so it is
+  there for a sweep that is still running or was cut short.
 - `<run>/config.json`: the run's config. It is the sweep's config with the run's tilt
-  written into it, no `sweep` block, and a `sweepRun` block that names the sweep and the
-  run. It has no `outputDirectory`: a config with `sweepRun` writes into the folder its
-  file is in, so a run's folder can be moved or copied whole and still works. Its
+  and difference written into it, no `sweep` block, and a `sweepRun` block that names
+  the sweep and the run. It has no `outputDirectory`: a config with `sweepRun` writes
+  into the folder its file is in, so a run's folder can be moved or copied whole and
+  still works. A skipped run's folder has its config and nothing else. Its
   `baseDirectory` is the only folder of the machine it names, and the solutions database
   leaves that one out of the config it stores. Every run's config is written before the
   first run starts.
 - `<run>/log.txt`: everything the run printed, errors included. The sweep prints the same
   lines as they come.
 - `<run>/solutions/` and `<run>/runs/`: what any run writes ("Running the pipeline"
-  above): each stage's solutions, pass files and run manifest, and the CSVs.
+  above): each stage's solutions, pass files and run manifest, and the CSVs. A run whose
+  ending was published has no `solutions/ending.json`: `publish` removes it once the
+  store has it ("Publishing from the pipeline"). Its `ending.run.json` stays, with the
+  count.
 
 After each run the sweep prints one line, and at its end a table: a row for each run, a
 column for each stage's solutions, whether the ending was published, the exit code and
@@ -418,14 +492,25 @@ sweep tilt-20261208-192723: 4 run(s) in 1189 s
 ```
 
 That table is from a local build, which publishes nothing, on a copy of the committed
-config with each ending cut to 30,000 shots (2026-12-08). A run in which a stage finds
-nothing has `0` under that stage, `-` under the stages after it and under `published`,
-and the exit code 1. This row is from a sweep over four windows made the same way, in
-which `dr-final` found nothing at the window from 0.65:
+config with each ending cut to 30,000 shots (2026-12-08), before the sweep had its axis
+differences: the names have none. A run in which a stage finds nothing has `0` under
+that stage, `-` under the stages after it and under `published`, and the exit code 1.
+This row is from a sweep over four windows made the same way, in which `dr-final` found
+nothing at the window from 0.65:
 
 ```
   03-w0.65-t0.6582         1       186         0         -          -          1      177
 ```
+
+A run the lava check skipped has `-` under every stage, under `published` and under
+`seconds`, and `skipped` under `exit code`. The line under the table counts the skipped
+runs apart from the others.
+
+A run that Ctrl+C stopped has `stopped` under `exit code`, and its seconds up to the
+stop. It has the counts of the stages it finished, and `-` under the stage it was on and
+the stages after it. The runs after it were not started: they have `pending` under
+`exit code` and `-` everywhere else. A line under the table says that Ctrl+C stopped the
+sweep, and how many runs were not started.
 
 The exit code is the run's own: 0 when every stage gave solutions, 1 when a stage gave
 none, anything else an error. The sweep itself exits 0 when at least one run exited 0.
@@ -440,10 +525,12 @@ Every run publishes its ending as a single run does ("Publishing from the pipeli
 the official build runs `sc_db.py publish` as the run's ending stage ends, and a local
 build skips it. The run's manifests name the sweep and the run (`sweep`, `sweepRun`),
 and the database's `runs` table has both, so the squish cancels of one sweep, or of one
-tilt of it, can be queried together. In DuckDB, or in the database viewer's query box:
+tilt of it, can be queried together. The table also has the axis difference of the
+stage that made the ending's hand-overs (`minCrossingAxisDiff`), in a sweep's runs and
+in any other. In DuckDB, or in the database viewer's query box:
 
 ```sql
-SELECT r.sweepRun, r.targetNx, r.targetNz, count(*) AS squishCancels
+SELECT r.sweepRun, r.targetNx, r.targetNz, r.minCrossingAxisDiff, count(*) AS squishCancels
 FROM squish_cancels s JOIN runs r USING (run)
 WHERE r.sweep = 'tilt-20261208-201500'
 GROUP BY ALL ORDER BY 1;
@@ -452,8 +539,18 @@ GROUP BY ALL ORDER BY 1;
 A run that was not published has `no` in the sweep's table, and its log has the command
 that publishes it by hand. The sweep does not try a refused publish again.
 
-Three things to know:
+Four things to know:
 
+- A stage saves its solutions and writes its run manifest only when it ends, and an
+  ending is published only then. So when a run is stopped, the stages it finished keep
+  everything they wrote. The stage it was on writes no solutions file and no run
+  manifest: its solutions are lost, however many it had found, and an ending stage that
+  is stopped is not published. Its CSV under `runs/` stays, and an oscillation stage
+  keeps the files of the passes it finished, from which `--start` can go on ("Running
+  the pipeline"). To end a stage sooner, give it fewer shots in the config: the ending's
+  `maxShots`, or an oscillation stage's `firstShots`, `shots` and `lastShots`. Stopping
+  a search and keeping what it found is planned (ROADMAP Phase 5, "A cancellation
+  handler that exports solutions").
 - A stage with a `visualize` block opens its tab in the viewer in every run, with the
   run's name before the tab's title. A long sweep makes many tabs: close them as it goes,
   or take the `visualize` blocks out of the sweep's config.
@@ -462,12 +559,15 @@ Three things to know:
   the last lines the run printed.
 - A sweep that is stopped is not picked up again: a new start makes every run again, in
   a new folder. The runs that finished keep their folders, and those that were published
-  stay in the database. Ctrl+C in the sweep's console goes to the sweep and to the run it
-  is on, so it should stop both; that has not been tried. Ending only the sweep's own
-  process another way, as the Task Manager does, leaves that run going on Windows: it
-  finishes by itself, and the official build publishes it. Its `log.txt` stops where the
-  sweep ended, since the sweep writes the log, and `sweep.json` still calls the run
-  `running`.
+  stay in the database. Ctrl+C in the sweep's console stops the run it is on and the
+  sweep. The sweep waits for that run to end, records it as `stopped` in `sweep.json`,
+  starts no other run, and prints its table. Ctrl+Break does the same. If the run does
+  not end after the first Ctrl+C, a second one ends the sweep at once. Closing the
+  console window also ends the sweep and the run at once. In both cases `sweep.json`
+  still calls the run `running`. Ending only the sweep's own process another way, as the
+  Task Manager does, leaves that run going on Windows: it finishes by itself, and the
+  official build publishes it. Its `log.txt` stops where the sweep ended, since the sweep
+  writes the log, and `sweep.json` still calls the run `running`.
 
 # Configuration
 
@@ -482,7 +582,7 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 	"outputDirectory": "../../analysis",
 	"visualizer": "../../analysis/visualizer.py",
 	"publish": "../../scripts/sc_db.py",
-	"visualize": { "angle": "MarioXzYaw", "speed": "MarioXzSpd", "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
+	"visualize": { "view": { "x": -715, "y": -1945, "width": 900, "height": 900 } },
 	"scattershot": { "maxShots": 3000, "maxSolutions": 100, "seed": 6, "deterministic": false, "...": "any Configuration field" },
 	"targetNx": -0.1792, "targetNz": 0.3929998875,
 	"stages": [
@@ -549,22 +649,30 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
 - `start`: optional, the stage a full run begins at, or `<stage>:<n>` for an oscillation
   pass of the `dr` stage, from the cached solutions, which must exist ("Running the
   pipeline"); `--start` on the command line overrides it.
-- `sweep`: optional, a sweep of whole runs over a list of tilts ("Sweeps"). `enabled`
-  (required) chooses the mode: `true` runs the sweep, `false` the single run, and the
-  block is checked either way. `name` is the start of the sweep's folder name, so it has
-  no space and none of the characters a file name cannot have. `minWindow` and
-  `maxWindow` are the floors of the lowest and
-  the highest tilt window, 0.02 apart. `spacing` is how far apart the tilts within a
-  window are, counted from the window target; 0 or absent runs the window target alone.
-  `axis`, `"x"` or `"z"`, is the axis of the target normal that a run moves for a tilt
-  other than the window target; it is needed only with a spacing. `windows` lists the
-  stages whose tilt settings follow a run's window, each with its offset from the
-  window's floor: `dr-oscillations` stages and `are-fixer` stages, at least one. A sweep
-  needs the top level's `targetNx` and `targetNz`, and no `start`.
+- `sweep`: optional, a sweep of whole runs over a list of tilts, and optionally of axis
+  differences ("Sweeps"). `enabled` (required) chooses the mode: `true` runs the sweep,
+  `false` the single run, and the block is checked either way. `name` is the start of the
+  sweep's folder name, so it has no space and none of the characters a file name cannot
+  have. `minWindow` and `maxWindow` are the floors of the lowest and the highest tilt
+  window, 0.02 apart. `spacing` is how far apart the tilts within a window are, counted
+  from the window target; 0 or absent runs the window target alone. A run at a tilt other
+  than the window target moves both axes of the target normal by half the difference.
+  `windows` lists the stages whose tilt settings follow a run's window, each with its
+  offset from the window's floor: `dr-oscillations` stages and `are-fixer` stages, at
+  least one. `minAxisDiff` and `maxAxisDiff` are the lowest and the highest axis
+  difference, 0.02 apart, from 0 to under 1, and `axisDiffs` lists the stages whose
+  `minCrossingAxisDiff` follows a run's difference, each with its offset from it:
+  `dr-oscillations` stages, at least one. The three come together or not at all; without
+  them every run keeps the stages' own differences. `skipUnderLava`, optional, is the
+  number of units under the lava at which the lava check skips a run; without it every
+  run is made. A sweep needs the top level's `targetNx` and `targetNz`, and no `start`. A
+  block that still names `axis`, the setting that chose the one axis a run moved until
+  2026-12-08, is refused for an unknown key.
 - `sweepRun`: written by a sweep into each run's config, never by hand: `sweep` and
-  `run`, the names the run's manifests carry, and `window` and `tilt` for the reader. A
-  config has `sweepRun` or an enabled `sweep`, not both. A config with `sweepRun` and no
-  `outputDirectory` writes into the folder the config file is in.
+  `run`, the names the run's manifests carry, and `window`, `tilt` and, in a sweep with
+  axis differences, `axisDiff` for the reader. A config has `sweepRun` or an enabled
+  `sweep`, not both. A config with `sweepRun` and no `outputDirectory` writes into the
+  folder the config file is in.
 - `visualizer`: the viewer's path (`analysis/visualizer.py`), which a stage's `visualize`
   needs ("The viewer"). `visualize` at the top level holds defaults for every stage's
   block, overridden key by key by the stage's own; it enables nothing on its own. The
@@ -587,9 +695,10 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   viewer on the
   stage's CSV: `title` (the stage's name unless given), `interpreter` (`pythonw` on Windows,
   `python3` elsewhere), the plot's columns `x`, `y`, `angle` and `speed` (`MarioZ`,
-  `MarioX`, `MarioFYaw` and `MarioFSpd` unless named; the committed config names
-  `MarioXzYaw` and `MarioXzSpd` at its top level, so its arrows show Mario's velocity
-  over the ground, "The viewer"), its bin sizes `binX`, `binY`, `binAngle` and
+  `MarioX`, `MarioFYaw` and `MarioFSpd` unless named, as the committed config leaves
+  them; `angle` and `speed` are what the viewer's Facing button draws, and its Velocity
+  button draws Mario's velocity over the ground in their place, "The viewer"), its bin
+  sizes `binX`, `binY`, `binAngle` and
   `binSpeed` (0.1, 0.1, 16, 0.1), `filters` (`[{ "column", "min", "max" }]`, either bound
   optional), `categorical` (a list of column names: the columns the viewer's filter panel
   offers by value, a checkbox each; every other column is a range; a name the CSV lacks is
@@ -983,8 +1092,8 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   against 11 without; the three failures were the last pass at the tilt ceiling), but a
   retry re-rolls that lottery rather than removing it, so the committed config asks none
   and the knob is a diagnostic; the cause is ROADMAP 4.6's open item. From the second
-  crossing on, a crossing's normal must sit at least `minCrossingAxisDiff` (0.2 in the
-  committed `dr` stage, 0.3 in its `dr-final`) further along one axis than the other, the lag the example movies'
+  crossing on, a crossing's normal must sit at least `minCrossingAxisDiff` (0.3 in the
+  committed `dr` stage, 0.39 in its `dr-final`) further along one axis than the other, the lag the example movies'
   crossings carry (ROADMAP 4.12). The ending needs that lag at the hand-over, for the
   frames its final run takes: each of the 659 squish cancels looked at came from a
   crossing with 0.488 or more of tilt across the squish edge, which at a tilt T is a
@@ -995,15 +1104,16 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   hand-overs all cross at one normal, and nothing picks it by hand (the maintainer,
   2026-11-23). Every crossing lies on the fixer's lattice, whole 0.01 steps from the
   target normal on each axis, so the normals a crossing can have are cells 0.01 apart.
-  The tilt window (`minXzSum` to `maxExitXzSum`) holds the sum of the two axes, 0.665 in
+  The tilt window (`minXzSum` to `maxExitXzSum`) holds the sum of the two axes, 0.638 in
   the committed `dr-final`. Along one tilt the cells' differences lie 0.02 apart, and
   the hand-over's cell is the first whose difference is `minCrossingAxisDiff` or more:
-  (-0.177, -0.488) at the committed 0.3, (-0.167, -0.498) at 0.32. A solution of the
-  last pass must be in that cell, as it must have the window's tilt. Without `oneCell`
-  the stage hands on its fastest crossings of every cell from that difference up: 64,
-  34 and 2 of 100 over three cells in one run. The committed `dr-final` has it on; a
-  run of it found 200 crossings in the cell and handed on the 100 fastest. Aimed at
-  the other edge, its cell is the same one with the two axes swapped. The
+  (-0.115, -0.523), at a difference of 0.408, for the committed 0.39, and
+  (-0.105, -0.533) for 0.41. A solution of the last pass must be in that cell, as it
+  must have the window's tilt. Without `oneCell` the stage hands on its fastest
+  crossings of every cell from that difference up: 64, 34 and 2 of 100 over three cells
+  in one run. The committed `dr-final` has it off since 2026-12-03; with it on, a run of
+  it found 200 crossings in the cell and handed on the 100 fastest. Aimed at the other
+  edge, its cell is the same one with the two axes swapped. The
   committed `dr` has it off: its crossings are what `dr-final` starts from, whatever
   their cell (ROADMAP 4.6). A pass that
   yields nothing does not end the run: the
@@ -1302,16 +1412,21 @@ Three things to expect on the track movie (ROADMAP 4.28):
 # The viewer
 
 `analysis/visualizer.py` plots a run's CSV live: an arrow per state bin at Mario's position,
-pointing the way he moves over the ground, its length set by how fast, colored from orange
+pointing the way he faces, its length set by his forward speed, colored from orange
 for the oldest shot to green for the newest (the CSV's `Shot` is each thread's own count,
 so the first minute of a run is one shot and all green) and fading with the frame. The
-arrow's direction and length are two columns of the CSV, which the `visualize` block
-names as `angle` and `speed`. The committed config names `MarioXzYaw` and `MarioXzSpd`:
-the direction and the size of Mario's velocity over the ground (the maintainer,
-2026-12-07). Until then the arrows showed his facing and his forward speed, `MarioFYaw`
-and `MarioFSpd`, and a block that names neither column still draws those. The two differ
-in the air: a stick held across his facing moves him 10 units a frame sideways, which
-his forward speed does not show. A stage with a
+Arrows buttons in the window's bar switch every tab between that, Facing, and Velocity:
+the way Mario moves over the ground and how fast, `MarioXzYaw` and `MarioXzSpd` (the
+maintainer, 2026-12-08). Facing is the choice at every start. Under it the arrow's
+direction and length are the two columns the `visualize` block names as `angle` and
+`speed`, `MarioFYaw` and `MarioFSpd` unless it names others. The two choices differ in
+the air: a stick held across his facing moves him 10 units a frame sideways, which his
+forward speed does not show. Under Velocity a Mario who does not move has no direction of
+his own (the game gives him 0), so his head points the way he faces (the maintainer,
+2026-12-08). A switch reads every tab's CSV again from its start, as a
+filter change reads its tab's, since the bins are by direction and speed: about 4 seconds
+for a CSV of 100 MB, while the window does not answer. A CSV from before 2026-12-07 has
+no velocity columns, and its tab says so under Velocity. A stage with a
 `visualize` block
 starts it when the run's CSV opens: the search writes the plot's parameters and the CSV's
 path to `<csv>.visualizer.json` beside the CSV and launches the viewer detached, so nothing
@@ -1328,14 +1443,21 @@ the box again sets the scale at once. A tab without a `view` is square to its un
 while the Equal scale box beside Autoscale is ticked, as it is at every start: a unit is
 as long across the plot as up it. Unticked, each axis stretches to fill the plot. The
 Arrow length box beside them sets how far behind Mario's position every tab's arrows
-begin, as a share of his speed. Every arrow ends at his position, with its dot there (the
-maintainer, 2026-12-08; until then it went on one unit past it). The length is 0.5 at
-every start, where the arrows always began. At 1 an arrow is as long as his velocity, the
-distance he moves in a frame, and at 0 only the dots are drawn. Its up and down buttons
+begin, as a share of his speed. Every arrow ends in an arrowhead whose tip is exactly on
+his position, and the head shows which way the arrow points (the maintainer, 2026-12-08; until
+then it went on one unit past it and ended in a dot). A head is a third as long as its
+arrow, so it never hides the arrow's length, and 6 points long at the most at every zoom.
+A state with no speed still has a small head, which grows as the plot is zoomed in. The length is 0.5 at
+every start, where the arrows always began. At 1 an arrow is as long as the speed (under
+Velocity, the distance he moves in a frame), and at 0 only the heads are drawn. Its up and down buttons
 step it by 0.1, and a number typed in, 0 or more, is applied with Enter. A plot is
 redrawn once a resize of the window or of a pane has ended, not at every step of it. Beside each tab's plot is its filter panel, in
-the manner of a shop's facets: a section per CSV column in the CSV's order (`Shot` and
-`Frame` included). Every column
+the manner of a shop's facets: a section per CSV column (`Shot` and `Frame` included).
+The sections are in groups of related columns: Search, Mario, Pyramid, Oscillation,
+Approach, leave and fall, Squish probe, and Other columns for any column none of them
+names. A click on a group's header opens or closes it. Every group starts closed, and its
+header counts its columns and the ones filtered (docs/viewers.md, "The filter panel").
+Every column
 is a range, a min and a max box, either one empty for an open bound, applied with Enter,
 under the least and greatest value seen, except the columns the run names as categorical
 (the `visualize` block's `categorical`, written into the parameters file with the rest; a
@@ -1416,7 +1538,7 @@ type's own:
 
 | Stage type | Columns after the first three |
 |---|---|
-| every type | `MarioX`, `MarioY`, `MarioZ`, `MarioFYaw`, `MarioFSpd`, `MarioXVel`, `MarioZVel`, `MarioXzSpd`, `MarioXzYaw` (Mario's velocity over the ground: its x and z, its size, and its direction as a game angle like `MarioFYaw`, 0 toward +z and 16384 toward +x, 0 when he does not move; the committed config draws the arrows from the last two), `MarioAction` (in hex with the action's name after it, `0x04000440 (ACT_WALKING)` for walking; a filter on it reads the hex), `PlatNormX`, `PlatNormY`, `PlatNormZ` |
+| every type | `MarioX`, `MarioY`, `MarioZ`, `MarioFYaw`, `MarioFSpd`, `MarioXVel`, `MarioZVel`, `MarioXzSpd`, `MarioXzYaw` (Mario's velocity over the ground: its x and z, its size, and its direction as a game angle like `MarioFYaw`, 0 toward +z and 16384 toward +x, 0 when he does not move; the viewer's Velocity button draws the arrows from the last two, and its Facing button, the choice at start, from `MarioFYaw` and `MarioFSpd`), `MarioAction` (in hex with the action's name after it, `0x04000440 (ACT_WALKING)` for walking; a filter on it reads the hex), `PlatNormX`, `PlatNormY`, `PlatNormZ` |
 | `tilt-target` | plus `MarioYVel` |
 | `dr-oscillations` | plus `Oscillation`, `Crossing`, `Phase` (the metric script's phase by name: `INITIAL`, `RUN_DOWNHILL`, `TURN_UPHILL`, `TURN_AROUND`, `RUN_DOWNHILL_PRE_CROSSING`, and two the search no longer reaches), `XzSum` (the tilt: the magnitudes of `PlatNormX` and `PlatNormZ` added) |
 | `sc-ending` | plus `Phase` (`SWING` the run, `DIVE`, `BRAKE`, `EDGE` stopped on the platform, and `SWING` again with no approach once he walks at over 16 of speed and is still gaining, as he does after an oscillation's dive recover turn, `AIR` after the departure; the dive recover is three moves, the dive, the rollout and the landing, and a row is written where a move ends in a new block, so a dive recover the search had not seen before has a `DIVE` row on the dive's slide, one in the rollout and an `EDGE` row at its landing stop, `ACT_DIVE_SLIDE`, `ACT_FORWARD_ROLLOUT` and `ACT_FREEFALL_LAND_STOP`, all forced and with `Approach` `DIVE_RECOVER`; the slide to the edge is two moves, the dive and the slide to the departure, with a `DIVE` row on the slide and `Approach` `DIVE_SLIDE`), `Approach` (`NONE`, `DIVE_RECOVER`, `BRAKE`, `DIVE_SLIDE`, `CROUCH_SLIDE`, `RUN_OFF`: a dive with the pause buffer's START on its frame, or with a rollout after it, is the dive recover's; a dive with neither is the slide to the edge's; a crouch slide, Z on a run, is a `BRAKE` phase with its own approach, and its first frame's row is forced; a run off is a leave from a run at over 16 of speed, named on the departure's row and from there on, whatever the approach was until then; after a boost the value has `BOOST_` before it, `BOOST_BRAKE`, `BOOST_CROUCH_SLIDE`, `BOOST_DIVE_RECOVER`, which is the second dive recover, `BOOST_DIVE_SLIDE` and `BOOST_RUN_OFF`, and it is `BOOST` alone while the boosted run has no approach yet; the approach is carried to every later row of the lineage, the squish cancel's included, so rows filtered on `SquishCancel` still say which way Mario came, where `Move` says only which move ended on that row), `StepsX`, `StepsZ` (the 0.01 steps from the normal to the target on each axis, signed; without a target, to the hand-over's normal), `Departed` and `SquishCancel` (`true` or `false`; the stage's solution is the squish cancel, so `SquishCancel` true marks exactly the solutions, and the search forces every such row; the row is the frame before the squish, so its `MarioAction` is `ACT_DIVE` where the fall dived, the dive in the fall of the glossary in AGENTS.md, and `ACT_FREEFALL` where it did not), `MarioYVel`, and on a probed frame what the probe's recorded placement made of Mario a frame on, `ProbeAction` (hex and name, `0x00000000 (-)` where the probe did not run), `ProbeSpeed`, `ProbeHeight`, `SquishEdgeDist` (Mario's distance inside the squish edge by the face as the game places it, negative outside it), `Catch` (whether the next frame's face squishes him where he is: -2 not looked at, -1 no, 0 a squish no push of the probe cancels, else how many of its pushes the geometry admits, of 130: 26 distances from the shortest push the game allows, just over 52 units, to the longest, 115, each in five directions; the probe plays them in the game, the shortest first, until one cancels the squish), `LeaveAction` (on a departed row, the action Mario left the platform from, hex and name; `0x00000000 (-)` before the departure), `Boosted` (`true` or `false`: the run carries a dive recover's speed, a stick on the recover's landing stop's first frame having turned the stop into a run, a crouch slide, a turnaround or a dive at the landing's speed; every such row is forced; with the boost off every row has `false`), `CeilingStop` (`true` or `false`: in the air after the departure, a side face of the pyramid has stopped Mario's fall at the squish edge and he has no speed, on this frame or since an earlier one; on a squish cancel's row it tells the squish cancels with no speed from those that kept theirs; the glossary in AGENTS.md, "Ceiling stop"), `Move` (the move that made the row, by its name in the stage, `BOOST_DIVE`, `SECOND_DIVE`, `CROUCH_SLIDE`, `RUN_OFF` and the rest of `Scattershot_BitfsScEnding::CustomMoves`; `NO_SCRIPT` is the random frame and `-` the first row, which no move made; a move of several frames has one row, on its last frame; `Boosted`, `CeilingStop` and `Move` hold text, so the stage's `visualize.categorical` has to list them, as the committed config does, or the viewer reads no row) |
@@ -1474,7 +1596,12 @@ Visual Studio 2022 needs the update.
 Run it in a clone of this repository at its commit, with the copies of the game that
 "Runtime inputs" describes, and name the config, since none comes with it: `bitfs-turn.exe
 --config tasfw-bruteforcers/bitfs-turnaround/config.json`. A config's relative paths are
-read from the config's own folder, unless it sets `baseDirectory`. What counts is the
+read from the config's own folder, unless it sets `baseDirectory`. So a config copied
+beside the binary, which is read when no `--config` is given, needs
+`"baseDirectory": "<the clone>/tasfw-bruteforcers/bitfs-turnaround"` as its first key.
+Without it the paths point into `build\`, and the run stops at once with `error: config:
+movie not found`. Start the binary from a terminal: started by a double click, its window
+closes before the error can be read. What counts is the
 file, not the machine: the runs it makes on your machine are the official build's, and
 `publish` takes them. `sc_db.py` keeps each release it downloads in
 `build/releases/<commit>/`.
@@ -1575,7 +1702,8 @@ question is answered no. It refuses the run unless all of these hold:
   release's;
 - the solutions file and the hand-overs beside the manifest are the ones the run wrote and
   read (by their SHA-256), so a run's `solutions/` folder can be moved or copied before it
-  is published;
+  is published. A solutions file that is gone was most likely removed by an earlier
+  `publish` of the run, to another store (below);
 - the game's DLL is one of two builds: bitfs-sbb's, which `scripts/unlock_libsm64.py`
   unlocks, or wafel v0.8.1, the build docs/libsm64.md calls pinned
   (docs/solutions-database.md, "Which game builds a run may be made on");
@@ -1618,6 +1746,12 @@ published before the columns existed, and the database viewer does not draw such
 ("The database viewer"). A run that finds one of those squish cancels again replaces its
 row, by the same rule for duplicates.
 
+`squishAction` is Mario's action on the frame before the squish (the maintainer,
+2026-12-08), as `leaveAction` is his action on the frame before the departure. A squish
+cancel that ends in a dive has `ACT_DIVE` there, one that ends in a plain fall
+`ACT_FREEFALL`. It is empty in every row published before the column existed, and a run
+that finds one of those squish cancels again replaces its row.
+
 The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two squish
 cancels of one setup are duplicates when their state is the same: the squish frame,
 Mario's x, y and z, his forward and vertical speed, his facing, and the pyramid's normal,
@@ -1648,6 +1782,19 @@ what the folder would cost there. Then it asks before it adds them; `--yes` does
 A run is named by its start time, UTC, and 8 digits of its manifest's SHA-256:
 `20261204-042952-4a982fdf`.
 
+Once the run is in the store, `publish` removes the run's solutions file (the maintainer,
+2026-12-08). The store then has its squish cancels and their inputs, and the file is the
+largest a run writes: 792 MB for 37,884 squish cancels. No second copy of that size is
+kept in the repository; a mirror of the store may be there. `publish` says what it
+removed. The run manifest, the hand-overs and the run's other files stay. The file stays
+in three cases, and `publish` says which: with `--inputs none`, where the file is the
+only copy of the inputs; for a retracted run; and when the file has changed since the run
+wrote it. To remove the file of a run that is in the store already, give `publish` the
+run again: it removes the file, and then refuses the run as already in the store. Two
+things follow. A run is published to one store, and `mirror` copies a store. And
+`scripts/ending_coverage.py`, which reads solutions files, cannot read a published run
+(docs/solutions-database.md, "No second copy of a published run").
+
 R2 puts no cap on the bill, so `publish` watches it. When the price after an upload to R2
 would be over $20 a month, it asks even with `--yes`, and refuses when nobody is there to
 answer. $20 is the maintainer's figure (2026-12-04); the environment variable
@@ -1662,13 +1809,21 @@ other run's rows (above). A reader goes by the manifest, so no reader sees a run
 its files are there.
 
 `sql` prints the statements that open the store in DuckDB: a view over each table,
-`squish_cancels`, `runs`, `inputs` and `bully_pushes`. The last is the table of every push
-the probe can make, by its number: a row's `pushes` lists the numbers of those that cancel
-its squish, and a join on the list gives each push's distance and angle
+`squish_cancels`, `runs`, `inputs` and `bully_pushes`, and two macros. `bully_pushes` is
+the table of every push the probe can make, by its number: a row's `pushes` lists the
+numbers of those that cancel its squish. The macros give a push's distance and angle from
+its number, the values of its row in that table: `push_distance(push)` and
+`push_angle(push)`. A filter on a row's pushes is fastest written with them, as in
+`len(list_filter(pushes, lambda push: push_distance(push) >= 100)) > 0`
 (docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes"). The
-first adds `approachName` and
-`leaveActionName`, the names behind the numbers in `approach` and `leaveAction`, and
-`pyramid`, `corner` and `edge`, taken from the names of its folders. The views leave out
+`squish_cancels` view adds `approachName`,
+`leaveActionName` and `squishActionName`, the names behind the numbers in `approach`,
+`leaveAction` and `squishAction`, and `pyramid`, `corner` and `edge`, taken from the
+names of its folders. A row stores the numbers only. Mario's actions, `leaveAction` and
+`squishAction`, are printed in hex, as the game's header writes them: `0x0C400201` is
+`ACT_IDLE`. The `runs` view has each run's settings in `config`: its config as JSON,
+without the comments and the keys that start with `_`, for queries that filter on them
+(docs/solutions-database.md, "Filtering", has an example). The views leave out
 the rows of retracted runs (below), and the rows that a copy with values in more columns replaced
 (above). A view has every column of its table, even one that
 none of the store's files has yet, such as a column added to `sc_db.py` since the
@@ -1748,7 +1903,9 @@ files under 1 GB (`--file-mb`) are merged when there are two or more, into files
 (docs/solutions-database.md, "Filtering 102 million rows"). A file that holds rows of a
 retracted run, or replaced rows, is rewritten without them, whatever its size. `merge`
 also drops repeats of a squish cancel published before `publish` looked for them, among
-the files it merges together, and keeps the earliest run's row. It shows what it made
+the files it merges together, and keeps the earliest run's row. For a run published
+before the `runs` table had its `config` column, `merge` fills that column in when it
+rewrites the run's row, from the run's config under `configs/`. It shows what it made
 and the price after, and asks as `publish` does. The new files go in first; then one write
 of the manifest puts them in the old ones' place. The old files stay in the store for 24
 hours (`--keep-hours`). A reader whose session opened the store before, or a mirror that
@@ -1800,12 +1957,14 @@ The window has the store line at the top, the filter panel on the left, the plot
 query box under the plot and a table of rows at the bottom. Nothing is queried until Run.
 
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
-`squish_cancels` but four. Two are `pushes`, the list of bully pushes that cancel the
+`squish_cancels` but five, in groups that open and close as the viewer's do: Setup, Mario
+at the squish, Place at the squish edge, Pyramid, Approach, leave and fall, Bully pushes,
+Track platform and Run. Two are `pushes`, the list of bully pushes that cancel the
 squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
-checkbox can filter those. The other two are `approachName` and
-`leaveActionName`: the panel shows their names beside the numbers of `approach` and
-`leaveAction` instead, as in `1 (DIVE_RECOVER)` and, for the action in hex,
-`0x04000440 (ACT_WALKING)`. The columns `schema.json` marks categorical, and the setup's
+checkbox can filter those. The other three are `approachName`, `leaveActionName` and
+`squishActionName`: the panel shows their names beside the numbers of `approach`,
+`leaveAction` and `squishAction` instead, as in `1 (DIVE_RECOVER)` and, for an action in
+hex, `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex too. The columns `schema.json` marks categorical, and the setup's
 `pyramid`, `corner` and `edge`, have a checkbox for each value. Every other column has a
 box for its least value and one for its greatest; in a text column, such as `run`, they
 take text. Each change rewrites the query in the box: `SELECT * FROM squish_cancels` with a
@@ -1814,30 +1973,49 @@ the way the viewer counts them: a checkbox column's values over the rows that pa
 filter but its own, and a range column's least and greatest over the rows that pass the
 whole filter.
 
+In the Bully pushes group, after `pushLongest`, the panel has two sections for the pushes themselves:
+`push_distance`, how far a push moves Mario, and `push_angle`, its angle of collision in
+the game's angle units, the direction from the bully to Mario. They are the values of the
+table of pushes, `bully_pushes` ("The solutions database"), which the store's two macros
+of those names give from a push's number. A squish cancel passes them when one of the
+pushes that cancel its squish is within both ranges, and it is in the result once. For
+them the query keeps the pushes of each squish cancel's list that are in the ranges, with
+`len(list_filter(pushes, lambda push: push_distance(push) >= ... AND push_angle(push)
+BETWEEN ...)) > 0`. Their least and greatest are those of the pushes that pass, in the
+rows that pass. A squish cancel of a run that did not work out its pushes lists none, and
+passes no filter on them.
+
 The query box can be edited, or a query written in it from scratch: any DuckDB query over
-the views that `sc_db.py sql` opens (`squish_cancels`, `runs` and `inputs`). Run, or
+the views that `sc_db.py sql` opens (`squish_cancels`, `runs`, `inputs` and
+`bully_pushes`), with its two macros. Run, or
 Ctrl+Enter, sends it. While the box holds a query the panel did not write, the panel says
 so, and Run does not count the panel's values. A binning of the panel's query
 (below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states:
-along the direction Mario moves in over the ground, `xzYaw`, from behind his position to
-his position, where its dot is, with `marioZ` across and `marioX` up (the maintainer,
-2026-12-07; until then the arrows showed his facing and his forward speed, `faceYaw` and
-`fSpd`, and until 2026-12-08 they went on one unit past his position). How far behind is
-set by the Arrow length box, as a share of his speed over the ground, `xzSpeed` (the
-maintainer, 2026-12-08): half of it at every start, where the arrows always began, all of
-it at 1, and at 0 only the dots are drawn. Its up and down buttons step it
-by 0.1, and a number typed in, 0 or more, is applied with Enter. A change of the length
-fits the plot to the arrows again while Autoscale is ticked. Every arrow has the same
-colour. A row published
-before those two columns existed has neither, and is not drawn: the status line says how
-many rows of a result are not drawn. To draw such rows by facing and forward speed, run
-`SELECT * REPLACE (faceYaw AS xzYaw, fSpd AS xzSpeed) FROM squish_cancels`.
+from behind Mario's position to his position, where the tip of its head is, with `marioZ`
+across and `marioX` up (until 2026-12-08 the arrows went on one unit past his position and
+ended in a dot). The Arrows
+buttons choose its direction and speed, as in the viewer (the maintainer, 2026-12-08):
+Facing, the choice at every start, draws his facing and forward speed, `faceYaw` and
+`fSpd`; Velocity draws his velocity over the ground, `xzYaw` and `xzSpeed`, and for a row
+with no velocity it takes the direction from `faceYaw`, so that his head points the way he
+faces. A switch draws the last Run's result again, by running its query again, without the panel's
+counts; a binning is made again by the new columns, from its sizes, and goes into the box.
+The buttons are greyed while a query runs. How far behind is set by the Arrow length box,
+as a share of the speed (the maintainer, 2026-12-08): half of it at every start, where the
+arrows always began, all of it at 1, and at 0 only the heads are drawn. Its up and down
+buttons step it by 0.1, and a number typed in, 0 or more, is applied with Enter. A change
+of the length fits the plot to the arrows again while Autoscale is ticked. Every arrow has
+the same colour. A row published before 2026-12-07 has no velocity, and is not drawn under
+Velocity: the status line says how many rows of a result are not drawn, and that Facing
+draws them.
 With Autoscale ticked, a Run fits the plot to its result; without it, a Run keeps the view.
 With Equal scale ticked, as it is at every start, a unit is as long across the plot as up
 it; unticked, each axis stretches to fill the plot. A zoom or a pan only magnifies or
-moves the plot: it queries nothing. A resize of the window or of a pane redraws the plot
+moves the plot: it queries nothing. A head is a third as long as its arrow, so it never
+hides the arrow's length, and 6 points long at the most at every zoom; a row with no speed
+still has a small head, which grows as the plot is zoomed in. A resize of the window or of a pane redraws the plot
 once, when it has ended. A query of your own is drawn when its result has those four
 columns; otherwise the plot names the ones it lacks.
 
@@ -1865,7 +2043,7 @@ Three lines above the plot say what it shows:
 The status line at the bottom of the window says why a Run binned and how far the sizes
 were doubled.
 
-A click on an arrow, on its shaft or its dot, shows its rows in the table: the row it is
+A click on an arrow, on its shaft or its head, shows its rows in the table: the row it is
 drawn for, or the rows of its bin. "Back to the result" shows the result again. While the
 toolbar's zoom or pan is on, a click picks nothing.
 

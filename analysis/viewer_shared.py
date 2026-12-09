@@ -1,10 +1,11 @@
-"""What the two viewers share: the filter panel, the arrows and the box that sets their
-length, the plot's equal scale, its redraw after a resize, and the filter's text
-(docs/viewers.md).
+"""What the two viewers share: the filter panel, the arrows, the box that sets their length
+and the buttons that choose what they show, the plot's equal scale, its redraw after a
+resize, and the filter's text (docs/viewers.md).
 
 The viewer (visualizer.py) plots a run's CSV while the search writes it. The database viewer
 (db_viewer.py) plots the squish cancels of the solutions database. Both draw arrows of
-Mario's position and of his velocity over the ground, its direction and its speed: the
+Mario's position and of a direction and a speed, his facing and forward speed or his
+velocity over the ground (ArrowSource): the
 viewer one for each bin of a run's states, the database viewer one for each row of a query's
 result, which it bins with a query of its own when the rows are too many to draw. Both
 filter them with the same panel. Reading a CSV, its
@@ -14,6 +15,7 @@ visualizer.py; DuckDB and the queries stay in db_viewer.py.
 Nothing here imports numpy, matplotlib or tkinter at its top, since the viewer imports this
 module before it knows that they are installed.
 """
+import functools
 import logging
 import math
 import re
@@ -143,50 +145,226 @@ def redraw_when_resized(canvas):
 
 # ---------------------------------------------------------------------------------- the arrows
 
+HEAD_LENGTH = 6.0  # points from an arrowhead's tip to its base, where the shaft ends: the longest a head is
+HEAD_WIDTH = 4.5  # points across the base of a head that long; a shorter head has the same shape
+HEAD_SHARE = 1 / 3  # a head is this share of its arrow's length on the screen, from HEAD_LEAST to HEAD_LENGTH
+HEAD_LEAST = 1.0  # points: the shortest a head is, at the view the window set; times the zoom from there
+SHAFT_WIDTH = 0.4  # points
+
+
+@functools.lru_cache(maxsize=None)
+def arrow_part_type():
+    """ArrowPart, defined at its first use, since this module imports no matplotlib at its top."""
+    import numpy as np
+    from matplotlib.collections import Collection
+    from matplotlib.path import Path
+    from matplotlib.transforms import IdentityTransform
+
+    class ArrowPart(Collection):
+        """One part of every arrow: all the shafts, or all the heads. The part has one shape,
+        in points: a head is a triangle with its tip at (0, 0), pointing along x, and a
+        shaft is a line from (0, 0) to (1, 0). At every draw each arrow gets a transform of
+        its own, worked out from the plot's scale at that moment. It turns the shape the way
+        the arrow points on the screen and moves it to the arrow's place there; a shaft's
+        transform also stretches the line from the head's base to where the arrow begins.
+
+        So a head's tip is exactly on Mario's position, and the head points along its shaft
+        at any zoom, with Equal scale unticked or an axis inverted too. A head is a third of
+        its arrow's length on the screen, at most HEAD_LENGTH points (place).
+        matplotlib's EllipseCollection draws with transforms set at each draw in the same
+        way."""
+
+        def __init__(self, head, picker, zoom):
+            if head:
+                super().__init__(edgecolors="none", linewidths=0, picker=picker, zorder=2)
+                self._paths = [Path([(0.0, 0.0), (-HEAD_LENGTH, HEAD_WIDTH / 2), (-HEAD_LENGTH, -HEAD_WIDTH / 2), (0.0, 0.0)],
+                                    closed=True)]
+            else:
+                # Not snapped: matplotlib would move a shaft that lies along an axis to the
+                # nearest pixel, half a pixel off its head's middle.
+                super().__init__(facecolors="none", linewidths=SHAFT_WIDTH, picker=picker, zorder=2, snap=False)
+                self._paths = [Path([(0.0, 0.0), (1.0, 0.0)])]
+            self.set_transform(IdentityTransform())  # each arrow's transform takes the shape to pixels on its own
+            self.head = head
+            self.zoom = zoom  # Arrows.zoom, which the two parts share
+            # The positions, the directions as unit vectors, and the arrows' lengths, in the
+            # plot's units; the heads have None for the lengths at an arrow length of 0.
+            self.arrows = None
+
+        def set_arrows(self, tips, direction, length, colors):
+            self.arrows = (tips, direction, length)
+            self._transforms = np.zeros((len(tips), 3, 3))  # filled in at each draw by place()
+            self._transforms[:, 2, 2] = 1.0
+            self.set_offsets(np.zeros((len(tips), 2)))  # matplotlib draws the shape once per offset; the place is in the transform
+            if self.head:
+                self.set_facecolor(colors)
+            else:
+                self.set_edgecolor(colors)
+            self.stale = True
+
+        def draw(self, renderer):
+            if not self.get_visible() or self.arrows is None or not len(self.arrows[0]):
+                return
+            self.place(renderer.points_to_pixels(1.0), self.zoomed())
+            if self.head and len(self.get_facecolor()) == 1:
+                self.fill_as_one(renderer)
+                self.stale = False  # as a collection's own draw leaves it
+            else:
+                super().draw(renderer)
+
+        def zoomed(self):
+            """How many times the plot is zoomed in since the view the window set last
+            (Arrows.view_set): 1 at that view, 2 once a length on the screen is twice as long,
+            0.5 once it is half as long. The shortest head is HEAD_LEAST points long times
+            this factor, so that it grows and shrinks with the plot as it is zoomed, as its
+            arrow does (place; the maintainer, 2026-12-08). With Equal scale unticked an axis
+            can be zoomed by itself, and the factor is the mean of the two axes' factors (the
+            square root of their product): a head keeps its shape. A change of the room the
+            plot has in the window (a resize, the subplot's settings, a move to a screen with
+            another number of dots per inch) is not a zoom: the factor stays as it was."""
+            m = self.axes.transData.get_affine().get_matrix()
+            scale = np.sqrt(abs(m[0, 0] * m[1, 1] - m[0, 1] * m[1, 0]))  # pixels per unit of the plot, the mean of the two axes'
+            # The room the plot has in the window, in pixels: a resize changes it, and so does a
+            # move to a screen with another number of dots per inch, never a zoom. (Under a run's
+            # fixed view a zoom can change the size of the plot's frame within that room.)
+            size = tuple(self.axes.get_position(original=True).transformed(self.axes.figure.transFigure).size)
+            zoom = self.zoom
+            if not scale > 0:  # a plot with no size: nothing to measure
+                return zoom["factor"]
+            if zoom["scale"] is None:  # the first draw at the view the window set
+                zoom.update(scale=scale, size=size)
+            elif size != zoom["size"]:  # a resize: the scale it changed is not counted
+                zoom.update(scale=scale / zoom["factor"], size=size)
+            zoom["factor"] = scale / zoom["scale"]
+            return zoom["factor"]
+
+        def place(self, points, zoom):
+            """Each arrow's transform for this draw; points is the number of pixels in a point,
+            zoom the factor zoomed gives.
+
+            A head is a third of its arrow's length on the screen (HEAD_SHARE), so that it
+            never hides how long its arrow is, and HEAD_LENGTH points at the most, so that
+            the head of a long arrow is no bigger than an arrowhead usually is, however far
+            the plot is zoomed in. The shortest head is HEAD_LEAST points times the zoom: the
+            head of an arrow of no length, a Mario who does not move, still shows the way he
+            faces, and grows as the plot is zoomed in, as an arrow does. (The maintainer,
+            2026-12-08. For a few hours that day the heads were 6 points times the zoom, and
+            hid the arrows' lengths at the view the window sets, more so zoomed in.) At an
+            arrow length of 0 there is no arrow to measure a head against, and every head is
+            HEAD_LENGTH points long. The shafts always have their arrows' lengths: at 0 they
+            are hidden, and not placed."""
+            tips, direction, length = self.arrows
+            to_screen = self.axes.transData
+            at = to_screen.transform(tips)
+            along = direction @ to_screen.get_affine().get_matrix()[:2, :2].T  # one unit along each arrow, in pixels (the plot's axes are linear)
+            unit = np.hypot(along[:, 0], along[:, 1])
+            cos, sin = along[:, 0] / unit, along[:, 1] / unit  # the way each arrow points on the screen
+            most = HEAD_LENGTH * points
+            if length is None:  # the heads at an arrow length of 0
+                head = np.full(len(tips), most)
+            else:
+                reach = length * unit  # each arrow's length on the screen, in pixels
+                head = np.minimum(np.maximum(reach * HEAD_SHARE, HEAD_LEAST * points * zoom), most)  # from the tip to the head's base
+            t = self._transforms
+            if self.head:
+                size = head / HEAD_LENGTH  # pixels per point of the head's shape
+                t[:, 0, 0] = t[:, 1, 1] = cos * size
+                t[:, 1, 0] = sin * size
+                t[:, 0, 1] = -sin * size
+                t[:, 0, 2], t[:, 1, 2] = at[:, 0], at[:, 1]
+            else:
+                outside = np.maximum(reach - head, 0.0)  # the shaft beyond the head; an arrow shorter than its head has none
+                t[:, 0, 0] = -outside * cos
+                t[:, 1, 0] = -outside * sin
+                t[:, 0, 2] = at[:, 0] - head * cos
+                t[:, 1, 2] = at[:, 1] - head * sin
+
+        def fill_as_one(self, renderer):
+            """All the heads as one shape, filled in one pass, for a single colour. matplotlib
+            draws a collection's shapes one at a time unless they are all the same; the old
+            dots were, the heads are turned each its own way. 200,000 heads take 0.3 s this
+            way and 0.5 s one at a time on matplotlib 3.11.2, the database viewer's; on 3.9.4
+            both take 0.3 s. In an opaque colour, as the database viewer's, the picture is
+            the same but for a few pixels at the edges where two heads overlap."""
+            t = self._transforms
+            corners = self._paths[0].vertices[:3]  # the tip and the two corners of the shape
+            points = np.einsum("nij,kj->nki", t[:, :2, :2], corners) + t[:, None, :2, 2]
+            vertices = np.concatenate([points, points[:, :1]], axis=1).reshape(-1, 2)
+            codes = np.tile(np.array([Path.MOVETO, Path.LINETO, Path.LINETO, Path.CLOSEPOLY], dtype=Path.code_type), len(t))
+            gc = renderer.new_gc()
+            self._set_gc_clip(gc)
+            gc.set_linewidth(0)
+            gc.set_snap(False)
+            renderer.draw_path(gc, Path(vertices, codes), IdentityTransform(), tuple(self.get_facecolor()[0]))
+            gc.restore()
+
+    return ArrowPart
+
+
 class Arrows:
     """The plot's arrows: each along a direction, from behind Mario's position to his
-    position, with a dot at its tip there (the maintainer, 2026-12-08; the R script's arrows,
-    and these until then, went on one unit past him, with the dot there). How far behind is
-    the arrow length times the speed (ArrowLength, the maintainer, 2026-12-08): half the
-    speed at the 0.5 every window starts with, where the R script's arrows began; the whole
-    speed at 1, so that the arrow is as long as his velocity; at 0 no shaft is drawn, only
-    the dots. The plot's x is across and its y up; a direction of 0 points across. Which direction and
-    speed is the caller's: both viewers give Mario's velocity over the ground (the
-    maintainer, 2026-12-07), where the arrows once showed his facing and forward speed. The
-    viewer draws one for each bin of a run's states, the database viewer one for each row of
-    a result, and finds the one a click picked with nearest."""
+    position, where it ends in an arrowhead whose tip is exactly on the position (the
+    maintainer, 2026-12-08; until then a dot was there, which showed no direction, and the R
+    script's arrows, and these until earlier that day, went on one unit past him, with the
+    dot there). A head is a triangle a third as long as its arrow on the screen, so that it
+    never hides the arrow's length: 6 points long and 4.5 wide at the most, however far the
+    plot is zoomed in, and 1 point long at the least at the view the window sets, times the
+    zoom from there (the maintainer, 2026-12-08; ArrowPart.place). How far behind his position an arrow begins is the arrow length times the
+    speed (ArrowLength, the maintainer, 2026-12-08): half the speed at the 0.5 every window
+    starts with, where the R script's arrows began; the whole speed at 1, so that the arrow
+    is as long as the speed (under Velocity, the distance he moves in a frame); at 0 no
+    shaft is drawn, only the heads. A negative speed begins the arrow ahead of him, and its
+    head points back along the direction, the way he moves. The plot's x is across and its
+    y up; a direction of 0 points across. Which direction and speed is the caller's: both
+    viewers give Mario's facing and forward speed, or his velocity over the ground, as the
+    window's Arrows buttons choose (ArrowSource), and under Velocity his facing for the
+    direction of a state with no velocity (the maintainer, 2026-12-08). The viewer draws one for each bin of a
+    run's states, the database viewer one for each row of a result, and finds the one a
+    click picked with nearest."""
 
     def __init__(self, axes, picker=None):
         self.axes = axes
-        self.picker = picker  # None: a click picks no arrow; True: it picks those whose shaft or dot is within 5 pixels of it (matplotlib's default for a collection)
-        self.lines = None
-        self.tips = None
-        self.segments = None  # the last arrows drawn, for the one a click picked; at a length of 0, from the dot to the dot
+        self.picker = picker  # None: a click picks no arrow; True: it picks those whose shaft or head is within 5 pixels of it (matplotlib's default for a collection)
+        self.shafts = None
+        self.heads = None
+        self.segments = None  # the last arrows drawn, for fit and for the one a click picked; at a length of 0, from the tip to the tip
+        # The plot's scale in pixels per unit at the view the window set (None until a draw at
+        # it), and the room the plot had in the window and the zoom factor at the last draw
+        # (ArrowPart.zoomed).
+        self.zoom = {"scale": None, "size": None, "factor": 1.0}
 
     def draw(self, x, y, angle, speed, colors, autoscale, length=ARROW_LENGTH):
         """The arrows of these arrays, in place of the last: each with its colour, one for
         all or one each, from length times its speed behind its position to the position;
         with autoscale, the axes fitted to them."""
         import numpy as np
-        from matplotlib.collections import LineCollection
+        radians = angle * ANGLE_TO_RADIANS
+        c, s = np.cos(radians), np.sin(radians)
         if length > 0:
-            radians = angle * ANGLE_TO_RADIANS
-            c, s = np.cos(radians), np.sin(radians)
             x0, y0 = x - speed * c * length, y - speed * s * length  # times 0.5 is exact: at 0.5 an arrow begins where it began before the box, bit for bit
         else:
-            x0, y0 = x, y  # no shaft: an arrow is its dot, for fit and nearest
+            x0, y0 = x, y  # no shaft: an arrow is its head, for fit and nearest
         segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x, y], axis=1)], axis=1)
         tips = segments[:, 1]
-        if self.lines is None:
-            self.lines = LineCollection(segments, colors=colors, linewidths=0.4, picker=self.picker)
-            self.axes.add_collection(self.lines)
-            self.tips = self.axes.scatter(tips[:, 0], tips[:, 1], s=3, c=colors, linewidths=0, picker=self.picker)
-        else:
-            self.lines.set_segments(segments)
-            self.lines.set_color(colors)
-            self.tips.set_offsets(tips)
-            self.tips.set_facecolor(colors)
-        self.lines.set_visible(length > 0)  # hidden, the shafts take no time to draw, and a click cannot pick them
+        forward = np.where(speed < 0, -1.0, 1.0)  # a negative speed: the arrow begins ahead of Mario and points back to him
+        direction = np.stack([c * forward, s * forward], axis=1)
+        if self.shafts is None:
+            ArrowPart = arrow_part_type()
+            self.shafts = self.axes.add_collection(ArrowPart(False, self.picker, self.zoom), autolim=False)
+            self.heads = self.axes.add_collection(ArrowPart(True, self.picker, self.zoom), autolim=False)
+            # The parts are placed in pixels, so matplotlib does not take the arrows into the
+            # plot's data limits by itself, as it did for the shafts and dots before the
+            # heads. The first arrows set them here: the equal scale reads them, and a window
+            # whose first arrows come with Autoscale unticked is fitted to them at the next
+            # draw, as it was then. That draw is the parts' first, so the zoom is counted from
+            # that view.
+            self.axes.update_datalim(segments.reshape(-1, 2))
+            self.axes.autoscale(None)
+        lengths = np.abs(speed) * length  # each arrow's length, in the plot's units
+        self.shafts.set_arrows(tips, direction, lengths, colors)
+        self.heads.set_arrows(tips, direction, lengths if length > 0 else None, colors)  # None: no arrow to measure a head against
+        self.shafts.set_visible(length > 0)  # hidden, the shafts take no time to draw, and a click cannot pick them
+        self.heads.set_visible(True)
         self.segments = segments
         if autoscale:
             self.fit()
@@ -202,28 +380,44 @@ class Arrows:
         pad_y = max((hi[1] - lo[1]) * 0.03, 1.0)
         self.axes.set_xlim(lo[0] - pad_x, hi[0] + pad_x)
         self.axes.set_ylim(lo[1] - pad_y, hi[1] + pad_y)
+        self.view_set()
+
+    def view_set(self):
+        """The window has set the plot's view: fitted it to the arrows, or set a run's fixed
+        view. At the plot's next draw the zoom is 1 again: the shortest head is HEAD_LEAST
+        points long, and from there it grows and shrinks with the plot as it is zoomed
+        (ArrowPart.zoomed)."""
+        self.zoom["scale"] = None
 
     def clear(self):
         """No arrows: what was drawn goes (a filter, a rewritten CSV, an empty result)."""
-        import numpy as np
-        if self.lines is not None:
-            self.lines.set_segments([])
-            self.tips.set_offsets(np.empty((0, 2)))
+        if self.shafts is not None:
+            self.shafts.set_visible(False)
+            self.heads.set_visible(False)
         self.segments = None
 
     def nearest(self, mouse):
         """The arrow a click picked, mouse being the click's mouse event: of the arrows the
-        click counts for, by their shaft or their dot, the one nearest the click on screen;
+        click counts for, by their shaft or their head, the one nearest the click on screen;
         None when it counts for none. matplotlib counts a click for a shaft only beside it,
         not past its ends, so a short shaft is hard to hit, and at a length of 0 no shaft is
-        drawn: then a click counts only for the dots."""
+        drawn: then a click counts only for the heads. Nearest is measured to the arrow as
+        the screen shows it: the line from where it begins to its tip, or from its head's
+        base for an arrow shorter than its head. The line goes on through the head, where
+        the shaft stops at the head's base, so a click inside a head is measured to the
+        head's middle, not to the end of its shaft."""
         import numpy as np
-        reached = [artist.contains(mouse)[1].get("ind", []) for artist in (self.lines, self.tips)]
+        if self.segments is None:
+            return None
+        reached = [artist.contains(mouse)[1].get("ind", []) for artist in (self.shafts, self.heads)]
         indices = np.union1d(reached[0], reached[1]).astype(int)
         if not len(indices):
             return None
-        to_screen = self.axes.transData.transform
-        a, b = to_screen(self.segments[indices, 0]), to_screen(self.segments[indices, 1])
+        heads = self.heads.get_transforms()[indices, :2]  # as the last draw placed them, which is what the click was on
+        b = heads[:, :, 2]  # the tip
+        a = heads @ np.array([-HEAD_LENGTH, 0.0, 1.0])  # the head's base
+        if self.shafts.get_visible():
+            a = self.shafts.get_transforms()[indices, :2] @ np.array([1.0, 0.0, 1.0])  # where the shaft begins; the base for an arrow shorter than its head
         ab = b - a
         point = np.array([mouse.x, mouse.y], dtype=float)
         along = np.clip(((point - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0.0, 1.0)
@@ -234,13 +428,13 @@ class Arrows:
 class ArrowLength:
     """The Arrow length box in a window's bar: how far behind Mario's position an arrow
     begins, as a share of his speed (Arrows; the maintainer, 2026-12-08: at 1 an arrow is as
-    long as his velocity, at 0 only the dots are drawn, and at the start an arrow begins where
+    long as the speed, at 0 only the heads are drawn, and at the start an arrow begins where
     it began before the box). It is ARROW_LENGTH at every start and is not saved, as
     the Autoscale and Equal scale boxes are not. Its up and down buttons step it by 0.1 from 0
     to 1, and a number typed in is applied with Enter: any number of 0 or more. A change is
     passed to on_change(length) once the box has not changed for SETTLE_MS, so that a button
-    held down redraws the plot once, not at every step: a redraw of 200,000 arrows takes up
-    to 1.2 seconds. A typed entry that is not such a number is refused: say(text) gives the
+    held down redraws the plot once, not at every step: a redraw of 200,000 arrows takes
+    about a second. A typed entry that is not such a number is refused: say(text) gives the
     reason, and the box goes back to the length the arrows are drawn at."""
 
     def __init__(self, parent, on_change, say):
@@ -278,11 +472,49 @@ class ArrowLength:
             self.on_change(value)
 
 
+class ArrowSource:
+    """The Arrows buttons in a window's bar: what the arrows show (the maintainer,
+    2026-12-08). Facing, the choice at every start: Mario's facing, and his forward speed
+    along it. Velocity: his velocity over the ground, where he goes and how fast. On the
+    ground the two are nearly the same; in the air a stick held across his facing moves him
+    sideways, which only the velocity shows. Like the Arrow length box, the choice is not
+    saved. A change is passed to on_change(velocity), True for Velocity; a click on the
+    choice in force passes nothing. enable(False) greys the buttons, while a window cannot
+    act on a change."""
+
+    def __init__(self, parent, on_change):
+        import tkinter as tk
+        self.on_change = on_change
+        self.velocity = False  # the choice the arrows are drawn by
+        self.choice = tk.StringVar(value="facing")
+        self.frame = tk.Frame(parent)  # the caller packs it
+        tk.Label(self.frame, text="Arrows").pack(side=tk.LEFT, padx=(0, 2))
+        self.buttons = [tk.Radiobutton(self.frame, text=text, value=value, variable=self.choice, command=self.changed)
+                        for text, value in (("Facing", "facing"), ("Velocity", "velocity"))]
+        for button in self.buttons:
+            button.pack(side=tk.LEFT)
+
+    def changed(self):
+        velocity = self.choice.get() == "velocity"
+        if velocity != self.velocity:
+            self.velocity = velocity
+            self.on_change(velocity)
+
+    def enable(self, enabled):
+        for button in self.buttons:
+            button.config(state="normal" if enabled else "disabled")
+
+
 # ---------------------------------------------------------------------------- the filter panel
 
 class FilterPanel:
-    """The filters beside a plot, in the manner of a shop's facets: a section per column, in
-    the data's order. A categorical column has a checkbox per value with the number of rows
+    """The filters beside a plot, in the manner of a shop's facets: a section per column, the
+    columns in groups that open and close with a click on their header (the maintainer,
+    2026-12-08). The viewer names its groups, each with its columns in their order: groups is
+    a list of (title, [column, ...]). A column no group names goes into OTHER_GROUP, last, in
+    the data's order; a group with none of the data's columns is not shown. Every group starts
+    closed, and its header counts its columns and the ones filtered. A categorical column has
+    a checkbox per value with the number of rows
     holding it that the filter on every other column passes (checked values pass; none
     checked passes every row); every other has a min and a max box, applied with Enter,
     under the least and greatest value among the rows the whole filter passes, the column's
@@ -304,13 +536,19 @@ class FilterPanel:
     - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values."""
 
     WIDTH = 300
+    OTHER_GROUP = "Other columns"
+    HEAD_COLOUR = "gray88"  # a group's header, so that it stands apart from the columns in it
 
-    def __init__(self, parent, data, on_change):
+    def __init__(self, parent, data, on_change, groups=()):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
         self.data = data
         self.on_change = on_change
+        self.group_titles = [title for title, _ in groups] + [self.OTHER_GROUP]
+        self.group_of = {column: title for title, columns in groups for column in columns}
+        self.rank = {column: i for _, columns in groups for i, column in enumerate(columns)}  # a column's place in its group
+        self.groups = {}  # title -> its widgets, its columns, and whether it is open; made with its first column
         self.frame = tk.Frame(parent, width=self.WIDTH)
         self.head = tk.Frame(self.frame)
         self.head.pack(fill=tk.X, padx=6, pady=(6, 0))
@@ -367,11 +605,13 @@ class FilterPanel:
         if self.placeholder is not None:
             self.placeholder.destroy()
             self.placeholder = None
+        added = False
         for name, counts, lo, hi in facets:
             kind = "values" if counts is not None else "range"
             section = self.sections.get(name)
             if section is None:
                 section = self.sections[name] = self._section(name)
+                added = True
             if section["kind"] != kind or (kind == "values" and section["rows"].keys() != counts.keys()):
                 self._build(section, name, kind, counts, data.facet_order(name))
             part = data.filter.get(name, {})
@@ -395,17 +635,72 @@ class FilterPanel:
                     for key, bound in zip(("min", "max"), bounds):
                         section[key].set("" if bound is None else bound if isinstance(bound, str) else format_number(bound))
                     section["shown"] = bounds
-        if data.filter != self.shown_filter:
+        if added:
+            self._place()
+        if added or data.filter != self.shown_filter:
             self._list_active()
 
     def _section(self, name):
+        """A column's section, in its group; _place packs it."""
         tk = self.tk
-        frame = tk.Frame(self.inner)
-        frame.pack(fill=tk.X, padx=6, pady=(6, 0))
+        group = self._group(self.group_of.get(name, self.OTHER_GROUP))
+        group["columns"].append(name)
+        frame = tk.Frame(group["body"])
         tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill=tk.X)
         body = tk.Frame(frame)
         body.pack(fill=tk.X)
-        return {"kind": None, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
+        return {"kind": None, "frame": frame, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
+
+    def _group(self, title):
+        """The group's widgets, made the first time a column of it comes: a header that opens and
+        closes it on a click, and the frame its columns go in, packed only while it is open."""
+        group = self.groups.get(title)
+        if group is not None:
+            return group
+        tk = self.tk
+        frame = tk.Frame(self.inner)
+        head = tk.Frame(frame, bg=self.HEAD_COLOUR, cursor="hand2")
+        head.pack(fill=tk.X)
+        label = tk.Label(head, text="", bg=self.HEAD_COLOUR, font=("TkDefaultFont", 9, "bold"), anchor="w")
+        label.pack(side=tk.LEFT, padx=(4, 0), pady=2)
+        note = tk.Label(head, text="", bg=self.HEAD_COLOUR, fg="royalblue")  # how many of its columns are filtered
+        note.pack(side=tk.RIGHT, padx=(0, 4))
+        for widget in (head, label, note):
+            widget.bind("<Button-1>", lambda event, t=title: self._toggle(t))
+        group = self.groups[title] = {"frame": frame, "label": label, "note": note, "body": tk.Frame(frame), "columns": [], "open": False}
+        return group
+
+    def _toggle(self, title):
+        group = self.groups[title]
+        group["open"] = not group["open"]
+        if group["open"]:
+            group["body"].pack(fill=self.tk.X)
+        else:
+            group["body"].pack_forget()
+        self._head(title)
+
+    def _head(self, title):
+        group = self.groups[title]
+        sign = "▾" if group["open"] else "▸"  # pointing down while open, right while closed
+        group["label"].config(text=f"{sign}  {title}   ({len(group['columns'])})")
+        filtered = sum(1 for name in group["columns"] if name in self.data.filter)
+        group["note"].config(text=f"{filtered} filtered" if filtered else "")
+
+    def _place(self):
+        """Pack the groups in their order, and in each its columns in the order the viewer names
+        them, the data's for the columns no group names."""
+        data_order = {name: i for i, name in enumerate(self.sections)}
+        for title in self.group_titles:
+            group = self.groups.get(title)
+            if group is None:
+                continue
+            group["frame"].pack_forget()
+            group["frame"].pack(fill=self.tk.X, padx=6, pady=(6, 0))
+            group["columns"].sort(key=lambda name: (self.rank.get(name, len(self.rank)), data_order[name]))
+            for name in group["columns"]:
+                frame = self.sections[name]["frame"]
+                frame.pack_forget()
+                frame.pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
 
     def _build(self, section, name, kind, counts, order=None):
         """The section's controls for its kind: a checkbox per value, or the min and max boxes."""
@@ -483,4 +778,6 @@ class FilterPanel:
         else:
             self.active.pack_forget()  # an emptied frame would keep its last height
         self.clear_all.config(state=tk.NORMAL if spec else tk.DISABLED)
+        for title in self.groups:
+            self._head(title)  # its count of filtered columns
         self.shown_filter = {name: dict(part) for name, part in spec.items()}

@@ -28,7 +28,10 @@
 // run's own folder under <outputDirectory>/sweeps/<sweep>/, with what it prints in its log
 // there (RunSweep below; Sweep.hpp works out the runs and their configs).
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
@@ -452,13 +455,33 @@ namespace
 		return pipeline.SolutionsFile(stageName).replace_extension(".run.json");
 	}
 
+	// The least axis difference at a crossing, "minCrossingAxisDiff", that a stage's
+	// solutions come from, for its run manifest and through that the solutions database's
+	// runs table: an oscillation stage's own, and for another stage its input's when the
+	// input is an oscillation stage, as the ending's is (the stage whose crossings are the
+	// ending's hand-overs). 0 where the stage has no such setting, which is how the stage
+	// reads it; null where no oscillation stage made the solutions.
+	json CrossingAxisDiff(const PipelineConfig& pipeline, const StageConfig& stage)
+	{
+		const StageConfig* oscillations = stage.type == "dr-oscillations" ? &stage : stage.input ? pipeline.FindStage(*stage.input) : nullptr;
+		if (!oscillations || oscillations->type != "dr-oscillations")
+			return nullptr;
+		const json specs = oscillations->args.value("normalSpecs", json::object());
+		if (!specs.contains("minCrossingAxisDiff"))
+			return 0.0;
+		const json& diff = specs.at("minCrossingAxisDiff");
+		return diff.is_number() ? diff : json(nullptr);
+	}
+
 	// An ending stage's run to the solutions database, when the stage has ended and the config
 	// names scripts/sc_db.py as "publish" (README.md, "Publishing from the pipeline"). Only the
 	// official build's runs are published, so a local build says why it skips. sc_db.py
 	// publish runs as a person would run it, with --yes, and with nothing on its input, so it
-	// never waits for an answer; it exits 0 only when the run is in the store. The stage's
-	// solutions and run manifest are kept whatever sc_db.py says, and a run it did not
-	// publish can be published by hand.
+	// never waits for an answer; it exits 0 only when the run is in the store. A run it did
+	// not publish keeps its solutions and can be published by hand. Once a run is in the
+	// store, sc_db.py removes the stage's solutions file, which the store then has all of
+	// (docs/solutions-database.md, "No second copy of a published run"); the run manifest
+	// stays.
 	// How a run says whether its ending was published. A sweep reads these two from the
 	// output of each of its runs, for its table of results (RunSweep).
 	constexpr std::string_view Published = "publish: the run is in the solutions database";
@@ -653,7 +676,22 @@ namespace
 			sweep.enabled ? "" : " (not enabled: bitfs-turn makes the single run of the stages above)", runs.size(),
 			SweepWindowWidth, sweep.minWindow, runs.empty() ? sweep.minWindow : runs.back().window);
 		if (sweep.spacing > 0)
-			std::printf("; in a window, the tilts %.9g apart from the window target, the target normal moved on %s for each", sweep.spacing, sweep.axis.c_str());
+			std::printf("; in a window, the tilts %.9g apart from the window target, both axes of the target normal moved by half the difference for each", sweep.spacing);
+		if (!sweep.axisDiffs.empty())
+		{
+			// The differences a crossing can have, so that a reader can see which one a setting
+			// asks for: the target normal's own plus a multiple of 0.02, one way round or the other.
+			const double targetDiff = std::abs(*pipeline.targetNz) - std::abs(*pipeline.targetNx);
+			auto lowest = [](double lattice) { return lattice - SweepAxisDiffStep * std::floor(lattice / SweepAxisDiffStep); };
+			std::printf("; at each tilt, the axis differences %.9g to %.9g, %.9g apart (a crossing can have %.4f plus a multiple of %.9g where |nZ| is the larger axis, %.4f plus one where |nX| is)",
+				sweep.minAxisDiff, sweep.maxAxisDiff, SweepAxisDiffStep, lowest(targetDiff), SweepAxisDiffStep, lowest(-targetDiff));
+		}
+		if (sweep.skipUnderLava)
+		{
+			const auto skipped = std::count_if(runs.begin(), runs.end(), [](const SweepRun& run) { return run.skipped; });
+			std::printf("; a run is skipped where the equilibrium point of a stage's highest hand-over is more than %.9g under the lava: %zu run(s) here",
+				*sweep.skipUnderLava, size_t(skipped));
+		}
 		std::printf("\n");
 		for (const SweepRun& run : runs)
 		{
@@ -670,6 +708,18 @@ namespace
 				else
 					std::printf("; %s %.9g to %.9g", stage.c_str(), floor, floor + SweepWindowWidth);
 			}
+			for (const auto& [stage, diff] : SweepStageAxisDiffs(pipeline, run))
+				std::printf("; %s axis difference %.9g", stage.c_str(), diff);
+			for (const SweepHandOverHeight& check : run.heights)
+			{
+				if (check.height)
+					std::printf("; %s's highest hand-over (tilt %.9g, difference %.9g) %.1f %s the lava", check.stage.c_str(), check.tilt, check.difference,
+						std::abs(*check.height), *check.height < 0 ? "under" : "above");
+				else
+					std::printf("; %s has no crossing at tilt %.9g with a difference of %.9g", check.stage.c_str(), check.tilt, check.difference);
+			}
+			if (run.skipped)
+				std::printf(": skipped");
 			std::printf("\n");
 		}
 	}
@@ -714,10 +764,24 @@ namespace
 		return stamp;
 	}
 
+	// Ctrl+C on a sweep (README.md, "Sweeps"). The run the sweep is on shares the sweep's
+	// console, so it gets the same Ctrl+C and ends. The sweep only notes the request here.
+	// It then records that run as stopped, starts no other run and prints its table. The
+	// handler gives the signal back its default action, so a second Ctrl+C ends the sweep at
+	// once. Ctrl+Break is the same request on Windows (SIGBREAK).
+	std::atomic<bool> SweepStopRequested { false };
+	static_assert(std::atomic<bool>::is_always_lock_free); // what makes setting it from a signal handler safe
+
+	void RequestSweepStop(int number)
+	{
+		SweepStopRequested = true;
+		std::signal(number, SIG_DFL);
+	}
+
 	// What a sweep keeps of one of its runs.
 	struct SweepResult
 	{
-		const char* status = "pending"; // pending, running or done
+		const char* status = "pending"; // pending, running, done, stopped by Ctrl+C (RequestSweepStop), or skipped by the lava check (SweepRun::skipped)
 		int exitCode = 0;               // bitfs-turn's own: 0 every stage gave solutions, 1 a stage gave none, anything else an error
 		double seconds = 0;
 		std::vector<std::pair<std::string, long long>> solutions; // each stage the run finished, with the count its run manifest names
@@ -730,8 +794,10 @@ namespace
 	// <run>/config.json` makes by hand, and it publishes its ending as any run does. The
 	// run's folder is its output directory: its config, its log, and what a run writes
 	// (solutions/, runs/). A run that finds nothing, or fails, does not stop the sweep.
-	// sweep.json in the sweep's folder lists the runs and what came of each; it is written
-	// again after every run, so a sweep that is cut short still has it.
+	// Ctrl+C does: it ends the run the sweep is on, and the sweep records that run as
+	// stopped, starts no other and prints its table (RequestSweepStop). sweep.json in the
+	// sweep's folder lists the runs and what came of each; it is written again after every
+	// run, so a sweep that is cut short in another way still has it.
 	int RunSweep(const Options& options, const PipelineConfig& pipeline)
 	{
 		const std::vector<SweepRun> runs = PlanSweep(pipeline);
@@ -759,6 +825,11 @@ namespace
 		}
 
 		std::vector<SweepResult> results(runs.size());
+		for (size_t i = 0; i < runs.size(); i++)
+		{
+			if (runs[i].skipped)
+				results[i].status = "skipped";
+		}
 		auto writeResults = [&](const std::string& endedAt)
 		{
 			// Ordered, so the file reads from the sweep's settings down to its runs, and a
@@ -772,10 +843,17 @@ namespace
 				ordered floors = ordered::object();
 				for (const auto& [stage, floor] : SweepStageFloors(pipeline, run))
 					floors[stage] = floor;
+				ordered axisDiffs = ordered::object();
+				for (const auto& [stage, diff] : SweepStageAxisDiffs(pipeline, run))
+					axisDiffs[stage] = diff;
+				ordered handOvers = ordered::object(); // the lava check's (SweepHandOverHeight)
+				for (const SweepHandOverHeight& check : run.heights)
+					handOvers[check.stage] = { { "tilt", check.tilt }, { "difference", check.difference }, { "height", check.height ? ordered(*check.height) : ordered(nullptr) } };
 				ordered solutions = ordered::object();
 				for (const auto& [stage, count] : result.solutions)
 					solutions[stage] = count;
-				const bool done = std::string_view(result.status) == "done";
+				const std::string_view status = result.status;
+				const bool done = status == "done";
 				ordered entry = ordered::object();
 				entry["run"] = run.name;
 				entry["window"] = run.window;
@@ -784,9 +862,13 @@ namespace
 				entry["targetNx"] = run.targetNx;
 				entry["targetNz"] = run.targetNz;
 				entry["floors"] = floors;
+				entry["axisDiff"] = run.axisDiff ? ordered(*run.axisDiff) : ordered(nullptr);
+				entry["axisDiffs"] = axisDiffs;
+				entry["highestHandOvers"] = handOvers;
 				entry["status"] = result.status;
+				// A stopped run's exit code is the platform's for a Ctrl+C, not bitfs-turn's own.
 				entry["exitCode"] = done ? ordered(result.exitCode) : ordered(nullptr);
-				entry["seconds"] = done ? ordered(result.seconds) : ordered(nullptr);
+				entry["seconds"] = done || status == "stopped" ? ordered(result.seconds) : ordered(nullptr);
 				entry["solutions"] = solutions;
 				entry["published"] = result.published ? ordered(*result.published) : ordered(nullptr);
 				entry["config"] = (folder / run.name / "config.json").string();
@@ -796,6 +878,10 @@ namespace
 			ordered windows = ordered::object();
 			for (const auto& [stage, offset] : sweep.windows)
 				windows[stage] = offset;
+			ordered diffOffsets = ordered::object();
+			for (const auto& [stage, offset] : sweep.axisDiffs)
+				diffOffsets[stage] = offset;
+			const bool diffRange = !sweep.axisDiffs.empty();
 			ordered record = ordered::object();
 			record["sweep"] = name;
 			record["startedAt"] = startedAt;
@@ -810,8 +896,11 @@ namespace
 			record["minWindow"] = sweep.minWindow;
 			record["maxWindow"] = sweep.maxWindow;
 			record["spacing"] = sweep.spacing;
-			record["axis"] = sweep.axis;
 			record["windows"] = windows;
+			record["minAxisDiff"] = diffRange ? ordered(sweep.minAxisDiff) : ordered(nullptr);
+			record["maxAxisDiff"] = diffRange ? ordered(sweep.maxAxisDiff) : ordered(nullptr);
+			record["axisDiffs"] = diffOffsets;
+			record["skipUnderLava"] = sweep.skipUnderLava ? ordered(*sweep.skipUnderLava) : ordered(nullptr);
 			record["runs"] = list;
 			const fs::path file = folder / "sweep.json";
 			std::ofstream stream(file, std::ios::binary);
@@ -825,12 +914,24 @@ namespace
 #else
 		const char quote = '\'';
 #endif
-		for (size_t i = 0; i < runs.size(); i++)
+		// From here a Ctrl+C stops the sweep, and not only the run it is on.
+		std::signal(SIGINT, RequestSweepStop);
+#if defined(SIGBREAK)
+		std::signal(SIGBREAK, RequestSweepStop);
+#endif
+		for (size_t i = 0; i < runs.size() && !SweepStopRequested; i++)
 		{
 			const SweepRun& run = runs[i];
 			SweepResult& result = results[i];
 			const fs::path runFolder = folder / run.name;
 			const fs::path log = runFolder / "log.txt";
+			if (run.skipped)
+			{
+				// Its folder has its config, so it can still be made by hand.
+				std::printf("\n=== sweep %s, run %zu of %zu: %s is skipped: a stage cannot hand over above the lava (the plan above has its height) ===\n",
+					name.c_str(), i + 1, runs.size(), run.name.c_str());
+				continue;
+			}
 			result.status = "running";
 			writeResults("");
 			std::printf("\n=== sweep %s, run %zu of %zu: %s ===\n    config: %s\n    log:    %s\n", name.c_str(), i + 1, runs.size(), run.name.c_str(),
@@ -847,7 +948,8 @@ namespace
 					result.published = false;
 			});
 			result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - runStart).count();
-			result.status = "done";
+			const bool stopped = SweepStopRequested; // the same Ctrl+C ended the run
+			result.status = stopped ? "stopped" : "done";
 
 			// How far the run came: each stage writes its run manifest as it ends, with the
 			// solutions it kept.
@@ -864,8 +966,12 @@ namespace
 				counts += (counts.empty() ? "" : ", ") + stage.name + " " + std::to_string(result.solutions.back().second);
 			}
 			writeResults("");
-			std::printf("=== sweep run %s: exit code %d in %.1f s; solutions: %s ===\n", run.name.c_str(), result.exitCode, result.seconds,
-				counts.empty() ? "no stage finished" : counts.c_str());
+			if (stopped) // on a line of its own: the console shows ^C with no line break after it
+				std::printf("\n=== sweep run %s: stopped by Ctrl+C after %.1f s; solutions of the stages it finished: %s ===\n", run.name.c_str(), result.seconds,
+					counts.empty() ? "none" : counts.c_str());
+			else
+				std::printf("=== sweep run %s: exit code %d in %.1f s; solutions: %s ===\n", run.name.c_str(), result.exitCode, result.seconds,
+					counts.empty() ? "no stage finished" : counts.c_str());
 		}
 		writeResults(UtcNow());
 
@@ -889,11 +995,28 @@ namespace
 				const std::string count = found == result.solutions.end() ? "-" : std::to_string(found->second);
 				std::printf("  %*s", int(std::max<size_t>(stage.name.size(), 8)), count.c_str());
 			}
-			std::printf("  %9s  %9d  %7.0f\n", !result.published ? "-" : *result.published ? "yes" : "no", result.exitCode, result.seconds);
-			through += result.exitCode == 0;
+			const std::string_view status = result.status;
+			const char* published = !result.published ? "-" : *result.published ? "yes" : "no";
+			if (status == "done")
+			{
+				std::printf("  %9s  %9d  %7.0f\n", published, result.exitCode, result.seconds);
+				through += result.exitCode == 0;
+			}
+			else if (status == "stopped")
+				std::printf("  %9s  %9s  %7.0f\n", published, result.status, result.seconds);
+			else // skipped by the lava check, or pending in a sweep that Ctrl+C stopped
+				std::printf("  %9s  %9s  %7s\n", "-", result.status, "-");
 		}
-		std::printf("%zu of %zu run(s) came through every stage with solutions. A run's own output is in its log.txt; the table is in %s\n", through, runs.size(),
-			(folder / "sweep.json").string().c_str());
+		const auto skipped = std::count_if(runs.begin(), runs.end(), [](const SweepRun& run) { return run.skipped; });
+		std::printf("%zu of %zu run(s) came through every stage with solutions", through, runs.size());
+		if (skipped > 0)
+			std::printf(", and %zu were skipped, as a stage could not hand over above the lava", size_t(skipped));
+		std::printf(". A run's own output is in its log.txt; the table is in %s\n", (folder / "sweep.json").string().c_str());
+		if (SweepStopRequested)
+		{
+			const auto pending = std::count_if(results.begin(), results.end(), [](const SweepResult& each) { return std::string_view(each.status) == "pending"; });
+			std::printf("Ctrl+C stopped the sweep, and %zu run(s) were not started. bitfs-turn --config <the run's folder>/config.json makes one by hand.\n", size_t(pending));
+		}
 		return through > 0 ? 0 : 1;
 	}
 
@@ -1068,9 +1191,16 @@ namespace
 			{
 				const size_t found = output.solutions.size();
 				const auto replayStart = std::chrono::steady_clock::now();
+				const ResourceWork gameBefore = games[0].work;
 				dropped = VerifyOnGame(context, output);
 				const double replaySeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replayStart).count();
-				std::printf("    replayed on the game: %zu of %zu solution(s) match%s, in %.1f s\n", found - dropped, found, dropped ? "; the rest are dropped" : "", replaySeconds);
+				// The game's own work for the check. The stage's counts below leave it out, since
+				// they count the stage's resources, the corners. This line words its counts
+				// unlike those, which perf_compare.py finds by their words.
+				const ResourceWork onGame = games[0].work - gameBefore;
+				std::printf("    replayed on the game: %zu of %zu solution(s) match%s, in %.1f s (the game played %llu frames, with %llu saves and %llu loads)\n",
+					found - dropped, found, dropped ? "; the rest are dropped" : "", replaySeconds,
+					(unsigned long long)onGame.frameAdvances, (unsigned long long)onGame.saves, (unsigned long long)onGame.loads);
 			}
 			else if (stage.OnCorner())
 				std::printf("    not replayed on the game (\"replayOnGame\": false)\n");
@@ -1161,6 +1291,7 @@ namespace
 					{ "targetNz", pipeline.targetNz ? json(*pipeline.targetNz) : json(nullptr) },
 					{ "sweep", pipeline.sweepRun ? json(pipeline.sweepRun->sweep) : json(nullptr) }, // the sweep this run is one of, and its name in it; null for a run that is no sweep's (README.md, "Sweeps")
 					{ "sweepRun", pipeline.sweepRun ? json(pipeline.sweepRun->run) : json(nullptr) },
+					{ "minCrossingAxisDiff", CrossingAxisDiff(pipeline, stage) }, // the axis difference the hand-overs were held to (CrossingAxisDiff)
 					{ "input", inputRecord },
 					{ "solutions", { { "path", solutionsFile.string() }, { "sha256", Sha256File(solutionsFile) }, { "count", count } } },
 					{ "replayedOnGame", replayed },

@@ -387,8 +387,9 @@ Run by `scripts/perf.ps1` through `bitfs-turn` on two configs under `perf/`, eac
   from one DLL copy 16 frames before the start frame, the solutions replayed on the game
   before they count. The row `TierD_DeterministicCorner` carries the same exact counts as
   the game's row; the current binary only, since a reference built before the corner
-  cannot read the config, so its time gate is absolute against the baseline (saved
-  2026-10-12 at 18.1 s). First run (2026-10-12): the search is the game's bit for bit,
+  cannot read the config, so its time gate is absolute against the baseline (saved last
+  on 2026-12-08 at 19.6 s, when the replay check began to play the solutions as a tree;
+  ROADMAP 4.23). First run (2026-10-12): the search is the game's bit for bit,
   52 solutions in 600 shots, 111,860 blocks and 524,380 scripts, every solution's inputs
   and metrics identical to the game run's and all 52 reproduced on the game by the replay
   check, in 18.4 s against the game's 94.6 (5.1x), the resource's own share of CPU time
@@ -688,6 +689,18 @@ Noise control, learned the hard way while setting this up:
   consistent between the suite and CI and between repetitions.
 - The benchmark process runs at High priority pinned to one logical CPU (`-Affinity`, default
   `0x10`), so other processes and the scheduler contribute less.
+- Windows can slow a process that has no window, and a process started from an agent's
+  shell has none. Windows' power throttling takes such a process for background work and
+  lowers its speed. A timing script of the viewers, run that way under the Balanced plan,
+  ran at half speed from a second or two after its start, at High priority and pinned as
+  above: a fixed pure-Python loop took 230 ms in place of 112, and every render about 1.7
+  times as long (2026-12-09).
+  Exempted from the throttling for itself, the same script ran at full speed in every
+  round: `SetProcessInformation` with `ProcessPowerThrottling`, the execution-speed bit
+  set in the control mask and clear in the state. Whether it reaches the runner's own
+  benchmarks under the High performance plan was not measured. Time a script outside the
+  runner with that exemption, and time a fixed workload beside it to see that the speed
+  held.
 - Each benchmark family runs in its own process, several times. One slot benchmark measured
   168 ns in isolation and 335 ns when run after the allocation-heavy scattershot and m64
   families in the same process; heap state carries over between benchmarks.

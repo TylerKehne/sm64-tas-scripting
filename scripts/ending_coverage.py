@@ -13,7 +13,9 @@ alike two runs of the same setup are.
 
 Each file is a run. Give the files of one setup together: the cells and the place are counted in
 the squish edge's own terms, so two edges' files side by side would be read as one. A directory
-stands for the ending*.json files in its solutions folder.
+stands for the ending*.json files in its solutions folder. A published run has no such file:
+scripts/sc_db.py publish removes it once the store has the run, and what that run covers is read
+from the solutions database (docs/solutions-database.md, "No second copy of a published run").
 
 The facing is counted from straight off the squish edge, in degrees, positive turned away from
 the target corner; "along" is the distance from the pyramid's home along the squish edge,

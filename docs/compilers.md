@@ -106,7 +106,7 @@ the `.so` needs glibc 2.43 (docs/libsm64.md), which means a second container fro
 
 ```bash
 docker run -d --name tasfw-linux-26 -v "C:/repos/sm64-tas-scripting:/src" -w /src ubuntu:26.04 sleep infinity
-docker exec tasfw-linux-26 bash -c "apt-get update -qq && apt-get install -y -qq ninja-build g++ clang libomp-dev cmake python3 binutils"
+docker exec tasfw-linux-26 bash -c "apt-get update -qq && apt-get install -y -qq ninja-build g++ clang llvm libomp-dev cmake python3 binutils"
 docker exec tasfw-linux-26 cmake -S /src -B /tmp/build-gcc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DTASFW_WARNINGS_AS_ERRORS=ON
 docker exec tasfw-linux-26 cmake --build /tmp/build-gcc -- -k 0
 docker exec -w /tmp/build-gcc tasfw-linux-26 ./out/dllcheck /src/res/sm64_jp_0.so /src/movies/bitfs-pyramid-jp.m64 3330
@@ -119,6 +119,16 @@ the 26.04 one is what the `ubuntu-26.04-gcc` and `ubuntu-26.04-clang` jobs run, 
 Linux game path is tested and where the newest compilers see the code first. Job names
 are `<os>[-<release>]-<compiler>`, the release only where two are in play; which jobs run
 the game is in docs/libsm64.md, not in the names.
+
+A Clang build tree gets link-time optimization (LTO) only when CMake's check for it passes
+(`check_ipo_supported` in `cmake/AddOptimizationFlags.cmake`). For Clang that check needs
+LLVM's archiver, `llvm-ar`, from the `llvm` package. Without it the tree is built without
+LTO, and the configure step does not say so. Its links then have no `-flto=thin`
+(`ninja -C <tree> -t commands <target>` shows a link's command), and a failure that only
+an LTO link has does not show there. "Clang with ld.bfd: ThinLTO stops on a library named
+twice on a link line", under "Known pitfalls", is such a failure. The 26.04 container had
+no `llvm-21` until 2026-12-09, so its Clang tree had no LTO, while CI's tree has it. CI's
+job installs `clang`, and in its run of that day that brought `llvm-21` with it.
 
 ## Policy
 
@@ -311,7 +321,8 @@ supported in OpenMP", and every first-party target is built with `-fopenmp`. MSV
 to fail (2026-09-13). The loop names the pair (`entry.first`, `entry.second`) instead. Any lambda, including the ones
 behind `INFO`, `CAPTURE` and the compare helpers, gets the same treatment. Clang 18 on
 ubuntu-24.04 still rejects it: `bitfs-turn`'s `Tests.cpp` hit it with a `CHECK_MESSAGE` on
-2026-09-21 and names its pair the same way.
+2026-09-21 and names its pair the same way. So did the sweep's lava check in `Sweep.cpp` on
+2026-12-09, with a `std::find_if` whose lambda looks a stage up by its name.
 
 ### Clang 21 with libstdc++ 15: doctest's `<ciso646>` include is a `#warning`
 
@@ -363,13 +374,17 @@ their optional inputs through one `tasfw::testing::Env`
 `_CRT_SECURE_NO_WARNINGS` for its consumers. Do not fork to `_dupenv_s`, and do not put the
 define in a header: it has to precede the first CRT include of the translation unit.
 
-### Windows headers: `near` and `far` are macros
+### Windows headers: `near`, `far` and `small` are macros
 
 `<windows.h>` (which `LibSm64.hpp` brings in on Windows) defines `near` and `far` as empty
 macros for 16-bit compatibility, so a variable or parameter of either name is a syntax
 error on MSVC and clang-cl (`BitFsAreFixer::execution` once had a `for (bool near : ...)`),
 while GCC and Clang on Linux accept it. Name such things something else (`farSide` in
-`BitFsAreFixer::StepsReversibly`).
+`BitFsAreFixer::StepsReversibly`). The same headers define `small` as `char` (in
+`rpcndr.h`), so `const double small = ...` reads as `const double char` and MSVC stops
+with C2632, "'double' followed by 'char' is illegal" (2026-12-08: the sweep's lava check in
+`Sweep.cpp`, which gets the headers through the scripts' headers; the variable is
+`lesser` there).
 
 ### CI's newer compilers warn inside dependency headers
 
@@ -417,6 +432,30 @@ partitioning question (gold, lld, `-flto=1`, `-flto-partition=none`, `-fno-devir
 2026-09-14). Without LTO the same tree builds, links and passes the tests. So
 `TASFW_LTO=OFF` exists, CI's ubuntu-24.04-gcc job passes it, and the LTO build on GCC is
 covered by the ubuntu-26.04-gcc job (GCC 15).
+
+### Clang with ld.bfd: ThinLTO stops on a library named twice on a link line
+
+Since 2026-12-09 the pipeline's library, `tasfw::bitfs_pipeline`, links the dive recover's
+scripts, `tasfw::scripts_scattershot_bitfs_dr`, for the sweep's lava check. `tasfw-tests`
+listed the scripts before the pipeline. On a GNU link line a library has to come after
+the code that uses it, so CMake named the scripts' library a second time, after the
+pipeline's. CI's ubuntu-26.04-clang job (Clang 21.1.8, binutils 2.46) then failed to link
+the test binary:
+
+```
+ld.bfd: error: Failed to link module tasfw-scripts/libtasfw-scripts-scattershot-bitfs-dr.a.llvm.41606.Scattershot_BitfsDr.cpp: Expected at most one ThinLTO module per bitcode file
+```
+
+LLVM's link-time optimizer gives that message when two of its inputs have the same name:
+here one object of that library, taken from each of its two places on the line. The same
+link line fails the same way in both containers (2026-12-09), with Clang 18.1.3 and
+binutils 2.42 and with Clang 21.1.8 and binutils 2.46, and links in both when the library
+is named once. MSVC, clang-cl and GCC 15 with LTO linked the same tree. Workaround: `tasfw-tests` lists `tasfw::bitfs_pipeline` first,
+as `bitfs-turn` does. The order then already puts the scripts after the pipeline, and
+CMake names their library once. Other libraries are still named twice on that line
+(`tasfw-core`, `tasfw-resources`, `tasfw-scripts-general`), without the error. When a
+library starts to link another one, list it before that one in every target that links
+both.
 
 ### GCC and Clang: an unused copy of a script's metrics
 

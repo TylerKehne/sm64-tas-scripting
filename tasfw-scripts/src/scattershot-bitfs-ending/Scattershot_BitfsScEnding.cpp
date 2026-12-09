@@ -921,6 +921,7 @@ BitfsScEndingSolution Scattershot_BitfsScEnding::GetSolutionState()
     solution.marioZ = marioState->pos[2];
     solution.faceYaw = marioState->faceAngle[1];
     solution.ySpeed = marioState->vel[1];
+    solution.squishAction = marioState->action;
     solution.xSpeed = marioState->vel[0];
     solution.zSpeed = marioState->vel[2];
     solution.xzSpeed = MarioXzVelocity::Speed(*marioState);

@@ -201,8 +201,17 @@ never sees a slot. The calls a script does make: `Load(frame)` to jump between c
 `BitFsPyramidOscillation_TurnAroundAndRunDownhill`), and `LongLoad(frame)` for a root's first
 seek to its start frame (a long replay, uncached, with a save at the end). `Save`,
 `OptionalSave`, `RollForward` and `Restore` are escape hatches for cases the automatic
-management does not cover; none of the committed scripts needs them, and a script that
-does is worth a second look. A load to a frame before the script's initial frame throws.
+management does not cover, and a script that uses one is worth a second look. The cost
+model is on in normal use and is meant to be sound in general, so a script saves by hand
+only where it is sure to beat the cost model's own saves, judged with the cost model on
+(the maintainer, 2026-12-08). A script can be sure of that where it knows that several
+sandboxes will come back to the frame it is on. The cost model cannot know that: it
+judges by the replays it has seen, and saves on a stretch only from its second replay
+on. The ending's probe and the probe that lists a squish cancel's bully pushes
+(`BitfsScEndingPushes`) save the clean frame before their write (AGENTS.md, hard rule 1).
+The replay check on the game saves at each point where its solutions part: with the cost
+model's saves alone it took 19 to 35% longer on the game (ROADMAP 4.23, "Why the walk
+saves by hand"). A load to a frame before the script's initial frame throws.
 A script that reaches for `Load` or `Rollback` to undo its own trial is reaching for the
 wrong thing (the maintainer, 2026-09-21): an ad-hoc body that returns false is reverted to
 where it began, so a search keeps its cursor where the plan starts, tries each variant in

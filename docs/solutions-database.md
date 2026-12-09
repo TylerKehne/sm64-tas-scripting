@@ -81,7 +81,8 @@ What the maintainer asked for (2026-12-03):
   divided by 16, counts there, so the knockback tells 4096 angles apart.
 - **Table of pushes**: `bully_pushes`, a row for every push the probe can make: each of
   the 26 distances at each of the 4096 angles, 106,496 rows. A squish cancel's row lists
-  the ones whose push cancels its squish.
+  the ones whose push cancels its squish. Two macros give a push's distance and angle
+  from its number, as the table has them: `push_distance(push)` and `push_angle(push)`.
 - **Row group**: a block of about 120,000 rows inside a Parquet file. The file notes each
   column's smallest and largest value in the block, so a reader skips a block that cannot
   hold what a filter asks for.
@@ -694,8 +695,12 @@ cancels its squish. That is his shape: a small table of every push the probe mig
 in each squish cancel's row the list of the row numbers of those that cancel, and a join
 on the list for a filter on the pushes. A list in the row was measured against a row for
 each push: it is about 35 times smaller and faster on every question tried ("Bully
-pushes: a list of placements in the squish cancel's row"). Three summary columns go
-beside the list, so that the common questions do not open it.
+pushes: a list of placements in the squish cancel's row"). That row for each push held
+the push's own numbers. A bare table of squish cancel and push takes 1.6 to 3 times the
+list's room (ROADMAP 4.7, measured 2026-12-09), and the maintainer kept the list that day.
+A filter on the pushes no longer needs the join: two macros give a push's distance and
+angle from its number ("The table of pushes, and a squish cancel's pushes"). Three
+summary columns go beside the list, so that the common questions do not open it.
 
 **Where it is worked out.** In the export, not in the search. The ending's probe stays
 as it is: it stops at the first push that cancels the squish. After the search, and after
@@ -966,6 +971,49 @@ store, also those that another run found too, whose copies were left out. Of two
 to one setup at the same time, the second is refused and has to be run again: `publish`
 does not check again and retry by itself. "Duplicates" under "The design" has how.
 
+### No second copy of a published run
+
+The maintainer's decision (2026-12-08): once a run's data is published, the repository
+does not keep a second copy of it of comparable size. A mirror of the store is the one
+exception, when its folder is in the repository.
+
+The copy is the ending's solutions file, `solutions/<stage>.json`. `publish` reads the
+run's squish cancels and their inputs from it. Once the run is in the store with its
+inputs, the store has everything the file has. The file is also the largest a run writes:
+792 MB of a run's 1,450 MB for 37,884 squish cancels (run 9 of the sweep of 2026-12-08),
+about 2 GB at 100,000, and about 21 GB at the 1,000,000 a run may keep since 2026-12-09.
+The first nine runs of that sweep left 1.4 GB of them.
+
+So `publish` removes the file as its last step, once the store's manifest lists the run.
+It says so, with the file's size. The file stays in three cases, and `publish` says which:
+
+- The store has not got the run's inputs (`--inputs none`). The inputs are nearly all of
+  the file, and it is then their only copy. A rerun's solutions file, which `m64` keeps
+  in `analysis/reruns/<run>/`, stays for the same reason: a rerun is made only for a run
+  whose inputs are not in the store.
+- The run was retracted.
+- The file is not the one the run wrote: its SHA-256 is not the run manifest's.
+
+A run can be in the store with its file still on the disk: one published before this
+rule, or by a publish that was stopped before its last step. Give `publish` that run
+again. It removes the file under the same three conditions, and then refuses the run as
+already in the store, as it did before.
+
+What a run keeps on the disk: its run manifest, its hand-overs (1.8 MB, which the stage
+is run again from), the other stages' solutions and pass files, its CSVs and its log.
+None of those is a copy of the store's data. The ending's CSV has a row for each squish
+cancel, but they are 12 MB of its 396 MB in that run; the rest are the search's sampled
+states, which the store does not hold.
+
+Three things follow from the file being gone:
+
+- `scripts/ending_coverage.py` reads solutions files, so it cannot read a published run.
+  What such a run covers is read from the database, with `sql` or in the database viewer.
+- The squish cancels `publish` left out as duplicates are removed with the file. Each is
+  in the store as another row, with that row's inputs ("One copy of each squish cancel").
+- A run is published to one store. A second `publish` of it, to another store, is refused
+  because the file is gone; `mirror` copies a store.
+
 ## The design
 
 ### The store
@@ -1084,7 +1132,8 @@ vocabulary. Each number has the game's own type.
 | `deterministic`, `inputsStored` | the run's two ways back to the movie, repeated in the row |
 | `inputsParent`, `inputsTail` | the row's inputs: its parent node in the run's tree, and its own last frames. Empty when the run does not store inputs |
 | `trackPlatformContact`, `trackPlatformIndex` | whether Mario touched the track platform after he started it, and the platform's index on the frame before the squish, 0 for a platform that never started. Each is empty where the run could not know it (below) |
-| `xSpeed`, `zSpeed`, `xzSpeed`, `xzYaw` | Mario's velocity over the ground on the frame before the squish: its x and z parts, its size, and its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x, 0 for a Mario who does not move. In a fall it is not `fSpd` along `faceYaw`, since the strain moves him sideways. The database viewer draws its arrows from the last two. Empty in a row published before 2026-12-07 (below) |
+| `xSpeed`, `zSpeed`, `xzSpeed`, `xzYaw` | Mario's velocity over the ground on the frame before the squish: its x and z parts, its size, and its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x, 0 for a Mario who does not move. In a fall it is not `fSpd` along `faceYaw`, since the strain moves him sideways. The database viewer draws its arrows from the last two under its Velocity button, and from `faceYaw` and `fSpd` under Facing, the choice at every start. Empty in a row published before 2026-12-07 (below) |
+| `squishAction` | Mario's action on the frame before the squish, as `leaveAction` is his action on the frame before the departure. Empty in a row published before 2026-12-08 (below) |
 
 The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
 and `edge`.
@@ -1101,8 +1150,12 @@ Rules for growth:
   of its table that none of the view's files has.
 - A column is never renamed and never changes type or meaning. A changed meaning is a new
   column.
-- Numbered kinds (`approach`, `leaveAction`) are stored as their numbers. Their names are
-  in `schema.json`, and the reader's view adds them as text.
+- Numbered kinds (`approach`, `leaveAction`, `squishAction`) are stored as their numbers.
+  Their names are in `schema.json`, and the reader's view adds them as text, in the
+  columns `approachName`, `leaveActionName` and `squishActionName`. A row never stores a
+  name. Mario's actions are 4-byte numbers, and `sc_db.py sql` and the database viewer
+  show them in hex, as the game's header and the stages' CSVs write them: `0x0C400201`
+  is `ACT_IDLE` (the maintainer, 2026-12-08).
 
 A row's inputs end on the frame before the squish. The bully that cancels it is not in
 them, as it is not in a row's movie. The `probe` columns say where it has to
@@ -1143,6 +1196,13 @@ four are empty in every row published before they existed. A run that finds one 
 squish cancels again replaces its row. Whether to fill them in for the stored rows
 otherwise is open in ROADMAP 4.7.
 
+The column of Mario's action on the frame before the squish, `squishAction`, was added on
+2026-12-08 (the maintainer). With it a row says how the fall ended, which before only the
+run's CSV said: a squish cancel that ends in a dive has `ACT_DIVE` there, one that ends in
+a plain fall `ACT_FREEFALL`. It is read from the game on the same frame as `marioX` and
+Mario's other values. It is empty in every row published before it existed, and a run that finds one of
+those squish cancels again replaces its row, as for the velocity.
+
 Columns expected next, none of them needed for the first version: the hand-over a row came
 from with its crossing's speed and normal, and what the targeted mode aims at with its
 error.
@@ -1176,6 +1236,29 @@ FROM (SELECT run, ordinal, unnest(pushes) AS push
 JOIN bully_pushes USING (push)
 WHERE distance >= 100 AND hau BETWEEN 3090 AND 3110;
 ```
+
+Two macros give a push's distance and angle from its number, the values of its row in the
+table, with no join: `push_distance(push)` and `push_angle(push)` (2026-12-09). `sc_db.py
+sql` makes them with the views and prints them. With them a filter keeps a squish cancel
+by its pushes without unnesting its list. This query finds, each once, the squish cancels
+whose squish a push of 100 units or more cancels at an angle from -16500 to -16000:
+
+```sql
+SELECT *
+FROM squish_cancels
+WHERE fSpd BETWEEN 2 AND 4
+  AND len(list_filter(pushes, lambda push:
+              push_distance(push) >= 100
+              AND push_angle(push) BETWEEN -16500 AND -16000)) > 0;
+```
+
+That is how the database viewer filters on the pushes. Write a filter on the pushes in one
+of these two forms: the squish cancels filtered first and their lists unnested after, as
+in the query before, or `list_filter` over the list. DuckDB runs an `EXISTS` over
+`unnest(squish_cancels.pushes)`, or a `CROSS JOIN unnest` with the filter after it, as a
+join on the lists themselves, and its time grows faster than the rows. On 22 million
+squish cancels such queries took 29 to 41 s, where the two forms took about a second
+(docs/viewers.md, "What it costs").
 
 What the list does not hold is where exactly the bully stands for a push, and Mario's
 state after it. For the first push that cancels the squish the row has both (the `probe`
@@ -1228,9 +1311,11 @@ One row for each published run:
 | `inputsStored`, `pushesStored` | whether the rows' inputs are in the store; whether their pushes were worked out |
 | `pyramid`, `corner`, `edge`, `targetNx`, `targetNz` | the setup |
 | `configSha256` | the whole config, kept once under `configs/` |
+| `config` | the run's settings, so that a filter can name them: the config as JSON, without its comments and without its keys that start with `_`, which `bitfs-turn` ignores too (README.md, "Configuration"). The file under `configs/` keeps all of it, and a rerun runs from that file. DuckDB reads the column as JSON ("Filtering"). A run published before the column has it once a `merge` has rewritten the run's row, from its file under `configs/` |
 | `inputSha256`, `inputRun`, `handOvers` | the hand-overs it started from, kept under `handovers/`, and the run that made them when that was published |
 | `solutions`, `replayedOnGame`, `checkedOnGame`, `seconds`, `frameAdvances` | what it found, whether it was checked on the game, and what it cost |
-| `sweep`, `sweepRun` | the sweep it belongs to, by the sweep's name and start time, and its name in that sweep: its number, its window's floor and its tilt (`03-w0.63-t0.6432`). Both come from the run manifest, which a run of a sweep fills (README.md, "Sweeps"); empty for any other run, and absent from the files published before 2026-12-08, where the views give NULL |
+| `sweep`, `sweepRun` | the sweep it belongs to, by the sweep's name and start time, and its name in that sweep: its number, its window's floor, its tilt and, in a sweep over the axis difference too, its difference (`03-w0.63-t0.6432`, `03-w0.63-t0.6432-d0.39`). Both come from the run manifest, which a run of a sweep fills (README.md, "Sweeps"); empty for any other run, and absent from the files published before 2026-12-08, where the views give NULL |
+| `minCrossingAxisDiff` | the least axis difference at a crossing in the oscillation stage that made the hand-overs: the config's `minCrossingAxisDiff` of the ending's input stage, 0 for none. The hand-overs have the first difference a crossing can have at or above it, or a higher one (AGENTS.md, the glossary). From the run manifest; empty for a run whose manifest does not have it, made by a `bitfs-turn` from before the column, the first official sweep's among them |
 | `mode` | pipeline or targeted; empty until the targeted mode exists |
 | `publishedBy`, `publishedAt`, `retracted` | who published it and when; whether it was withdrawn |
 
@@ -1273,6 +1358,8 @@ rows, since `publish` leaves out duplicates ("Duplicates").
    always when the price after is over the maintainer's figure ("No cap on the bill").
    Then it uploads the files, each where there is none of its name, and adds them to the
    manifest, which it writes only if nobody changed it since it read it ("The store").
+5. It removes the run's solutions file, which the store now has all of, unless the inputs
+   were not stored ("No second copy of a published run").
 
 Inputs are stored unless the publisher says `--inputs none`, which is allowed for a
 deterministic run only.
@@ -1331,8 +1418,9 @@ since that run's copy is not in the store (the maintainer, 2026-12-05). `merge` 
 replaced rows from the files. It also drops repeats published before `publish` looked for
 them, among the files it merges together, and keeps the earliest run's row. A file that
 `merge` leaves as it is keeps any repeats in it. Only files published before the check can
-hold repeats. On the store on R2 those are its two runs' files, which are small and in one
-folder, so the first merge takes both.
+hold repeats. The store on R2 has no such file: its first two runs' files were the only
+ones, and they went when the store was emptied on 2026-12-08 ("Built", "The store
+emptied").
 
 What the check costs. It reads the ten columns for every row of the setup, about 10 bytes a
 row in the store's files, and the other columns only for the states the run shares with
@@ -1350,9 +1438,10 @@ runs in the normal mode from the same hand-overs had 10,083 squish cancels and s
 states. One deterministic run made on both game builds gave the same 46 states twice. So
 duplicates come mostly from a deterministic run published twice.
 
-The two runs on R2 were published before the column `checkedOnGame` existed. A copy of
-one of their squish cancels published now, with its inputs, has a value in that column
-where their row has none, so it replaces their row.
+The first two runs on R2 were published before the column `checkedOnGame` existed. A
+copy of one of their squish cancels published after that, with its inputs, had a value in
+that column where their row had none, so it replaced their row. Those two runs are no
+longer in the store ("Built", "The store emptied").
 
 The two columns about the track platform (2026-12-06) work the same way. A copy made by
 a stage on a corner with the platform has a value in both, where every row published
@@ -1424,6 +1513,25 @@ WHERE pyramid = 84 AND corner = 3 AND edge = 'x'
   AND fSpd BETWEEN 2 AND 4
   AND framesToSpare >= 1;
 ```
+
+A filter on a run's settings reads `config` in `runs` ("A run"), with DuckDB's JSON
+functions. `->>` gives a setting as text, so a number is cast before it is compared. A
+setting at the top level of the config is named by its path:
+`(config->>'$.targetNz')::DOUBLE`. A stage's setting needs the stage first, found by its
+name, since `stages` is a list. This query counts the squish cancels of each run whose
+`dr-final` had its window floor (`startXzSum`) at 0.62 or more:
+
+```sql
+SELECT r.sweepRun, (s->>'$.args.normalSpecs.startXzSum')::DOUBLE AS startXzSum, count(*) AS squishCancels
+FROM runs r, unnest(CAST(r.config->'$.stages' AS JSON[])) AS listed(s)
+JOIN squish_cancels c ON c.run = r.run
+WHERE s->>'$.name' = 'dr-final'
+  AND (s->>'$.args.normalSpecs.startXzSum')::DOUBLE >= 0.62
+GROUP BY ALL ORDER BY 1;
+```
+
+A run's config is about 4,000 characters. To look at the table itself, leave it out:
+`SELECT * EXCLUDE (config) FROM runs`.
 
 No kind of filter is assumed. The tables are `squish_cancels`, `bully_pushes`, `runs` and
 `inputs`, and a filter may be anything DuckDB's SQL can say over them: an expression (a
@@ -1508,20 +1616,32 @@ spec of this app and of the viewer, and of the code they share.
   marks categorical gets checkboxes with counts, any other a least and a greatest value.
   As in the viewer, a column's counts and range are over the rows that pass every filter
   but its own.
+- The panel also filters on a push's distance and angle, two columns of the table of
+  pushes (the maintainer, 2026-12-08). For them the query joins each squish cancel's
+  list of pushes to that table, as "The bully's angle: a table of every distance and
+  angle" planned, and keeps a squish cancel when one of its pushes is within both ranges
+  (docs/viewers.md, "The filter panel and the query it writes").
 - The panel writes the query into the box: a `WHERE` with a condition for each filter.
   The query can be edited, or written from scratch, and Run sends it. While the box holds
   a query the panel did not write, the panel says so, until it is reset.
-- Nothing is queried before Run is pressed. Over R2 a query takes a second or more
-  ("Before the first real upload").
+- Nothing is queried before Run is pressed, except what the reader asks of the plot: a
+  click on an arrow lists its rows, and a switch of the Arrows buttons runs the query of
+  the result on the plot again with the new columns (the maintainer, 2026-12-08). Over R2
+  a query takes a second or more ("Before the first real upload").
 - The plot has Mario's position from the row's `marioZ` across and `marioX` up, as the
-  viewer has them. Each row is an arrow, as the viewer draws a run's states: along the
-  direction he moves in over the ground, `xzYaw`, from half his speed over the ground,
-  `xzSpeed`, behind the position to the position, where its dot is (the maintainer,
-  2026-12-07; his facing and forward speed, `faceYaw` and `fSpd`, until then; until
-  2026-12-08 an arrow went on one unit past the position). Half is the share the
-  window starts with, and its Arrow length box changes it (the maintainer, 2026-12-08;
-  docs/viewers.md, "The arrows"). Every arrow has one
-  colour. A row published before those two columns existed has neither and is not drawn
+  viewer has them. Each row is an arrow, as the viewer draws a run's states: along a
+  direction, from half a speed behind the position to the position, where the tip of its
+  head is (until 2026-12-08 an arrow went on one unit past the position and ended in a
+  dot). The window's Arrows
+  buttons choose the direction and the speed (the maintainer, 2026-12-08): Facing, the
+  choice at start, takes his facing and forward speed, `faceYaw` and `fSpd`; Velocity
+  takes his velocity over the ground, `xzYaw` and `xzSpeed`, and for a row with no
+  velocity the direction from `faceYaw`, so that his head points the way he faces (the
+  maintainer, 2026-12-08). Before the buttons, the
+  arrows showed the velocity alone from 2026-12-07, and the facing alone until then. Half is
+  the share the window starts with, and its Arrow length box changes it (the maintainer,
+  2026-12-08; docs/viewers.md, "The arrows"). Every arrow has one colour. A row published
+  before the velocity's columns existed has neither, and under Velocity it is not drawn
   (docs/viewers.md, "The plot, the cap and the binning").
 - The plot draws 200,000 arrows at the most, the viewer's cap. A result with more rows is
   binned in the query, not in the app. The app writes a query into the box that groups
@@ -1589,7 +1709,8 @@ size.
   build, and the determinism check after it. `scripts/determinism_check.py` compares the
   check's runs.
 - `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
-  `merge`, `retract`.
+  `merge`, `retract`. `publish` also removes a published run's solutions file ("No second
+  copy of a published run").
 - `analysis/db_viewer.py`, the database viewer, and `analysis/viewer_shared.py`, the filter
   panel and the arrows, moved out of `analysis/visualizer.py` for the two to share.
 - Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
@@ -1603,7 +1724,9 @@ size.
 
 Two things the pipeline does today are worth changing for published runs, and neither is
 needed first. The solutions file is indented JSON, 1.37 GB for the run above; without the
-indentation it would be about a quarter of that. And a published run has no use for the
+indentation it would be about a quarter of that. Since 2026-12-08 `publish` removes a
+published run's file once the store has it, so its size counts only until then ("No
+second copy of a published run"). And a published run has no use for the
 stage's movie export, which wrote a file for every solution. That export is gone since
 2026-12-07 (the maintainer): no stage writes a movie, and a squish cancel's movie is made
 from its row ("Getting a row's movie").
@@ -1735,7 +1858,9 @@ their own that the run's config named as its `dllDirectory`.
   makes a query for each categorical column, one for the ranges of the columns no filter
   names, and one for each filtered column's range. A single query with a `FILTER` clause
   for each column's range took 1.1 s on 100,000 rows, 25 times as long as the same query
-  without the clauses, even with every clause `FILTER (WHERE true)`.
+  without the clauses, even with every clause `FILTER (WHERE true)`. Since 2026-12-09 the
+  categorical columns counted under the same filter share one query, a count grouped by
+  each of them in turn (docs/viewers.md, "The filter panel and the query it writes").
 - The binning is in the query, and only when a result has more rows than the plot draws
   (the maintainer, 2026-12-04). A grouping on the screen, by cells that follow the zoom,
   is not what is wanted. Under the cap every row is an arrow: the full run's 100,000
@@ -2315,3 +2440,167 @@ cancels. The two configs stored for the second sweep's runs were read: neither h
 `outputDirectory` or a `baseDirectory`, and neither names a folder of the machine. Not
 run: a publish of a sweep's run by a real official build, the store on R2, and a rerun
 of a sweep's run.
+
+**The store emptied** (2026-12-08):
+
+- The maintainer had the store on R2 emptied before the first sweep: its rows removed,
+  its tables kept. It held the two runs of 2026-12-04, `20261205-000501-4ee1feb5` and
+  `20261205-002348-a1405940`: 168,226 squish cancels, their input trees, two configs and
+  two hand-over files, ten files and 8.5 MB.
+- Those ten files were deleted. `manifest.json` stayed, with each table's list of files
+  empty and nothing retracted or replaced. `schema.json` stayed as it was, so the next
+  publish adds only the columns that came after those runs. The week's test files under
+  `weektest/` are another store in the same bucket and were not touched.
+- `sc_db.py` has no command for this. It was done with a script that is not in the
+  repository, in this order: every file copied to a folder first, the manifest written
+  with its lists empty, on the condition that nobody had changed it meanwhile, and then
+  the files deleted. A reader goes by the manifest, so no reader was given a file that
+  was gone.
+- The tools read the emptied store as one with no runs: `sc_db.py sql` answers "has no
+  runs yet", as on a new store. A publish into a store in that state was checked in a
+  scratch folder, with the emptied manifest and the store's `schema.json`: a local
+  build's run of one squish cancel went in, with the table of pushes and the new columns
+  added to the schema. No run has been published to the emptied store on R2 itself yet.
+- What this document says of "the two runs on R2" describes the store before that day.
+  A store in a folder that was mirrored or copied from it earlier still holds them.
+
+**The first runs of a sweep published** (2026-12-08):
+
+- The maintainer started the first sweep with the official build of commit `e58305c`: 36
+  runs, the windows from 0.58 to 0.74 at a spacing of 0.005. The pipeline's own publish
+  was refused at the end of each of its first seven runs: "commit e58305c... is not in
+  this repository, so the run's movie cannot be checked against it: fetch it first".
+- The commit was there. Git refused the whole repository: the clone's folder belongs to
+  Administrators, since it was made from an elevated console, and the sweep was started
+  without elevation. Git then answers every command with "detected dubious ownership".
+  `publish` asks git whether the commit exists and takes any failure of git for a
+  missing commit, so its message named the wrong cause. Shown by running the same git
+  command without elevation, which printed git's own message.
+- The seven runs were then published by hand from an elevated console, with the command
+  each run's log gives: 1, 9, 180, 1,750, 1,132, 3,588 and 9,605 rows, 33 duplicates
+  within runs left out. They are the first runs of a real official build in the store on R2
+  since it was emptied, and the first of a sweep. A query that joins `squish_cancels`
+  to `runs` on the sweep's name gave each run's rows, with its `sweepRun` and its
+  target normal. The first of them added the table of pushes and the newer columns.
+- The maintainer then told git to accept the clone (`safe.directory`). From run 8 on
+  each run published its own ending as the stage ended: the first publishes from the
+  pipeline by a real official build.
+- Still open: `publish`'s message for a git that fails (ROADMAP 4.7). AGENTS.md has the
+  symptom and its cure under "Known problems you will run into".
+
+**No second copy of a published run** (2026-12-08):
+
+- The maintainer's rule, given while that sweep ran: once a run's data is published, the
+  repository keeps no second copy of it of comparable size, except a mirror of the store
+  ("What is decided", "No second copy of a published run").
+- Measured first, on the sweep's finished runs. The copy was the ending's solutions file:
+  792 MB of run 9's 1,450 MB, for 37,884 squish cancels. The run's CSVs were 557 MB, the
+  ending's 396 MB of that. The ending's CSV has a row for each squish cancel, 12 MB among
+  its 1,356,379 rows; the other rows are sampled states, which the store does not hold.
+  The hand-overs were 1.8 MB.
+- Built in `scripts/sc_db.py` (`remove_solutions`): `publish` removes the solutions file
+  as its last step, and removes the file of a run that is in the store already before it
+  refuses that run. It is in the script and not in `bitfs-turn`, so a released official
+  build follows the rule too: the pipeline starts the script of the working tree.
+- Checked with scripts outside the repository. On copies of the sweep's run 3 (180
+  squish cancels) and stores in scratch folders, 15 checks: a publish removes the file
+  and keeps the run manifest and the hand-overs; the store's data files are the same,
+  byte for byte, as those the script before the change wrote; a second publish is
+  refused as before; a run published by the script before the change loses its file at
+  a second publish; a changed file stays; the file of a run published with `--inputs
+  none` stays (on a copy whose manifest was changed to say deterministic, since the
+  sweep's runs are not); a retracted run's file stays; a run whose file is gone and that
+  is not in the store is refused with that cause; the run's folder given in the
+  manifest's place; and the command line the pipeline runs. Then the function alone on
+  made-up files, 8 checks, a file held open by another program among them: it stays,
+  and `publish` says it can be deleted by hand.
+- The nine runs of the sweep that were in the store had their files removed that way,
+  `publish` run on each again: 1,398 MB.
+- Run 10 of the sweep was the first to publish with the change, from the pipeline: 77,554
+  rows of its 77,611 squish cancels. `publish` then removed its solutions file, 1.64 GB,
+  and the run's output says the run is in the database, as before.
+- Not done: `scripts/ending_coverage.py` reads solutions files only, so it cannot read a
+  published run (ROADMAP 4.7). No test in CI, as for the rest of `sc_db.py`. `bitfs-turn`
+  was not rebuilt: its change is one comment, and the sweep was using the machine.
+
+**Mario's action at the squish, and the actions in hex** (2026-12-08):
+
+- The maintainer's two requests, made on a screenshot of the database viewer's table:
+  Mario's actions stored in hex, with the name kept for display, and his action on the
+  squish frame added to the row.
+- The actions were stored as numbers already: `leaveAction` is a 4-byte unsigned number
+  in the Parquet files, and its name is not in any row. The view adds the name from
+  `schema.json`, in `leaveActionName` ("A row", the rules for growth). What showed them
+  in decimal was the database viewer's table and `sc_db.py sql`'s printout. Both now show
+  every action column in hex (`ACTION_COLUMNS` in `sc_db.py`), as the panel did already.
+  A query that renames such a column gets its numbers in decimal.
+- The row's new column is `squishAction`, at the end of the row: Mario's action on the
+  frame before the squish. That is the frame `squishFrame` names, and the frame of the
+  row's other values of Mario. "The squish frame" in the request is taken to mean that
+  frame. On the frame after it, Mario's action depends on which bully push hits him, and
+  a row lists many pushes. `bitfs-turn` writes
+  it as a metric of an ending's solution, read from the game in `GetSolutionState`.
+  `schema.json` gets its names, and the view adds `squishActionName`.
+- Checked: both compilers build without warnings; the case of `bitfs-turn --test` on a
+  leave along the edge and a dive in the fall now checks that every squish cancel it
+  finds carries `ACT_DIVE` as its `squishAction`, and its 139 do; `sc_db.py sql` on the
+  store on R2 shows `leaveAction` in hex and `squishAction` empty in the rows already
+  there; the viewer's table text and the names `publish` writes into `schema.json` were
+  checked in Python on made-up values. Not run: a publish with the column, which needs
+  an official build that has it, and the database viewer's window.
+
+**The axis difference in the runs table** (2026-12-08):
+
+- The maintainer's request, made with the sweep over the axis difference (README.md,
+  "Sweeps"; ROADMAP 4.6): the difference a run was made at is to be in the `runs` table.
+- Every run manifest now has `minCrossingAxisDiff`: an oscillation stage's own setting,
+  the input's for a stage whose input is an oscillation stage, as the ending's is, 0 for
+  none, and null for the other stages and for a setting the stage reads from its input
+  (`CrossingAxisDiff` in `main.cpp`). `publish` copies the ending's into the new column
+  of the same name, at the end of `runs` ("A run"). It is the setting, not the
+  hand-overs' own difference: those are the first difference a crossing can have at or
+  above it, or higher ones, since the committed `dr-final` has `oneCell` off.
+- A sweep's run over the axis difference also has its difference in its name,
+  `sweepRun`, as `-d0.39`. The store on R2 keeps the description of `sweepRun` that its
+  first publish wrote into `schema.json`, which does not mention the difference:
+  `publish` writes a column's description only when the column is new.
+- Checked with a local build: an ending of 300 shots, run in a scratch folder on a copy
+  of the first official sweep's run 12, wrote 0.39 into its manifest, `dr-final`'s
+  setting. Published into a store in a scratch folder by a script that is not in the
+  repository, with the check for the official build stepped over and a made-up commit,
+  it gave a row of `runs` with `minCrossingAxisDiff` 0.39, and `schema.json` got the
+  column with its description. Not run: a publish by an official build that writes the
+  field, and a test in CI, which `sc_db.py` has none of.
+
+**The config in the runs table** (2026-12-08):
+
+- The maintainer's request: the run's config as a column of `runs`, without its
+  comments, so that a query can filter on its settings. No new filter in the database
+  viewer for now (the maintainer): its query box takes SQL, and the example under
+  "Filtering" runs there too.
+- The column `config`, at the end of `runs` ("A run"). `publish` makes it from the config
+  it keeps under `configs/`: without the comments, `//` and `/* */`, and without the keys
+  that start with `_`, the stages' `_comment` text, which `bitfs-turn` ignores too. It
+  is written as JSON with no spaces or line breaks, with Parquet's JSON type, so DuckDB
+  reads it as JSON. The committed config goes from 53,505 characters to 4,058. The file
+  under `configs/` is unchanged, comments and all.
+- The runs published before the column get it from `merge` (`with_configs` in
+  `sc_db.py`): when `merge` rewrites a run's row, it fills in the config from the run's
+  file under `configs/`. On 2026-12-08 the store on R2 had 14 runs, each in a file of
+  its own, so one `merge` rewrites all of them.
+- Checked on a copy of the store on R2 in a scratch folder: 14 runs, 440,980 squish
+  cancels. Its views showed the column empty in every run. A `merge` filled it in for all
+  14, and wrote the runs' 14 files, 106,578 bytes, as one file of 15,091 bytes. A run's
+  row written as `publish` writes it had the column with Parquet's JSON type. A second
+  `merge` wrote that row and the 14 into one file and kept every config. The queries
+  under "Filtering" gave each run's settings and its squish cancels.
+- Then `merge` was run on the store on R2, on the maintainer's go (2026-12-08). It
+  filled in the config of all 14 runs and wrote each table's 14 files as one: the
+  squish cancels' 27,845,559 bytes as 27,120,359, the runs' 106,578 as 15,091 and the
+  inputs' 957,912 as 896,431. It dropped no row: 440,980 squish cancels before and
+  after. The 42 files it replaced stay in the store for 24 hours, until a `merge` after
+  that deletes them. The query under "Filtering" gave the same counts on R2 as on the
+  copy.
+- Not run: a whole `publish` with the column, which needs no new `bitfs-turn`, since
+  every run manifest has the config's text, but no official run was left unpublished to
+  try it on; and the database viewer's window.

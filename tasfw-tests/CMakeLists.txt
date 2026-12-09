@@ -31,7 +31,10 @@ add_executable(tasfw-tests
 	"src/test_bitfs_dr_rules.cpp"
 	"src/test_bitfs_ending_geometry.cpp"
 )
-target_link_libraries(tasfw-tests PRIVATE tasfw::core tasfw::resources tasfw::scattershot tasfw::testing tasfw::scripts_general tasfw::scripts_bitfs_sc_setup tasfw::scripts_scattershot_bitfs_dr tasfw::scripts_scattershot_bitfs_ending tasfw::bitfs_pipeline doctest::doctest)
+# The pipeline first, before the dive recover's scripts, which it links for the sweep's lava
+# check. Listed after them, it makes CMake name their library a second time, and Clang's
+# ThinLTO with ld.bfd (18 and 21) then stops on one of its objects (docs/compilers.md).
+target_link_libraries(tasfw-tests PRIVATE tasfw::bitfs_pipeline tasfw::core tasfw::resources tasfw::scattershot tasfw::testing tasfw::scripts_general tasfw::scripts_bitfs_sc_setup tasfw::scripts_scattershot_bitfs_dr tasfw::scripts_scattershot_bitfs_ending doctest::doctest)
 target_compile_features(tasfw-tests PRIVATE cxx_std_23)
 set_target_properties(tasfw-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/out")
 add_optimization_flags(tasfw-tests)
