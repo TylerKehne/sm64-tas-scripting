@@ -728,12 +728,20 @@ template <class TState, derived_from_specialization_of<Resource> TResource,
     class TOutputState>
 void ScattershotThread<TState, TResource, TMetricScript, TOutputState>::AddCsvRow(int shot)
 {
+    bool open = false;
     bool sampled = false;
     #pragma omp critical (csvcounters)
     {
-        sampled = scattershot.CsvEnabled == true && scattershot.CsvRows != -1 && scattershot.CsvCounter++ % config.CsvSamplePeriod == 0;
+        open = scattershot.CsvEnabled && scattershot.CsvRows != -1;
+        sampled = open && config.CsvSamplePeriod > 0 && scattershot.CsvCounter++ % config.CsvSamplePeriod == 0;
     }
-    
+
+    // With no CSV open (a period below 0, or a file that could not be made) no row is written,
+    // sampled or forced, so the script is not asked to force one (ROADMAP 4.37). At 0 every
+    // row is a forced one.
+    if (!open)
+        return;
+
     // Check if we should force an export for the current state
     if (!sampled && !ExecuteAdhoc([&]() { return ForceAddToCsv(); }).executed)
         return;
@@ -823,7 +831,7 @@ void ScattershotThread<TState, TResource, TMetricScript, TOutputState>::AddCsvLa
     ExecuteAdhoc([&]()
         {
             std::string labels = "Shot,Frame,Sampled," + GetCsvLabels();
-            if (labels == "" || config.CsvSamplePeriod == 0)
+            if (labels == "" || config.CsvSamplePeriod < 0)
                 return false;
 
             scattershot.Csv << labels << "\n";

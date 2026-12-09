@@ -45,7 +45,7 @@
 		"shotsPerUpdate": 10, // shots between progress prints and CSV flushes
 		"startFromRootEveryNShots": 100, // every nth shot starts from the root block instead of a drawn one
 		"maxConsecutiveFailedPellets": 10, // a shot ends after this many failed pellets in a row
-		"csvSamplePeriod": 0, // every nth new block per thread goes to the CSV; 0 writes none
+		"csvSamplePeriod": 0, // the CSV: every nth new block of the search and the blocks a stage forces into it; 0 the forced blocks only; below 0 no CSV
 		"fitnessTieGoesToNewBlock": false, // on equal fitness the new block replaces the bin's old one
 		"deterministic": false, // serialise the threads so a seed replays exactly (slower)
 		"seed": 6 // the search's RNG seed; per stage also maxShots (shots a pass fires) and maxSolutions (a pass stops there)

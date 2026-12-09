@@ -26,7 +26,7 @@ public:
     int Seed;
     bool FitnessTieGoesToNewBlock;
     bool Deterministic;
-    uint32_t CsvSamplePeriod; // Every nth new block per thread will be printed to a CSV. Set to 0 to disable CSV export.
+    int CsvSamplePeriod; // The CSV holds every nth new block of the search, counted over all threads, and every block the search forces into it (ForceAddToCsv). 0: the forced blocks only. Below 0: no CSV.
     std::filesystem::path M64Path;
     std::string CsvOutputDirectory;
     std::vector<std::filesystem::path> ResourcePaths;

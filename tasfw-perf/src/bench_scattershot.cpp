@@ -21,7 +21,7 @@ static Configuration MakeConfig(int maxBlocks)
 	cfg.MaxBlocks = maxBlocks;
 	cfg.MaxSolutions = 100;
 	cfg.FitnessTieGoesToNewBlock = false;
-	cfg.CsvSamplePeriod = 0;
+	cfg.CsvSamplePeriod = -1; // no CSV
 	cfg.TotalThreads = 1;
 	return cfg;
 }

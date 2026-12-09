@@ -16,7 +16,7 @@
 // The run's viewer (ROADMAP 4.4): a program the search launches, detached, when its CSV opens,
 // given these parameters and the CSV's path in a JSON file beside the CSV, and told through the
 // same file when the run ends. The search never waits for it or reads from it; a run without
-// a CSV (CsvSamplePeriod 0) launches nothing. The parameters are what the run knows and the
+// a CSV (CsvSamplePeriod below 0) launches nothing. The parameters are what the run knows and the
 // viewer cannot guess: the columns it plots, how it bins them, what it keeps, which columns are
 // categorical. The viewer's own settings, its refresh rate and its port, are its own.
 // analysis/visualizer.py is the viewer (README.md, "The viewer"); the builders take this

@@ -29,7 +29,7 @@ namespace
 		cfg.MaxBlocks = 16;
 		cfg.MaxSolutions = 1;
 		cfg.FitnessTieGoesToNewBlock = false;
-		cfg.CsvSamplePeriod = 0;
+		cfg.CsvSamplePeriod = -1; // no CSV
 		cfg.TotalThreads = 1;
 		return cfg;
 	}

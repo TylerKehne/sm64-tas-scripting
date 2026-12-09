@@ -50,7 +50,7 @@ Configuration DefaultScattershotConfiguration()
 	config.Seed = 6;
 	config.FitnessTieGoesToNewBlock = false;
 	config.Deterministic = false;
-	config.CsvSamplePeriod = 0;
+	config.CsvSamplePeriod = -1; // no CSV unless the config asks for one
 	return config;
 }
 
@@ -315,8 +315,8 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 
 		// The run's viewer (ROADMAP 4.4): the plot's columns, bins, filters and view; the top
 		// level's "visualize" supplies defaults the stage's block overrides key by key, the script
-		// is the pipeline's, the title the stage's name unless given. Only a stage with a
-		// csvSamplePeriod shows anything.
+		// is the pipeline's, the title the stage's name unless given. Only a stage with a CSV, a
+		// csvSamplePeriod of 0 or more, shows anything.
 		if (item.contains("visualize"))
 		{
 			const json& visualize = RequireObject(item, "visualize", where);
