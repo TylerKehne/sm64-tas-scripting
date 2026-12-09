@@ -368,9 +368,13 @@ Vocabulary:
   rounds keyed on the thread id, one queue call per thread per round, so a run with them
   is in the queue too. A run is reproducible for a given `Seed` and thread count. Not in
   the queue, and not reproducible: the CSV rows (sampled and written in arrival order).
-- **CSV**: every `CsvSamplePeriod`-th novel block per thread is written as a row: `Shot`,
-  `Frame`, `Sampled`, then the search's own columns (`GetCsvLabels`). `CsvRows` is printed
-  so plotting can run mid-search.
+- **CSV**: every `CsvSamplePeriod`-th novel block of the search is written as a row (one
+  count for all threads, in the order they reach the export): `Shot`, `Frame`, `Sampled`,
+  then the search's own columns (`GetCsvLabels`). So is every novel block the search
+  forces into it (`ForceAddToCsv`). `CsvRows` is printed so plotting can run mid-search.
+  With the period at 0 the CSV holds the forced rows alone. With the period below 0, or a
+  file that could not be made, there is no CSV: no row is written, and the search is not
+  asked whether to force one (ROADMAP 4.37).
 - **Viewer**: a `Visualization` (`Visualization.hpp`: the viewer's path and interpreter, the
   four columns the plot reads, the bin sizes, range filters, the categorical columns, an
   optional fixed view) handed to a builder's

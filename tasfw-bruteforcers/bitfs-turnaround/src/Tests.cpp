@@ -371,7 +371,7 @@ TEST_CASE("dr-oscillations: the first pass runs the swing's first leg from the c
 	stage.args["normalSpecs"]["startXzSum"] = 0.0; // the leg from the rest, whatever handover the config asks (a handover above the rest's tilt is the old lineup, a lottery measured in ROADMAP 4.6)
 	stage.args["firstShots"] = 200;    // 16 shots on 16 threads; a cap for one
 	stage.scattershot["deterministic"] = true;
-	stage.scattershot["csvSamplePeriod"] = 0;
+	stage.scattershot["csvSamplePeriod"] = -1;
 	stage.scattershot["maxSolutions"] = 20; // enough to see the lineups differ; the pass stops there
 	stage.visualize.reset();
 	std::vector<LibSm64> resources;
@@ -536,7 +536,7 @@ TEST_CASE("dr-oscillations: the first oscillation comes from the fixer's hand-ov
 		stage.args["lastShots"] = 1;
 		stage.args["passRetries"] = 0;
 		stage.scattershot["deterministic"] = true;
-		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.scattershot["csvSamplePeriod"] = -1;
 		stage.visualize.reset();
 		StageContext context { pipeline, stage, pointers, resources[0], &rest };
 		SolutionSet output = RunStage(context);
@@ -682,7 +682,7 @@ TEST_CASE("dr-oscillations: the first oscillation comes from each of five hand-o
 		stage.args["lastShots"] = 1;
 		stage.args["passRetries"] = 0;
 		stage.scattershot["deterministic"] = true;
-		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.scattershot["csvSamplePeriod"] = -1;
 		stage.visualize.reset();
 		StageResource stageOn(games[0], pipeline, stage, level);
 		StageContext context { pipeline, stage, stageOn.pointers, games[0], &rest };
@@ -1706,7 +1706,7 @@ namespace
 		stage.m64 = SouthwestMovie(pipeline);
 		stage.startFrame = SouthwestCrossing;
 		stage.scattershot["deterministic"] = true;
-		stage.scattershot["csvSamplePeriod"] = 1000000; // a CSV of the rows the ending forces, in the test directory: with none, each forced row prints a write error (ROADMAP 4.24)
+		stage.scattershot["csvSamplePeriod"] = 1000000; // a CSV of the rows the ending forces, in the test directory
 		stage.scattershot["seed"] = 6;
 		stage.scattershot["pelletsPerShot"] = 200;
 		stage.scattershot["pelletMaxScripts"] = 40; // the crossing to the catch is 31 frames: one pellet replays them all
@@ -1868,7 +1868,7 @@ TEST_CASE("export-solution: an ending run again keeps the same squish cancels, a
 	stage.scattershot["deterministic"] = true;
 	stage.scattershot["seed"] = 6;
 	stage.scattershot["maxShots"] = 300;
-	stage.scattershot["csvSamplePeriod"] = 1000000; // the rows the ending forces, in the test directory (ROADMAP 4.37)
+	stage.scattershot["csvSamplePeriod"] = 1000000; // the rows the ending forces, in the test directory
 	stage.visualize.reset(); // no viewer window from a test
 	std::vector<LibSm64> games;
 	OneResource(pipeline, games);
@@ -4000,7 +4000,7 @@ namespace
 		stage.startFrame = SouthwestFifthCrossing;
 		stage.visualize.reset();
 		stage.scattershot["deterministic"] = true;
-		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.scattershot["csvSamplePeriod"] = -1;
 		stage.scattershot["seed"] = 6;
 		stage.scattershot["pelletsPerShot"] = 200;
 		stage.scattershot["pelletMaxScripts"] = 40; // a pellet from the start plays the whole oscillation, a move a frame but for the turnaround
@@ -4111,7 +4111,7 @@ namespace
 		stage.startFrame = SouthwestSeventhCrossing;
 		stage.visualize.reset();
 		stage.scattershot["deterministic"] = true;
-		stage.scattershot["csvSamplePeriod"] = 0;
+		stage.scattershot["csvSamplePeriod"] = -1;
 		stage.scattershot["seed"] = 6;
 		stage.scattershot["pelletsPerShot"] = 200;
 		stage.scattershot["pelletMaxScripts"] = 20;

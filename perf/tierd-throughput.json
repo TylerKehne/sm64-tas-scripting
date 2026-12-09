@@ -5,7 +5,7 @@
 	"outputDirectory": "results/tierd-throughput",
 	"scattershot": {
 		"maxShots": 1200, "pelletsPerShot": 100, "shotsPerUpdate": 400, "maxSolutions": 100000,
-		"deterministic": false, "seed": 3, "csvSamplePeriod": 0
+		"deterministic": false, "seed": 3, "csvSamplePeriod": -1
 	},
 	"stages": [
 		{

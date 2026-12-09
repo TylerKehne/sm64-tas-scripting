@@ -358,7 +358,8 @@ Run by `scripts/perf.ps1` through `bitfs-turn` on two configs under `perf/`, eac
 `tilt-target` stage from frame 3330 with 100 pellets per shot (output under `perf/results/`):
 
 - `tierd-deterministic.json`: `Deterministic = true`, seed 3, 600 shots, 8 threads, cost
-  model off. The row `TierD_Deterministic` carries exact counts summed over threads:
+  model off, no CSV (`csvSamplePeriod` -1, as in every Tier D config without a viewer).
+  The row `TierD_Deterministic` carries exact counts summed over threads:
   `shots`, `scripts`, `blocks`, `solutions`, `validationFailures` (must stay 0, ROADMAP 4.5),
   `frameAdvances`, `saves`, `loads`; wall within 10%.
 - `tierd-throughput.json`: `Deterministic = false`, 1,200 shots, 16 threads, cost model on.
@@ -432,6 +433,16 @@ read 24.0 and 24.3%, 19.1 and 19.2%, 68.9 and 68.8% on 2026-09-14). For the
 deterministic run the share includes the queue's wait (about 13 points of it since the
 wait blocks past a bounded spin; 50 while it spun, 58 with the barriers it replaced), so a
 change that alters the spread of a script's cost moves it too.
+
+The two deterministic rows that run on the current build alone, the viewer row and the
+corner row, gate their share against the baseline, which was saved on another day. That
+share moves more than the gate's 2 points with no change at all. On 2026-12-09 four runs
+of master's build on the corner row measured 68.9 to 72.0%, and four of the build with
+that day's change 69.3 to 75.5%, with identical counts. The viewer row measured 2.2
+points over its baseline in the same suite run, and on that row the change did the same
+work as before. So a flag on the overhead of one of these two rows says nothing until the
+row has also been run on the build before the change (ROADMAP 4.49;
+performance-changelog.md, 2026-12-09).
 
 The deterministic run has the cost model off because automatic savestates depend on measured
 timings: with it on the search outcome is still identical (ROADMAP 4.5), but `frameAdvances`

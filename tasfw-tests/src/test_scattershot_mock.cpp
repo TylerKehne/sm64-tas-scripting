@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -13,8 +14,10 @@
 // in milliseconds and deterministically. Pinned here: a seed reproduces its search (the same
 // shots, scripts, blocks and solutions, and the same resource work), single-threaded and on
 // two threads in deterministic mode; a tight savestate limit changes replays and nothing
-// else; and a state bin that is not a function of state is caught by the base-block
-// validation of ROADMAP 4.5.
+// else; a state bin that is not a function of state is caught by the base-block
+// validation of ROADMAP 4.5; and the CSV: with the period below 0 there is none and no row
+// is asked for (ROADMAP 4.37), at 0 it holds the rows a script forces and no others, above
+// 0 the sampled rows as well, and in all three the search is the same.
 
 namespace fs = std::filesystem;
 
@@ -33,6 +36,8 @@ namespace
 		uint64_t scripts = 0;
 		uint64_t blocks = 0;
 		uint64_t validationFailures = 0;
+		uint64_t forcedChecks = 0; // the times a CsvShot was asked whether to force its row into the CSV
+		uint64_t csvRows = 0;      // the rows a CsvShot was asked for
 	};
 
 	class MockShot : public Thread
@@ -120,6 +125,38 @@ namespace
 		}
 	};
 
+	// A script that forces every new block's row into the CSV, as the ending forces its
+	// departures and catches, and counts what the export asks of it.
+	class CsvShot : public MockShot
+	{
+	public:
+		CsvShot(SS& scattershot, Counts& counts, bool binDependsOnHistory)
+			: MockShot(scattershot, counts, binDependsOnHistory), _csvCounts(&counts) {}
+
+		std::string GetCsvLabels() override { return "MockFrame"; }
+
+		bool ForceAddToCsv() override
+		{
+			#pragma omp critical (mockshotcounts)
+			{
+				_csvCounts->forcedChecks++;
+			}
+			return true;
+		}
+
+		std::string GetCsvRow() override
+		{
+			#pragma omp critical (mockshotcounts)
+			{
+				_csvCounts->csvRows++;
+			}
+			return std::to_string(GetCurrentFrame());
+		}
+
+	private:
+		Counts* _csvCounts;
+	};
+
 	enum class ForeignOption
 	{
 		Other
@@ -188,7 +225,7 @@ namespace
 		cfg.Seed = seed;
 		cfg.FitnessTieGoesToNewBlock = false;
 		cfg.Deterministic = deterministic;
-		cfg.CsvSamplePeriod = 0;
+		cfg.CsvSamplePeriod = -1; // no CSV
 		cfg.M64Path = ScratchDirectory() / "start.m64";
 		cfg.CsvOutputDirectory = ScratchDirectory().string() + std::string(1, char(fs::path::preferred_separator));
 		cfg.SetResourcePaths(std::vector<std::string>(size_t(threads), "mock")); // one resource per thread; the names are not used
@@ -197,9 +234,10 @@ namespace
 
 	template <class TShot = MockShot>
 	Run RunSearch(int threads, int seed, bool deterministic, long long maxShots = 24, bool binDependsOnHistory = false, int64_t slotLimitBytes = 0,
-		const std::vector<Solution>* inputs = nullptr)
+		const std::vector<Solution>* inputs = nullptr, int csvSamplePeriod = -1)
 	{
 		Configuration cfg = MakeConfig(threads, seed, deterministic, maxShots);
+		cfg.CsvSamplePeriod = csvSamplePeriod;
 		std::vector<MockResource> resources(static_cast<size_t>(threads));
 		for (MockResource& resource : resources)
 		{
@@ -240,6 +278,53 @@ namespace
 		CHECK(a.counts.blocks == b.counts.blocks);
 		CHECK(a.counts.validationFailures == b.counts.validationFailures);
 		CHECK(SameSolutions(a.solutions, b.solutions));
+	}
+
+	// The CSVs a search with the CSV on has written into the scratch directory: csv_ and the
+	// time it started.
+	std::vector<fs::path> CsvFiles()
+	{
+		std::vector<fs::path> files;
+		for (const fs::directory_entry& entry : fs::directory_iterator(ScratchDirectory()))
+		{
+			if (entry.path().filename().string().starts_with("csv_") && entry.path().extension() == ".csv")
+				files.push_back(entry.path());
+		}
+		return files;
+	}
+
+	// What a CSV holds: its rows, the labels' line not counted, and how many of them the
+	// period chose. A row's third column, Sampled, is 1 for those and 0 for a forced row.
+	struct CsvContents
+	{
+		uint64_t rows = 0;
+		uint64_t sampled = 0;
+	};
+
+	CsvContents ReadCsv(const fs::path& file)
+	{
+		std::ifstream in(file);
+		CsvContents contents;
+		std::string line;
+		std::getline(in, line); // the labels
+		while (std::getline(in, line))
+		{
+			contents.rows++;
+			size_t second = line.find(',', line.find(',') + 1);
+			if (second != std::string::npos && line.compare(second + 1, 2, "1,") == 0)
+				contents.sampled++;
+		}
+		return contents;
+	}
+
+	// The one CSV a run wrote, read and then removed, so that the next run's is the only one.
+	CsvContents TakeCsv()
+	{
+		std::vector<fs::path> files = CsvFiles();
+		REQUIRE(files.size() == 1);
+		CsvContents contents = ReadCsv(files[0]);
+		fs::remove(files[0]);
+		return contents;
 	}
 }
 
@@ -358,4 +443,51 @@ TEST_CASE("A state bin that is not a function of state fails base-block validati
 	CHECK(broken.counts.validationFailures > 0);
 	CHECK(broken.counts.validationFailures < broken.counts.shots);
 	CHECK(fs::exists(ScratchDirectory() / "error.m64")); // the diagnostics' dump of the failing block's inputs
+}
+
+TEST_CASE("The CSV period: below 0 no CSV, at 0 the forced rows alone, above 0 the sampled rows too, and the search is the same")
+{
+	for (const fs::path& file : CsvFiles())
+		fs::remove(file);
+
+	// The script forces every row. With the period below 0 no CSV is opened, so the export
+	// asks the script nothing. Until 2026-12-09 a run without a CSV asked whether to force
+	// each new block's row and tried to write every forced row to the file that was never
+	// opened: five tries and nine lines of errors a row (ROADMAP 4.37).
+	Run off = RunSearch<CsvShot>(2, 3, true);
+	REQUIRE(off.counts.blocks > 1);
+	CHECK(off.counts.forcedChecks == 0);
+	CHECK(off.counts.csvRows == 0);
+	CHECK(CsvFiles().empty());
+
+	// The CSV is not part of the search: at every period the same seed finds the same with
+	// the same work, and only the export's own calls differ.
+	auto checkSameSearch = [&](const Run& with)
+	{
+		CheckSameSearch(off, with);
+		CHECK(with.frameAdvances == off.frameAdvances);
+		CHECK(with.saves == off.saves);
+		CHECK(with.loads == off.loads);
+	};
+
+	// At 0 the CSV holds the forced rows and nothing else: the script is asked about every
+	// row, the root's included, each row it forces is written once, and none is sampled.
+	Run forced = RunSearch<CsvShot>(2, 3, true, 24, false, 0, nullptr, 0);
+	checkSameSearch(forced);
+	CHECK(forced.counts.forcedChecks > 0);
+	CHECK(forced.counts.csvRows == forced.counts.forcedChecks);
+	CsvContents forcedCsv = TakeCsv();
+	CHECK(forcedCsv.rows == forced.counts.csvRows);
+	CHECK(forcedCsv.sampled == 0);
+
+	// With a period no run reaches, the root's row is sampled, so the script is not asked
+	// about it, and every later row is forced. Each is written once.
+	Run sampled = RunSearch<CsvShot>(2, 3, true, 24, false, 0, nullptr, 1000000);
+	checkSameSearch(sampled);
+	CHECK(sampled.counts.forcedChecks > 0);
+	CHECK(sampled.counts.csvRows == sampled.counts.forcedChecks + 1);
+	CsvContents sampledCsv = TakeCsv();
+	CHECK(sampledCsv.rows == sampled.counts.csvRows);
+	CHECK(sampledCsv.sampled == 1);
+	CHECK(sampledCsv.rows == forcedCsv.rows); // the same rows, one of them chosen by the period
 }

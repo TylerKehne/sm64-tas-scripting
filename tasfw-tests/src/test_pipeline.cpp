@@ -122,6 +122,22 @@ TEST_CASE("Scattershot settings layer defaults, pipeline overrides and stage ove
 	CHECK(second.M64Path.generic_string() == "base/cfg/other.m64");
 }
 
+TEST_CASE("csvSamplePeriod: no CSV unless the config asks for one, and 0 and below reach the search as written")
+{
+	// A config without the key has no CSV: the period is -1. Below 0 means no CSV and 0 a CSV
+	// of the rows the search forces into it alone (ROADMAP 4.37), so the two are different
+	// settings and neither is changed on the way. A stage's own value wins over the top level's.
+	PipelineConfig p = PipelineConfig::Parse(BaseConfig(), fs::path("base/cfg"));
+	CHECK(p.ScattershotConfiguration(p.stages[0]).CsvSamplePeriod == -1);
+
+	json j = BaseConfig();
+	j["scattershot"]["csvSamplePeriod"] = 0;
+	j["stages"][0]["scattershot"]["csvSamplePeriod"] = -1;
+	p = PipelineConfig::Parse(j, fs::path("base/cfg"));
+	CHECK(p.ScattershotConfiguration(p.stages[0]).CsvSamplePeriod == -1);
+	CHECK(p.ScattershotConfiguration(p.stages[1]).CsvSamplePeriod == 0);
+}
+
 TEST_CASE("Unknown keys and bad references are rejected with the location in the message")
 {
 	auto parse = [](json j) { return PipelineConfig::Parse(j, fs::path("base/cfg")); };

@@ -4,6 +4,75 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-09: with no CSV open, the search is not asked to force a row into it (ROADMAP 4.37)
+
+A fix behind an unchanged interface, in `ScattershotThread::AddCsvRow`. For every novel
+block the export asked the search's script whether to force the block into the CSV
+(`ForceAddToCsv`, run in an ad-hoc script), whether or not a CSV was open. With
+`csvSamplePeriod` at 0 none was. A row the script forced then failed five times against
+a file that was never opened, and printed nine lines (ROADMAP 4.37). The export now
+returns at once when no CSV is open. With a CSV open it does the same work as before.
+
+The same day the maintainer decided what each value of the period means: below 0 no CSV,
+0 a CSV of the forced rows alone, and a period n every nth new block and the forced rows.
+The framework's `CsvSamplePeriod` became a signed number, and the plain Tier D configs,
+whose CSV was off at 0, have -1. Their stage, `tilt-target`, forces no row, so the current
+build does the same work at -1 as it did at 0. The reference binaries of 2026-09-15 read
+-1 as a period of about four billion: they open a CSV, write its labels and the first
+block's row, and nothing more. The suite below was run before this, with the configs at
+0, which then meant no CSV. With the configs at -1, the current build (MSVC) ran the two
+deterministic workloads again, `tierd-deterministic.json` and
+`tierd-deterministic-corner.json`, and both had the baseline's counts: 17,800,136 and
+17,748,591 frame advances, 608 and 611 saves, 1,045,094 and 1,045,145 loads, and 524,380
+scripts, 111,860 blocks and 52 solutions each. Neither opened a CSV.
+
+What a run with the CSV off saves is the check: one ad-hoc script for each novel block,
+which reads state and loads nothing, so no count changes. Empty, such a script takes
+about 25 ns (`BM_Script_ExecuteAdhoc_Empty`). The ending's check reads a few of its
+metrics, and with the CSV off its forced rows each printed nine lines under the print
+lock. Even so, the ending of a sweep's run on 2026-12-09, made again with the period at
+1000, kept the pace it had with the error lines: about 900 shots a second.
+
+The suite on MSVC, every tier, the machine idle (`scripts\perf.ps1`, 2026-12-09). Every
+exact count is the baseline's. The compare's line: 2 regressions over 10%, 3
+improvements, 0 allocation regressions, 2 count regressions, 0 efficiency regressions,
+0 viewer regressions. The two regressions are the rows flagged on unchanged code
+(performance.md, "Running the suite"). The three improvements, about 15% on two of the
+slot manager's `CreateAtCap` rows and on `BM_Resource_SaveLoadState`, run none of the
+changed code. The two count regressions are the overhead gate of the two Tier D rows that run
+on the current build alone. The rows that matter, wall time and the share of CPU time
+outside the resource:
+
+| Row | Baseline | Reference (2026-09-15) | Current | Gate |
+|---|---|---|---|---|
+| `TierD_Deterministic` | 94.9 s, 20.8% | 96.0 s, 23.0% | 95.1 s, 23.2% | ok |
+| `TierD_Throughput` | 71.1 s, 9.4% | 59.2 s, 10.2% | 61.0 s, 9.9% | ok |
+| `TierD_DeterministicViewer` | 94.9 s, 21.0% | not run | 96.1 s, 23.2% | overhead, +2.2 points |
+| `TierD_ThroughputViewer` | 69.5 s, 9.7% | not run | 59.4 s, 9.8% | ok |
+| `TierD_DeterministicCorner` | 19.6 s, 69.9% | not run | 20.3 s, 72.4% | overhead, +2.5 points |
+| `BM_Framework_PyramidOscillation` | 2.87 s | 679.4 ms | 2.90 s | +326.6%, flagged on unchanged code |
+| `BM_Scattershot_UpsertBlock_Redundant` | 31.9 ns | 27.3 ns | 31.0 ns | +13.5%, flagged on unchanged code |
+
+Neither overhead flag comes from the change. On the viewer row the CSV is on, and there
+the change does the same work as before. The plain deterministic row, the same workload
+with the CSV off, measured 23.2%, and the reference 23.0%, in the same session. The corner
+row has its CSV off and can run on no reference, since the reference binaries of
+2026-09-15 cannot read its config. So master (`b7c2171`) was built in a scratch worktree
+with the same flags (`/arch:AVX2`), and the row was run on the two builds in turn, four
+times each, as `perf.ps1` runs it (High performance plan, High priority, pinned to
+`0x5555`):
+
+| Build | Wall time | Outside the resource |
+|---|---|---|
+| master | 19.6, 20.7, 19.4, 18.5 s | 70.4, 72.0, 70.2, 68.9% |
+| the change | 18.6, 19.3, 22.4, 18.6 s | 69.3, 70.7, 75.5, 69.7% |
+
+All eight runs had the counts of the baseline: 17,748,591 frame advances, 611 saves,
+1,045,145 loads, 524,380 scripts, 111,860 blocks and 52 solutions. One build's runs
+differ by more than the gate's 2 points, so a single run of this row can be flagged
+with no change at all (performance.md, "Tier D"; ROADMAP 4.49). The clang-cl suite was
+not run.
+
 ## 2026-12-08: an arrowhead is a third of its arrow (ROADMAP 4.4, 4.7)
 
 Not a framework change; the two viewers only, through the code they share

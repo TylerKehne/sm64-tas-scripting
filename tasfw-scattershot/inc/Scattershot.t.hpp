@@ -145,7 +145,7 @@ template <class TState, derived_from_specialization_of<Resource> TResource,
     class TOutputState>
 void Scattershot<TState, TResource, TMetricScript, TOutputState>::OpenCsv()
 {
-    if (config.CsvSamplePeriod == 0)
+    if (config.CsvSamplePeriod < 0)
         return;
 
     auto now = std::chrono::system_clock::now();

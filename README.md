@@ -620,7 +620,10 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   (`pelletMaxScripts`, `pelletMaxFrameDistance`, `maxBlocks`, `maxShots`, `pelletsPerShot`,
   `shotsPerUpdate`, `startFromRootEveryNShots`, `maxConsecutiveFailedPellets`,
   `maxSolutions`, `seed`, `fitnessTieGoesToNewBlock`, `deterministic`, `csvSamplePeriod`).
-  A stage's own `scattershot` object overrides them.
+  A stage's own `scattershot` object overrides them. `csvSamplePeriod` decides the stage's
+  CSV (the maintainer, 2026-12-09): a period n writes every nth new block of the search and
+  every row the stage forces into it, 0 the forced rows alone, and a period below 0, the
+  default, no CSV.
 - `objects`: the corner resource's objects, for every stage that runs on the corner
   (`"resource": "corner"`, below): any of `pyramid`, `otherPyramid`, `trackPlatform` and
   `bully`, `[]` for Mario alone. They are stated once here because the stages of one
@@ -707,7 +710,7 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   centered on x, y, drawn square to its units. A tab shows it when it opens, and again at
   every redraw while the viewer's Autoscale box is ticked; without a `view` the plot
   follows its data in the same way). An empty block takes every default; only a
-  stage with a `csvSamplePeriod` has a CSV to show.
+  stage with a `csvSamplePeriod` of 0 or more has a CSV to show (`scattershot` above).
 - Numeric `args` accept a number or `"input:<metric>"`, which takes that metric from the
   first solution of the input stage (for example the equilibrium frame the tilt search found).
   The argument names of each type are checked in `Stages.cpp`; an unknown one is an error.

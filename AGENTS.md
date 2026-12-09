@@ -740,7 +740,12 @@ the same procedure by hand at the end of every change.
   slowly, by how many such blocks the process has live. Even the size of the process's
   environment changes that. Check a flag on a save row by launching it with a padding
   environment variable of a few sizes before believing it (docs/performance.md, "Noise
-  control"; ROADMAP 4.41).
+  control"; ROADMAP 4.41). The two Tier D rows that run on the current build alone,
+  `TierD_DeterministicViewer` and `TierD_DeterministicCorner`, can be flagged the same
+  way, on their share of CPU time outside the resource, which the compare counts as a
+  count regression. Four runs of one build of the corner row measured 68.9 to 72.0%, and
+  the gate allows 2 points over the baseline. Run the row on the build before the change too
+  before believing such a flag (docs/performance.md, "Tier D"; ROADMAP 4.49).
 - What Mario touched within a frame cannot be read from the game's state. The game keeps
   his floor, his wall and his ceiling as they are when a frame ends, and his update makes
   collision checks from its start to its end. Before his action runs, the game pushes him
@@ -879,9 +884,16 @@ the same procedure by hand at the end of every change.
   do not change the hand-overs either. In the ending a frame is worth 1.5 to 2 of
   crossing speed: the squish comes 26 frames after a crossing at 36.0 and 27 after one
   at 34 to 35 (ROADMAP 4.36).
-- A log full of "Error writing to CSV row -1" comes from a search with `csvSamplePeriod`
-  0 whose script forces rows into the CSV, as the ending's does. No file is open and
-  every forced row is tried five times. The results are not affected (ROADMAP 4.37).
+- A log full of "Error writing to CSV row -1" comes from a build older than the fix of
+  2026-12-09, the official build of b7c2171 among them. Such a build, running a search
+  with `csvSamplePeriod` 0 whose script forces rows into the CSV, as the ending's does,
+  sends those rows to a file that is not open, and tries each five times. The results
+  are not affected, but the log is: a sweep's ending wrote 95 MB of these lines into it
+  in three minutes. With such a build a large period, such as 1000, opens a CSV that takes
+  the forced rows instead. Since the fix a period below 0 means no CSV: nothing is
+  written or printed. A period of 0 is a CSV of the forced rows alone (the maintainer,
+  2026-12-09), so a config that set 0 to turn the CSV off gets one now; -1 turns it off
+  (ROADMAP 4.37).
 - An oscillation stage that makes no blocks ("Found 0 solutions in 50000 shots, 84
   blocks", the blocks being its roots) is refusing every state that comes from a root.
   The tilt's floors do that in a stage that continues another's oscillations, when its

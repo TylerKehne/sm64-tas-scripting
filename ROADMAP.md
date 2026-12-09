@@ -870,20 +870,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       message naming it and the start save's frame, in `Script::LongLoad` or the save
       lookup under it (`GetLatestSave`), with a case in `test_script_*.cpp` on the mock
       resource. A `tasfw-core` change: the maintainer's call first (rule 10).
-- [ ] **4.18 A forced CSV row is written with the CSV off.** Found 2026-10-12 running the
-      ending stage with `csvSamplePeriod` 0 (the scratch configs of 4.13; the committed
-      config samples every tenth block, so it never showed). `ScattershotThread::AddCsvRow`
-      runs the stage's `ForceAddToCsv` whether or not the CSV was opened (`OpenCsv`
-      returns at once when the period is 0), so a stage that forces rows, the ending for
-      its departures, writes each one to a stream that was never opened, prints "Error
-      writing to CSV row -1: 6" and "Retrying CSV row -1" per forced row (40 of them in a
-      300-shot run, on the game and on the corner alike) and goes on. The search is
-      unharmed; the frames the forced check spends are wasted. Fix: `AddCsvRow` returns
-      before the forced check when `CsvEnabled` is false, a bug fix behind an unchanged
-      interface in tasfw-scattershot; the frame-advance and script counts of a run with
-      the CSV off go down by the forced checks (the Tier D workloads force nothing, their
-      counts stay), with the suite's delta table (rule 8) and a case in
-      `test_scattershot_mock.cpp` whose thread forces a row with the CSV off.
+- [x] **4.18 A forced CSV row is written with the CSV off.** The bug of 4.37, found first,
+      on 2026-10-12. 4.37 has what is known of it.
 - [ ] **4.19 Tier C on the corner.** Since the `PyramidUpdate` stand-in was removed (4.13,
       2026-10-12), the downhill look-ahead is a frame of a child script on the resource
       the script runs on. The frozen Tier C workload `PyramidOscillation` is the old
@@ -958,17 +946,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       The first plan, the check split across copies of the game, would now gain little.
       *Done when* a whole ending's check is measured.
       [Detail](docs/roadmap/4.23-replay-check.md).
-- [ ] **4.24 A row forced into the CSV while the CSV is off prints a write error.** Found
-      2026-11-20 running the ending with `csvSamplePeriod` 0. A script can force a row
-      into the CSV (`ForceAddToCsv`; the ending forces its departures, its catches and
-      the dive recover's rows). With sampling at 0 no CSV is opened, but
-      `ScattershotThread::AddCsvRow` still goes on to write the forced row, and prints
-      "Error writing to CSV row -1" for each one: thousands of lines in a run of the
-      ending. Nothing is lost, since there is no file. Still to do: return from
-      `AddCsvRow` before the forced-row check when the CSV is off. That is a change in
-      `tasfw-scattershot`, so it waits for the maintainer's go (hard rule 10). Until then
-      the ending's tests ask for a CSV of the forced rows alone, a large
-      `csvSamplePeriod`, in the test directory.
+- [x] **4.24 A row forced into the CSV while the CSV is off prints a write error.** The bug
+      of 4.37, found again on 2026-11-20. 4.37 has what is known of it.
 - [ ] **4.25 `--start` at the final oscillation stage runs it from a leg.** Found
       2026-11-22 measuring the hand-over's tilt (4.11). The `dr-final` stage takes the
       `dr` stage's crossings and adds one oscillation to each. Started with
@@ -1202,18 +1181,25 @@ goals are (status as stated by the maintainer, 2026-09-08):
       *Done when:* the maintainer has decided the first two.
       [Detail](docs/roadmap/4.36-dr-final-hand-overs.md).
 
-- [ ] **4.37 A search with `csvSamplePeriod` 0 still tries to write its forced
-      rows.** Found 2026-12-01 while running the ending with the CSV off. With the
-      period at 0 the search opens no CSV. A state its script forces into the CSV
-      (`ForceAddToCsv`) still goes to the export, which does not ask whether a file
-      is open (`ScattershotThread::AddCsvRow`). The write fails, is tried five times
-      under the export's critical section, and each try prints two lines. An ending
-      of 500,000 shots printed 466,000 error lines in its first six minutes. The
-      search's results are not affected; its time is, and its log is unreadable.
-      Not fixed: the export should return at once when no CSV is open.
-
-      Done when: a search with the period at 0 writes and prints nothing for a
-      forced row, with a test on the mock resource.
+- [x] **4.37 A search with `csvSamplePeriod` 0 tried to write its forced rows.** Found
+      three times running the ending with the CSV off: 2026-10-12 (4.18), 2026-11-20
+      (4.24) and 2026-12-01. Fixed 2026-12-09. With the period at 0 no CSV was opened, but
+      a row the script forced into it (`ForceAddToCsv`; the ending forces its departures,
+      catches, squish cancels and dive recover rows) still went to the export
+      (`ScattershotThread::AddCsvRow`). Each such row was tried five times and printed
+      nine lines, "Error writing to CSV row -1: 6" and "Retrying CSV row -1" (6 is the
+      stream's failbit and badbit). In a sweep's run on 2026-12-09 that was 3.3 million
+      lines, 95 MB of the run's `log.txt`, in the ending's first 169,000 shots. The
+      results were not affected. The export now returns at once when no CSV is open,
+      before it asks the script whether to force a row. The same day the maintainer
+      decided what each value of the period means: below 0 no CSV, 0 a CSV of the forced
+      rows alone, and a period n every nth new block and the forced rows. A config without
+      the key has no CSV. Since then the framework's `CsvSamplePeriod` is a signed number,
+      and the plain Tier D configs have -1. A case in `test_scattershot_mock.cpp` runs one
+      search at each of the three: below 0, no row is asked for or written; at 0, the file
+      has every forced row and no sampled one; above 0, it has the sampled rows too. The
+      blocks, frame advances, saves and loads are the same in all three. The suite's
+      numbers are in docs/performance-changelog.md. A failed write to an open CSV is 4.48.
 
 - [ ] **4.38 The running loop.** Built and measured 2026-12-02, on the maintainer's idea:
       reverse at the end of the run out by running a loop, which keeps part of Mario's
@@ -1395,6 +1381,58 @@ goals are (status as stated by the maintainer, 2026-09-08):
       Or a search of the first oscillation that is not limited to the stage's moves shows
       that no more such crossings exist there, and the maintainer has decided what follows.
       [Detail](docs/roadmap/4.47-first-oscillation-higher-tilt.md).
+
+- [ ] **4.48 A failed write to an open CSV loses the rows before it.** Found 2026-12-09
+      with the fix of 4.37, in the loop that tries a row again when it did not write
+      (`ScattershotThread::AddCsvRow`). The write errors found so far were all 4.37's, to
+      a file that was never opened, so no CSV is known to have lost rows this way. The
+      loop has three faults. A retry opens the file again, which empties it, and writes
+      the row where the failed one began, so the rows before it are lost. The loop counts
+      its tries in a variable of its own, not in the one the check after the loop reads,
+      so five failures in a row never stop the export, and every later row is tried five
+      times as well. And the stop it is meant to make, `CsvEnabled` false, is written
+      under the export's lock (`csvexport`) while the threads read it under another
+      (`csvcounters`).
+      *Open:* whether a row that fails is tried again at all, or ends the CSV at once.
+      *Done when:* a failed write on an open CSV keeps the rows written before it, an
+      export that cannot write stops with one message, and a case in
+      `test_scattershot_mock.cpp` makes a write fail on an open CSV.
+
+- [ ] **4.49 The overhead gate of the Tier D rows that run on the current build alone.**
+      Found 2026-12-09 with 4.37. `TierD_DeterministicViewer` and
+      `TierD_DeterministicCorner` run on the current build only, so their `overheadPct`,
+      the share of CPU time outside the resource, is gated against the baseline, saved on
+      another day. The gate allows 2 points. A full run that day flagged both, 2.2 and 2.5
+      points over, and neither flag came from the change. On the viewer row the change
+      did the same work as before. The corner row, run four times on master's build and
+      four times on the change's, measured 68.9 to 72.0% and 69.3 to 75.5%, with
+      identical counts. One build's runs differ by more than the gate. The rows that run
+      beside the reference are gated against it in the same session and were within 0.3
+      points of it. The corner row runs alone because the reference binaries of
+      2026-09-15 cannot read its config. A whole save of the baselines (4.42) makes the
+      current build the reference, and that build can.
+      *Done when:* five full runs of the suite on unchanged code flag the overhead of
+      neither row, and docs/performance.md, "Tier D", says how they are gated.
+
+- [ ] **4.50 Whether the CSV repeats in deterministic mode.** Raised 2026-12-09 by the
+      maintainer, who recalls designing the CSV's sampling to repeat in deterministic
+      mode. If it did, the CSV not repeating now is a regression. Today it does not
+      repeat. All threads share one counter for the sampled rows (`CsvCounter`), and each
+      thread adds one to it when it reaches the export. So the order in which the threads
+      arrive, which timing decides, chooses the blocks that are sampled. The rows are
+      written in that order too. Two deterministic endings of one build sampled
+      different blocks on 2026-12-08 (docs/performance-changelog.md, that day's entry on
+      the replay check). The export runs after the deterministic queue's turn
+      (`ScattershotThread::AddCsvRow`, after `UpsertBlock`). It did so already on
+      2025-12-12 (`4db3b23`), before this year's work, when the queue was a set of
+      barriers that released every thread at once. The counter dates from 2023-05
+      (`34f9db5`) and the deterministic queue from 2023-06 (`0989cd0`): the commits from
+      there to `4db3b23` are where to look.
+      *Open:* whether the CSV ever repeated, which commit changed that if it did, and
+      whether it should: the sampled blocks, the rows' order, or both.
+      *Done when:* the history is known and the maintainer has decided. If the CSV is to
+      repeat, a case in `test_scattershot_mock.cpp` runs one deterministic search twice
+      and compares the two CSVs.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

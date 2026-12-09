@@ -506,8 +506,9 @@ three types and a stage (ARCHITECTURE.md for the vocabulary):
      phase (speed, frames since a crossing, `-frame` for "sooner"). `IsSolution()` and
      `GetSolutionState()` say what a solution is and what it carries out (a plain struct of
      the numbers the next stage sorts by). `GetCsvLabels`, `GetCsvRow`, `ForceAddToCsv` feed
-     the CSV the viewer plots live (`csvSamplePeriod` in the config enables it, a stage's
-     `visualize` block opens the viewer on it; README.md, "The viewer"). A categorical
+     the CSV the viewer plots live (`csvSamplePeriod` at 0 or more in the config enables it,
+     and at 0 the CSV holds only the rows `ForceAddToCsv` forces; a stage's `visualize`
+     block opens the viewer on it; README.md, "The viewer"). A categorical
      column is text where text makes sense (an enumeration's names, `true` or `false`,
      the action in hex with its name after it, `Sm64ActionName(action)`) and is named in
      the stage's `categorical` list, the one place the viewer reads a text; counts stay
