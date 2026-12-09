@@ -2604,3 +2604,78 @@ of a sweep's run.
 - Not run: a whole `publish` with the column, which needs no new `bitfs-turn`, since
   every run manifest has the config's text, but no official run was left unpublished to
   try it on; and the database viewer's window.
+
+**The official build, ready to run** (2026-12-09):
+
+- The maintainer's question: could the official build's workflow commit the binary to
+  `master`, into `build/releases/<commit>/`, where the runs take it from? Measured first.
+  Four official binaries, committed one after another in a scratch repository, take 2.1 MB
+  in git's storage, and a build one merge after the one before adds about 0.5 MB. `master`
+  had 18 merges in the 30 days before, so that is about 9 MB a month, as much as the whole
+  repository held then, with all its history. There were three more reasons against it.
+  The rules GitHub keeps for `master` ask every commit to have passed the six CI checks,
+  which a commit made by the workflow has not run, so GitHub refuses its push. A commit
+  cannot hold its own build, since the build names its commit, so each build would come in
+  a second commit after the merge. And the release keeps the file already, the copy
+  `publish` checks runs against. Hard rule 6 keeps `build/` out of git as well. The
+  maintainer chose a download instead.
+- Built in `scripts/sc_db.py`: `fetch [<commit>]`, for the commit checked out unless
+  another is named. It downloads `bitfs-turn.exe` from the commit's release into
+  `build/releases/<commit>/` and checks it against the SHA-256 in the release's
+  `bitfs-turn.exe.sha256`. Beside it, it writes the config committed at that commit,
+  with `baseDirectory` set to the config's folder in the clone. The key goes in as text
+  after the opening brace, as `cmake/StampConfig.cmake` puts it, so the comments stay. A
+  config already there is kept, since it may have been edited for a run. A binary
+  already there is checked and never replaced, since it may be running. The download
+  that `publish` and `m64` make is the same code, now in `release_file`.
+- Checked in a worktree of `master` at b7c2171. The first `fetch` downloaded the binary:
+  its SHA-256 is the release's, and that of the binary already in the maintainer's
+  clone. The config it wrote differs from the committed one by the `baseDirectory` line
+  alone. Started from another folder with no `--config`, the binary said it was the
+  official build of b7c2171 and listed the stages, and `--dry-run` looked for the game
+  in the worktree's `res\`. A second `fetch` kept both files. A commit with no release,
+  a name that is no commit, and another file where the binary goes were each refused,
+  and that file was left as it was. `fetch e58305c` wrote that commit's own config and
+  said the clone was at another commit. A download that is not the release's file, made
+  up offline, was not kept.
+- The maintainer's second question: should `fetch` copy the config from the previous
+  build's folder into the new one? Not as a copy. 10 of the 18 merges of those 30 days
+  changed the config. #128 changed 8 settings, `maxSolutions` from 100,000 to 1,000,000
+  among them, and removed the sweep's `axis`, so the build of #128 refuses a copy of the
+  config from #127's folder when it starts. A merge of the two texts line by line (`git
+  merge-file`) conflicted on the whole sweep block, where #128 rewrote the comments on the
+  same lines. So the changes are carried over setting by setting. The maintainer agreed,
+  as long as the new folder gets a config with the correct settings.
+- Built, `carry_settings`: the earlier build is the latest one before the commit, in the
+  commit's history, whose folder has a config. That config is compared with the config
+  committed at its own commit, setting by setting, without the comments. Stages are
+  matched by their names. What it changed, added or removed, a single setting or a whole
+  stage, is changed, added or removed the same way in the text of the new commit's config,
+  whose comments stay. An added setting goes first in its object, and an added stage goes
+  after the stage it follows in the earlier config. Where the new commit changed the same
+  setting, the earlier config's value is kept, and `fetch` prints both. A setting the new
+  commit's config no longer has is not carried, since the build would refuse an unknown
+  key. `fetch` lists what it carried over and what it did not. It then has the binary read
+  the config (`bitfs-turn --list`). If the build refuses it, `fetch` stops with the
+  build's message, and the config stays as written, to be fixed there. If anything was not
+  carried, `fetch` still writes the config, and ends with an error that says so.
+- Checked: the config from the maintainer's folder of e58305c, carried over to b7c2171,
+  gave 4 settings (the sweep's `enabled`, `minWindow`, `maxWindow` and the fixer's offset
+  in `windows`) and nothing left out. The text differs from b7c2171's committed config on
+  those 4 lines alone, and their comments are kept. The values are the ones expected, and
+  the build read the config. The maintainer's b7c2171 folder, carried over to its own
+  commit, gave 9 settings and that folder's own text back, less the `baseDirectory` line.
+  44 made-up cases passed: a clash, removals with their commas and comments, settings and
+  stages added in each place, the last stage removed, a stage named like one the new
+  commit added. So did 33,000 random trials: random configs in random layouts, changed at
+  random once as an earlier build's config and once as a new commit's, with each result
+  compared with a model of the carry-over that works on the values alone. The first 3,000
+  found a fault: a removed setting whose comma was on the next line left the comma behind.
+  With that fixed, none failed. End to end in the worktree: an unknown key carried over
+  stopped `fetch` with the build's own message, and a changed `axis` was listed as not
+  carried, with the config written and read.
+- Not run: a `fetch` in the maintainer's clone, whose folder for b7c2171 holds the config
+  edited there for a sweep, which `fetch` would keep. A `fetch` on Linux, where it does
+  not ask the binary to read the config (the official build is a Windows binary), and a
+  run of the pipeline on a config carried over. No test in CI, as for the rest of
+  `sc_db.py`.

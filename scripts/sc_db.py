@@ -12,6 +12,7 @@ folder on a disk, a mirror of the store on R2 among them.
     python scripts/sc_db.py mirror <folder> [--store <store>] [--setup <pyramid>/<corner>/<edge>]... [--table <table>]...
     python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--store <store>] [--by <name>] [--yes]
     python scripts/sc_db.py merge [--store <store>] [--yes] [--keep-hours <24>] [--file-mb <1024>]
+    python scripts/sc_db.py fetch [<commit>]
 
 publish reads the run manifest bitfs-turn writes beside a stage's solutions
 (solutions/<stage>.run.json), checks the run, the binary that made it among the checks: it
@@ -40,6 +41,20 @@ drops the retracted runs' rows, the replaced rows, and any repeats of a squish c
 the files it merges. It fills in the runs table's config for the runs published before
 that column, from their files under configs/.
 Neither brings a mirror up to date: the next publish does, or mirror run again.
+
+fetch gets the official build of a commit ready to run, the commit checked out unless
+another is named. It downloads bitfs-turn.exe from the commit's release into
+build/releases/<commit>/ and checks it against the SHA-256 the release lists. Beside the
+binary it writes the config committed at that commit, with its baseDirectory in this
+clone, so that the binary runs with no --config. Into it go the changes made to the config
+of the latest earlier build, the first build before the commit in its history that has
+one: every setting and every stage that differs from the config committed at that build's
+commit. The new config keeps its comments and the new commit's own changes. Where both
+changed a setting, the earlier config's value is kept, and fetch says so. fetch lists every
+change it carried over and every one it could not carry (a setting the new commit's config
+no longer has), then has the binary read the config (--list). A config already there is
+kept: it may have been edited for a run. A binary already there that is not the release's
+file is refused.
 
 The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
 SC_DB_STORE; else the store on R2. R2 takes a key from the environment variables
@@ -377,23 +392,31 @@ def refuse(message):
     raise SystemExit("refused: " + message)
 
 
+def release_file(commit, name):
+    """A file of the release of a commit's official build, as bytes: bitfs-turn.exe, or
+    bitfs-turn.exe.sha256, which holds its SHA-256. None when the commit has no release."""
+    import urllib.error
+    import urllib.request
+    url = f"{OFFICIAL_RELEASES}/bitfs-turn-{commit}/{name}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "sc_db"}), timeout=120) as response:
+            return response.read()
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise SystemExit(f"cannot download the official build, {url}: {error}")
+    except urllib.error.URLError as error:
+        raise SystemExit(f"cannot download the official build, {url}: {error.reason}")
+
+
 def official_build(commit):
     """The official build of a commit: bitfs-turn.exe from the commit's release, downloaded
     once into build/releases/<commit>/. None when the commit has no release."""
     exe = BUILDS / commit / OFFICIAL_EXE
     if not exe.exists():
-        import urllib.error
-        import urllib.request
-        url = f"{OFFICIAL_RELEASES}/bitfs-turn-{commit}/{OFFICIAL_EXE}"
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "sc_db"}), timeout=120) as response:
-                data = response.read()
-        except urllib.error.HTTPError as error:
-            if error.code == 404:
-                return None
-            raise SystemExit(f"cannot download the official build, {url}: {error}")
-        except urllib.error.URLError as error:
-            raise SystemExit(f"cannot download the official build, {url}: {error.reason}")
+        data = release_file(commit, OFFICIAL_EXE)
+        if data is None:
+            return None
         exe.parent.mkdir(parents=True, exist_ok=True)
         temporary = exe.with_name(exe.name + ".tmp")
         temporary.write_bytes(data)
@@ -2448,6 +2471,347 @@ def delete_replaced(store, hours):
     print(f"deleted {len(old)} file(s) that merges replaced {hours:g} hours or more before, {sum(entry['bytes'] for entry in old):,} bytes")
 
 
+# --- fetch --------------------------------------------------------------------------------------
+
+CONFIG = "tasfw-bruteforcers/bitfs-turnaround/config.json"  # the pipeline's config, as committed
+JSONC_SCALAR = re.compile(r'"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null')
+
+
+def committed_config(commit):
+    """The pipeline's config as committed at a commit, as text. None when it has none."""
+    committed = git("show", f"{commit}:{CONFIG}", binary=True)
+    return None if committed is None else committed.decode("utf-8-sig")
+
+
+def earlier_config(commit):
+    """The config of the latest earlier build in this clone, with its commit: the config in
+    build/releases/<c>/ of the first commit c before `commit` in its history that has one.
+    Not the newest folder by date, which could be a build of another branch. None when no
+    earlier build has a config."""
+    folders = {path.parent.name for path in BUILDS.glob("*/config.json")} - {commit}
+    for earlier in (git("rev-list", commit) or "").split() if folders else ():
+        if earlier in folders:
+            return earlier, BUILDS / earlier / "config.json"
+    return None
+
+
+def jsonc_skip(text, i):
+    """The place in a config's text of the first character at or after i that is neither
+    white space nor part of a // or /* */ comment."""
+    while i < len(text):
+        if text[i] in " \t\r\n":
+            i += 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                raise ValueError(f"the /* comment at character {i} is not closed")
+            i = end + 2
+        else:
+            break
+    return i
+
+
+def jsonc_parse(text, i=0):
+    """The value at place i of a config's text, JSON with // and /* */ comments as bitfs-turn
+    reads it, with the place of every value in the text, so that a setting can be changed in
+    the text and the comments stay. Returns the value's node and the place after it. A node
+    has its start, its end and its value; an object's node also its members, each (key,
+    place of the key, node), and an array's its items."""
+    start = jsonc_skip(text, i)
+    if text[start:start + 1] in ("{", "["):
+        close = "}" if text[start] == "{" else "]"
+        children, i = [], jsonc_skip(text, start + 1)
+        while text[i:i + 1] != close:
+            if i >= len(text):
+                raise ValueError(f"the {text[start]} at character {start} is not closed")
+            if close == "}":
+                key = JSONC_SCALAR.match(text, i)
+                if not key or text[i] != '"':
+                    raise ValueError(f"a key was expected at character {i}")
+                colon = jsonc_skip(text, key.end())
+                if text[colon:colon + 1] != ":":
+                    raise ValueError(f"a : was expected at character {colon}")
+                child, i = jsonc_parse(text, colon + 1)
+                children.append((json.loads(key.group()), key.start(), child))
+            else:
+                child, i = jsonc_parse(text, i)
+                children.append(child)
+            i = jsonc_skip(text, i)
+            if text[i:i + 1] == ",":
+                i = jsonc_skip(text, i + 1)
+                if text[i:i + 1] == close:  # bitfs-turn's JSON library refuses it too
+                    raise ValueError(f"a comma before the {close} at character {i}")
+            elif text[i:i + 1] != close:
+                raise ValueError(f"a , or {close} was expected at character {i}")
+        node = {"start": start, "end": i + 1}
+        if close == "}":
+            node.update(members=children, value={key: child["value"] for key, _, child in children})
+        else:
+            node.update(items=children, value=[child["value"] for child in children])
+        return node, i + 1
+    match = JSONC_SCALAR.match(text, start)
+    if not match:
+        raise ValueError(f"a value was expected at character {start}")
+    return {"start": start, "end": match.end(), "value": json.loads(match.group())}, match.end()
+
+
+def jsonc_document(text):
+    """A whole config's text, parsed by jsonc_parse: one value, and nothing after it but
+    comments."""
+    node, end = jsonc_parse(text)
+    if jsonc_skip(text, end) != len(text):
+        raise ValueError(f"text follows the config's end, at character {jsonc_skip(text, end)}")
+    return node
+
+
+def jsonc_entries(node):
+    """What a node holds that has a key: an object's members, or the stages of a list of
+    stages, which the pipeline tells apart by their names and not by their places. Returns
+    which of the two it is and the entries, each (key or name, place where the entry begins,
+    node); (None, None) for any other value, a list that is not of stages among them."""
+    if node is None:
+        return None, None
+    if "members" in node:
+        return "object", node["members"]
+    items = node.get("items")
+    if items and all(isinstance(item["value"], dict) and isinstance(item["value"].get("name"), str) for item in items):
+        return "stages", [(item["value"]["name"], item["start"], item) for item in items]
+    return None, None
+
+
+def jsonc_insert(text, node, entries, texts, more):
+    """The edit that puts members' or items' texts into an object or a list of a config's
+    text, before its first entry. more says whether an entry of it stays after them, and so
+    whether the last of them takes a comma. Each goes on a line of its own where the first
+    entry has its line to itself."""
+    if not entries:
+        return node["start"] + 1, node["start"] + 1, ", ".join(texts)
+    start = entries[0][1]
+    line_start = text.rfind("\n", 0, start) + 1
+    indent = text[line_start:start]
+    if indent.strip():
+        return start, start, ", ".join(texts) + (", " if more else "")
+    return line_start, line_start, ",\n".join(indent + entry for entry in texts) + (",\n" if more else "\n")
+
+
+def jsonc_append(text, item, texts):
+    """The edit that puts items' texts into a list of a config's text right after one of its
+    items, which stays: each on a line of its own where that item has its line to itself."""
+    indent = text[text.rfind("\n", 0, item["start"]) + 1:item["start"]]
+    separator = ", " if indent.strip() else ",\n" + indent
+    return item["end"], item["end"], "".join(separator + entry for entry in texts)
+
+
+def jsonc_remove(text, entries, keys):
+    """The edits that take some entries (jsonc_entries) out of an object or a list of a
+    config's text. An entry goes with the comma after it, on whichever line that is, and
+    with its whole lines where nothing else is on them but comments. When every entry after
+    the last one kept goes, that entry's comma goes too."""
+    edits = []
+    for key, start, child in entries:
+        if key not in keys:
+            continue
+        comma = jsonc_skip(text, child["end"])
+        end = comma + 1 if text[comma:comma + 1] == "," else child["end"]
+        line_start = text.rfind("\n", 0, start) + 1
+        line_end = text.find("\n", end) + 1 or len(text)
+        rest = text[end:line_end].strip()
+        if not text[line_start:start].strip() and (not rest or rest.startswith("//")):
+            start, end = line_start, line_end
+        edits.append((start, end, ""))
+    kept = [child for key, _, child in entries if key not in keys]
+    if kept and entries[-1][0] in keys:
+        comma = jsonc_skip(text, kept[-1]["end"])
+        if text[comma:comma + 1] == ",":
+            edits.append((comma, comma + 1, ""))
+    return edits
+
+
+def carry_settings(text, base_text, earlier_text):
+    """The settings an earlier build's config changed, carried over to the new commit's
+    config. text is the config committed at the new commit, base_text the config committed
+    at the earlier build's commit, earlier_text that build's config. Comments are not
+    settings, and baseDirectory is left out: the new config gets its own. What the earlier
+    config changed, added or removed, a setting or a whole stage, is changed, added or
+    removed the same way in the new config's text, whose comments stay. An added setting
+    goes first in its object; an added stage goes after the stage it follows in the earlier
+    config. Where the new commit changed the same setting, the earlier config's value is
+    kept, and its line says so. Not carried: a setting the new commit's config has no place
+    for. Returns the new config's text, and the settings carried and those not carried,
+    each as a line of text."""
+    edits, carried, missed = [], [], []
+
+    def name(path):
+        return "".join(part if not index or part.startswith("[") else "." + part for index, part in enumerate(path))
+
+    def shown(node):
+        """A value as a short line: its JSON, cut off after 80 characters."""
+        value = json.dumps(node["value"])
+        return value if len(value) <= 80 else value[:77] + "..."
+
+    def setting(path, base, earlier, new):
+        """A setting the earlier config may have changed, as one value: a number, a string, a
+        list that is not of stages, or a value of another kind than the committed one."""
+        if base["value"] == earlier["value"]:
+            return
+        if new is None:
+            missed.append(f"{name(path)}: {shown(earlier)} (the new commit's config has no such setting)")
+            return
+        if new["value"] != earlier["value"]:
+            edits.append((new["start"], new["end"], earlier_text[earlier["start"]:earlier["end"]]))
+        if new["value"] not in (base["value"], earlier["value"]):
+            carried.append(f"{name(path)}: {shown(earlier)} (the new commit changed it too, from {shown(base)} to {shown(new)}; yours is kept)")
+        else:
+            carried.append(f"{name(path)}: {shown(earlier)}")
+
+    def walk(path, base, earlier, new):
+        """The earlier config's changes at one place, carried over to the node new of the new
+        commit's config: None where that config has no such setting."""
+        kind, olds = jsonc_entries(base)
+        if kind is None or jsonc_entries(earlier)[0] != kind:
+            setting(path, base, earlier, new)
+            return
+        mine = jsonc_entries(earlier)[1]
+        news = jsonc_entries(new)[1] if jsonc_entries(new)[0] == kind else None
+        if not path:
+            olds, mine = ([entry for entry in entries if entry[0] != "baseDirectory"] for entries in (olds, mine))
+        olds = {key: child for key, _, child in olds}
+        by_key = {key: child for key, _, child in news or ()}
+        keys = [key for key, _, _ in mine]
+        gone = [key for key in olds if key not in keys]
+
+        def label(key):
+            return f"[{key}]" if kind == "stages" else key
+
+        inserts = {}  # the added entries' texts, by the stage they go after (None: first)
+        for index, (key, start, child) in enumerate(mine):
+            here = path + (label(key),)
+            yours = "your stage" if kind == "stages" else shown(child)
+            if key in olds:
+                walk(here, olds[key], child, None if news is None else by_key.get(key))
+            elif news is None:
+                missed.append(f"{name(here)}: {yours} (the new commit's config has no {name(path)})")
+            elif key not in by_key:
+                after = None if kind == "object" else next((k for k in reversed(keys[:index]) if k in by_key), None)
+                inserts.setdefault(after, []).append(earlier_text[start:child["end"]])
+                carried.append(f"{name(here)}: {'added' if kind == 'stages' else yours}")
+            elif by_key[key]["value"] == child["value"]:
+                carried.append(f"{name(here)}: {'added' if kind == 'stages' else yours}")
+            else:
+                edits.append((by_key[key]["start"], by_key[key]["end"], earlier_text[child["start"]:child["end"]]))
+                theirs = "one of that name" if kind == "stages" else f"it as {shown(by_key[key])}"
+                carried.append(f"{name(here)}: {yours} (the new commit added {theirs} too; yours is kept)")
+        for after, texts in inserts.items():
+            if after is None:
+                edits.append(jsonc_insert(text, new, news, texts, any(key not in gone for key in by_key)))
+            else:
+                edits.append(jsonc_append(text, by_key[after], texts))
+        if news is not None:
+            edits.extend(jsonc_remove(text, news, set(gone) & set(by_key)))
+        for key in gone:
+            changed = key in by_key and by_key[key]["value"] != olds[key]["value"]
+            carried.append(f"{name(path + (label(key),))}: removed" + (", although the new commit changed it" if changed else ""))
+
+    walk((), jsonc_document(base_text), jsonc_document(earlier_text), jsonc_document(text))
+    for start, end, replacement in sorted(edits, key=lambda edit: (edit[0], edit[1]), reverse=True):
+        text = text[:start] + replacement + text[end:]
+    jsonc_document(text)  # still a config bitfs-turn can read
+    return text, carried, missed
+
+
+def fetch(args):
+    """The official build of a commit, ready to run from this clone (README.md, "The official
+    build"). bitfs-turn.exe comes from the commit's release into build/releases/<commit>/ and
+    is checked against the SHA-256 the release lists. Beside it goes the config committed at
+    that commit, with "baseDirectory" set to the config's folder in this clone, as the build
+    does for the config beside a local build: the config's relative paths then point into
+    this clone, and the binary reads it when no --config is given. The changes made to the
+    latest earlier build's config, its settings and stages that differ from its own
+    commit's config, are carried over (carry_settings), and the binary is then asked to
+    read the result (--list). A config already there is kept, since it may have been edited
+    for a run. A binary already there is only checked: it may be running."""
+    commit = git("rev-parse", "--verify", "--quiet", f"{args.commit}^{{commit}}")
+    if commit is None:
+        raise SystemExit(f"git finds no commit {args.commit} in {ROOT}. If the commit is there, git refuses the folder, "
+                         f"and git -C \"{ROOT}\" status says why")
+    listed = release_file(commit, OFFICIAL_EXE + ".sha256")
+    if listed is None:
+        raise SystemExit(f"commit {commit} has no official build yet: there is no release bitfs-turn-{commit}. The official build "
+                         "is made a few minutes after each push to master, and by hand for a branch (README.md, \"The official build\")")
+    expected = listed.decode("ascii").split()[0]
+    exe = BUILDS / commit / OFFICIAL_EXE
+    there = exe.exists()
+    if official_build(commit) is None:
+        raise SystemExit(f"the release bitfs-turn-{commit} has no {OFFICIAL_EXE}")
+    sha = sha256_file(exe)
+    if sha != expected:
+        if not there:
+            exe.unlink()
+            raise SystemExit(f"the download of the official build of {commit[:12]} is not the release's file: its SHA-256 is "
+                             f"{sha[:12]}..., the release lists {expected[:12]}.... Nothing is kept; fetch again")
+        raise SystemExit(f"{exe} is not the official build of {commit[:12]}: its SHA-256 is {sha[:12]}..., the release lists "
+                         f"{expected[:12]}.... Delete it and fetch again")
+    print(f"{exe}: {'there already' if there else 'downloaded'}, the release's file (SHA-256 {sha[:12]}...)")
+
+    config = exe.parent / "config.json"
+    missed = []
+    if config.exists():
+        print(f"{config}: kept, since it was there already")
+    else:
+        text = committed_config(commit)
+        if text is None:
+            raise SystemExit(f"no config is committed as {CONFIG} at {commit[:12]}, so none is written beside the binary")
+        if '"baseDirectory"' in text:
+            raise SystemExit(f"the config committed at {commit[:12]} has a baseDirectory already, so none is written beside the binary")
+        carried, earlier = [], earlier_config(commit)
+        if earlier:
+            try:
+                base_text = committed_config(earlier[0])
+                if base_text is None:
+                    raise ValueError(f"no config is committed as {CONFIG} at {earlier[0][:12]} to compare it with")
+                text, carried, missed = carry_settings(text, base_text, earlier[1].read_text(encoding="utf-8-sig"))
+            except (OSError, ValueError) as error:
+                missed = [f"none of them: {error}"]
+        # The key goes in as text right after the opening brace, as cmake/StampConfig.cmake
+        # puts it: json would drop the config's // comments.
+        base = json.dumps((ROOT / "tasfw-bruteforcers" / "bitfs-turnaround").as_posix())
+        stamped, stamps = re.subn(r"\A(\s*\{)", lambda match: f"{match.group(1)}\n\t\"baseDirectory\": {base},", text, count=1)
+        if stamps != 1:
+            raise SystemExit(f"the config committed at {commit[:12]} does not begin with {{, so none is written beside the binary")
+        temporary = config.with_name(config.name + ".tmp")
+        temporary.write_text(stamped, encoding="utf-8", newline="")
+        os.replace(temporary, config)
+        print(f"{config}: written, the config committed at {commit[:12]} with its baseDirectory in this clone")
+        if not earlier:
+            print("  No earlier build in build/releases has a config, so there is nothing to carry over.")
+        elif carried:
+            print(f"  Carried over from {earlier[1]}, where it differs from the config committed at {earlier[0][:12]}:")
+            print("".join(f"    {line}\n" for line in carried), end="")
+        elif not missed:
+            print(f"  {earlier[1]} does not differ from the config committed at {earlier[0][:12]}, so there is nothing to carry over.")
+        if missed:
+            print(f"  Not carried over from {earlier[1]}:")
+            print("".join(f"    {line}\n" for line in missed), end="")
+        if os.name == "nt":  # the official build runs on Windows: it reads the config as a run would
+            listing = subprocess.run([str(exe), "--list"], capture_output=True, encoding="utf-8", errors="replace", timeout=300)
+            if listing.returncode != 0:
+                said = [line for line in (listing.stderr + listing.stdout).splitlines() if "error" in line.lower()]
+                raise SystemExit(f"the official build of {commit[:12]} refuses the config written for it, {config}: "
+                                 f"{said[0] if said else f'bitfs-turn --list exits {listing.returncode}'}. The config is kept as "
+                                 "written: fix it there" + (", most likely in one of the changes carried over (above)" if carried else ""))
+            print("  The build reads it: bitfs-turn --list accepts it.")
+
+    if git("rev-parse", "HEAD") != commit:
+        print(f"This clone is not at {commit[:12]}. A run needs the clone at its build's commit (README.md, \"The official build\").")
+    print(f"Run it from a terminal: \"{exe}\"")
+    if missed:
+        raise SystemExit(f"Some of the changes in {earlier[1]} were not carried over (above): make them by hand in {config} "
+                         "if you still want them")
+
+
 def main():
     parser = argparse.ArgumentParser(description="The solutions database (docs/solutions-database.md).")
     common = argparse.ArgumentParser(add_help=False)
@@ -2499,6 +2863,11 @@ def main():
     p.add_argument("--keep-hours", type=float, default=KEEP_REPLACED_HOURS, help="how long a replaced file stays in the store (default: 24)")
     p.add_argument("--file-mb", type=float, default=MERGE_FILE_BYTES / (1 << 20), help="the size of the files merge writes, in MB (default: 1024)")
     p.set_defaults(handler=merge)
+
+    p = commands.add_parser("fetch", help="the official build of a commit, ready to run: from its release into build/releases/<commit>/, "
+                                          "with a config beside it whose paths point into this clone")
+    p.add_argument("commit", nargs="?", default="HEAD", help="the commit (default: the one checked out)")
+    p.set_defaults(handler=fetch)
 
     args = parser.parse_args()
     redacted(args.handler, args)

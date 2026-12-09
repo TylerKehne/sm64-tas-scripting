@@ -1594,7 +1594,26 @@ official build is made with Visual Studio 2026, so a machine whose runtime came 
 Visual Studio 2022 needs the update.
 
 Run it in a clone of this repository at its commit, with the copies of the game that
-"Runtime inputs" describes, and name the config, since none comes with it: `bitfs-turn.exe
+"Runtime inputs" describes. `python scripts/sc_db.py fetch` gets it ready to run. It
+downloads the official build of the commit the clone is at into `build/releases/<commit>/`
+and checks it against the SHA-256 the release lists. Beside the binary, `fetch` writes the
+config committed at that commit, with `baseDirectory` set to the config's folder in your
+clone. The binary reads that config when no `--config` is given, so it runs as
+`build\releases\<commit>\bitfs-turn.exe`. A config already there is kept, since you may
+have edited it for a run. A binary already there is checked, never replaced.
+`fetch <commit>` gets another commit's build. If the commit has no release yet, `fetch`
+says so: the workflow makes it a few minutes after the push.
+
+`fetch` also carries over the changes you made to the previous build's config. It takes
+the latest earlier build, in the commit's history, whose folder has a config. It compares
+that config with the config committed at that build's commit, and makes the same changes
+in the new config, setting by setting and stage by stage. The new config keeps its
+comments and the new commit's own changes. Where both changed a setting, yours is kept,
+and `fetch` shows both values. It lists what it carried over and what it could not: a
+setting the new commit removed, which the build would refuse. Then it has the binary read
+the config (`bitfs-turn --list`), and says so if the build refuses it.
+
+Without `fetch`, name the config, since none comes with the binary: `bitfs-turn.exe
 --config tasfw-bruteforcers/bitfs-turnaround/config.json`. A config's relative paths are
 read from the config's own folder, unless it sets `baseDirectory`. So a config copied
 beside the binary, which is read when no `--config` is given, needs
@@ -1603,8 +1622,13 @@ Without it the paths point into `build\`, and the run stops at once with `error:
 movie not found`. Start the binary from a terminal: started by a double click, its window
 closes before the error can be read. What counts is the
 file, not the machine: the runs it makes on your machine are the official build's, and
-`publish` takes them. `sc_db.py` keeps each release it downloads in
-`build/releases/<commit>/`.
+`publish` takes them. `publish` and `m64` also download the official build into
+`build/releases/<commit>/` when they need it.
+
+The binary is not committed to the repository (the maintainer, 2026-12-09). The release
+keeps it, and a commit cannot hold its own build: the build names its commit, so only a
+later commit could add it (docs/solutions-database.md, "The official build, ready to
+run").
 
 **The determinism check.** A run that stores no inputs is made again on the reader's
 machine to get a row's movie. That works only if a deterministic run finds the same squish
@@ -1660,11 +1684,12 @@ python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--push <n>] [--exe <bi
 python scripts/sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]... [--table <table>]...
 python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--by <name>] [--yes]
 python scripts/sc_db.py merge [--yes] [--keep-hours <hours>] [--file-mb <MB>]
+python scripts/sc_db.py fetch [<commit>]
 ```
 
-Each takes `--store`: `r2://<bucket>`, or `r2://<bucket>/<folder>` for a store in a folder
-of a bucket, or a folder on a disk. Without `--store` the store is the one the environment
-variable `SC_DB_STORE` names, and without that the store on R2,
+Each but `fetch` takes `--store`: `r2://<bucket>`, or `r2://<bucket>/<folder>` for a store
+in a folder of a bucket, or a folder on a disk. Without `--store` the store is the one the
+environment variable `SC_DB_STORE` names, and without that the store on R2,
 `r2://sm64-bitfs-squish-cancels`.
 
 The store on R2 needs a key, in three user environment variables: `R2_ACCOUNT_ID`,
@@ -1910,6 +1935,10 @@ and the price after, and asks as `publish` does. The new files go in first; then
 of the manifest puts them in the old ones' place. The old files stay in the store for 24
 hours (`--keep-hours`). A reader whose session opened the store before, or a mirror that
 read the manifest before, still finds them. A `merge` run after that time deletes them.
+
+`fetch` reads no store. It gets the official build of a commit ready to run: the binary
+from the commit's release in `build/releases/<commit>/`, and a config beside it whose
+paths point into your clone ("The official build").
 
 # The database viewer
 

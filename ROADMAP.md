@@ -692,7 +692,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       without its comments, for queries on its settings. The pushes stay a list in the
       row, not a table of their own (the maintainer, 2026-12-09), and the store has two
       macros that give a push's distance and angle from its number, which the panel's
-      queries use since that day in place of a join to the table of pushes.
+      queries use since that day in place of a join to the table of pushes. Also built
+      that day: `sc_db.py fetch`, which gets a commit's official build ready to run, with
+      the changes made to the previous build's config carried over.
       *Open:* the check of a reader's key, which comes last; the rest of the week's test of
       R2; tests in CI for `sc_db.py` and the database viewer; `publish`'s refusal that
       takes any failure of git for a missing commit; `scripts/ending_coverage.py` on a
