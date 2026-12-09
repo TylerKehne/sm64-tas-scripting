@@ -1022,11 +1022,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       the slide finds nothing there; the dive recover's numbers from before the air model's
       fix are to be measured again; holding the falls in the metric script costs 24% more
       CPU time than the form the maintainer ruled out, and three ways to get part of it back
-      were assessed, none built; whether to raise `maxSolutions`, to refuse a departure that
-      has no fall, and to allow for two hover frames in the falls' rule, each the
-      maintainer's; a solution does not say whether its fall dived; why one run finds four
-      times what another finds; and a frame of tilt to spare, which only the hand-over gives
-      (4.6). The file lists the rest under "Open" and its two "Still open" lists.
+      were assessed, none built; whether to refuse a departure that has no fall, and to
+      allow for two hover frames in the falls' rule, each the maintainer's; a solution
+      says whether its fall dived (`squishAction`), but not on which frame; why one run
+      finds four times what another finds; and a frame of tilt to spare, which only the
+      hand-over gives (4.6). The file lists the rest under "Open" and its two "Still
+      open" lists.
       [Detail](docs/roadmap/4.27-squish-cancel-coverage.md).
 - [ ] **4.28 The track platform started.** Taken up 2026-11-24 on the maintainer's word: the
       pipeline's movie crossed the BitFS track platform without starting it, and the setup

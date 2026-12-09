@@ -587,15 +587,14 @@ the same procedure by hand at the end of every change.
   plays, before looking anywhere else (ROADMAP 4.27, "The air model's carry", "The
   searched fall, built" and "The dive in the fall, built").
 - An ending that stops with exactly as many squish cancels as its `maxSolutions`
-  (100,000 in the committed config, since 2026-12-01) has hit that cap, not fired its
-  shots. Since the run off is searched (2026-12-01) a run of 500,000 shots finds 61,000
-  to 76,000 on that day's hand-overs. From the 64 hand-overs of a `dr-final` run of
-  2026-12-02, an ending reached the cap at shot 497,345 (ROADMAP 4.7). With the dive in
-  the fall searched (2026-12-06), two runs of 500,000 shots from 35 hand-overs found
-  93,461 and, with the cap raised for the run, 100,377: that run passed 100,000 at shot
-  497,380, where the committed cap ends a run. A third, also with the cap raised, found
-  82,053. Whether to raise it further is the maintainer's (ROADMAP 4.27, the open
-  points under "Built"; ROADMAP 4.34).
+  (1,000,000 in the committed config since 2026-12-09; 100,000 from 2026-12-01) has hit
+  that cap, not fired its shots. Since the run off is searched (2026-12-01) a run of
+  500,000 shots finds 61,000 to 76,000 on that day's hand-overs. From the 64 hand-overs
+  of a `dr-final` run of 2026-12-02, an ending reached the cap of that day, 100,000, at
+  shot 497,345 (ROADMAP 4.7). With the dive in the fall searched (2026-12-06), two runs
+  of 500,000 shots from 35 hand-overs found 93,461 and, with the cap raised for the run,
+  100,377: that run passed 100,000 at shot 497,380, where the cap of that day ended a
+  run. A third, also with the cap raised, found 82,053 (ROADMAP 4.27).
 - A dive recover that lands and is never caught is most likely given hand-overs with
   too little tilt along the squish edge. The edge then stands too high where the
   recover lands: over the 150 above the lava that a squish cancel allows. The `dr`

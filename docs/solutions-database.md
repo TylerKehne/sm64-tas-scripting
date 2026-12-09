@@ -981,8 +981,8 @@ The copy is the ending's solutions file, `solutions/<stage>.json`. `publish` rea
 run's squish cancels and their inputs from it. Once the run is in the store with its
 inputs, the store has everything the file has. The file is also the largest a run writes:
 792 MB of a run's 1,450 MB for 37,884 squish cancels (run 9 of the sweep of 2026-12-08),
-and about 2 GB at the 100,000 a run may keep. The first nine runs of that sweep left
-1.4 GB of them.
+about 2 GB at 100,000, and about 21 GB at the 1,000,000 a run may keep since 2026-12-09.
+The first nine runs of that sweep left 1.4 GB of them.
 
 So `publish` removes the file as its last step, once the store's manifest lists the run.
 It says so, with the file's size. The file stays in three cases, and `publish` says which:
