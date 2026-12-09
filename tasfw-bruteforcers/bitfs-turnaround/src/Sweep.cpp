@@ -57,8 +57,12 @@ namespace
 	{
 		const double targetDiff = std::abs(*pipeline.targetNz) - std::abs(*pipeline.targetNx); // the same in every run: both axes move alike
 		const std::vector<std::pair<std::string, double>> diffs = SweepStageAxisDiffs(pipeline, run);
-		for (const auto& [name, floor] : SweepStageFloors(pipeline, run))
+		// Not a structured binding: a lambda below captures the stage's name, which Clang 18
+		// refuses with -fopenmp (docs/compilers.md).
+		for (const auto& entry : SweepStageFloors(pipeline, run))
 		{
+			const std::string& name = entry.first;
+			const double floor = entry.second;
 			const StageConfig& stage = *pipeline.FindStage(name);
 			const StageConfig* input = stage.input ? pipeline.FindStage(*stage.input) : nullptr;
 			if (stage.type != "dr-oscillations" || !input || input->type != "dr-oscillations")
