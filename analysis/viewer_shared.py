@@ -314,8 +314,21 @@ class Arrows:
     starts with, where the R script's arrows began; the whole speed at 1, so that the arrow
     is as long as the speed (under Velocity, the distance he moves in a frame); at 0 no
     shaft is drawn, only the heads. A negative speed begins the arrow ahead of him, and its
-    head points back along the direction, the way he moves. The plot's x is across and its
-    y up; a direction of 0 points across. Which direction and speed is the caller's: both
+    head points back along the direction, the way he moves.
+
+    The plot shows the level from above (the maintainer, 2026-12-09): the game's x across
+    it, -x on the left and +x on the right, and the game's z down it, -z at the top and +z
+    at the bottom. Until then z ran across and x up. The callers give the game's x and z,
+    whatever their own order of the columns. A direction is a game angle: 0 points toward
+    +z, down the plot, and 16384 toward +x, to the right. To show z growing downward, the
+    plot's y axis is turned upside down when the arrows are made. Every view the viewers
+    set passes the larger z as the plot's bottom (fit, and the viewer's fixed view): passed
+    the smaller z as the bottom, matplotlib would turn the axis right side up again.
+    matplotlib leaves the axis upside down when it moves the view itself: under the equal
+    scale, at a zoom box or a pan, and when it fits the view to a plot's first arrows by
+    itself.
+
+    Which direction and speed is the caller's: both
     viewers give Mario's facing and forward speed, or his velocity over the ground, as the
     window's Arrows buttons choose (ArrowSource), and under Velocity his facing for the
     direction of a state with no velocity (the maintainer, 2026-12-08). The viewer draws one for each bin of a
@@ -332,33 +345,40 @@ class Arrows:
         # it), and the room the plot had in the window and the zoom factor at the last draw
         # (ArrowPart.zoomed).
         self.zoom = {"scale": None, "size": None, "factor": 1.0}
+        axes.yaxis.set_inverted(True)  # z down the plot, from the start: a first draw with Autoscale unticked fits the view to the arrows the way round the axis is
 
     def draw(self, x, y, angle, speed, colors, autoscale, length=ARROW_LENGTH):
         """The arrows of these arrays, in place of the last: each with its colour, one for
         all or one each, from length times its speed behind its position to the position;
-        with autoscale, the axes fitted to them."""
+        with autoscale, the axes fitted to them. x is the game's x and y its z, the plot's
+        across and down."""
         import numpy as np
         radians = angle * ANGLE_TO_RADIANS
-        c, s = np.cos(radians), np.sin(radians)
+        s, c = np.sin(radians), np.cos(radians)  # a game angle's step along x and along z, as the game moves Mario (sins, coss)
         if length > 0:
-            x0, y0 = x - speed * c * length, y - speed * s * length  # times 0.5 is exact: at 0.5 an arrow begins where it began before the box, bit for bit
+            x0, y0 = x - speed * s * length, y - speed * c * length  # times 0.5 is exact: at 0.5 an arrow begins where it began before the box, bit for bit
         else:
             x0, y0 = x, y  # no shaft: an arrow is its head, for fit and nearest
         segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x, y], axis=1)], axis=1)
         tips = segments[:, 1]
         forward = np.where(speed < 0, -1.0, 1.0)  # a negative speed: the arrow begins ahead of Mario and points back to him
-        direction = np.stack([c * forward, s * forward], axis=1)
-        if self.shafts is None:
+        direction = np.stack([s * forward, c * forward], axis=1)
+        first = self.shafts is None
+        if first:
             ArrowPart = arrow_part_type()
             self.shafts = self.axes.add_collection(ArrowPart(False, self.picker, self.zoom), autolim=False)
             self.heads = self.axes.add_collection(ArrowPart(True, self.picker, self.zoom), autolim=False)
-            # The parts are placed in pixels, so matplotlib does not take the arrows into the
-            # plot's data limits by itself, as it did for the shafts and dots before the
-            # heads. The first arrows set them here: the equal scale reads them, and a window
-            # whose first arrows come with Autoscale unticked is fitted to them at the next
-            # draw, as it was then. That draw is the parts' first, so the zoom is counted from
-            # that view.
-            self.axes.update_datalim(segments.reshape(-1, 2))
+        # The parts are placed in pixels, so matplotlib does not take the arrows into the
+        # plot's data limits by itself, as it did for the shafts and dots before the heads.
+        # Every draw sets them to its arrows here. The equal scale reads them to choose the
+        # axis it widens: limits left from a plot's first arrows, set only then until
+        # 2026-12-09, made it narrow the view of a later, larger result instead, and cut off
+        # its arrows. A window whose first arrows come with Autoscale unticked is fitted to
+        # them at the next draw, as it was then. That draw is the parts' first, so the zoom
+        # is counted from that view.
+        self.axes.ignore_existing_data_limits = True
+        self.axes.update_datalim(segments.reshape(-1, 2))
+        if first:
             self.axes.autoscale(None)
         lengths = np.abs(speed) * length  # each arrow's length, in the plot's units
         self.shafts.set_arrows(tips, direction, lengths, colors)
@@ -379,7 +399,7 @@ class Arrows:
         pad_x = max((hi[0] - lo[0]) * 0.03, 1.0)
         pad_y = max((hi[1] - lo[1]) * 0.03, 1.0)
         self.axes.set_xlim(lo[0] - pad_x, hi[0] + pad_x)
-        self.axes.set_ylim(lo[1] - pad_y, hi[1] + pad_y)
+        self.axes.set_ylim(bottom=hi[1] + pad_y, top=lo[1] - pad_y)  # z down the plot: the larger z at the bottom
         self.view_set()
 
     def view_set(self):

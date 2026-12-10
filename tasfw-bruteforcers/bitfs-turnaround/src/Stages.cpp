@@ -97,7 +97,7 @@ namespace
 			{ "xzSum", data.xzSum },
 			{ "approach", double(data.approach) }, { "boosted", double(data.boosted) },
 			{ "leaveAction", double(data.leaveAction) }, { "leaveSpeed", data.leaveSpeed },
-			{ "leaveYaw", double(data.leaveYaw) }, { "leaveCUp", double(data.leaveCUp) }, { "quickturn", double(data.quickturn) },
+			{ "leaveYaw", double(data.leaveYaw) }, { "leaveFirstPerson", double(data.leaveFirstPerson) }, { "quickturn", double(data.quickturn) },
 			{ "leaveEdgeDistance", data.leaveEdgeDistance }, { "strainBackFrames", double(data.strainBackFrames) },
 			{ "nutLandings", double(data.nutLandings) }, { "departureFrame", double(data.departureFrame) },
 			{ "squishFrame", double(data.squishFrame) }, { "probeIndex", double(data.probeIndex) },

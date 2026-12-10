@@ -18,10 +18,27 @@ a store at once, for one start, and is not kept. The viewer runs in sc_db.py's e
 scripts/.sc_db-venv, and makes it on its first start as sc_db.py does, from a Python of
 3.11 or later. It opens the store as `sc_db.py sql` does.
 
-The store line at the top names the store, and for a mirror the store it copies and when it
-was last brought up to date. Change... opens the store window: this machine's mirrors, the
-store on R2 and a box for any store, Folder... to pick a folder, and Open, which opens the
-chosen store in a new window of the viewer and keeps it for the next start.
+The store line at the top names the store, and for a mirror the store it copies, its filter
+and when it was last brought up to date. Change... opens the store window: this machine's
+mirrors, the store on R2 and a box for any store, with what the store in the box is under
+it; Folder... to pick a folder; Open, which opens the chosen store in a new window of the
+viewer and keeps it for the next start; and Delete mirror, which deletes the mirror in the
+box after asking, unless the viewer has it open. Each Run reads the store's manifest first.
+When the store has changed since the views were made (a publish, a merge or a retraction,
+or for a mirror a sync), the views are made again, so a query reads the store as it is when
+it runs (the maintainer, 2026-12-09).
+
+The mirror operations (the maintainer, 2026-12-09; docs/solutions-database.md, "Mirrors"). A
+mirror is a folder that holds the squish cancels of a store that pass a filter, with what
+their movies need; the viewer reads it like any store, with no key and no network. New
+mirror... makes one: of the store open, or for a mirror of the store it copies; by the
+panel's filter, shown to be edited; in a new folder under analysis/mirrors/, or any new or
+empty one. Making it reads the store's rows once, and the folder keeps only those the filter
+passes. A mirror is brought up to date only when the reader asks: Sync, on the store line
+while a mirror is open, adds what its store has gained since, by the mirror's own filter.
+Both run `sc_db.py mirror` in a process of their own, whose output they show as it comes,
+and Stop ends it; a mirror whose sync was stopped holds what it held before. The viewer goes
+on with its queries while a mirror is made, and waits for a Sync of the mirror it reads.
 
 The window has the filter panel on the left (viewer_shared.py, the viewer's), the plot, the
 query box under it and a table of the result's rows. The panel lists the columns of
@@ -37,9 +54,11 @@ values over the rows that pass every filter but its own, and its range over the 
 pass the whole filter; for the push columns, over the pushes that pass, of those rows.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states: along
-a direction, from behind Mario's place (marioZ across, marioX up) to his place, where the tip
-of its head is. How far behind is the Arrow length box times a speed: half of it at start, all
-of it at 1, and at 0 only the heads are drawn (the maintainer, 2026-12-08, who also had the
+a direction, from behind Mario's place to his place, where the tip of its head is. The plot
+shows the level from above: marioX across, -x on the left, and marioZ down, -z at the top
+(the maintainer, 2026-12-09; until then marioZ was across and marioX up). How far behind
+is the Arrow length box times a speed: half of it at start, all of it at 1, and at 0 only
+the heads are drawn (the maintainer, 2026-12-08, who also had the
 arrows end at his place, in a head in place of a dot: until then they went on one unit past
 it). The Arrows buttons choose the
 direction and the speed (the maintainer, 2026-12-08): Facing, at start, draws his facing and
@@ -69,6 +88,7 @@ bitfs-turn and the game's DLL. The first movie of a run that stores no inputs ma
 again with its official build, as long as the run took, and the status line says so.
 """
 import argparse
+import json
 import os
 import queue
 import re
@@ -82,6 +102,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SC_DB = ROOT / "scripts" / "sc_db.py"
+MIRRORS = HERE / "mirrors"  # where New mirror... puts a mirror, unless told another folder
 sys.path.insert(0, str(SC_DB.parent))
 import sc_db  # noqa: E402  (its top imports the standard library only, so it loads before the bootstrap)
 del sys.path[0]
@@ -91,7 +112,7 @@ from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, ArrowSource, F
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
-FACING_COLUMNS = ("marioZ", "marioX", "faceYaw", "fSpd")  # an arrow's across, up, direction and speed under Facing: Mario's facing and forward speed
+FACING_COLUMNS = ("marioZ", "marioX", "faceYaw", "fSpd")  # an arrow's place, down and across (took_plot), its direction and its speed under Facing: Mario's facing and forward speed
 VELOCITY_COLUMNS = ("marioZ", "marioX", "xzYaw", "xzSpeed")  # under Velocity: his velocity over the ground, as the viewer draws a run's
 # What the status line adds under Velocity while rows of a result lack the arrow's direction or speed.
 OLDER_ROWS = ("A row of a run made before these two were stored (2026-12-07) has neither. Facing draws such rows, by Mario's "
@@ -114,7 +135,7 @@ FILTER_GROUPS = [
                              "squishAction", "squishFrame"]),
     ("Place at the squish edge", ["edgeAlong", "edgeOutside", "heightAboveLava", "edgeFacing"]),
     ("Pyramid", ["pyraNormX", "pyraNormY", "pyraNormZ", "xzSum", "probeNormX", "probeNormZ", "framesToSpare"]),
-    ("Approach, leave and fall", ["approach", "boosted", "departureFrame", "leaveAction", "leaveSpeed", "leaveYaw", "leaveCUp", "quickturn",
+    ("Approach, leave and fall", ["approach", "boosted", "departureFrame", "leaveAction", "leaveSpeed", "leaveYaw", "leaveFirstPerson", "quickturn",
                                   "leaveEdgeDistance", "strainBackFrames", "nutLandings", "ceilingStop"]),
     ("Bully pushes", ["pushCount", "pushShortest", "pushLongest", *PUSH_COLUMNS, "placementsPlayed", "probeIndex", "probeDx", "probeDz",
                       "probeSpeed", "probeHeight"]),
@@ -491,12 +512,13 @@ class Queries:
     store's connection, so that the window answers while DuckDB works. Each job puts what it
     found on the results queue, which the window empties; a job that fails puts its error."""
 
-    def __init__(self, cursor, results, files=None, types=None):
+    def __init__(self, store, cursor, results, types=None):
+        self.store = store
         self.cursor = cursor
         self.results = results
-        self.files = files or ([], False)  # the squish cancels' files and whether their rows are the view's (sc_db's view_files)
+        self.files = store.view_files("squish_cancels")  # the squish cancels' files and whether their rows are the view's
         self.types = types or {}  # the view's column types
-        self.listed = {}  # a categorical column's values over all rows, by its query: the store's views do not change in a session
+        self.listed = {}  # a categorical column's values over all rows, by its query, until the store changes
         self.statistics = None
         self.jobs = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -527,6 +549,18 @@ class Queries:
         rows = found.fetchall()
         return names, rows[:TABLE_ROWS], len(rows) > TABLE_ROWS
 
+    def refresh(self, quiet=False):
+        """Makes the views again when the store has changed since they were made (sc_db's
+        Store.refresh): a publish, a merge or a retraction, or a sync of a mirror. Reading
+        the manifest is all it costs when nothing changed: one request to R2. What was found
+        from the views before goes with them, the categorical columns' values and the files'
+        statistics. The window is told, quiet after a Sync, whose own message says so."""
+        if self.store.refresh(self.cursor):
+            self.files = self.store.view_files("squish_cancels")
+            self.listed = {}
+            self.statistics = None
+            self.results.put(("store changed", quiet))
+
     def run(self, sent, facet_queries, plot_columns):
         """A Run: the result's arrows, by plot_columns (FACING_COLUMNS or VELOCITY_COLUMNS),
         and the first rows of what they are drawn for, for the table. A result with more rows
@@ -535,8 +569,9 @@ class Queries:
         again by these, from its sizes. With the plot go the three sizes shown above it: the
         base query's rows (of a binning in the box, the query it bins), the binned result's
         bins, and the bins' size. With the panel's own query, the panel's counts and ranges
-        too."""
+        too. It reads the store as it is: the views are made again first if it has changed."""
         began = time.perf_counter()
+        self.refresh()
         drawn = source = sent
         asked = read_binning(sent)  # a binning in the box, the viewer's or with sizes of the reader's
         names = self._names(sent)
@@ -721,7 +756,7 @@ class DbViewer:
         self.exe = exe
         self.config = config
         self.results = queue.Queue()
-        self.queries = Queries(connection.cursor(), self.results, store.view_files("squish_cancels"), {name: kind for name, kind, _ in columns})
+        self.queries = Queries(store, connection.cursor(), self.results, {name: kind for name, kind, _ in columns})
         self.data = StoreData(columns, names)
         self.panel_query = self.data.query()
         self.result_query = None  # the query of the result the plot and the table show
@@ -736,6 +771,10 @@ class DbViewer:
         self.stopping = False
         self.folder = None
         self.next_store = None  # what the store window opened, for the window that follows this one, and its note
+        self.sync_command = None  # the Sync running, an ScDbCommand
+        self.sync_lines = []  # what it has printed
+        self.mirror_dialog = None  # the New mirror... window, while it is open
+        self.store_changed = False  # the last Run made the views again, and its message says so
 
         self.root = tk.Tk()
         self.root.report_callback_exception = self.callback_failed
@@ -744,11 +783,18 @@ class DbViewer:
         self.status = tk.Label(self.root, text="", anchor="w", justify=tk.LEFT, wraplength=1350)
         self.status.pack(side=tk.BOTTOM, fill=tk.X, padx=6, pady=(0, 4))
         self.status.bind("<Configure>", lambda event: self.status.config(wraplength=max(200, event.width - 8)))  # wrapped at the window's width
-        line = tk.Frame(self.root)  # the store, and Change... for another (the maintainer, 2026-12-05)
+        # The store, Change... for another (the maintainer, 2026-12-05), and the mirror
+        # operations (the maintainer, 2026-12-09); the buttons before the text, which may be long.
+        line = tk.Frame(self.root)
         line.pack(side=tk.TOP, fill=tk.X, padx=6, pady=(4, 2))
         tk.Label(line, text="Store", font=("TkDefaultFont", 9, "bold")).pack(side=tk.LEFT, padx=(0, 8))
-        tk.Button(line, text="Change\u2026", command=self.change_store).pack(side=tk.LEFT, padx=(0, 10))  # before the text, which may run off
-        tk.Label(line, text=describe_store(store), anchor="w").pack(side=tk.LEFT)
+        tk.Button(line, text="Change\u2026", command=lambda: self.change_store()).pack(side=tk.LEFT, padx=(0, 6))
+        tk.Button(line, text="New mirror\u2026", command=self.new_mirror).pack(side=tk.LEFT, padx=(0, 6))
+        self.sync_button = tk.Button(line, text="Sync", width=6, command=self.sync, state=tk.NORMAL if is_mirror(store) else tk.DISABLED)
+        self.sync_button.pack(side=tk.LEFT, padx=(0, 10))
+        self.store_label = tk.Label(line, text=describe_store(store), anchor="w", justify=tk.LEFT)
+        self.store_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.store_label.bind("<Configure>", lambda event: self.store_label.config(wraplength=max(200, event.width - 8)))
         outer = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
         outer.pack(fill=tk.BOTH, expand=True)
         self.panel = FilterPanel(outer, self.data, self.panel_changed, FILTER_GROUPS)
@@ -843,6 +889,11 @@ class DbViewer:
 
     def run_window(self):
         self.root.mainloop()
+        # The window is closed. A Sync or a mirror being made would go on with nobody to see
+        # it end: it is stopped, and the mirror holds what it held before it.
+        for command in (self.sync_command, self.mirror_dialog and self.mirror_dialog.command):
+            if command is not None:
+                command.stop()
 
     # --- the query box
 
@@ -899,6 +950,9 @@ class DbViewer:
     def run(self):
         if self.busy:
             return
+        if self.sync_command is not None:
+            self.say("The mirror is being brought up to date: Run once that has ended, or Stop it.", error=True)
+            return
         query = self.stripped(self.box_text())
         if not query:
             self.say("The query box is empty.", error=True)
@@ -952,9 +1006,9 @@ class DbViewer:
         them; with Autoscale, the axes fitted to them."""
         self.plot = (columns, arrays, binning)
         self.show_sizes(sizes)
-        self.axes.set_xlabel(columns[0])
-        self.axes.set_ylabel(columns[1])
-        self.arrows.draw(arrays["z"], arrays["x"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(),
+        self.axes.set_xlabel(columns[1])  # the level from above: marioX across, marioZ down (Arrows)
+        self.axes.set_ylabel(columns[0])
+        self.arrows.draw(arrays["x"], arrays["z"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(),
                          self.arrow_length.value)
         if self.autoscale.get():
             self.toolbar.update()  # the toolbar's Home goes back to this view
@@ -968,7 +1022,7 @@ class DbViewer:
         if self.plot is None:
             return
         arrays = self.plot[1]
-        self.arrows.draw(arrays["z"], arrays["x"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(), length)
+        self.arrows.draw(arrays["x"], arrays["z"], arrays["yaw"], arrays["spd"], ARROW_COLOUR, self.autoscale.get(), length)
         if self.autoscale.get():
             self.toolbar.update()
         self.canvas.draw_idle()
@@ -1003,7 +1057,9 @@ class DbViewer:
         self.run_button.config(state=self.tk.NORMAL)
         self.arrow_source.enable(True)
         velocity = self.arrow_source.velocity  # the choice the Run drew by: the buttons waited for it
-        text = f"The query took {seconds:.2f} s."
+        text = ("The store had changed since the last query, so the views were made again and the query read it as it is now. "
+                if self.store_changed else "") + f"The query took {seconds:.2f} s."
+        self.store_changed = False
         if undrawn:
             text += f" {plural(undrawn, 'row')} of the result {'is' if undrawn == 1 else 'are'} not drawn." + (f" {OLDER_ROWS}" if velocity else "")
         box = self.stripped(self.box_text())
@@ -1030,9 +1086,16 @@ class DbViewer:
 
     def took_error(self, message):
         self.busy = False
+        self.store_changed = False
         self.run_button.config(state=self.tk.NORMAL)
         self.arrow_source.enable(True)
         self.say(message, error=True)
+
+    def took_store_changed(self, quiet):
+        """The views were made again, the store having changed (Queries.refresh): the store
+        line says what it is now, and unless quiet the Run's message says why."""
+        self.store_label.config(text=describe_store(self.store))
+        self.store_changed = not quiet
 
     # --- the table
 
@@ -1060,8 +1123,9 @@ class DbViewer:
         lists the rows of the arrow nearest it, and busy turns the second away. matplotlib
         sends a pick event for a turn of the mouse wheel too, which lists nothing."""
         mouse = event.mouseevent
-        if mouse.name != "button_press_event" or self.toolbar.mode or self.busy or self.plot is None or mouse.x is None:
-            return  # the wheel, zooming or panning, or a query running
+        if (mouse.name != "button_press_event" or self.toolbar.mode or self.busy or self.sync_command is not None or self.plot is None
+                or mouse.x is None):
+            return  # the wheel, zooming or panning, or a query or a Sync running
         columns, arrays, binning = self.plot
         i = self.arrows.nearest(mouse)
         if i is None:
@@ -1129,6 +1193,9 @@ class DbViewer:
         if self.exporting:
             self.say("Movies are being made already; Stop ends them.", error=True)
             return
+        if self.sync_command is not None:
+            self.say("The mirror is being brought up to date: the movies can be made once that has ended.", error=True)
+            return
         exe = self.exe or sc_db.default_exe()
         if not exe.exists():
             self.say(f"No bitfs-turn at {exe}. A movie is played in the game and checked, so it needs bitfs-turn and the "
@@ -1154,7 +1221,9 @@ class DbViewer:
         command = (["--store", self.store.location] + (["--exe", str(self.exe)] if self.exe else [])
                    + (["--config", str(self.config)] if self.config else []))
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-        connection = self.store.connect()  # this thread's own, for the rows of the movies' runs
+        # This thread's own connection, for the rows of the movies' runs, from a store of its
+        # own: the window's keeps the manifest its views were made from (Queries.refresh).
+        connection = sc_db.open_store(self.store.location).connect()
         runs = {}
         for i, (run, ordinal) in enumerate(pairs):
             if self.stopping:
@@ -1200,9 +1269,11 @@ class DbViewer:
 
     # --- the store
 
-    def change_store(self):
+    def change_store(self, location=None):
         """Change...: the store window, and on the store it opens a new window of the viewer in
-        this one's place. Not while a query runs or movies are made, which would be left
+        this one's place. With a location, the mirror New mirror... made, the store window
+        opens it at once and stays only when it cannot be opened. Not while a query runs,
+        movies are made, or a mirror is made or brought up to date, which would be left
         running unseen."""
         if self.exporting:
             self.say("Movies are being made: Stop ends them, and then the store can be changed.", error=True)
@@ -1210,7 +1281,15 @@ class DbViewer:
         if self.busy:
             self.say("A query is running: the store can be changed once it has finished.", error=True)
             return
-        chosen = StoreDialog(self.root, self.store.location)
+        if self.sync_command is not None:
+            self.say("The mirror is being brought up to date: the store can be changed once that has ended, or Stop it.", error=True)
+            return
+        if self.mirror_dialog is not None and self.mirror_dialog.command is not None:
+            self.say("A mirror is being made: the store can be changed once that has ended, or Stop it in its window.", error=True)
+            self.mirror_dialog.window.lift()
+            return
+        chosen = StoreDialog(self.root, location or self.store.location, open_now=location is not None, keep=True,
+                             current=self.store.location)
         if chosen.opened is None:
             return
         self.next_store = (chosen.opened, chosen.note)
@@ -1218,6 +1297,67 @@ class DbViewer:
         for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):  # the timers, which would fire in the next window
             self.root.after_cancel(job)
         self.root.destroy()
+
+    # --- the mirrors
+
+    def new_mirror(self):
+        """New mirror...: the window that makes a mirror (MirrorDialog), one at a time. Of the
+        store open, or for a mirror of the store it copies, the other offered beside it; by the
+        panel's filter. Open it, in that window, opens the mirror made in this one's place."""
+        if self.mirror_dialog is not None and not self.mirror_dialog.closed:
+            self.mirror_dialog.window.lift()
+            return
+        copied = self.store.opened.get("mirrorOf")
+        sources = sc_db.listed_once([copied or self.store.location, self.store.location])
+        self.mirror_dialog = MirrorDialog(self.root, sources, "\nAND ".join(self.data.conditions()), self.change_store)
+
+    def sync(self):
+        """Sync, on the store line of a mirror (the maintainer, 2026-12-09): brings the mirror
+        up to date with its store by its own filter, with `sc_db.py mirror <folder>` in a
+        process of its own (ScDbCommand). The button reads Stop meanwhile, and ends it. Each
+        line it prints goes on the status line as it comes. Queries and movies wait for it,
+        since it may delete files the views read: the files of the runs table that a merge of
+        the store replaced. The views are made again after it."""
+        if self.sync_command is not None:
+            self.sync_command.stop()
+            return
+        if self.exporting:
+            self.say("Movies are being made: Stop ends them, and then the mirror can be brought up to date.", error=True)
+            return
+        if self.busy:
+            self.say("A query is running: the mirror can be brought up to date once it has finished.", error=True)
+            return
+        self.sync_command = ScDbCommand(["mirror", self.store.location])
+        self.sync_lines = []
+        self.sync_button.config(text="Stop")
+        self.run_button.config(state=self.tk.DISABLED)
+        self.arrow_source.enable(False)
+        self.say(f"Bringing the mirror up to date with {self.store.opened.get('mirrorOf')}...")
+        self.root.after(100, self.poll_sync)
+
+    def poll_sync(self):
+        """What the Sync has printed since, on the status line; and its end."""
+        lines, code = self.sync_command.take()
+        self.sync_lines += lines
+        if lines:
+            self.say(f"Bringing the mirror up to date: {lines[-1]}")
+        if code is None:
+            self.root.after(100, self.poll_sync)
+            return
+        stopped = self.sync_command.stopped
+        self.sync_command = None
+        self.sync_button.config(text="Sync")
+        self.run_button.config(state=self.tk.NORMAL)
+        self.arrow_source.enable(True)
+        last = self.sync_lines[-1] if self.sync_lines else ""
+        if stopped:
+            self.say("Sync stopped. The mirror holds what it held before it; Sync brings it up to date.", error=True)
+        elif code == 0:
+            self.say(f"{last[:1].upper()}{last[1:]}. Run reads the mirror as it is now.")
+        else:
+            self.say(f"The sync ended with an error, and the mirror holds what it held before it:\n{ScDbCommand.why(self.sync_lines)}",
+                     error=True)
+        self.queries.submit(self.queries.refresh, True)
 
     # --- the rest
 
@@ -1245,7 +1385,7 @@ def view_columns(store, connection):
     the store's schema.json. The push columns (PUSH_COLUMNS) follow pushLongest, with the
     pushes' other columns, and are ranges, each of the type of its column in the table of
     pushes."""
-    schema = store.schema()
+    schema = store.opened_schema  # the one the views were made from (sc_db's make_views)
     categorical = ({c["name"] for c in schema["tables"].get("squish_cancels", []) if c.get("categorical")}
                    | {name for name, _, _, _, flag in sc_db.TABLES["squish_cancels"] if flag} | set(sc_db.SETUP_COLUMNS))
     named = {f"{column}Name" for column in sc_db.NAMED_COLUMNS}
@@ -1262,23 +1402,26 @@ def view_columns(store, connection):
 
 # ------------------------------------------------------------------------- the store window
 
-STORE_HELP = ("The store the viewer reads: a folder, a mirror made by sc_db.py mirror or a store of your own, "
-              "or the store on R2, which needs your key. The store opened here is the one in this box at the "
+STORE_HELP = ("The store the viewer reads: a folder, a mirror made by New mirror... or sc_db.py mirror or a store of "
+              "your own, or the store on R2, which needs your key. The store opened here is the one in this box at the "
               "viewer's next start.")
 
 
 class StoreDialog:
     """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
-    whose box takes a location typed in too, Folder... to pick a folder, and Open. Open opens
-    the store on a thread of its own, so that the window answers meanwhile, and says why when
-    the store cannot be opened. The store Open opened is kept in this machine's settings, for
-    the next start. With no master the window is the viewer's first, and it waits for the
-    reader like the others, with the store it is given in its box (the maintainer, 2026-12-05:
-    a first window that opened its store at once closed before he could choose). open_now
-    opens that store at once, for --store, and the window then stays only when that fails.
-    opened is what open_viewed gave, or None when the window was closed."""
+    whose box takes a location typed in too, what the store in the box is under it, Folder...
+    to pick a folder, Open, and Delete mirror (the maintainer, 2026-12-09). Open opens the
+    store on a thread of its own, so that the window answers meanwhile, and says why when the
+    store cannot be opened. The store Open opened is kept in this machine's settings, for the
+    next start. With no master the window is the viewer's first, and it waits for the reader
+    like the others, with the store it is given in its box (the maintainer, 2026-12-05: a
+    first window that opened its store at once closed before he could choose). open_now opens
+    that store at once, for --store and for a mirror just made, and the window then stays
+    only when that fails; keep keeps that store for the next start too, as for the mirror.
+    current is the store the viewer has open, which Delete mirror refuses. opened is what
+    open_viewed gave, or None when the window was closed."""
 
-    def __init__(self, master, location, open_now=False):
+    def __init__(self, master, location, open_now=False, keep=False, current=None):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
@@ -1286,6 +1429,7 @@ class StoreDialog:
         self.note = None  # what the viewer says first: that the choice could not be kept
         self.closed = False
         self.opening = False
+        self.current = current
         self.found = queue.Queue()
         self.window = tk.Tk() if master is None else tk.Toplevel(master)
         self.window.title("TASFW solutions database: the store")
@@ -1296,23 +1440,29 @@ class StoreDialog:
         line = tk.Frame(frame)
         line.pack(fill=tk.X, pady=(10, 0))
         self.location = tk.StringVar(value=location)
-        box = ttk.Combobox(line, textvariable=self.location, values=known_stores(location), width=80)
-        box.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.box = ttk.Combobox(line, textvariable=self.location, values=known_stores(location), width=80)
+        self.box.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Button(line, text="Folder\u2026", command=self.browse).pack(side=tk.LEFT, padx=(6, 0))
+        self.about = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=640, fg="gray25")
+        self.about.pack(fill=tk.X, pady=(6, 0))
         self.message = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=640)
         self.message.pack(fill=tk.X, pady=(10, 0))
         buttons = tk.Frame(frame)
         buttons.pack(fill=tk.X, pady=(10, 0))
+        self.delete_button = tk.Button(buttons, text="Delete mirror", command=self.delete, state=tk.DISABLED)
+        self.delete_button.pack(side=tk.LEFT)
         tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
         self.open_button = tk.Button(buttons, text="Open", width=10, command=self.open)
         self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
         self.window.bind("<Return>", lambda event: self.open())
         self.window.bind("<Escape>", lambda event: self.close())
+        self.location.trace_add("write", lambda *changed: self.describe())
+        self.describe()
         self.place(master)
         if open_now:
-            self.start(location, chosen=False)
+            self.start(location, chosen=keep)
         if master is None:
-            box.focus_set()
+            self.box.focus_set()
             self.window.mainloop()
             return
         self.window.transient(master)
@@ -1321,7 +1471,7 @@ class StoreDialog:
             self.window.grab_set()
         except tk.TclError:
             pass
-        box.focus_set()
+        self.box.focus_set()
         master.wait_window(self.window)
 
     def place(self, master):
@@ -1382,12 +1532,256 @@ class StoreDialog:
         self.opened = found
         self.close()
 
+    def describe(self):
+        """What the store in the box is, under it, read from its manifest for a folder: a
+        mirror, of what and by which filter, or a store of its own. Nothing is read from R2.
+        Delete mirror is offered for a mirror."""
+        manifest = folder_manifest(self.location.get().strip())
+        about = describe_mirror(manifest) if manifest is not None else None
+        self.about.config(text="" if manifest is None else f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder.")
+        self.delete_button.config(state=self.tk.NORMAL if about else self.tk.DISABLED)
+
+    def delete(self):
+        """Delete mirror: deletes the mirror in the box after asking, with how many files and
+        bytes it has, by sc_db's remove_mirror, which leaves the store it copies alone and
+        takes it off this machine's list. Not the store the viewer has open, whose files it
+        reads."""
+        from tkinter import messagebox
+        location = self.location.get().strip()
+        manifest = folder_manifest(location)
+        if not manifest or not manifest.get("mirrorOf"):
+            self.show("The box names no mirror.", error=True)
+            return
+        target = sc_db.FolderStore(location)
+        if self.current and same_folder(target.location, self.current):
+            self.show("The viewer has this mirror open. Open another store first, and then it can be deleted.", error=True)
+            return
+        files = sc_db.mirror_files(target)
+        size = sum(path.stat().st_size for path in files)
+        if not messagebox.askyesno("Delete the mirror?", f"Delete the mirror at {target.location}, of {manifest['mirrorOf']}: "
+                                   f"{len(files):,} files, {size:,} bytes? The store it copies is not touched.", parent=self.window):
+            return
+        try:
+            count, size, stays = sc_db.remove_mirror(target)
+        except SystemExit as stop:
+            self.show(sc_db.redact(str(stop.code)), error=True)
+            return
+        self.box.config(values=known_stores(self.current or ""))
+        self.location.set(self.current or "")
+        self.show(f"Deleted the mirror at {target.location}: {count:,} files, {size:,} bytes"
+                  + ("; the folder stays, since it holds files that are not the mirror's." if stays else "."))
+
     def show(self, text, error=False):
         self.message.config(text=text, fg="firebrick" if error else "black")
 
     def close(self):
         self.closed = True
         self.window.destroy()
+
+
+# ------------------------------------------------------------------------ the new mirror window
+
+MIRROR_HELP = ("A mirror is a folder that holds the squish cancels of a store that pass a filter, with what their movies "
+               "need. The viewer reads it like any store, with no key and no network. Making it reads the store's rows "
+               "once, and the folder keeps only those the filter passes. It is brought up to date only when you ask: Sync, "
+               "on the store line while the mirror is open, adds what the store has gained since, by the mirror's own "
+               "filter.")
+
+
+class MirrorDialog:
+    """New mirror... (the maintainer, 2026-12-09): makes a mirror of a store by a filter, with
+    `sc_db.py mirror` in a process of its own (ScDbCommand), whose output it shows as it
+    comes. The store starts as the first of sources; the filter as the panel's, a condition
+    on squish_cancels, which can be edited, and which is given to sc_db even when empty, so
+    that a folder that holds a mirror by another filter is refused; the folder as a new one
+    under analysis/mirrors/. The window does not hold the viewer up: its queries go on while
+    the mirror is made. Stop ends the process. The folder then holds a mirror with what it
+    held before that sync, nothing for a new one, and Make with the same store, filter and
+    folder brings it up to date. Open it hands the mirror made to on_open, which opens it in
+    the viewer."""
+
+    def __init__(self, master, sources, where, on_open):
+        import tkinter as tk
+        from tkinter import ttk
+        self.tk = tk
+        self.on_open = on_open
+        self.command = None  # the ScDbCommand running
+        self.folder_asked = None  # the folder it makes the mirror in
+        self.made = None  # the mirror's folder, once it is made
+        self.closed = False
+        self.window = tk.Toplevel(master)
+        self.window.title("TASFW solutions database: a new mirror")
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        frame = tk.Frame(self.window, padx=12, pady=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(frame, text=MIRROR_HELP, justify=tk.LEFT, anchor="w", wraplength=760).pack(fill=tk.X)
+        grid = tk.Frame(frame)
+        grid.pack(fill=tk.X, pady=(10, 0))
+        grid.columnconfigure(1, weight=1)
+        tk.Label(grid, text="Of the store").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.source = tk.StringVar(value=sources[0])
+        ttk.Combobox(grid, textvariable=self.source, values=sources, width=90).grid(row=0, column=1, columnspan=2, sticky="ew")
+        tk.Label(grid, text="In the folder").grid(row=1, column=0, sticky="w", padx=(0, 8), pady=(6, 0))
+        self.folder = tk.StringVar(value=str(MIRRORS / time.strftime("%Y%m%d-%H%M%S")))
+        tk.Entry(grid, textvariable=self.folder).grid(row=1, column=1, sticky="ew", pady=(6, 0))
+        tk.Button(grid, text="Folder…", command=self.browse).grid(row=1, column=2, padx=(6, 0), pady=(6, 0))
+        tk.Label(frame, text="By the filter, a condition on squish_cancels: the panel's to begin with. With none, the mirror has "
+                             "every squish cancel of the store.", justify=tk.LEFT, anchor="w", wraplength=760).pack(fill=tk.X, pady=(10, 2))
+        self.filter = tk.Text(frame, height=5, font="TkFixedFont", wrap=tk.NONE, undo=True)
+        self.filter.insert("1.0", where)
+        self.filter.pack(fill=tk.X)
+        tk.Label(frame, text="What it does", font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill=tk.X, pady=(10, 2))
+        lines = tk.Frame(frame)
+        lines.pack(fill=tk.BOTH, expand=True)
+        self.output = tk.Text(lines, height=10, wrap=tk.WORD, state=tk.DISABLED)
+        down = ttk.Scrollbar(lines, orient=tk.VERTICAL, command=self.output.yview)
+        self.output.configure(yscrollcommand=down.set)
+        down.pack(side=tk.RIGHT, fill=tk.Y)
+        self.output.pack(fill=tk.BOTH, expand=True)
+        self.message = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=760)
+        self.message.pack(fill=tk.X, pady=(8, 0))
+        buttons = tk.Frame(frame)
+        buttons.pack(fill=tk.X, pady=(8, 0))
+        tk.Button(buttons, text="Close", width=10, command=self.close).pack(side=tk.RIGHT)
+        self.open_button = tk.Button(buttons, text="Open it", width=10, command=self.open_made, state=tk.DISABLED)
+        self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.stop_button = tk.Button(buttons, text="Stop", width=10, command=self.stop, state=tk.DISABLED)
+        self.stop_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.make_button = tk.Button(buttons, text="Make", width=10, command=self.make)
+        self.make_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.window.bind("<Escape>", lambda event: self.close())
+        self.window.transient(master)
+        self.window.update_idletasks()
+        x = master.winfo_rootx() + (master.winfo_width() - self.window.winfo_reqwidth()) // 2
+        y = master.winfo_rooty() + (master.winfo_height() - self.window.winfo_reqheight()) // 3
+        self.window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    def browse(self):
+        from tkinter import filedialog
+        start = MIRRORS if MIRRORS.is_dir() else ROOT
+        folder = filedialog.askdirectory(parent=self.window, title="The mirror's folder: a new one or an empty one",
+                                         initialdir=str(start), mustexist=False)
+        if folder:
+            self.folder.set(str(Path(folder)))
+
+    def make(self):
+        if self.command is not None:
+            return
+        source, folder = self.source.get().strip(), self.folder.get().strip()
+        if not source or not folder:
+            self.show("Name the store to mirror and the folder to make the mirror in.", error=True)
+            return
+        self.folder_asked = str(Path(folder).resolve())
+        self.made = None
+        self.output.config(state=self.tk.NORMAL)
+        self.output.delete("1.0", self.tk.END)
+        self.output.config(state=self.tk.DISABLED)
+        self.command = ScDbCommand(["mirror", self.folder_asked, "--store", source, "--where", self.filter.get("1.0", "end-1c").strip()])
+        self.make_button.config(state=self.tk.DISABLED)
+        self.stop_button.config(state=self.tk.NORMAL)
+        self.open_button.config(state=self.tk.DISABLED)
+        self.show(f"Making the mirror of {source} in {self.folder_asked}...")
+        self.window.after(100, self.poll)
+
+    def poll(self):
+        """What sc_db has printed since, in the window; and its end."""
+        if self.closed:
+            return
+        lines, code = self.command.take()
+        if lines:
+            self.output.config(state=self.tk.NORMAL)
+            self.output.insert(self.tk.END, "".join(line + "\n" for line in lines))
+            self.output.see(self.tk.END)
+            self.output.config(state=self.tk.DISABLED)
+        if code is None:
+            self.window.after(100, self.poll)
+            return
+        stopped = self.command.stopped
+        self.command = None
+        self.make_button.config(state=self.tk.NORMAL)
+        self.stop_button.config(state=self.tk.DISABLED)
+        if stopped:
+            self.show("Stopped. The folder holds the mirror with what it held before this sync, nothing if it is new. Make, with "
+                      "the same store, filter and folder, brings it up to date.", error=True)
+        elif code == 0:
+            self.made = self.folder_asked
+            self.open_button.config(state=self.tk.NORMAL)
+            self.show("The mirror is made. Open it opens it in the viewer; the store window lists it too.")
+        else:
+            self.show("The mirror was not made: the end of what it printed, above, says why.", error=True)
+
+    def stop(self):
+        if self.command is not None:
+            self.command.stop()
+
+    def open_made(self):
+        folder = self.made
+        self.closed = True
+        self.window.destroy()
+        self.on_open(folder)
+
+    def close(self):
+        """Close: while a mirror is being made, only after asking, and the making is stopped."""
+        from tkinter import messagebox
+        if self.command is not None:
+            if not messagebox.askyesno("A mirror is being made", "Stop making the mirror, and close?", parent=self.window):
+                return
+            self.command.stop()
+            self.command = None
+        self.closed = True
+        self.window.destroy()
+
+    def show(self, text, error=False):
+        self.message.config(text=text, fg="firebrick" if error else "black")
+
+
+class ScDbCommand:
+    """An sc_db.py command in a process of its own, for the mirror operations: its output, line
+    by line as it comes, and how it ended. Its output goes to a pipe, so the console's Python
+    runs it (console_python), with no window of its own. It is given no input, so a question
+    it asks is answered no. stop ends the process at once: a sync changes a mirror's manifest
+    only at its end, so a mirror whose sync is stopped holds what it held before, and the next
+    sync removes the files the stopped one left (docs/solutions-database.md, "Mirrors")."""
+
+    def __init__(self, arguments):
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        self.stopped = False
+        self.lines = queue.Queue()
+        self.process = subprocess.Popen([str(console_python()), "-u", str(SC_DB)] + arguments, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                        errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), **flags)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            self.lines.put(sc_db.redact(line.rstrip("\r\n")))
+        self.lines.put(None)  # the output has ended
+
+    def take(self):
+        """The lines printed since the last call, and once the output has ended the exit
+        code, else None."""
+        found = []
+        while True:
+            try:
+                line = self.lines.get_nowait()
+            except queue.Empty:
+                return found, None
+            if line is None:
+                return found, self.process.wait()
+            found.append(line)
+
+    def stop(self):
+        self.stopped = True
+        if self.process.poll() is None:
+            self.process.terminate()
+
+    @staticmethod
+    def why(lines):
+        """The end of a failed command's output that says why it failed: from its last line
+        that begins a refusal or a traceback, since DuckDB's errors take several lines, else
+        its last line."""
+        begins = [i for i, line in enumerate(lines) if line.startswith(("refused:", "Traceback"))]
+        return "\n".join(lines[begins[-1]:] if begins else lines[-1:])
 
 
 def open_viewed(location):
@@ -1418,22 +1812,49 @@ def known_stores(current):
 
 
 def describe_store(store):
-    """The store line's text: where the store is, and for a mirror the store it copies, what
-    of it when not all, and when it was last brought up to date."""
-    manifest = getattr(store, "opened", None) or store.manifest()
+    """The store line's text: where the store is, and for a mirror what describe_mirror says,
+    from the manifest the views were made from."""
+    about = describe_mirror(store.opened)
+    return f"{store.location}: {about}" if about else store.location
+
+
+def describe_mirror(manifest):
+    """A mirror in words, from its manifest: the store it copies, its filter and when it was
+    last brought up to date. None for a store of its own. A mirror made by an sc_db.py from
+    before 2026-12-09 copied whole files of its store and cannot be brought up to date by a
+    filter, and the text says so."""
     source = manifest.get("mirrorOf")
     if not source:
-        return store.location
-    parts = []
-    setups = manifest.get("mirrorSetups") or []
-    if setups:
-        parts.append(("setups " if len(setups) > 1 else "setup ") + ", ".join(setups))
-    if manifest.get("mirrorTables"):
-        parts.append("tables " + ", ".join(manifest["mirrorTables"]))
-    only = f" ({'; '.join(parts)} only)" if parts else ""
+        return None
+    if "mirrorRuns" not in manifest:
+        return (f"a mirror of {source} made by an sc_db.py from before 2026-12-09, which Sync cannot bring up to date: delete it "
+                "in the store window (Change...) and make it again with New mirror...")
     at = manifest.get("mirroredAt") or ""
-    when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ""
-    return f"{store.location}: a mirror of {source}{only}{when}"
+    when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ", not brought up to date yet: Sync does it"
+    return f"a mirror of {source}, of {' '.join(sc_db.describe_filter(manifest.get('mirrorFilter') or '').split())}{when}"
+
+
+def is_mirror(store):
+    return bool(store.opened.get("mirrorOf"))
+
+
+def folder_manifest(location):
+    """The manifest of the store in a folder, or None: for a store on R2, which is not read
+    here, and for a folder with no store in it."""
+    if not location or "://" in location:
+        return None
+    try:
+        manifest = json.loads((Path(location) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return manifest if isinstance(manifest, dict) else None
+
+
+def same_folder(first, second):
+    """Two names of one folder; a store on R2 is no folder."""
+    def name(location):
+        return os.path.normcase(os.path.normpath(os.path.abspath(location))) if "://" not in location else location
+    return name(first) == name(second)
 
 
 def console_python():

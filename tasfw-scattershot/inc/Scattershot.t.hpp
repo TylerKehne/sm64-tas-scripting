@@ -151,7 +151,16 @@ void Scattershot<TState, TResource, TMetricScript, TOutputState>::OpenCsv()
     auto now = std::chrono::system_clock::now();
     long long startTime = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
 
-    CsvFileName = config.CsvOutputDirectory + "csv_" + std::to_string(startTime) + ".csv";
+    // The CSV is named after the second the search started. Two searches of one run can start
+    // in the same second, when the first ends within it, and opening the first one's file would
+    // empty it. So when a file of the name exists, _2, _3 and so on is added to the name
+    // (ROADMAP 4.51). If the check itself fails, the name counts as free; the open below
+    // reports its own failure.
+    std::string prefix = config.CsvOutputDirectory + "csv_" + std::to_string(startTime);
+    CsvFileName = prefix + ".csv";
+    std::error_code error;
+    for (int n = 2; std::filesystem::exists(CsvFileName, error); n++)
+        CsvFileName = prefix + "_" + std::to_string(n) + ".csv";
     Csv = std::ofstream(CsvFileName);
 
     if (!Csv.fail())

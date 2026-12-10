@@ -87,7 +87,12 @@ What the maintainer asked for (2026-12-03):
   column's smallest and largest value in the block, so a reader skips a block that cannot
   hold what a filter asks for.
 - **Scan**: reading a column for every row, because nothing lets the reader skip any.
-- **Mirror**: a reader's own copy of the store's files on a local disk.
+- **Mirror**: a folder on a reader's disk that holds the squish cancels of a store that
+  pass a filter, with what their movies need (the maintainer, 2026-12-09). Until that day
+  a mirror was a copy of the store's files, whole or of some setups.
+- **Sync (of a mirror)**: bringing a mirror up to date with its store, by the mirror's own
+  filter: the rows of the runs the store has gained since, less those of its retracted
+  runs and the rows that newer copies replaced. Only the reader starts one ("Mirrors").
 
 ## What was measured
 
@@ -1012,7 +1017,7 @@ Three things follow from the file being gone:
 - The squish cancels `publish` left out as duplicates are removed with the file. Each is
   in the store as another row, with that row's inputs ("One copy of each squish cancel").
 - A run is published to one store. A second `publish` of it, to another store, is refused
-  because the file is gone; `mirror` copies a store.
+  because the file is gone; a mirror copies from a store what passes its filter.
 
 ## The design
 
@@ -1052,8 +1057,25 @@ when and why ("A run"); the rows that a copy with values in more columns replace
 of that copy and when (`replacedRows`, "Duplicates"); and the files a merge replaced, each
 with when. A replaced file
 stays in the store for 24 hours, so that a reader whose session opened the store before
-the merge, or a mirror that read the manifest before it, still finds it. A merge run after
-that time deletes it.
+the merge, or a sync of a mirror that read the manifest before it, still finds it. A merge
+run after that time deletes it.
+
+A merge does two kinds of work, kept apart (the maintainer, 2026-12-09). It combines a
+folder's small files, those under half the size it writes (1 GB), into large sorted ones.
+And it writes again, on its own, a file that is not among them and holds rows to drop: a
+retracted run's, replaced rows, or a column dropped from its table. A file written again
+on its own holds only runs it held before. A mirror has checked those runs already, so a
+sync does not read the file ("Mirrors"). Combined with other files, it would hold their
+runs too, and a sync would read the whole of it for the new ones. Small files that add up
+to more than half a gigabyte become files of half a gigabyte to 1 GB each, which later
+merges leave alone, so the next merge combines only what was published since and what was
+left small. A written file can come out a little smaller than the files it was made from,
+most where rows were dropped: in a test on a folder with the store's own rows, 1.5%
+smaller with no row dropped, and 7.7% smaller with 5.9% of the rows dropped. One that
+comes out under half a gigabyte is combined again by the next merge. Small files that add
+up to less than half a gigabyte become one small file, which each merge combines again
+with what was published since, as it did for the 99 MB of the store on R2 on 2026-12-09.
+The next sync of a mirror then reads the new runs' rows out of that one file.
 
 The manifest and `schema.json` are written only if nobody changed them since they were
 read: R2 takes a condition on a write, the file's version as it was read. A publish whose
@@ -1065,17 +1087,101 @@ be run again, since its check for duplicates did not see the other run's rows
 file is written only where there is no
 file of its name, so no upload replaces a file a reader may be reading.
 
-A mirror is a store in a folder whose manifest names the store it copies (`mirrorOf`).
-It is only read: `publish`, `merge` and `retract` refuse it. Its manifest also says when
-it was last brought up to date (`mirroredAt`), and what it holds of the store when not all
-(`mirrorSetups`, `mirrorTables`). The folders of a machine's mirrors are listed in a
-settings file of the user's there, and a `publish` from that machine brings the mirrors of
-the store it published to up to date (the maintainer, 2026-12-05: a publish goes to the
-store and to its mirrors).
+A mirror is a store in a folder whose manifest names the store it copies (`mirrorOf`) and
+the filter it was made with (`mirrorFilter`). It is only read: `publish`, `merge` and
+`retract` refuse it ("Mirrors" below).
 
 A run's hand-overs are kept for every run, as the solutions file the stage read. A rerun
 needs them, and anyone can go on from them. Runs that start from the same hand-overs
 share one file.
+
+### Mirrors
+
+The maintainer's workflow (2026-12-09). A query on R2 always reads the store as it is. A
+reader seldom works on R2 itself: they keep mirrors on their own disk, each with the
+squish cancels that pass a filter, and work on those. A mirror is brought up to date from the app
+or with `sc_db.py mirror`, by the filter it was made with, and never by itself. A machine
+can have several mirrors, of different filters, and a mirror can be deleted. A publish goes
+to the store alone, and the reader brings their mirrors up to date when they want. His
+concern was that making a mirror might download the whole store. Before that day a mirror
+copied the store's files, all of them or those of some setups, and a publish from the
+machine brought its mirrors up to date (the maintainer, 2026-12-05); both are gone.
+
+**What a mirror holds.** The squish cancels that pass its filter, in files of its own,
+`squish_cancels/<setup folder>/part-mirror-<time>-<6 hex digits>.parquet`: one for each
+setup at each sync that added rows to it. The input trees of those rows' runs, in
+`inputs/part-mirror-...parquet`, each cut to the nodes the rows' inputs go through, from
+their last frames up to the root, so a movie is made from the mirror alone. The store's
+files of the runs table and the table of pushes, whole: they are small. `schema.json`, and
+the configs of the runs it has rows of. Not the runs' hand-overs: a push (`m64 --push`) and
+a rerun read a run's hand-overs from the store the first time they need them, and keep
+them in the mirror. A movie of a row whose run stores its inputs needs neither. A run's
+hand-overs were 1.6 MB on 2026-12-09, and a mirror of R2 with 706 squish cancels of 25
+runs was 40 MB with them and 0.56 MB without. Making movies is a common workflow, and it
+has to be fast (the maintainer, 2026-12-09). Measured that day on a row of that mirror,
+the same movie byte for byte: 0.50 s from the mirror and 2.9 s from R2. The first push
+played for any row of a run fetches the run's hand-overs: it took 1.04 s, and later ones
+0.60 s. The hand-overs are fetched on first use because they do not touch a movie: the
+agent's reading of that
+requirement, which the maintainer gave when asked whether to copy them at every sync.
+
+Its manifest lists those files, the store's retracted runs as they were at the last sync,
+and a list of replaced rows of its own (below). It also says when the mirror was made
+(`madeAt`) and last brought up to date (`mirroredAt`), and which of the store's runs it
+has checked (`mirrorRuns`), with rows or without.
+
+**A sync.** A sync reads the store's manifest and takes the runs the mirror has not
+checked, less the retracted ones. The store's manifest names the runs in each of its
+files, so the sync reads only the files that hold such a run. DuckDB reads those files
+through the store's view, with its rows kept as the view keeps them, and only the new
+runs' rows that pass the filter go into the mirror's new file. It reads only the columns
+and the parts of the files it needs: for a filter on the setup, nothing of another
+setup's files; for `fSpd >= 25` on R2, 27 MB of the store's 99 MB file of squish cancels.
+It writes the rows to the disk as it reads them, with DuckDB's memory held to 1 GB, four
+threads, and a folder to spill to, so the disk never holds more than the mirror. Uncapped,
+DuckDB took 2.6 GB of memory for ten copies of the store's file; capped so, about 600 MB
+for 1, 10 and 40 copies alike (ROADMAP 4.7). Then it finds the rows of the mirror that the
+new runs replaced: the store keeps one copy of each squish cancel of a setup, so a new
+run's row with the state of a row the mirror holds is the copy that replaced it
+("Duplicates"). That holds whether or not the new copy passes the filter. Those rows go on
+the mirror's own list of replaced rows, which its views leave out, since its files keep
+them. It writes the new rows' input trees, copies the runs table, the table of pushes and
+the schema, and fetches the new runs' configs. The manifest is written last, only if
+nobody changed it since the sync read it. Then the files the manifest does not list are
+removed: the store's runs files that a merge replaced, and any file a stopped sync left. A
+sync that is stopped therefore leaves the mirror as it was. A sync with no new run reads
+no file of the store.
+
+A file that a merge of the store wrote again only to drop rows holds runs the mirror has
+checked, so a sync does not read it ("The store", the merge's two kinds of work). The rows
+it dropped are already out of the mirror's views: a retracted run's by the store's list,
+which every sync copies, and a replaced row by the mirror's own list.
+
+**Making and deleting one.** `sc_db.py mirror <folder>` with `--where`, `--setup`, both
+or neither makes a mirror in a new or empty folder and syncs it. Run again on the folder,
+it syncs it; given another filter, it refuses, since another filter is another mirror. The
+filter is checked against the view's columns before anything is written. `mirror <folder>
+--delete` deletes a mirror's files, the manifest last, and its folder unless that holds
+files of the reader's. A machine's mirrors are listed in its settings file, which the
+database viewer reads, and a delete takes a mirror off the list. A mirror made before
+2026-12-09 has no `mirrorRuns`: a sync refuses it, and says to delete it and make it again.
+
+**Measured** (2026-12-09). On a store in a folder of 45 runs, the 41 of R2 and four made
+from them for the test, in two setups, four mirrors of different filters were made. They
+were brought up to date through changes to the store: publishes, a run whose rows replaced
+500 rows of another, a retraction, two merges, and a run whose rows replaced 300 rows in a
+file a merge had written. After each step every mirror held the rows of the store's view under its filter,
+row for row, and the movies' inputs of 400 of its rows rebuilt as the store's did. A sync
+after a merge read only the file the merge had combined, never the files it had written
+again on their own. A sync stopped half way left the manifest as it was, and the next
+removed what it had left. From R2, a mirror by `fSpd >= 25`, 706 squish cancels from 25
+of the store's 41 runs, took 5 s and downloaded 31 MB: 27 MB of the squish cancels' file
+and 4 MB of input trees, of which it kept the 1,636 nodes its rows need out of 671,695.
+
+**What a mirror does not do.** It does not drop a repeat of a squish cancel that a merge
+of the store drops: a repeat published before `publish` looked for them. The store on R2
+has had none since it was emptied on 2026-12-08, and every publish since has looked for
+them.
 
 ### Setting up the store on R2
 
@@ -1127,13 +1233,14 @@ vocabulary. Each number has the game's own type.
 | `pushes` | the pushes that cancel the squish, as a list of their rows in the table of pushes; empty for a run that did not work them out |
 | `pushCount`, `pushShortest`, `pushLongest`, `placementsPlayed` | how many pushes cancel the squish, the shortest and the longest of them in units, and how many placements were played |
 | `framesToSpare`, `ceilingStop` | the tilt left over, and whether the fall ended in a ceiling stop |
-| `approach`, `boosted`, `departureFrame`, `leaveAction`, `leaveSpeed`, `leaveYaw`, `leaveCUp`, `quickturn`, `leaveEdgeDistance`, `strainBackFrames`, `nutLandings` | how Mario got there |
+| `approach`, `boosted`, `departureFrame`, `leaveAction`, `leaveSpeed`, `leaveYaw`, `quickturn`, `leaveEdgeDistance`, `strainBackFrames`, `nutLandings` | how Mario got there |
 | `checkedOnGame` | whether the squish cancel was played on the game before it was kept, repeated from the run |
 | `deterministic`, `inputsStored` | the run's two ways back to the movie, repeated in the row |
 | `inputsParent`, `inputsTail` | the row's inputs: its parent node in the run's tree, and its own last frames. Empty when the run does not store inputs |
 | `trackPlatformContact`, `trackPlatformIndex` | whether Mario touched the track platform after he started it, and the platform's index on the frame before the squish, 0 for a platform that never started. Each is empty where the run could not know it (below) |
 | `xSpeed`, `zSpeed`, `xzSpeed`, `xzYaw` | Mario's velocity over the ground on the frame before the squish: its x and z parts, its size, and its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x, 0 for a Mario who does not move. In a fall it is not `fSpd` along `faceYaw`, since the strain moves him sideways. The database viewer draws its arrows from the last two under its Velocity button, and from `faceYaw` and `fSpd` under Facing, the choice at every start. Empty in a row published before 2026-12-07 (below) |
 | `squishAction` | Mario's action on the frame before the squish, as `leaveAction` is his action on the frame before the departure. Empty in a row published before 2026-12-08 (below) |
+| `leaveFirstPerson` | whether Mario was in first person when he left the platform: the update that took him off began with the camera's C-up mode on, in an action that allows first person. Empty in a row published before 2026-12-09 (below) |
 
 The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
 and `edge`.
@@ -1150,6 +1257,8 @@ Rules for growth:
   of its table that none of the view's files has.
 - A column is never renamed and never changes type or meaning. A changed meaning is a new
   column.
+- A column that turns out to say nothing is dropped, by the maintainer's decision only
+  ("A dropped column" below).
 - Numbered kinds (`approach`, `leaveAction`, `squishAction`) are stored as their numbers.
   Their names are in `schema.json`, and the reader's view adds them as text, in the
   columns `approachName`, `leaveActionName` and `squishActionName`. A row never stores a
@@ -1203,9 +1312,49 @@ a plain fall `ACT_FREEFALL`. It is read from the game on the same frame as `mari
 Mario's other values. It is empty in every row published before it existed, and a run that finds one of
 those squish cancels again replaces its row, as for the velocity.
 
+The column `leaveFirstPerson` was added on 2026-12-09, in the place of `leaveCUp` (the
+maintainer). What changes Mario is first person, not the C-up button. A C-up press turns
+the camera's C-up mode on, and from the next frame Mario's update puts him in first person
+while his action allows it. A walk then becomes a brake, or under 16 of speed a slowdown of
+1 a frame, and the stick ends neither. A Mario who stops stands still in the game's
+first-person action. A press with the camera zoomed out only zooms it back in. The source
+movies zoom the camera out on their way to the level, so until that day the ending's C-up
+move never put Mario in first person (ROADMAP 4.11). The value is read on the departure
+frame, from Mario's input flags: they are the ones set by the update that took him off the
+platform. It is empty in every row published before it existed, and a run that finds one
+of those squish cancels again replaces its row, as for the velocity.
+
 Columns expected next, none of them needed for the first version: the hand-over a row came
 from with its crossing's speed and normal, and what the targeted mode aims at with its
 error.
+
+### A dropped column
+
+A column that says nothing is dropped from the store, by the maintainer's decision only.
+The first was `leaveCUp`, on 2026-12-09. It said whether C-up was held on the input of the
+frame Mario left the platform on. That tells nothing about Mario: a press changes him a
+frame later, and only where it turns the camera's C-up mode on, which with the camera
+zoomed out it does not ("A row"). `leaveFirstPerson` says what does.
+
+A data file is never changed, so a dropped column stays in the files written before the
+drop until a merge rewrites them. `sc_db.py` lists the dropped columns of each table
+(`DROPPED_COLUMNS`), and its commands deal with them as follows:
+
+- The views leave them out, so a query and the database viewer never see them, whether a
+  file has them or not.
+- `publish` takes the solutions file of a run made by a build from before the drop, which
+  still has such a metric, and leaves the metric out of the rows.
+- `merge` rewrites every file of the table that still has such a column, whatever its
+  size, without it, and takes the column out of `schema.json`. A `publish` takes it out of
+  `schema.json` too.
+- The name stays in the list, so no later column can have it.
+
+An `sc_db.py` from before the drop still opens a store that `merge` has rewritten. It
+shows the column as empty, as it shows any column of its own that no file has. Its
+`publish` writes the column again in the rows it adds. A squish cancel it publishes that
+the store has already then has a value where the stored row has none, so the new copy
+replaces the stored row ("Duplicates"). Its `merge` keeps the column. A current
+`sc_db.py` still leaves the column out of its views, and its next `merge` drops it again.
 
 ### The table of pushes, and a squish cancel's pushes
 
@@ -1553,13 +1702,12 @@ it cannot skip. Two things let it skip.
 Where neither helps, the filter is a scan. A scan over the network fetches
 the whole of the columns it names: 129 MB for an expression on three columns of 20
 million squish cancels, and in proportion as the store grows. So the answer that holds
-for every filter is a mirror: `sc_db.py mirror <folder> [--setup <pyramid>/<corner>/<edge>]
-[--table <table>]` copies the store, or one setup's folders, or some tables, to a local
-disk, and brings it up to date when run again. A publish made on the machine that holds
-the mirror brings it up to date too (the maintainer, 2026-12-05).
-A mirror is read with `--store <folder>`, like any store in a folder (the maintainer,
-2026-12-04; there is no `--mirror`). On a mirror nothing is fetched and a scan runs at
-the machine's speed.
+for every filter is a mirror ("Mirrors"): a folder on a local disk with the squish cancels
+of a filter, made and brought up to date by `sc_db.py mirror` or the database viewer.
+Making it reads what its filter needs of the store once, and a sync reads only the runs
+published since. A mirror is read with `--store <folder>`, like any store in a folder (the
+maintainer, 2026-12-04; there is no `--mirror`). On a mirror nothing is fetched and a scan
+runs at the machine's speed.
 
 What a scan costs on a mirror is measured above: 1 to 6 billionths of a second a row,
 and 12 to 21 for a question on the pushes' distance or angle. At the planning size one
@@ -1607,6 +1755,20 @@ spec of this app and of the viewer, and of the code they share.
   or on a mirror, and runs in `sc_db.py`'s environment. It makes that environment on its
   first start, as the viewer makes its own, from a Python of 3.11 or later, which DuckDB
   2.0 needs.
+- Each Run reads the store's manifest first, and when the store has changed since the
+  views were made, it makes them again before the query (the maintainer, 2026-12-09: a
+  query on R2 reads the store as it is). Until that day the views were made when the store
+  was opened, and a store open in the app showed what it had then.
+- The mirror operations (the maintainer, 2026-12-09; "Mirrors"). The store line names the
+  store, and for a mirror the store it copies, its filter and its last sync. New mirror…
+  makes a mirror of the store open, or for a mirror of the store it copies, by the panel's
+  filter, which the reader can edit, in a folder under `analysis/mirrors/` or any new or
+  empty one. Sync brings the open mirror up to date by its own filter. The store window
+  lists the machine's mirrors, says what the folder in its box holds, and deletes a
+  mirror, never the one open. Making and syncing run `sc_db.py mirror` in a process of its
+  own, whose output the app shows as it comes and which Stop ends. Queries go on while a
+  mirror is made; they wait for a Sync of the mirror they read, since a sync may remove
+  files of the runs table that the views name.
 - It shares the viewer's filter panel and its arrows. They move into a module the two
   import, and the viewer works as it did. Reading a CSV, and the port through which the
   search hands a run to the viewer, stay in the viewer.
@@ -1628,8 +1790,9 @@ spec of this app and of the viewer, and of the code they share.
   click on an arrow lists its rows, and a switch of the Arrows buttons runs the query of
   the result on the plot again with the new columns (the maintainer, 2026-12-08). Over R2
   a query takes a second or more ("Before the first real upload").
-- The plot has Mario's position from the row's `marioZ` across and `marioX` up, as the
-  viewer has them. Each row is an arrow, as the viewer draws a run's states: along a
+- The plot has Mario's position from the row's `marioX` across and `marioZ` down, -x on
+  the left and -z at the top, as the viewer has them (the maintainer, 2026-12-09; until
+  then `marioZ` was across and `marioX` up). Each row is an arrow, as the viewer draws a run's states: along a
   direction, from half a speed behind the position to the position, where the tip of its
   head is (until 2026-12-08 an arrow went on one unit past the position and ended in a
   dot). The window's Arrows
@@ -1967,7 +2130,9 @@ cancels on a local disk. The checks ran from scripts that are not in the reposit
   300 shots on one thread in the deterministic mode, in 8 s. Both runs kept the same 12
   squish cancels. The last one's movie was the same file whether `--export-solution` made
   it or `--export-row` made it from a row of its state. A solution past the last wrote
-  nothing.
+  nothing. Since 2026-12-09 the test's runs end at 10 squish cancels or 3,000 shots, which
+  takes 18 s a run: in 300 shots the seed found none once the ending's C-up move changed
+  (ROADMAP 4.11, "The C-up move never put Mario in first person").
 - `sc_db.py m64` makes the movie of a run without stored inputs by a rerun, as "Getting a
   row's movie" says. The run's config is rewritten for the reader's machine: its copies of
   the game, an output folder of the rerun's own, `analysis/reruns/<run>/`, and neither the
@@ -2071,7 +2236,8 @@ does not show that every run will be.
   (`--setup`), or some tables (`--table`), and brings the copy up to date when run again.
   The copy's manifest names the store it copies. It is opened with `--store <folder>`, as
   any store in a folder is (the maintainer, 2026-12-04: there is no `--mirror`), and it is
-  only read.
+  only read. Since 2026-12-09 a mirror holds the squish cancels that pass a filter instead
+  ("Mirrors").
 - `retract` withdraws runs, or every run of a commit, with who withdrew them, when and
   why. The views leave their rows out from then on, and `m64` gives the reason.
 - `merge` merges each folder's small files into files of about 1 GB, in the store's order,
@@ -2282,7 +2448,9 @@ not list the column yet.
   off it. A mirror that cannot be brought up to date is named, with how to bring it up to
   date, and the publish is not undone. `retract` and `merge` leave the mirrors as they
   are, until the next publish or `mirror`. Updating a mirror from the app is not built:
-  the maintainer is thinking about how partial updates will work.
+  the maintainer is thinking about how partial updates will work. All of this gave way on
+  2026-12-09 to mirrors made by a filter and brought up to date only when the reader asks,
+  from the app among other ways ("Mirrors").
 
 It was checked with scripts that are not in the repository. On stores in folders, with the
 two runs that the release of commit 7fa4d3f made: a publish followed by a full mirror and
@@ -2679,3 +2847,80 @@ of a sweep's run.
   not ask the binary to read the config (the official build is a Windows binary), and a
   run of the pipeline on a config carried over. No test in CI, as for the rest of
   `sc_db.py`.
+
+**First person in the place of C-up** (2026-12-09):
+
+- The maintainer's report, on a squish cancel in the store with `leaveCUp` true: the
+  ending's C-up move pressed C-up with the camera zoomed out, which only zooms it back in.
+  First person, which is what changes Mario, never came, so the column said nothing. The
+  maintainer asked for it to be dropped, from the data on R2 as well, and for first person
+  to be recorded instead.
+- In `bitfs-turn`, the ending's solutions carry `leaveFirstPerson` in the place of
+  `leaveCUp`, and the C-up move now zooms the camera in first (ROADMAP 4.11). In `sc_db.py`,
+  `leaveFirstPerson` is at the end of a row ("A row"), and `leaveCUp` is dropped ("A
+  dropped column").
+- Checked on a mirror of the store on R2 in a scratch folder: its 41 runs, in 28 files in
+  each of `squish_cancels`, `runs` and `inputs`. `merge` rewrote the 28 files of
+  `squish_cancels`, all of which have the column, into one without it, with all 1,597,525
+  rows, and took the column out of `schema.json`. It merged the small files of `runs` and
+  `inputs` as it would have anyway. Every value of the three tables but the dropped column
+  was the same before and after. The `sc_db.py` of the commit before opened the merged
+  store and showed the column as empty.
+- Merged on R2 itself the same day, at the maintainer's go. The 28 files of each of
+  `squish_cancels`, `runs` and `inputs` became one file each, and `schema.json` lost the
+  column. The old files stay until a merge 24 hours later deletes them. The old files and
+  the new one hold the same 1,597,525 squish cancels: the same rows in the 53 columns they
+  share, and no column changed its type. The new file also has `leaveFirstPerson`, with
+  no value in it. Every value the views show is what it was before the merge. Only the
+  place of `leaveFirstPerson` among the view's columns moved: it now comes before the
+  setup's columns `corner`, `edge` and `pyramid`, where the view used to add it after
+  them.
+- Not run: a publish with the new column, which needs an official build that has it; the
+  database viewer's window.
+
+**Mirrors by a filter, the merge's two kinds of work, and a store read as it is**
+(2026-12-09):
+
+- The maintainer's report: a run of a sweep had just been published to R2, and the
+  database viewer did not show it. The viewer had opened the store 7 minutes before the
+  publish, and it made its views once, when it opened the store: a store open in it showed
+  what it had then, as docs/viewers.md said. He then set out the workflow "Mirrors"
+  describes: a query on R2 always reads the store as it is; a reader works on mirrors of
+  filters, brought up to date from the app, never by themselves; several of them, each
+  deletable; a publish to R2 alone. His concern was that a mirror might download the
+  whole store, and he asked whether a sync scans the store again.
+- Built in `scripts/sc_db.py`. `mirror <folder>` takes `--where` and `--setup` for the
+  filter, keeps it, and syncs by it; `--table` is gone, as is a mirror of whole files.
+  `mirror <folder> --delete` deletes one. A publish no longer brings any mirror up to
+  date. A sync reads only the store's files that hold runs it has not checked, writes the
+  new rows that pass the filter into a file of its own, and finds the rows the new runs
+  replaced by their state. Its input trees are cut to the nodes its rows need. It takes
+  the runs' configs, and their hand-overs only when a push or a rerun first needs them
+  (`run_file`): with them, a mirror of R2 by `fSpd >= 25` was 40 MB, 39 MB of it
+  hand-overs, and without them 0.56 MB. `merge` combines only the files under half its
+  size, and writes a file that holds rows to drop on its own, so that a sync does not
+  read it ("The store"). `Store.refresh` makes a connection's views again when the
+  manifest has changed.
+- Built in `analysis/db_viewer.py`: the refresh at the start of every Run, New mirror…,
+  Sync and Delete mirror ("The database viewer"; docs/viewers.md, "The store").
+  `analysis/mirrors/`, where New mirror… puts a mirror unless told another folder, is
+  ignored by git.
+- Checked with scripts that are not in the repository, on stores in folders: the scenario
+  of "Mirrors", "Measured", with four mirrors through publishes, two replacements, a
+  retraction and two merges, then a stopped sync, a delete, and six refusals (another
+  filter, a filter on no column, a folder that is not empty, a mirror made before that day,
+  a store of its own, a mirror given another store). The app was driven through the same
+  operations: a mirror made from the panel's filter and opened; a Sync after a publish; a
+  sync from the command line, after which the next Run made the views again and said so;
+  a Sync stopped at once, which left the manifest as it was; a filter on no column, which
+  made nothing; a mirror deleted from the store window, and the open one refused. From R2,
+  read only, the mirror of "Mirrors", "Measured".
+- Put to the maintainer the same day, as the agent's choices: he kept the half-size rule
+  of `merge`, the refusal of a mirror made before that day, and `--table` gone. On the
+  hand-overs fetched on first use he answered that making movies is a common workflow and
+  has to be fast. A movie needs no hand-overs: on a row of the mirror of R2, 0.50 s from
+  the mirror and 2.9 s from R2, the same movie byte for byte. The first push played for
+  any row of a run fetches them: it took 1.04 s, and later ones 0.60 s. So they stay
+  fetched on first use ("Mirrors").
+- Not run: a merge on R2 with the new plan; a sync on Linux; the app's windows by hand. No
+  test in CI, as for the rest of `sc_db.py`.

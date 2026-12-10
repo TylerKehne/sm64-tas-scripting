@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 #include <Scattershot.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -17,7 +18,8 @@
 // else; a state bin that is not a function of state is caught by the base-block
 // validation of ROADMAP 4.5; and the CSV: with the period below 0 there is none and no row
 // is asked for (ROADMAP 4.37), at 0 it holds the rows a script forces and no others, above
-// 0 the sampled rows as well, and in all three the search is the same.
+// 0 the sampled rows as well, and in all three the search is the same; two searches that
+// start in the same second write a CSV each (ROADMAP 4.51).
 
 namespace fs = std::filesystem;
 
@@ -490,4 +492,40 @@ TEST_CASE("The CSV period: below 0 no CSV, at 0 the forced rows alone, above 0 t
 	CHECK(sampledCsv.rows == sampled.counts.csvRows);
 	CHECK(sampledCsv.sampled == 1);
 	CHECK(sampledCsv.rows == forcedCsv.rows); // the same rows, one of them chosen by the period
+}
+
+// A search names its CSV after the second it started. Until 2026-12-09 a search that started
+// in the same second as the one before it opened that search's file, which emptied it: the
+// dr stage's first oscillation did that to its leg (ROADMAP 4.51). The second search now adds
+// _2 to the name. If a new second began while the two ran, the test runs them again.
+TEST_CASE("Two searches started in the same second write two CSVs, each with its own rows")
+{
+	auto now = [] { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); };
+	for (int attempt = 1;; attempt++)
+	{
+		for (const fs::path& file : CsvFiles())
+			fs::remove(file);
+
+		long long started = now();
+		Run first = RunSearch<CsvShot>(2, 3, true, 24, false, 0, nullptr, 0);
+		Run next = RunSearch<CsvShot>(2, 4, true, 24, false, 0, nullptr, 0);
+		if (now() != started)
+		{
+			REQUIRE(attempt < 10);
+			continue;
+		}
+
+		REQUIRE(first.counts.csvRows > 0);
+		REQUIRE(next.counts.csvRows > 0);
+		fs::path firstCsv = ScratchDirectory() / ("csv_" + std::to_string(started) + ".csv");
+		fs::path nextCsv = ScratchDirectory() / ("csv_" + std::to_string(started) + "_2.csv");
+		CHECK(CsvFiles().size() == 2);
+		REQUIRE(fs::exists(firstCsv));
+		REQUIRE(fs::exists(nextCsv));
+		CHECK(ReadCsv(firstCsv).rows == first.counts.csvRows);
+		CHECK(ReadCsv(nextCsv).rows == next.counts.csvRows);
+		break;
+	}
+	for (const fs::path& file : CsvFiles())
+		fs::remove(file);
 }

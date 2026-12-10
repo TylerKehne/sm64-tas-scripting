@@ -608,7 +608,8 @@ Goal: finish the thing the framework was built for.
       which is a third of its arrow, so it never hides the arrow's length, and
       Arrows buttons in each window that draw Mario's facing and forward speed, at start,
       or his velocity over the ground; and the panel's columns in groups that open and
-      close. CI renders a sample headless with `--once`. docs/viewers.md is the
+      close. Since 2026-12-09 both plots show the level from above, x across and z down.
+      CI renders a sample headless with `--once`. docs/viewers.md is the
       spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 
@@ -676,33 +677,27 @@ goals are (status as stated by the maintainer, 2026-09-08):
       shared with a few named people, every run published with its seed and commit, only
       from a binary whose checksum is its commit's, and the movie of any row fetchable. The
       design and the maintainer's decisions are in
-      [docs/solutions-database.md](docs/solutions-database.md). All five of its pull
-      requests are built: the run manifest, `bitfs-turn --export-row` and
-      `scripts/sc_db.py` on a store in a folder; the database viewer
-      (`analysis/db_viewer.py`); the official build with the rerun; the store on Cloudflare
-      R2 with `mirror`, `retract` and `merge`; and the bully pushes (4.31). Built after
-      them: the viewer's launcher and store window, one copy of each squish cancel in the
-      store, the pipeline's own `publish` as an ending stage ends, Mario's velocity over
-      the ground in the rows, with the pipeline's movie export removed (2026-12-07), and
-      no second copy of a published run: `publish` removes the run's solutions file once
-      the store has it (2026-12-08). The pipeline's own publish by a real official build
-      first worked in the sweep of that day, from its run 8 on; the runs before were
-      refused and published by hand. Since that day the viewer's panel also filters on a
-      push's distance and angle, and the `runs` table has each run's config as JSON,
-      without its comments, for queries on its settings. The pushes stay a list in the
-      row, not a table of their own (the maintainer, 2026-12-09), and the store has two
-      macros that give a push's distance and angle from its number, which the panel's
-      queries use since that day in place of a join to the table of pushes. Also built
-      that day: `sc_db.py fetch`, which gets a commit's official build ready to run, with
-      the changes made to the previous build's config carried over.
+      [docs/solutions-database.md](docs/solutions-database.md). Its five pull requests are
+      built: the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py`; the
+      database viewer (`analysis/db_viewer.py`); the official build with the rerun; the
+      store on Cloudflare R2 with `mirror`, `retract` and `merge`; and the bully pushes
+      (4.31). So is what came after them: the viewer's launcher and store window, one copy
+      of each squish cancel, the pipeline's own `publish`, Mario's velocity over the
+      ground, no second copy of a published run, and `sc_db.py fetch`. Since 2026-12-09,
+      by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
+      brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
+      reading only the store's files with runs it has not checked; a publish goes to the
+      store alone; and each Run of the viewer reads the store as it is.
       *Open:* the check of a reader's key, which comes last; the rest of the week's test of
-      R2; tests in CI for `sc_db.py` and the database viewer; `publish`'s refusal that
-      takes any failure of git for a missing commit; `scripts/ending_coverage.py` on a
-      published run, whose solutions file is gone, so it would have to read the store;
-      a band of push angles that goes round from 32767 to -32768, which the panel cannot
-      filter; the panel's ranges under a wide filter, the maintainer's to decide; the
-      duplicate check read from a mirror; and Linux, where none of it has run. The file
-      has the rest under the "Open:" of each part.
+      R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
+      2026-12-09; the viewer's movies, each of which opens the store again (making movies
+      has to be fast, the maintainer, 2026-12-09); `publish`'s refusal that takes any
+      failure of git for a missing commit;
+      `scripts/ending_coverage.py` on a published run; a band of push angles that goes
+      round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
+      a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
+      a whole setup; and Linux, where none of it has run. The file has the rest under the
+      "Open:" of each part.
       [Detail](docs/roadmap/4.7-solutions-database.md).
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point
       precise target values from a sufficiently close starting movie. Taken up 2026-09-21,
@@ -766,10 +761,13 @@ goals are (status as stated by the maintainer, 2026-09-08):
       hover in `FALL_TO_CATCH` built and `landingBand` off in the committed config, it
       reached a squish cancel from 9 to 17 lineages a run. The other moves, each weighted in
       the config's `moves`, are `LEAVE_ALONG`, `STRAIN_BACK`, `WAIT_FOR_TILT`,
-      `PUNCH_CANCEL`, `AIR_DIVE`, `NUT_STOP` and `NUT_LAND`. What a run finds depends on the
-      hand-over: on the setup measured, the normal's z at the crossing at 0.488 or more, a
-      crossing at 30 or more, and a probed downhill run that reaches 37. The fall's search
-      and the later work on the ending, with the numbers of today's runs, are under 4.27.
+      `PUNCH_CANCEL`, `AIR_DIVE`, `NUT_STOP`, `NUT_LAND` and `CUP_DECEL`, the C-up move.
+      Since 2026-12-09 that move gives Mario first person (a solution's `leaveFirstPerson`).
+      Before that it never did: the camera was zoomed out, and the press only zoomed it in.
+      What a run finds depends on the hand-over: on the setup measured, the normal's z at
+      the crossing at 0.488 or more, a crossing at 30 or more, and a probed downhill run
+      that reaches 37. The fall's search and the later work on the ending, with the
+      numbers of today's runs, are under 4.27.
       *Open:* a hand-over with the tilt, the z and the speed together (4.6, 4.12); the catch
       under a steep side, which three catches in four miss by a step or less: the steepness
       judged as the game judges it, and the plan's last steep tilt (`CatchAcross`) taken
@@ -1435,6 +1433,22 @@ goals are (status as stated by the maintainer, 2026-09-08):
       *Done when:* the history is known and the maintainer has decided. If the CSV is to
       repeat, a case in `test_scattershot_mock.cpp` runs one deterministic search twice
       and compares the two CSVs.
+
+- [x] **4.51 Two searches started in the same second wrote one CSV.** Found 2026-12-09
+      by the maintainer, and fixed the same day. A search names its CSV after the second
+      it started: `csv_<Unix time in seconds>.csv`, in the run's `runs/` folder
+      (`Scattershot::OpenCsv`). Opening a file of that name empties it. The `dr` stage's
+      leg takes under a second, so the first oscillation's pass could start in the same
+      second, get the same name and empty the leg's CSV. The leg's rows were lost, the
+      run's log printed the same `CSV file name:` twice, and the viewer opened two tabs on
+      the one file, since the viewer's parameters file is named after the CSV. That
+      happened in the first run of each of four sweeps on 2026-12-08 and 2026-12-09. Now
+      a search first checks whether a file of its CSV's name exists. If one does, it adds
+      `_2`, `_3` and so on to the name, so the two passes write `csv_<second>.csv` and
+      `csv_<second>_2.csv`, and the viewer opens a tab on each. A case in
+      `test_scattershot_mock.cpp` runs two searches that start in the same second into
+      one folder and finds two files, each with its own rows. Without the fix it finds
+      one.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

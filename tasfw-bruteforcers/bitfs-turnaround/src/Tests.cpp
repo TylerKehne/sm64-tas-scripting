@@ -1657,6 +1657,17 @@ namespace
 	constexpr int64_t SouthwestLeave = 4443;
 	constexpr int64_t SouthwestCatch = 4449;
 
+	// The export cases' search, the ending from the last crossing above, ends when it has found
+	// ExportSquishCancels squish cancels or fired ExportShots shots. A fixed number of shots
+	// made those cases pass or fail by luck. How many shots a seed needs changes with every
+	// change to the ending's moves, and it varies widely: over 30 seeds, the tenth squish
+	// cancel came after 43 to 2,666 shots, within about 700 for half of them, and in 300
+	// shots 3 to 5 seeds of the 30 found none. Seed 6 found 11 in 300 shots, then none once the
+	// C-up move gave Mario first person. That change left the spread over the 30 seeds as it
+	// was (2026-12-09; ROADMAP 4.11, "The C-up move never put Mario in first person").
+	constexpr int ExportShots = 3000;
+	constexpr int ExportSquishCancels = 10;
+
 	BitfsScEndingArgs SouthwestArgs()
 	{
 		BitfsScEndingArgs args;
@@ -1696,8 +1707,8 @@ namespace
 	// The search from the fourth example's last crossing on the game, one thread, deterministic:
 	// the movie's inputs before `replayBefore`, the stage's moves after, run as the thread
 	// class given, ReplayedEnding or one derived from it.
-	template <class TEnding>
-	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwestAs(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions)
+	template <class TEnding, class... TMore>
+	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwestAs(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions, TMore... more)
 	{
 		PipelineConfig pipeline = PipelineConfig::Load(g_config);
 		pipeline.threads = 1;
@@ -1718,7 +1729,7 @@ namespace
 		return Scattershot_BitfsScEnding::ConfigureScattershot(config)
 			.ImportResourcePerThread([&](int) -> Sm64Resource* { return &resource; })
 			.ConfigureMetricScript(args)
-			.template Run<TEnding>(args, replayBefore); // the chain's type depends on the lambda above, a dependent type inside this template
+			.template Run<TEnding>(args, replayBefore, more...); // the chain's type depends on the lambda above, a dependent type inside this template
 	}
 
 	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwest(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots)
@@ -1867,7 +1878,8 @@ TEST_CASE("export-solution: an ending run again keeps the same squish cancels, a
 	stage.args["targetQuadrant"] = 4;  // the corner the final run goes toward, which an input's oscillations would give
 	stage.scattershot["deterministic"] = true;
 	stage.scattershot["seed"] = 6;
-	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["maxShots"] = ExportShots;
+	stage.scattershot["maxSolutions"] = ExportSquishCancels;
 	stage.scattershot["csvSamplePeriod"] = 1000000; // the rows the ending forces, in the test directory
 	stage.visualize.reset(); // no viewer window from a test
 	std::vector<LibSm64> games;
@@ -1917,8 +1929,8 @@ TEST_CASE("export-solution: an ending run again keeps the same squish cancels, a
 	CHECK_FALSE(fs::exists(none));
 
 	char line[160];
-	std::snprintf(line, sizeof(line), "%zu squish cancel(s) in %d shots, the same on both runs; solution %zu's movie the same file both ways",
-		first.solutions.size(), 300, last);
+	std::snprintf(line, sizeof(line), "%zu squish cancel(s) in at most %d shots, the same on both runs; solution %zu's movie the same file both ways",
+		first.solutions.size(), ExportShots, last);
 	MESSAGE(line);
 }
 
@@ -2184,7 +2196,8 @@ TEST_CASE("export-pushes: an ending run's squish cancels get the game's pushes o
 	stage.args["targetQuadrant"] = 4;
 	stage.scattershot["deterministic"] = true;
 	stage.scattershot["seed"] = 6;
-	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["maxShots"] = ExportShots;
+	stage.scattershot["maxSolutions"] = ExportSquishCancels;
 	stage.scattershot["csvSamplePeriod"] = 1000000;
 	stage.visualize.reset();
 	const float bullySpeed = float(stage.args.value("bullySpeed", double(BitfsScEndingArgs().bullySpeed)));
@@ -2331,7 +2344,8 @@ TEST_CASE("export-pushes: a push that takes Mario against the track platform mak
 	stage.args["targetQuadrant"] = 4;
 	stage.scattershot["deterministic"] = true;
 	stage.scattershot["seed"] = 6;
-	stage.scattershot["maxShots"] = 300;
+	stage.scattershot["maxShots"] = ExportShots;
+	stage.scattershot["maxSolutions"] = ExportSquishCancels;
 	stage.scattershot["csvSamplePeriod"] = 1000000;
 	stage.visualize.reset();
 	const bool recordsContacts = stage.OnCorner() && stage.objects.trackPlatform;
@@ -3912,6 +3926,338 @@ TEST_CASE("sc-ending: on a landing stop's first frame a stick is a run at the la
 	char line[240];
 	std::snprintf(line, sizeof(line), "the landing at %.2f, %.1f inside the squish edge; after a stick %.2f, a stick and Z %.2f, a stick held back %.2f",
 		double(trace.speed), double(trace.inside), double(trace.stick.speed), double(trace.stickZ.speed), double(trace.stickBack.speed));
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The frame the C-up move is played on from the landing stop: the fourth example's stop,
+	// on the frame the stop has taken the landing's speed. The example walks off the squish
+	// edge from it. Its camera is zoomed out there, as the source movies' cameras are.
+	constexpr int64_t SouthwestCUp = SouthwestLanding + 1;
+
+	// The ending's search on the fourth example, with the C-up move played once and neutral
+	// frames after it. The move is reached one of two ways.
+	// On the landing stop: the movie's inputs up to the move, and the move on SouthwestCUp.
+	// Where `pressedBefore` is a frame of the movie's, C-up is pressed there too: a zoom in
+	// that the movie made itself. A solution is the departure. For a path still on the
+	// platform it is the frame two after the move's, where the first person the move gave
+	// shows.
+	// On a brake: from the final run at SouthwestSlideFrom, the stage's run to the squish
+	// edge and its release are drawn against each other while Mario runs. The release is
+	// played on every frame of the brake, and the move on the brake's first frame under 16
+	// of speed, where the stage offers it. A solution is a departure after the move.
+	// Of the stage's rules only the death rule is kept.
+	class CUpOnce : public ReplayedEnding
+	{
+	public:
+		CUpOnce(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args, int64_t replayBefore, int64_t pressedBefore, bool brake)
+			: ReplayedEnding(scattershot, args, replayBefore), _pressedBefore(pressedBefore), _brake(brake) {}
+
+		void SelectMovementOptions() override
+		{
+			if (!_brake)
+			{
+				AddMovementOption(int64_t(GetCurrentFrame()) == SouthwestCUp ? CustomMoves::CUP_DECEL : CustomMoves::WAIT);
+				return;
+			}
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			const int16_t flags = *static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+			if (flags & CamMoveCUpMode)
+				AddMovementOption(CustomMoves::WAIT);
+			else if (marioState->action == ACT_WALKING)
+				AddRandomMovementOption({ {CustomMoves::RUN_TO_EDGE, 1}, {CustomMoves::RELEASE, 1} });
+			else if (marioState->action == ACT_BRAKING && marioState->forwardVel < 16.0f)
+				AddMovementOption(CustomMoves::CUP_DECEL);
+			else
+				AddMovementOption(CustomMoves::RELEASE);
+		}
+
+		bool ApplyMovement() override
+		{
+			if (int64_t(GetCurrentFrame()) != _pressedBefore)
+				return ReplayedEnding::ApplyMovement();
+			Inputs inputs = GetInputs(_pressedBefore);
+			inputs.buttons |= Buttons::C_UP;
+			AdvanceFrameWrite(inputs);
+			return true;
+		}
+
+		bool ValidateState() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			return !MarioDeath::IsDying(*marioState);
+		}
+
+		bool IsSolution() override
+		{
+			const int64_t frame = int64_t(GetCurrentFrame());
+			const auto state = GetMetrics(frame);
+			if (state.departed)
+				return frame == state.departureFrame && (!_brake || Pressed(frame));
+			return !_brake && frame == SouthwestCUp + 2;
+		}
+
+	private:
+		int64_t _pressedBefore;
+		bool _brake;
+
+		// Whether a frame of the brake's run, before `frame`, has C-up: the move's, or the
+		// zoom it rewrote. A brake that leaves the platform before the move is no solution.
+		bool Pressed(int64_t frame)
+		{
+			for (int64_t earlier = SouthwestSlideFrom; earlier < frame; earlier++)
+				if (GetInputs(earlier).buttons & Buttons::C_UP)
+					return true;
+			return false;
+		}
+	};
+
+	// What the game shows of a path through the C-up move, its solution's inputs replayed from
+	// the stage's start. A state is the one a frame begins with.
+	struct CUpPath
+	{
+		int64_t press = -1;               // the move's frame: the path's last with C-up
+		Inputs zoom;                      // the inputs of the two frames before the move's, and of the move's own
+		Inputs release;
+		Inputs pressInputs;
+		int16_t flagsAtPress = 0;         // the camera's movement flags as the move's frame begins
+		bool marioAsUnzoomed = false;     // Mario then as he is with no C-up on the two frames before, bit for bit
+		int16_t flagsAfter = 0;           // the flags as the next frame begins
+		bool allowedAfter = false;        // Mario's action then allows first person
+		bool nextObserved = false;        // the path goes on past that frame
+		bool firstPersonAfter = false;    // and his update on that frame put him in first person
+		int64_t departure = -1;           // the departure frame, as the metric script has it; -1 for a path still on the platform
+		bool cUpModeAtLeave = false;      // the C-up mode on as the update that left begins
+		bool allowedAtLeave = false;      // his action then allows first person
+		bool firstPersonAtLeave = false;  // that update put him in first person
+		bool leaveFirstPerson = false;    // the metric script's value at the departure
+	};
+
+	// Each path replayed frame by frame under the stage's metric script, and again to the
+	// move's frame with no C-up on the two frames before it.
+	class CUpTrace : public TopLevelScript<Sm64Resource, BitfsScEndingMetrics>
+	{
+	public:
+		class CustomScriptStatus
+		{
+		public:
+			std::vector<CUpPath> paths; // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		CUpTrace(const std::vector<M64Diff>& diffs) : _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			const int16_t* flags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+			LongLoad(SouthwestCrossing);
+			for (const M64Diff& diff : _diffs)
+			{
+				CUpPath path;
+				for (const auto& [frame, inputs] : diff.frames)
+					if (inputs.buttons & Buttons::C_UP)
+						path.press = int64_t(frame);
+				if (path.press - 2 <= SouthwestCrossing)
+				{
+					CustomStatus.paths.push_back(path);
+					continue;
+				}
+				path.zoom = diff.frames.at(uint64_t(path.press - 2));
+				path.release = diff.frames.at(uint64_t(path.press - 1));
+				path.pressInputs = diff.frames.at(uint64_t(path.press));
+				const int64_t last = int64_t(diff.frames.rbegin()->first);
+				auto inputsAt = [&](const M64Diff& inputs, int64_t frame)
+				{
+					return inputs.frames.contains(uint64_t(frame)) ? inputs.frames.at(uint64_t(frame)) : GetInputs(frame);
+				};
+
+				M64Diff unzoomed = diff;
+				unzoomed.frames[uint64_t(path.press - 2)].buttons &= uint16_t(~Buttons::C_UP);
+				unzoomed.frames[uint64_t(path.press - 1)].buttons &= uint16_t(~Buttons::C_UP);
+				MarioState unzoomedMario{};
+				ExecuteAdhoc([&]()
+					{
+						for (int64_t frame = SouthwestCrossing; frame < path.press; frame++)
+							AdvanceFrameWrite(inputsAt(unzoomed, frame));
+						unzoomedMario = *marioState;
+						return true;
+					});
+
+				ExecuteAdhoc([&]()
+					{
+						for (int64_t frame = SouthwestCrossing; frame <= last + 1; frame++)
+						{
+							if (frame == path.press)
+							{
+								path.flagsAtPress = *flags;
+								path.marioAsUnzoomed = SameMario(*marioState, unzoomedMario);
+							}
+							if (frame == path.press + 1)
+							{
+								path.flagsAfter = *flags;
+								path.allowedAfter = (marioState->action & ACT_FLAG_ALLOW_FIRST_PERSON) != 0;
+							}
+							if (frame == path.press + 2)
+							{
+								path.nextObserved = true;
+								path.firstPersonAfter = (marioState->input & INPUT_FIRST_PERSON) != 0;
+							}
+							if (frame == last)
+							{
+								path.cUpModeAtLeave = (*flags & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0;
+								path.allowedAtLeave = (marioState->action & ACT_FLAG_ALLOW_FIRST_PERSON) != 0;
+							}
+							if (frame <= last)
+								AdvanceFrameWrite(inputsAt(diff, frame));
+						}
+						path.firstPersonAtLeave = (marioState->input & INPUT_FIRST_PERSON) != 0;
+						const auto& state = GetMetrics(GetCurrentFrame());
+						path.departure = state.departed ? state.departureFrame : -1;
+						path.leaveFirstPerson = state.leaveFirstPerson;
+						return true;
+					});
+				CustomStatus.paths.push_back(path);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		static bool SameMario(const MarioState& a, const MarioState& b)
+		{
+			return std::memcmp(a.pos, b.pos, sizeof(a.pos)) == 0 && std::memcmp(a.vel, b.vel, sizeof(a.vel)) == 0
+				&& std::memcmp(&a.forwardVel, &b.forwardVel, sizeof(a.forwardVel)) == 0
+				&& std::memcmp(a.faceAngle, b.faceAngle, sizeof(a.faceAngle)) == 0
+				&& a.action == b.action && a.actionState == b.actionState && a.actionTimer == b.actionTimer;
+		}
+
+		const std::vector<M64Diff>& _diffs;
+	};
+}
+
+// The C-up move puts Mario in first person (2026-12-09; the maintainer: a C-up press with the
+// camera zoomed out only zooms it back in, and the first person is what changes his physics).
+// The press turns the camera's C-up mode on, and Mario's update reads it a frame later. The
+// fourth example's camera is zoomed out, as the source movies' cameras are. The move is
+// played in the ending's search, with neutral frames after it, four ways. On the example's
+// landing stop three ways: as the movie has the camera; after a C-up of the movie's own on
+// its final run, which zoomed the camera in; and after a C-up on the frame before the move's,
+// which zoomed it in there and is still held. And on a brake toward the squish edge from the
+// final run, on its first frame under 16 of speed, where the stage offers the move. Every
+// path is replayed on the game. Zoomed out, or with C-up held, the move rewrites the two
+// frames before its own: C-up on the first, none on the second, their other inputs kept.
+// The zoom changes nothing about Mario: as the move's frame begins he is as he would be
+// without it, and the camera is zoomed in and not yet in the C-up mode. On the next frame the
+// C-up mode is on, and Mario is in first person wherever his action allows it. On the stop, a
+// path that stays on the platform is in first person. On the brake, the slowdown after the
+// move, which no stick ends, can carry Mario off the platform in first person. The metric
+// script's leaveFirstPerson is the game's first person on the update that left the platform,
+// from the C-up mode and the action as that update began. One thread, deterministic.
+TEST_CASE("sc-ending: the C-up move puts Mario in first person, zooming the camera in on the frames before it where it is zoomed out")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+	auto noCUp = [](Inputs inputs)
+	{
+		inputs.buttons &= uint16_t(~Buttons::C_UP);
+		return inputs;
+	};
+
+	const BitfsScEndingArgs args = SouthwestArgs();
+	const int shots = 40;
+	struct Variant
+	{
+		const char* name;
+		int64_t pressedBefore; // the movie's own C-up, -1 for none
+		bool rewinds;          // the move rewrites the two frames before its own
+		bool brake;            // on a brake from the final run, not on the landing stop
+	};
+	const Variant variants[] = {
+		{ "on the stop, zoomed out", -1, true, false },
+		{ "on the stop, zoomed in on the final run", SouthwestCrossing + 12, false, false },
+		{ "on the stop, C-up held from the frame before", SouthwestCUp - 1, true, false },
+		{ "on a brake, zoomed out", -1, true, true },
+	};
+	std::string summary;
+	for (const Variant& variant : variants)
+	{
+		INFO("the variant ", variant.name);
+		auto solutions = RunSouthwestAs<CUpOnce>(resources[0], args, variant.brake ? SouthwestSlideFrom : SouthwestCUp, shots, 100000,
+			variant.pressedBefore, variant.brake);
+		REQUIRE(!solutions.empty());
+		std::vector<M64Diff> diffs;
+		for (const auto& solution : solutions)
+			diffs.push_back(solution.m64Diff);
+		auto trace = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs);
+		REQUIRE(trace.paths.size() == diffs.size());
+
+		int departures = 0, standing = 0, firstPerson = 0, left = 0;
+		for (const CUpPath& path : trace.paths)
+		{
+			REQUIRE(path.press - 2 > SouthwestCrossing);
+			if (!variant.brake)
+				CHECK(path.press == SouthwestCUp);
+			// The rewrite: C-up on the first frame before the move's where it rewinds, none on
+			// the second, the press on the move's own; their other inputs as they were: the
+			// movie's on the stop, and on the brake the release's neutral stick before the
+			// move, a run's stick or the release's on the frame before that.
+			CHECK(((path.zoom.buttons & Buttons::C_UP) != 0) == variant.rewinds);
+			CHECK((path.release.buttons & Buttons::C_UP) == 0);
+			CHECK((path.pressInputs.buttons & Buttons::C_UP) != 0);
+			if (variant.brake)
+			{
+				CHECK(noCUp(path.zoom).buttons == 0);
+				CHECK(noCUp(path.release) == Inputs(0, 0, 0));
+			}
+			else
+			{
+				CHECK(noCUp(path.zoom) == noCUp(m64.frames.at(uint64_t(path.press - 2))));
+				CHECK(noCUp(path.release) == noCUp(m64.frames.at(uint64_t(path.press - 1))));
+			}
+			// The zoom changes nothing about Mario: the move's frame begins with him as he is
+			// without it, the camera zoomed in and not in the C-up mode. The next frame begins
+			// with the C-up mode on.
+			CHECK(path.marioAsUnzoomed);
+			CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveZoomedOut) == 0);
+			CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveCUpMode) == 0);
+			CHECK((path.flagsAfter & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0);
+			if (path.nextObserved)
+			{
+				CHECK(path.firstPersonAfter == path.allowedAfter);
+				firstPerson += path.firstPersonAfter ? 1 : 0;
+			}
+			if (path.departure >= 0)
+			{
+				// The departure's first person, as the game has it.
+				departures++;
+				CHECK(path.departure > path.press);
+				CHECK(path.leaveFirstPerson == path.firstPersonAtLeave);
+				CHECK(path.firstPersonAtLeave == (path.cUpModeAtLeave && path.allowedAtLeave));
+				left += path.leaveFirstPerson ? 1 : 0;
+			}
+			else
+			{
+				// A path kept on the stop two frames after the move's.
+				standing++;
+				CHECK(!variant.brake);
+				CHECK(path.nextObserved);
+			}
+		}
+		CHECK(firstPerson > 0);
+		if (variant.brake)
+			CHECK(left > 0);
+		summary += std::string(summary.empty() ? "" : "; ") + variant.name + ": " + std::to_string(departures) + " departures and "
+			+ std::to_string(standing) + " paths still on the platform, " + std::to_string(firstPerson)
+			+ " in first person on the frame after the move's, " + std::to_string(left) + " left in it";
+	}
+	const std::string line = "in " + std::to_string(shots) + " shots each: " + summary;
 	MESSAGE(line);
 }
 

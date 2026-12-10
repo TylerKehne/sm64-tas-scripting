@@ -77,9 +77,10 @@ the view the window sets they hid the arrows' lengths, since most arrows of a de
 are a few pixels long there, and zoomed in it was worse. So the same day a head became a
 third of its arrow, as above.
 
-The direction is in the game's angle units, 65,536 to a turn, and a direction of 0 points
-across the plot. Under Velocity a Mario who does not move has no direction of his own: the
-game gives him 0, which would point his head across the plot. So his head points the way
+The direction is in the game's angle units, 65,536 to a turn. A direction of 0 points
+toward +z, down the plot, and 16,384 toward +x, to the right (the plot's axes, below).
+Under Velocity a Mario who does not move has no direction of his own: the game gives him
+0, which would point his head down the plot. So his head points the way
 he faces instead, as under Facing (the maintainer, 2026-12-08). Each viewer makes that
 change where it reads the direction, before it bins: such a state is binned by his facing
 too, so two of them at one place that face two ways are two arrows. A negative speed, as
@@ -196,6 +197,36 @@ So a shaft a few pixels long could be clicked only on those few pixels, and at a
 of 0 there is no shaft to click. A click near both a shaft and a head is reported twice by
 matplotlib, once for each, and the window acts on the first.
 
+### The plot's axes
+
+Both plots show the level from above (the maintainer, 2026-12-09). The game's x runs
+across the plot: -x is on the left and +x on the right. The game's z runs down it: -z is
+at the top and +z at the bottom. Until that day z ran across the plot and x up it.
+
+An arrow's direction is a game angle, drawn as the game moves Mario: along x by the sine
+of the angle and along z by its cosine. So an angle of 0 points down the plot, 16,384 to
+the right, 32,768 up and -16,384 to the left. On a run's plot the arrows then point along
+the path the positions take.
+
+To put +z at the bottom, the plot's y axis is turned upside down when the arrows are made
+(`Arrows` in `viewer_shared.py`). matplotlib leaves the axis upside down when it moves the
+view itself: under the equal scale, at a zoom box or a pan, and when it fits the view to
+the first arrows of a window whose Autoscale box is unticked. When the code sets a view,
+it passes the larger z as the plot's bottom: the fit to the arrows (`Arrows.fit`) and the
+viewer's fixed view both do. Passed the smaller z as the bottom, matplotlib would turn the
+axis right side up again.
+
+The change is the viewers' alone (the maintainer, 2026-12-10). What a run writes for its
+viewer is as it was: a run names its plot's two columns as `x` and `y`, `MarioZ` and
+`MarioX` by default (`Visualization.hpp`), and the viewer draws `y` across and `x` down.
+That is the plot from before 2026-12-09 turned a quarter turn clockwise, so the viewer
+draws a run of any build the same way. A run's fixed view is in the same two columns: its
+`x` and `width` are along the `x` column, which is drawn down, and its `y` and `height`
+along the `y` column, drawn across. The committed config's view is centred on the
+pyramid's home, x -1945 and z -715, so its `x` is -715 and its `y` is -1945. The database
+viewer draws `marioX` across and `marioZ` down. Its queries list `marioZ` first, as they
+did before.
+
 ### The scale of the plot
 
 Both plots are square to their units by default (the maintainer, 2026-12-04): a unit is
@@ -213,9 +244,12 @@ fixed view is always square. The headless renders of the viewer use the equal sc
 `set_equal_scale(axes, equal)` is the one place this is set. It uses matplotlib's
 `adjustable="datalim"`: at every draw matplotlib widens the view along one axis until the
 scale is equal. So a fit, a zoom box, a pan and a resize all keep the equal scale, and
-the data is never cut off. matplotlib 3.11 (not 3.9) logs a warning at every such draw
-when the view's limits were set by code; the module filters that one message out, since
-the widening is what is wanted.
+the data is never cut off. matplotlib chooses which axis to widen from the plot's data
+limits, which are the extent of the arrows. So `Arrows.draw` sets them to its arrows at
+every draw. Limits left over from earlier arrows would make matplotlib narrow the view of
+a larger result instead, and cut off some of its arrows. matplotlib 3.11 (not 3.9) logs
+a warning at every such draw when the view's limits were set by code; the module filters
+that one message out, since the widening is what is wanted.
 
 ### The redraw after a resize
 
@@ -318,7 +352,8 @@ CSV opens. The search writes `<csv>.visualizer.json` beside the CSV and launches
 viewer, detached, with that file as its one argument (`Visualization.hpp`). The file has
 the CSV's path, a `title`, the plot's four columns (`x`, `y`, `angle`, `speed`; by default
 `MarioZ`, `MarioX`, `MarioFYaw`, `MarioFSpd`, which the pipeline's committed config keeps;
-the last two are what Facing draws, and Velocity draws `MarioXzYaw` and `MarioXzSpd` in
+the viewer draws `y` across and `x` down, as "The plot's axes" says; the last two are what
+Facing draws, and Velocity draws `MarioXzYaw` and `MarioXzSpd` in
 their place), the bin sizes (`binX`, `binY`, `binAngle`,
 `binSpeed`; by default 0.1, 0.1, 16, 0.1), the starting `filters`, the `categorical`
 columns, an optional fixed `view` (`x`, `y`, `width`, `height`), and, rewritten at the
@@ -386,7 +421,7 @@ and whether the run has finished.
 
 A tab's first draw sets its view. A tab whose run has a fixed `view` shows that window,
 square to its units (the maintainer, 2026-09-19: a 900 by 900 square on the pyramid for
-the BitFS stages). Any other tab is fitted to its arrows, and follows the Equal scale box
+the BitFS stages, centred on its home at x -1945, z -715). Any other tab is fitted to its arrows, and follows the Equal scale box
 (above).
 
 After that, a redraw sets the view again only while the **Autoscale** box is ticked (the
@@ -493,11 +528,24 @@ is not. Typing goes to the box as soon as the window opens, and Enter works from
 in the window. Cancel, Escape or the window's close button closes it and changes nothing.
 It opens in the middle of the main window, or of the screen when it is the first window.
 
+Under the box a grey line says what the folder in the box holds, read from its manifest as
+the box changes: a mirror, with the store it copies, its filter and when it was last
+brought up to date, or a store of its own. It says nothing of a store on R2, which it does
+not read. Delete mirror, at the left of the buttons, is greyed unless the box names a
+mirror (the maintainer, 2026-12-09). It asks first, with the mirror's files and their
+bytes, and then deletes it as `sc_db.py mirror --delete` does: its files, its folder
+unless that holds files of the reader's, and its place on the list, which the box's list
+loses too. The store it copies is not touched. It refuses the mirror the viewer has open,
+whose files the viewer reads, and a delete that cannot remove a file, as when another
+program has it open, says so and leaves a mirror that can be deleted again.
+
 ### The window
 
-Along the top runs the store line: "Store", Change…, and the store's location; for a
-mirror also the store it copies, the setups or tables it holds when not all, and when it
-was last brought up to date. Under it, from left to right: the filter panel; then, from
+Along the top runs the store line: "Store", Change…, New mirror…, Sync, and the store's
+location; for a mirror also the store it copies, its filter and when it was last brought
+up to date, or that it has not been yet. A mirror made before 2026-12-09 is named as one
+that Sync cannot bring up to date, to be deleted and made again. The text wraps at the
+window's width. Under it, from left to right: the filter panel; then, from
 top to bottom, the three sizes, the plot and its toolbar, the query bar (Run, Reset,
 Autoscale, Equal scale, Arrow length, Arrows), the query box, the table with its label and "Back
 to the result", and the movies' bar. The status line runs along the bottom and wraps at
@@ -508,9 +556,58 @@ listed.
 
 Change… opens the store window. A store it opens gets a new main window in this one's
 place, and this window's query thread and timers end with it. Change… is refused, with a
-message on the status line, while a query runs or movies are made, which would go on
-unseen. A store open in a window shows the rows it had when it was opened; Change… and
-Open on the same store open it again with what was published since.
+message on the status line, while a query runs, movies are made, or a mirror is made or
+brought up to date, which would go on unseen.
+
+Each Run reads the store as it is when the Run starts (the maintainer, 2026-12-09). Its
+query thread reads the store's manifest first, and when the store has changed since the
+views were made (a publish, a merge or a retraction, or for a mirror a sync), it makes the
+views again before the query. What it had found from the old views goes with them: the
+categorical columns' values, which a Run of the panel's query lists again, and the files'
+statistics. The status line then begins "The store had changed since the last query", and
+the store line is written again. When nothing has changed, that is one small request to
+R2, about a tenth of a second, or a read of a file on the disk. A switch of the Arrows
+buttons, which runs the result's query again, does the same; a click on an arrow does not,
+and reads the views as they are. Until that day the views were made when the store was
+opened, and a store open in a window showed the rows it had then.
+
+### The mirror operations
+
+The maintainer's workflow (2026-12-09; docs/solutions-database.md, "Mirrors"): a reader
+works on mirrors, each with the squish cancels that pass a filter, made and brought up to date
+from the app, never by themselves. A mirror is a store in a folder, opened as any other.
+
+New mirror… opens the new mirror window, one at a time; pressed again, it brings that
+window to the front. The window does not hold up the main one: its queries go on while a
+mirror is made. It offers:
+
+- the store to copy: the store open, or for a mirror the store that mirror copies, with
+  the other in the box's list;
+- the folder: a new one under `analysis/mirrors/`, named by the time, or any new or empty
+  folder typed in or picked with Folder…;
+- the filter: the panel's conditions, as the query box has them after its `WHERE`, joined
+  by `AND`, to be edited. Empty, the mirror has every squish cancel of the store.
+
+Make runs `sc_db.py mirror <folder> --store <store> --where <filter>` in a process of its
+own, with no window and no input, and shows what it prints in the window's box as it
+comes. The filter is given even when empty, so that a folder holding a mirror of another
+filter is refused, not brought up to date. Stop ends the process; the folder then holds the
+mirror with what it held before that sync, nothing for a new one, and Make with the same
+store, filter and folder brings it up to date. When Make ends well, Open it opens the
+mirror in place of the store open, through the store window, and keeps it for the next
+start. When it fails, the end of what it printed says why. Closing the window while a
+mirror is made asks first, and stops the making.
+
+Sync, greyed unless a mirror is open, brings it up to date by its own filter: `sc_db.py
+mirror <folder>` in a process of its own. Each line it prints goes on the status line as
+it comes, and its last, the mirror's count and what the sync added, stays there when it
+ends well. The button reads Stop meanwhile, and ends it. Until it ends, Run, the movies
+and Change… are refused with a message, the Run and Arrows buttons are greyed, and a click
+on an arrow lists nothing; Sync itself is refused while a query runs or movies are made. A
+sync may remove files of the runs table that the open views name. When it ends, well or not, the
+views are made again if the mirror changed, without the note a Run's status line gives.
+A stopped sync leaves the mirror as it was. Closing the main window stops a sync or a
+mirror being made.
 
 ### The filter panel and the query it writes
 
@@ -613,8 +710,8 @@ filter's columns for every row, since nothing can be skipped.
 
 ### The plot, the cap and the binning
 
-The plot draws an arrow for each row of the result, with `marioZ` across and `marioX` up,
-on the frame before the squish. The direction and the speed are those the Arrows buttons
+The plot draws an arrow for each row of the result, with `marioX` across and `marioZ` down
+(the plot's axes, above), on the frame before the squish. The direction and the speed are those the Arrows buttons
 choose: under Facing, the choice at start, `faceYaw` and `fSpd`, his facing and forward
 speed; under Velocity, `xzYaw` and `xzSpeed`, his velocity over the ground (the
 maintainer, 2026-12-08). Under Velocity a row with `xzSpeed` 0 takes its direction from
@@ -741,7 +838,11 @@ Each movie is made by `sc_db.py m64`, in a process of its own: it is played in t
 and written only if the game reaches the row's state bit for bit. So it needs
 `bitfs-turn` (`--exe`, else `build/Release/out`'s) and the game's DLL that its config
 names (`--config`, else the `config.json` beside the executable), and the app says so
-when either is missing. The movie of a row whose run stores no inputs is made by making
+when either is missing. Making movies is a common workflow, and it has to be fast (the
+maintainer, 2026-12-09). A movie took 0.50 s from a mirror and 2.9 s from R2 that day,
+the same movie byte for byte. About 0.4 s of the half second is starting `sc_db.py` and
+opening the store, which each movie does again; the game takes about 0.1 s (ROADMAP
+4.7). The movie of a row whose run stores no inputs is made by making
 the run again, with the run's official build (README.md, "The solutions database"). The app
 passes `--exe` on to `m64` only when the reader named one, so that `m64` can download
 that build; a named one has to be it. The first such movie of a run takes as long as the
@@ -953,7 +1054,8 @@ measured against these tables.
   and Facing again gives the bins it gave before), a CSV of three rows that the step
   writes, with the velocity's columns (under Velocity the two states with no velocity,
   at one place and facing two ways, are two arrows with the facings' directions), and
-  the headless follow with its summary. The images are checked to exist, not compared.
+  the headless follow with its summary. The images are checked to
+  exist, not compared.
 - **The Autoscale box** has no test in CI: nothing there opens a window. It was checked by
   a script outside the repository that draws a `Plot` off screen, on matplotlib 3.9.4 and
   3.11.2: with and without a fixed view, and with the equal scale on and off, a zoom stays
@@ -1016,6 +1118,39 @@ measured against these tables.
   time at the zooms 0.5, 1, 3 and 12, at the lengths 0.5 and 0, and so did a click on the
   middle of every shaft longer than its head. CI's headless renders of the viewer passed
   on both versions. Neither window was opened.
+- **The plot's data limits** (2026-12-09) have no test in CI: nothing there draws twice
+  in one plot. Until that day `Arrows.draw` set them at a plot's first draw only, and a
+  later, larger result could be cut off. In a test, a plot drew three rows within a unit
+  of each other, and then a result that spans 158 units of marioX, as the whole store
+  does. It showed only 27 of those units. A script outside the repository checked the
+  fix on matplotlib 3.9.4 and 3.11.2, in a wide plot with Equal scale ticked. It made
+  three results: three rows within a unit, one as large as the store's squish cancels,
+  and one wide and flat. It drew five pairs of them, each pair in one plot, one result
+  after the other. With Autoscale ticked, the second result's view was the view a fresh
+  plot gives it, in every pair. The code before gave another view in three of the five pairs, and cut the
+  arrows off in two of them. With Autoscale unticked a redraw kept the view. A plot's
+  first arrows with Autoscale unticked were fitted at its first draw, and with Equal scale
+  unticked a fit covered the arrows. The viewer's headless renders of a run's tab, at its
+  fixed view and fitted to its squish cancels, were byte for byte those of the code
+  before. Setting the limits takes 1.45 ms for 200,000 arrows.
+- **The plot's axes** (2026-12-09) have no test in CI beyond its renders, whose counts
+  did not change. A script outside the repository checked them on matplotlib 3.9.4 and
+  3.11.2, with Equal scale and Autoscale each ticked and unticked. After the first arrows
+  and after a fit, the y axis was upside down and the x axis was not. A zoom box in and
+  out and a pan, made through matplotlib's own handlers for them, left it so. Four arrows at the
+  four sides of a point, at the angles 0, 16,384, 32,768 and -16,384, pointed down, right,
+  up and left on the screen, and a click on each head picked its arrow. A negative speed
+  pointed back. Given a run's parameters as the search writes them, the viewer labelled
+  its plot `MarioX` across and `MarioZ` down and put each arrow's tip at its row's x and
+  z. The committed fixed view ran from x -2395 to -1495 across and from z -1165 at the top
+  to -265 at the bottom, a view 600 units in z and 900 in x came out that shape, and a
+  redraw without Autoscale kept the view. The database viewer was driven on a made-up
+  table in DuckDB with its window hidden: its arrows pointed the same way, with their tips
+  at each row's marioX and marioZ, its binning was read back as its own, and a click on
+  each of four arrows listed that arrow's row. Two of the pipeline's runs were drawn from
+  their own parameters files under the fixed view: the ending's final run goes down the
+  left of the plot toward its bottom, along the -x edge into corner 4, with its arrows
+  pointing along the run.
 - **A Mario with no velocity under Velocity** (2026-12-08). CI checks the viewer, above.
   The database viewer was checked by a script outside the repository, with no window, on
   a made-up table of 3,000 rows in DuckDB: a fifth of them with no velocity, and one in
@@ -1091,6 +1226,20 @@ measured against these tables.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
+- **The mirror operations and the store read at each Run** (2026-12-09) were checked by a
+  script outside the repository that drove the database viewer's windows, on a store in a
+  folder made from R2's runs. A mirror made in the new mirror window from the panel's
+  filter `fSpd >= 25`, then opened with Open it and kept for the next start, held as many
+  rows as the store under that filter. After a publish, Sync brought it up to date: its
+  status line gave the mirror's new count, the store line its new time, and a Run the
+  store's count with no note. After a sync from the command line, the next Run made the
+  views again and said so, and the Run after it did not. A Sync stopped at once left the
+  mirror's manifest as it was, and the next Sync brought it up to date. Run during a Sync
+  was refused. The new mirror window offered the mirror's store, not the mirror. A filter
+  on no column made nothing, not even the folder, and closing the window while it made a
+  mirror stopped it. The store window described a mirror and a store of its own, greyed
+  Delete mirror for the store, deleted a mirror and took it off its list, and refused the
+  mirror open.
 
 ## The maintainer's decisions
 
@@ -1105,7 +1254,7 @@ measured against these tables.
 | 2026-12-04 | The database viewer draws 200,000 arrows at the most, an arrow a row. A larger result is binned by a query the app writes into the box, where the sizes can be changed; the table lists the bins; a zoom only magnifies. Grouping on the screen by cells that follow the zoom was built first and rejected. |
 | 2026-12-04 | The database viewer shows the base query's size, the binned result's size and the bin size explicitly. Both plots are square to their units by default; an Equal scale box, unticked, stretches each axis to fill the plot. A resize redraws the plot once, when it has ended. |
 | 2026-12-04 | The database viewer opens a mirror with `--store <folder>`, as it opens any store; there is no `--mirror`. |
-| 2026-12-05 | The database viewer starts with a double click and no argument, on Windows and Linux alike. The store is chosen in the app and kept for the next start. The store window waits for the reader at the start, with the store chosen last in its box: a first window that opened that store by itself closed before he could choose another. Updating a mirror from the app is not built: the maintainer is thinking about how partial updates will work. |
+| 2026-12-05 | The database viewer starts with a double click and no argument, on Windows and Linux alike. The store is chosen in the app and kept for the next start. The store window waits for the reader at the start, with the store chosen last in its box: a first window that opened that store by itself closed before he could choose another. Updating a mirror from the app is not built: the maintainer is thinking about how partial updates will work. Built on 2026-12-09. |
 | 2026-12-07 | The arrows show Mario's velocity over the ground, not his facing and forward speed. The CSVs and the database have its x and z parts, its size and its direction. Replaced on 2026-12-08 by a choice between the two. |
 | 2026-12-07 | A range column's "seen" follows the column's own filter too: it is over the rows the whole filter passes. A value's count keeps the rule of 2026-10-13. |
 | 2026-12-07 | With Autoscale unticked, no redraw or update of the viewer changes the plot's scale, on a tab with a fixed view as on any other. |
@@ -1118,3 +1267,5 @@ measured against these tables.
 | 2026-12-08 | Under Velocity a Mario with no velocity, whom the game gives the direction 0, has his head point the way he faces. Each viewer bins such a state by his facing as well. |
 | 2026-12-08 | The filter panel's columns are in groups that open and close, in both viewers. |
 | 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). |
+| 2026-12-09 | A query on R2 reads the store as it is: the database viewer makes its views again at a Run when the store has changed. A reader works on mirrors of filters, made and brought up to date from the app, never by themselves; a machine can have several, and one can be deleted. A publish goes to R2 alone. |
+| 2026-12-09 | Both plots show the level from above: -x on the left, +x on the right, -z at the top and +z at the bottom. Until then z ran across the plot and x up it. It is a change of the viewers alone (2026-12-10): a run's parameters keep `MarioZ` as `x` and `MarioX` as `y`, and the viewer draws `y` across and `x` down. |

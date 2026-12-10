@@ -116,7 +116,7 @@ public:
     double weightWalkOff = 1;    // a slow walk off the edge
     double weightParallel = 1;   // a run off along the edge: a full stick along it, held until Mario leaves the platform, six frames at most
     double weightQuickturn = 1;  // the one-frame walk out of a landing stop into idle
-    double weightCUp = 1;        // C-up with a small stick: a deceleration under one unit of speed
+    double weightCUp = 1;        // C-up with a small stick: first person from the next frame, a deceleration that no stick ends, down to under one unit of speed
     double weightWait = 1;       // a neutral frame standing: the displacement alone (a NUT spot)
     double weightStrainBack = 1; // in the air after the departure, the stick back over the platform
     double weightAirDive = 1;    // in the air after the departure, falling: B, a dive that adds 15 to the forward speed along the facing (the maintainer's third example leaves at 8 and dives in the air to 22, 2026-10-21). The weight of the one-frame move, and of the dive in the fall's search: where a fall has catches with a dive and without, the dive is drawn weight / (1 + weight) of the time, and at 0 the search plays no dive
@@ -227,7 +227,7 @@ public:
         uint32_t leaveAction = 0;      // Mario on the frame before it
         float leaveSpeed = 0;
         int16_t leaveYaw = 0;
-        bool leaveCUp = false;         // C-up held on the input that produced the departure frame
+        bool leaveFirstPerson = false; // Mario was in first person on the departure frame (the camera's C-up mode on, in an action that allows it)
         float leaveEdgeDistance = -1;
         bool leaveAtSquishEdge = false; // the edge nearest him at the departure is the squish edge and he is past it
         int strainBackFrames = 0;      // frames after it with the pyramid his platform again while airborne
@@ -986,7 +986,7 @@ public:
     uint32_t leaveAction = 0;
     float leaveSpeed = 0;
     int16_t leaveYaw = 0;
-    int leaveCUp = 0;
+    int leaveFirstPerson = 0;
     int quickturn = 0;
     float leaveEdgeDistance = -1;
     int strainBackFrames = 0;
@@ -1072,7 +1072,7 @@ public:
         PARALLEL,         // a full stick along the edge, either way, held for one to six frames or until Mario is in the air: the run off along the edge. After one frame of braking it leaves at about 21 of speed facing far up the edge, and the fall after it moves 90 units and more up the edge
         RUN_OFF,          // from a run at over 16 of speed near the squish edge: the run off along the edge, searched. None, one or two frames of the stick held back, then a full stick up the edge held until Mario leaves the platform, each played in the game; of the leaves at over 16 of speed whose fall has a catch ahead, one is drawn and kept; up to twelve frames; it ends on the departure, where FALL_TO_CATCH is the next move, and fails where no such leave has a catch
         QUICKTURN,        // from a landing or braking stop: a minimum-magnitude stick, then neutral; two frames, three from a landing stop still carrying its speed
-        CUP_DECEL,        // C-up with a small stick or none
+        CUP_DECEL,        // C-up with a small stick or none, a press that turns the camera's C-up mode on: Mario is in first person from the next frame. Where the camera is zoomed out, or C-up is held on the frame before, it first rewrites the two frames before this one, C-up on the first and none on the second, so that the camera zooms in and this frame's C-up is a press; it fails where the C-up mode is not on after the press. One frame, and two rewritten
         WAIT,             // a neutral frame
         WAIT_FOR_TILT,    // stopped on the platform: neutral frames until the tilt across the squish edge has just the steps the leave and the fall need; up to sixteen
         STRAIN_BACK,      // in the air: the stick in or out on the platform's line, at the magnitude that holds Mario where the sweeping edge catches him
@@ -1291,6 +1291,12 @@ public:
     // off, 45 degrees from it, it then moves about 6 a frame toward the edge.
     static constexpr int LeaveAlongFrames = 4;
     static constexpr float LeaveAlongReach = 24.0f;
+    // The camera's movement flags the C-up move reads (gCameraMovementFlags; the game's
+    // camera.h). While the camera is zoomed out, which a C-down press does, a C-up press
+    // only zooms it back in. Otherwise the press turns the C-up mode on, and Mario's update
+    // on the next frame puts him in first person, in an action that allows it.
+    static constexpr int16_t CamMoveZoomedOut = 0x0002; // CAM_MOVE_ZOOMED_OUT
+    static constexpr int16_t CamMoveCUpMode = 0x2000;   // CAM_MOVE_C_UP_MODE
 
     Scattershot_BitfsScEnding(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args)
         : Alias_ScattershotThread_BitfsScEnding(scattershot), _args(args),
