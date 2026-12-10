@@ -4,6 +4,87 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-09: the ending's C-up move gives Mario first person (ROADMAP 4.11)
+
+Not a framework change. A script can read one more symbol by name on the corner, and the
+ending's search does two things more:
+
+- `BitfsCorner::addr`, which finds a symbol's address from its name, knows
+  `gCameraMovementFlags`. A lookup of a name after it in the corner's list,
+  `trackPlatformContactIndex` or a behavior's name, compares one more name first.
+- The ending's state bin reads that symbol for every state before the departure
+  (`GetStateBin`), and keeps the camera's C-up mode in a bit of its own.
+- The ending's C-up move (`CUP_DECEL`), one of the leaves drawn from a stop or a slow
+  brake, rewrites the two frames before its own where the camera is zoomed out. That
+  plays those two frames again (`Apply`).
+
+The suite ran on MSVC, every tier, with the machine idle (`scripts\perf.ps1 -Reference
+C:\tw-head\build\Release\out`, 2026-12-09). The reference is master (`b0517cf`), built in
+a scratch worktree with the same flags. Every row ran on both builds in turn, except the
+three Tier D rows that run on the current build alone. Every exact count is the same as
+the reference's and the baseline's. The compare's line: 1 regression over 10%, 1 improvement, 0
+allocation regressions, 1 count regression, 0 efficiency regressions, 0 viewer
+regressions. Every row that ran on both builds is within 3.4% of the reference, except two
+that are faster: `TierD_Throughput` by 4.6%, and the 16-thread row of
+`BM_LibSm64Scaling_SaveErase` by 19.7%. The regression and the count regression are one
+row, the corner's Tier D row, run on the current build alone. The rows that matter, with
+the share of CPU time outside the resource for Tier D:
+
+| Row | Baseline | Reference (master) | Current | Gate |
+|---|---|---|---|---|
+| `BM_BitfsCorner_Addr` | 7.7 ns | 7.8 ns | 7.8 ns | ok |
+| `BM_BitfsCorner_FrameAdvance` | 1.8 us | 1.8 us | 1.8 us | ok |
+| `TierD_Deterministic` | 94.9 s, 20.8% | 97.3 s, 22.6% | 96.9 s, 22.4% | ok |
+| `TierD_Throughput` | 71.1 s, 9.4% | 65.9 s, 9.5% | 62.9 s, 9.5% | ok |
+| `TierD_DeterministicViewer` | 94.9 s, 21.0% | not run | 96.4 s, 21.7% | ok |
+| `TierD_ThroughputViewer` | 69.5 s, 9.7% | not run | 64.7 s, 9.5% | ok |
+| `TierD_DeterministicCorner` | 19.6 s, 69.9% | not run | 21.9 s, 73.9% | +11.7%, and 4.0 points over the baseline |
+
+Master's build can run the corner row's config too, so the row was run by hand on the two
+builds in turn, three times each, the way `perf.ps1` runs it (High performance plan, High
+priority, pinned to `0x5555`):
+
+| Build | Wall time | Outside the resource |
+|---|---|---|
+| master | 20.9, 19.7, 20.0 s | 72.8, 70.4, 70.6% |
+| the change | 20.5, 19.6, 21.7 s | 71.3, 70.4, 72.9% |
+
+All six runs had the counts of the baseline: 17,748,591 frame advances, 611 saves,
+1,045,145 loads, 524,380 scripts, 111,860 blocks and 52 solutions. The two builds vary
+as much as each other, and the suite's one run of the row is just above that range. So
+the flag is the noise AGENTS.md warns of for this row (ROADMAP 4.49). The Tier D
+workloads run the `tilt-target` stage, which has no C-up move: on them the change is the
+one name more in the corner's list.
+
+The ending itself was run on the committed config: three runs of each build in turn,
+100,000 shots from the 40 hand-overs of a `dr-final` run of 2026-12-06, 16 threads
+(ROADMAP 4.11):
+
+| Build | Wall time | CPU time | Outside the resource | Frame advances | Saves | Loads | Blocks | Squish cancels |
+|---|---|---|---|---|---|---|---|---|
+| master | 110.3, 121.1, 127.1 s | 1,622, 1,799, 1,889 s | 61.6, 63.8, 65.6% | 167.1, 171.3, 170.1 M | 19.2, 18.9, 19.4 M | 29.1, 30.0, 29.0 M | 949,235, 1,005,073, 992,035 | 14,249, 17,898, 18,622 |
+| the change | 99.0, 111.8, 100.4 s | 1,461, 1,648, 1,479 s | 56.3, 61.4, 56.5% | 167.8, 168.9, 167.0 M | 18.4, 18.5, 19.0 M | 27.0, 27.5, 26.9 M | 863,024, 959,830, 860,032 | 16,872, 18,495, 13,934 |
+
+These runs are not deterministic, so their counts differ from run to run. None of the
+change's counts is above the highest of master's. Each of the change's runs took 8 to 22%
+less CPU time than the master run before it. Where that comes from was not measured. The
+clang-cl suite was not run.
+
+## 2026-12-09: every draw sets the plot's data limits to its arrows (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, in `Arrows.draw` (`analysis/viewer_shared.py`).
+The plot's data limits, the extent of its arrows, were set at a plot's first draw only. The
+equal scale reads them to choose the axis it widens, so a later, larger result could have
+its view narrowed and its arrows cut off (docs/viewers.md, "The scale of the plot"). Every
+draw now sets them to its arrows.
+
+That is one pass over the arrows' points at every draw: 1.45 ms for 200,000 arrows, the
+plot's cap (best of 20, matplotlib 3.9.4). The viewer redraws every 5 s by default, and a
+fit already makes the same pass. A plot's first draw, and every draw at a fixed view, is
+what it was: the viewer's headless renders of a run's tab, at its fixed view and fitted to
+its squish cancels, were byte for byte those of the code before. Tier D was not run: a
+sweep was running on the machine, and the suite refuses to start next to a busy CPU.
+
 ## 2026-12-09: with no CSV open, the search is not asked to force a row into it (ROADMAP 4.37)
 
 A fix behind an unchanged interface, in `ScattershotThread::AddCsvRow`. For every novel

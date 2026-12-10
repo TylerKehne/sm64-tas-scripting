@@ -872,6 +872,10 @@ void* BitfsCorner::addr(const char* symbol) const
 		return &self->_gCurrCourseNum;
 	if (name == "gCurrAreaIndex")
 		return &self->_gCurrAreaIndex;
+	// The camera's movement flags: whether it is zoomed out and whether its C-up mode is on,
+	// which decides whether a C-up press puts Mario in first person.
+	if (name == "gCameraMovementFlags")
+		return &g.gCameraMovementFlags;
 	// The corner's own, which the game has not got: Mario's last contact with the track
 	// platform (BitfsCornerMem::Globals).
 	if (name == "trackPlatformContactIndex")

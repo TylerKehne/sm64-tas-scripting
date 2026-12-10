@@ -459,6 +459,11 @@ BinaryStateBin<16> Scattershot_BitfsScEnding::GetStateBin()
         state.AddRegionBitsByRegionSize(bitCursor, 10, xPosValue, xMin, xMax, fine ? 1.0f : 5.0f);
         state.AddRegionBitsByRegionSize(bitCursor, 10, zPosValue, zMin, zMax, fine ? 1.0f : 5.0f);
         state.AddRegionBitsByNRegions(bitCursor, 5, int(marioState->faceAngle[1]), -32768, 32767, 32);
+        // And whether the camera's C-up mode is on. From the next frame it puts Mario in first
+        // person, so the same Mario without it has other frames ahead: a deceleration with no
+        // stick looks the same with first person and without, until a stick ends one of them.
+        const int16_t cameraFlags = *static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+        state.AddValueBits(bitCursor, 1, (cameraFlags & CamMoveCUpMode) ? 1 : 0);
     }
 
     // The normal as what matters of it: the steps to the target on each axis, and their side.
@@ -472,7 +477,7 @@ BinaryStateBin<16> Scattershot_BitfsScEnding::GetStateBin()
         state.AddValueBits(bitCursor, 4, int(std::clamp<int64_t>(int64_t(GetCurrentFrame()) - metrics.departureFrame, 0, 15)));
         state.AddValueBits(bitCursor, 2, std::clamp(metrics.strainBackFrames, 0, 3));
         state.AddValueBits(bitCursor, 2, std::clamp(metrics.nutLandings, 0, 3));
-        state.AddValueBits(bitCursor, 1, metrics.leaveCUp ? 1 : 0);
+        state.AddValueBits(bitCursor, 1, metrics.leaveFirstPerson ? 1 : 0);
     }
 
     return state;
@@ -890,7 +895,7 @@ BitfsScEndingSolution Scattershot_BitfsScEnding::GetSolutionState()
     solution.leaveAction = state.leaveAction;
     solution.leaveSpeed = state.leaveSpeed;
     solution.leaveYaw = state.leaveYaw;
-    solution.leaveCUp = state.leaveCUp ? 1 : 0;
+    solution.leaveFirstPerson = state.leaveFirstPerson ? 1 : 0;
     solution.quickturn = state.quickturn ? 1 : 0;
     solution.leaveEdgeDistance = state.leaveEdgeDistance;
     solution.strainBackFrames = state.strainBackFrames;
@@ -2632,21 +2637,53 @@ bool Scattershot_BitfsScEnding::Quickturn()
 bool Scattershot_BitfsScEnding::CUpDecel()
 {
     Camera* camera = *(Camera**)(ReadState("gCamera"));
+    const int16_t* cameraFlags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
 
-    // C-up with a small stick or none: walking turns to decelerating under first person,
-    // which a released stick cannot end before the speed is gone, a unit a frame; under one
-    // unit the ground step barely moves him while the displacement does (the NUT spot).
+    // C-up with a small stick or none. The press turns the camera's C-up mode on, and Mario's
+    // update reads the mode a frame later: from the next frame he is in first person, where
+    // a walk turns into a deceleration that no stick ends before the speed is gone, a unit
+    // a frame. Under one unit the ground step barely moves him while the displacement does
+    // (the NUT spot).
+    //
+    // While the camera is zoomed out a C-up press only zooms it back in, and Mario stays out
+    // of first person. The source movies zoom out before the pyramids, so every lineage starts
+    // zoomed out. A C-up held on the frame before is no press at all. In either case the two
+    // frames before this one are rewritten first: C-up on the first, a press that zooms the
+    // camera in, and none on the second, so that this frame's C-up is a press again. The zoom
+    // moves nothing of Mario's, and it is kept out until a lineage needs the C-up mode (the
+    // maintainer, 2026-12-09). The frames before the stage's start are not the search's to
+    // rewrite.
+    const int64_t frame = int64_t(GetCurrentFrame());
+    const bool cUpHeld = (GetInputs(frame - 1).buttons & Buttons::C_UP) != 0;
+    if (!(*cameraFlags & CamMoveCUpMode) && ((*cameraFlags & CamMoveZoomedOut) || cUpHeld))
+    {
+        if (frame - 2 <= int64_t(config.StartFrame))
+            return false;
+        Inputs zoomIn = GetInputs(frame - 2);
+        Inputs release = GetInputs(frame - 1);
+        zoomIn.buttons |= Buttons::C_UP;
+        release.buttons &= uint16_t(~Buttons::C_UP);
+        M64Diff rewrite;
+        rewrite.frames[uint64_t(frame - 2)] = zoomIn;
+        rewrite.frames[uint64_t(frame - 1)] = release;
+        Apply(rewrite);
+        // The zoom and nothing else: zoomed in, and not in the C-up mode yet, which would
+        // have put Mario in first person a frame early.
+        if (*cameraFlags & (CamMoveZoomedOut | CamMoveCUpMode))
+            return false;
+    }
+
     static constexpr float Magnitudes[3] = { 2.0f, 4.0f, 8.0f };
     int draw = int(GetTempRng() % 4);
     if (draw == 0)
-    {
         AdvanceFrameWrite(Inputs(Buttons::C_UP, 0, 0));
-        return true;
+    else
+    {
+        int16_t intendedYaw = int16_t(GetTempRng() % 65536);
+        auto stick = Inputs::GetClosestInputByYawHau(intendedYaw, Magnitudes[draw - 1], camera->yaw);
+        AdvanceFrameWrite(Inputs(Buttons::C_UP, stick.first, stick.second));
     }
-    int16_t intendedYaw = int16_t(GetTempRng() % 65536);
-    auto stick = Inputs::GetClosestInputByYawHau(intendedYaw, Magnitudes[draw - 1], camera->yaw);
-    AdvanceFrameWrite(Inputs(Buttons::C_UP, stick.first, stick.second));
-    return true;
+    return (*cameraFlags & CamMoveCUpMode) != 0;
 }
 
 bool Scattershot_BitfsScEnding::WaitForTilt()

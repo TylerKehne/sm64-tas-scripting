@@ -223,7 +223,7 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
     CustomStatus.leaveAction = last.leaveAction;
     CustomStatus.leaveSpeed = last.leaveSpeed;
     CustomStatus.leaveYaw = last.leaveYaw;
-    CustomStatus.leaveCUp = last.leaveCUp;
+    CustomStatus.leaveFirstPerson = last.leaveFirstPerson;
     CustomStatus.leaveEdgeDistance = last.leaveEdgeDistance;
     CustomStatus.leaveAtSquishEdge = last.leaveAtSquishEdge;
     CustomStatus.strainBackFrames = last.strainBackFrames;
@@ -283,7 +283,10 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
         CustomStatus.leaveAction = last.marioAction;
         CustomStatus.leaveSpeed = last.fSpd;
         CustomStatus.leaveYaw = last.faceYaw;
-        CustomStatus.leaveCUp = (GetInputs(GetCurrentFrame() - 1).buttons & Buttons::C_UP) != 0;
+        // First person on the departure frame: the update that made it had the C-up mode on,
+        // which a C-up press turns on a frame before (the game keeps the update's input
+        // flags until the next update).
+        CustomStatus.leaveFirstPerson = (marioState->input & INPUT_FIRST_PERSON) != 0;
         CustomStatus.leaveEdgeDistance = last.edgeDistance;
         CustomStatus.leaveAtSquishEdge = OverSquishEdge(marioState, pyramid);
         // The fall next: a run off's departure, or a walk off the edge, from idle or from a

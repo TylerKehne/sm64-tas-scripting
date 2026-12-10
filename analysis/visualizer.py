@@ -585,8 +585,12 @@ class Plot:
     and forward speed, or his velocity over the ground, as the window's Arrows buttons
     choose) and the window's arrow length, its color the shot
     that found it (orange for the oldest, green for the newest; one shot alone is all newest,
-    so green) and its alpha the frame (late frames fade). The plot is square to its units
-    under the equal scale, and always under a run's fixed view.
+    so green) and its alpha the frame (late frames fade). The plot shows the level from
+    above (the maintainer, 2026-12-09): the run's y column, MarioX by default, across, -x on
+    the left, and its x column, MarioZ by default, down, -z at the top (Arrows). That is the
+    plot as it was until then, turned a quarter turn clockwise. It is a change of the viewer
+    alone: a run's parameters, its fixed view among them, keep their x and y. The plot is
+    square to its units under the equal scale, and always under a run's fixed view.
 
     The view is set at a plot's first draw, and after that only at a draw with autoscale (the
     maintainer, 2026-12-07): to the run's fixed view when it has one, else fitted to the
@@ -603,14 +607,14 @@ class Plot:
     def draw(self, data, autoscale=True, equal=True, length=ARROW_LENGTH):
         arrays = data.arrays()
         self.axes.set_title(f"{data.title}\n{data.status()}", fontsize=9)
-        self.axes.set_xlabel(data.columns[0])
-        self.axes.set_ylabel(data.columns[1])
+        self.axes.set_xlabel(data.columns[1])  # the run's y across and its x down (the class's text)
+        self.axes.set_ylabel(data.columns[0])
         rescale = autoscale or not self.scaled
         if data.view is not None:
             if rescale:
                 view = data.view
-                self.axes.set_xlim(view["x"] - view["width"] / 2, view["x"] + view["width"] / 2)
-                self.axes.set_ylim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
+                self.axes.set_xlim(view["y"] - view["height"] / 2, view["y"] + view["height"] / 2)
+                self.axes.set_ylim(bottom=view["x"] + view["width"] / 2, top=view["x"] - view["width"] / 2)  # the larger value at the bottom (Arrows)
                 self.arrows.view_set()  # the zoom is counted from it
                 self.scaled = True
             self.axes.set_aspect("equal", adjustable="box")
@@ -619,13 +623,13 @@ class Plot:
         if arrays is None:
             self.arrows.clear()  # the table emptied (a filter, a rewritten CSV): what was drawn goes
             return
-        shot, frame, x, y, angle, speed = arrays
+        shot, frame, down, across, angle, speed = arrays  # the run's x column is drawn down, its y across
         shot_span = max(float(shot.max() - shot.min()), 1.0)
         frame_span = max(float(frame.max() - frame.min()), 1.0)
         colors = self.cmap(1.0 - (shot.max() - shot) / shot_span)  # measured from the newest shot: one shot alone is green
         colors[:, 3] = 1.0 - 0.8 * (frame - frame.min()) / frame_span
         fit = rescale and data.view is None  # a fixed view is never fitted to the arrows
-        self.arrows.draw(x, y, angle, speed, colors, fit, length)
+        self.arrows.draw(across, down, angle, speed, colors, fit, length)
         self.scaled |= fit
 
 
