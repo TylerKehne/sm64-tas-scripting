@@ -1894,9 +1894,18 @@ spec of this app and of the viewer, and of the code they share.
 - It shares the viewer's filter panel and its arrows. They move into a module the two
   import, and the viewer works as it did. Reading a CSV, and the port through which the
   search hands a run to the viewer, stay in the viewer.
-- The window has the filter panel on the left, the plot, a box with the query under the
-  plot, and a table of the result's rows.
-- The filter panel lists the columns of `squish_cancels`. A column that `schema.json`
+- The window has the partition section over the filter panel on the left, the plot, a
+  box with the query under the plot, and a table of the result's rows.
+- The partition section (the maintainer, 2026-12-12) has the three things the squish
+  cancels divide by first, the levels of the store's folders: the corner, the axis the
+  squish edge runs along, and whether Mario touched the track platform ("A folder for
+  each answer on the track platform"). It is always shown, with a checkbox for each value,
+  the corners laid out as the plot shows the level. Any boxes may be checked together. At
+  every start the work in hand is checked: corner 3, along x, and unassisted, where Mario
+  did not touch the platform. Its conditions come first in the panel's query, so DuckDB
+  reads only the folders it passes, and the panel's counts, its ranges and New mirror…
+  take them (docs/viewers.md, "The partition section").
+- The filter panel lists the other columns of `squish_cancels`. A column that `schema.json`
   marks categorical gets checkboxes with counts, any other a least and a greatest value.
   As in the viewer, a column's counts and range are over the rows that pass every filter
   but its own.
@@ -3170,3 +3179,42 @@ of a sweep's run.
   replacing a row without one, which the agent proposed and the maintainer did not object
   to; and the footers of the files in the folders a filter rules out, which DuckDB still
   reads (ROADMAP 4.7).
+
+**The database viewer's partition section** (2026-12-12):
+
+- The maintainer's request, the same day: a small section at the top left of the database
+  viewer, never closed, for the filters on the columns the store's folders are divided by.
+  The corner as checkboxes in a grid, the axis (along x and along z) and the track
+  platform (unassisted and assisted), all checkboxes and none exclusive, with what is
+  being worked on checked by default.
+- Built in `analysis/db_viewer.py`: the section, titled Partitions, over the filter panel
+  (docs/viewers.md, "The partition section"). The corners are laid out as the plot shows
+  the level, X- and X+ over the columns and Z- and Z+ beside the rows. The panel no longer
+  lists `corner`, `edge` and `trackPlatformContact`, and its Setup group keeps `pyramid`.
+  At every start corner 3, along x and unassisted are checked. A line with some of its
+  boxes checked, but not all, writes a condition: `corner = 3` for one box, `corner IN (1,
+  3)` for two. The conditions come first in the panel's query, and the panel's counts, its
+  ranges and New mirror… take them. When the section's conditions are the only filter, as
+  at the first Run, a range is still read from the files' statistics: now from the files
+  in the folders the section passes.
+- Checked with scripts outside the repository, on a store in a scratch folder: a copy of
+  the store on R2 with its files merged, and small runs added in four other setups, with
+  all three answers among them. It held 2,157,123 squish cancels in 11 folders. Through
+  the viewer's own `StoreData` and `Queries`, ten choices of the boxes, two of them with a
+  filter in the panel as well, each gave the rows, every count of every categorical column
+  and every range that plain SQL gave. Under five of the choices the counts and ranges of
+  the runs' settings matched a join written apart as well. The window, driven by a script,
+  started with the three boxes checked and their conditions in the query box. Clicks, a
+  filter in the panel, Clear all, Reset, a query of the reader's own and New mirror… each
+  did what the spec says.
+- Over R2 the first Run of a session took as long as before the section: 2.97 to 3.25 s,
+  against 2.99 to 3.24 s with no filter. A second Run took 1.08 to 1.22 s, against 0.96 to
+  1.16 s. Each was run three times, the two in turn (docs/viewers.md, "What it costs").
+- Not run: the window by hand; Linux. No test in CI, as for the rest of the viewer.
+- The agent's choices, not yet reviewed: the title Partitions; a line with all its boxes
+  checked, or none, writes no condition, so a row with no answer on the track platform
+  shows only while both Track platform boxes are checked, or neither is; the section's
+  filters left out of the list of filters and of Clear all, since the section shows them;
+  the same defaults for every store, a mirror of other corners among them, and none kept
+  for the next start; no counts beside the section's boxes; and `pyramid` left in the
+  panel (ROADMAP 4.7).

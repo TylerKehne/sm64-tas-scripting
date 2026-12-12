@@ -289,8 +289,8 @@ The panel sits on the left of the plot and works like a shop's filters (the main
 2026-10-03). It has a section for each column, headed by the column's name, on two lines
 when the name is wider than the panel. The sections are in groups of related
 columns, each under a header that opens and closes the group on a click (the maintainer,
-2026-12-08). The database viewer's panel has 57 columns, and in one long list a column
-was hard to find. Every group starts closed, so the panel opens on the list of groups. A
+2026-12-08). The database viewer's panel had 57 columns, 54 since its partition section
+took three ("The partition section"), and in one long list a column was hard to find. Every group starts closed, so the panel opens on the list of groups. A
 header counts the group's columns, and says how many of them are filtered, so a filter in
 a closed group is not hidden.
 
@@ -305,7 +305,11 @@ of them to the panel's `group_of` before the panel shows it.
 | Viewer | Groups |
 |---|---|
 | The viewer | Search (`Shot`, `Frame`, `Sampled`, `Phase`, `Move`); Mario (his position, facing, speeds and action); Pyramid (the normal, `XzSum`, `StepsX`, `StepsZ`); Oscillation (`Oscillation`, `Crossing`); Approach, leave and fall (`Approach`, `Boosted`, `LeaveAction`, `Departed`, `SquishEdgeDist`, `CeilingStop`); Squish probe (`SquishCancel`, `Catch` and the probe's action, speed and height) |
-| The database viewer | Setup (`pyramid`, `corner`, `edge`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform; Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
+| The database viewer | Setup (`pyramid`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform (`trackPlatformIndex`); Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
+
+The database viewer's `corner`, `edge` and `trackPlatformContact` are in none of its
+groups, and not in "Other columns" either: the partition section above its panel filters
+them, and the viewer does not give them to the panel ("The partition section").
 
 What the sections show, and the list above them:
 
@@ -570,7 +574,8 @@ program has it open, says so and leaves a mirror that can be deleted again.
 Along the top runs the store line: "Store", Change…, New mirror…, Sync, and the store's
 location; for a mirror also the store it copies, its filter and when it was last brought
 up to date, or that it has not been yet. The text wraps at the window's width. Under it,
-from left to right: the filter panel; then, from top to bottom, the three sizes, the plot
+from left to right: the partition section over the filter panel ("The partition section");
+then, from top to bottom, the three sizes, the plot
 and its toolbar, the query bar (Run, Reset, Autoscale, Equal scale, Arrow length,
 Arrows), the query box, the table with its label and "Back to the result", and the
 movies' bar. The status line runs along the bottom and wraps at
@@ -637,16 +642,72 @@ views are made again if the mirror changed, without the note a Run's status line
 A stopped sync leaves the mirror as it was. Closing the main window stops a sync or a
 mirror being made.
 
+### The partition section
+
+The squish cancels divide first by three things: the oscillation corner, the axis the
+squish edge runs along, and whether Mario touched the track platform (the maintainer,
+2026-12-12; docs/solutions-database.md, "A folder for each answer on the track platform").
+A reader usually works on one combination of the three, or a few. So above the filter
+panel the database viewer has a section for them alone, always shown and never closed,
+with a checkbox for each value (the maintainer's sketch, the same day):
+
+```text
+Partitions
+                 X-   X+
+Corner           [x]  [ ]  Z-
+                 [ ]  [ ]  Z+
+Axis             [x] along x   [ ] along z
+Track platform   [x] unassisted   [ ] assisted
+```
+
+- **Corner**: the four corners laid out as the plot shows the level, -x on the left and
+  -z at the top. The box under X- and beside Z- is corner 3; the others are 2 (X+, Z-),
+  4 (X-, Z+) and 1 (X+, Z+), the corners of the glossary (AGENTS.md).
+- **Axis**: the axis the squish edge runs along, the store's `edge`. Along x is `x`, the
+  squish of uscx; along z is `z`, uscz.
+- **Track platform**: unassisted is a squish cancel whose Mario did not touch the track
+  platform, `trackPlatformContact` false; assisted is one whose Mario did, true.
+
+Any of the boxes may be checked together. A row passes a line when its value is checked
+there. A line with all its boxes checked, or none, passes every row, as a categorical
+column of the panel with none checked does. So a row of a run that kept no record of the
+track platform, `trackPlatformContact` NULL, passes only while both of that line's boxes
+are checked, or neither is.
+
+At every start the section has corner 3, along x and unassisted checked: the work in hand
+(the maintainer, 2026-12-12). It starts so for every store, a mirror of other corners
+among them, and nothing keeps a change for the next start, as with the Arrows buttons.
+
+The section's conditions come first in the panel's query, one for each line that has some
+of its boxes checked but not all. As it starts:
+
+```sql
+SELECT *
+FROM squish_cancels
+WHERE corner = 3
+  AND edge = 'x'
+  AND trackPlatformContact = false
+```
+
+Two corners checked give `corner IN (1, 3)`. Each of the three is a level of the store's
+folders, so DuckDB reads only the folders the section passes. The panel's counts and
+ranges are made under these conditions, and New mirror… takes them: a mirror made with the
+section as it starts holds that corner, axis and answer alone. A click in the section
+writes the panel's query into the box, as a change in the panel does, and leaves a query
+of the reader's own in place. The list of filters in force does not show the section's
+filters, since the section shows them itself, and Clear all leaves them as they are.
+
 ### The filter panel and the query it writes
 
-The panel lists the columns of `squish_cancels` but five: the `pushes` list and
+The panel lists the columns of `squish_cancels` but eight. Three are the partition
+section's, `corner`, `edge` and `trackPlatformContact` (above). The others are the `pushes` list and
 `inputsTail`'s bytes, which neither a range nor a checkbox can filter, and `approachName`,
 `leaveActionName` and `squishActionName`. Those three names stand beside the numbers
 instead: `1 (DIVE_RECOVER)`, and Mario's action in hex as the stages' CSVs write it,
 `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex as well, by their
-columns' names, `leaveAction` and `squishAction` (`ACTION_COLUMNS` in `sc_db.py`). The columns `schema.json` marks categorical, and the setup's `pyramid`,
-`corner` and `edge`, have checkboxes; every other column has a min and a max, which take
-text in a text column such as `run`.
+columns' names, `leaveAction` and `squishAction` (`ACTION_COLUMNS` in `sc_db.py`). The
+columns `schema.json` marks categorical, and `pyramid`, have checkboxes; every other column
+has a min and a max, which take text in a text column such as `run`.
 
 In its Bully pushes group, after `pushLongest`, the panel lists two columns that are not in `squish_cancels`: the
 push columns, `push_distance` and `push_angle` (the maintainer, 2026-12-08). They are a
@@ -749,6 +810,8 @@ push condition (`list_filter`), and passes the squish cancel when it keeps one:
 SELECT *
 FROM squish_cancels
 WHERE corner = 3
+  AND edge = 'x'
+  AND trackPlatformContact = false
   AND len(list_filter(pushes, lambda push:
               push_distance(push) >= 100
               AND push_angle(push) BETWEEN -16500 AND -16000)) > 0
@@ -807,15 +870,17 @@ skipping matters most there (below, "What it costs").
   setting of numbers or one with too many values, is over the runs that pass the whole
   filter. A box for text has neither. The other columns' counts and ranges are made under
   the settings' condition as under any other.
-- A range over every row, which is what every column has while there is no filter, is
-  read from the statistics in the files' footers for the number and flag
-  columns. DuckDB has those footers already, so nothing more is fetched. A text column
-  such as `run` is read by a query, since a file's statistics may hold text cut short.
-  So are the columns that come from the folders' names, not from the files: the setup's
-  three and, since 2026-12-12, `trackPlatformContact`. While rows of a retracted run, or
-  rows that a copy with values in more columns replaced, are still in the files, the
-  statistics would count them, so the query reads every column instead, until a `merge`
-  drops those rows.
+- A range under no filter but the partition section's, which is what every column has at
+  the first Run, is read from the statistics in the footers of the files in the folders
+  the section passes, for the number and flag columns. DuckDB has those footers already,
+  so nothing more is fetched. A text column such as `run` is read by a query under the
+  section's conditions, since a file's statistics may hold text cut short. So is
+  `pyramid`, which comes from the folders' names, not from the files. While rows of a
+  retracted run, or rows that a copy with values in more columns replaced, are still in
+  the files, the statistics would count them, so the query reads every column instead,
+  until a `merge` drops those rows. Until the section (2026-12-12) the statistics served
+  only with no filter at all, over every file; the section has a filter in force from the
+  start, and its first Run takes as long as one with no filter did ("What it costs").
 
 Two other ways were slower. One query with a `FILTER (WHERE ...)` clause on each of its
 aggregates was 25 times slower in DuckDB on a disk, even with every clause
@@ -1096,6 +1161,16 @@ difference (310,837 squish cancels) and beside one on the sweep's tilt (542,121)
 took 0.32 s against 0.34 s and 0.46 s against 0.48 s, a count by `approach` 0.12 to
 0.13 s in both, and four columns of the rows 0.29 s against 0.33 s and 0.35 s against
 0.37 s. Both forms found the same rows. The runs table had 124 rows for 124 runs.
+
+The partition section (2026-12-12) puts a filter in force from the start, where a first
+Run had none before. That costs a query more at a Run: the categorical columns counted
+under the section's conditions. The ranges still come from the files' statistics, those
+of the folders the section passes ("The filter panel and the query it writes"). On the
+store on R2 that day, 2.16 million squish cancels of 124 runs, all in the folder the
+section starts with, a first Run of the panel's query in a new session took 2.97 to
+3.25 s, and a second Run 1.08 to 1.22 s. The viewer before the section, with no filter,
+took 2.99 to 3.24 s and 0.96 to 1.16 s. Each was run three times, the two in turn, each
+in a process of its own, through the viewer's own `Queries`. Both found the same ranges.
 
 ## What a redraw costs
 
@@ -1415,6 +1490,24 @@ measured against these tables.
   columns, none twice. With no setting filtered, the query was the one written before. The
   window ran the joined query: 267,436 rows, binned, with the counts of the drive before
   the change.
+- **The partition section** (2026-12-12) has no test in CI. It was checked by scripts
+  outside the repository on a copy of the store on R2, with runs added in four other
+  setups and with all three answers on the track platform: 2,157,123 squish cancels in 11
+  files, one in each of 11 folders. Through the viewer's own `StoreData` and `Queries`,
+  under ten choices of the section's boxes, two of them with a filter in the panel as
+  well, the panel's query found as many rows as a condition written apart. Every count of
+  every categorical column, and every range, matched plain SQL. Under five of the choices,
+  so did the counts and ranges of the runs' settings: 22 of the 26, since the other four
+  have a box for text. The ranges came from the statistics of the chosen folders' files
+  wherever the section's conditions were the only filter, and matched a query on those
+  rows. The window was driven on that store, off the screen, with a picture taken from the
+  window itself. It started with corner 3, along x and unassisted checked and their three
+  conditions in the box, and the panel listed none of the three columns. A Run drew the
+  2,157,108 rows of that folder. Three clicks wrote `corner IN (1, 3)`, and a Run drew its
+  2,157,117 rows. A filter in the panel joined the section's condition, and Clear all
+  dropped it and left the section alone. A click left a query of the reader's own in the
+  box, and Reset put the panel's back. New mirror… offered the section's condition as the
+  mirror's filter.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -1474,3 +1567,4 @@ measured against these tables.
 | 2026-12-12 | Most of the settings are not checkboxes: a setting whose values are numbers has a min and a max, and the stages' titles and the sweep's run names have a box for text they contain. The rest, such as the sweep's name, keep a checkbox for each value. |
 | 2026-12-12 | New mirror… takes a filter on the runs' settings: `sc_db.py mirror` reads the runs table where it checks and applies its filter. Until then it refused a filter that named `runs`. |
 | 2026-12-12 | With a setting filtered, the query box joins each squish cancel to its run's `run` and `config`, with the settings' conditions in its `WHERE`: a join reads more easily. New mirror… gets the same filter as `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter has to be a condition. |
+| 2026-12-12 | Above its panel the database viewer has a section, always shown, for the main ways the squish cancels divide: the corner, as boxes laid out as the level lies, X- and X+ over them and Z- and Z+ beside them; the axis, along x or along z; and the track platform, unassisted or assisted. Every value is a checkbox, and any may be checked together. It starts at the work in hand: corner 3, along x, unassisted. Its name, and what it does with all or none of a line's boxes checked, are the agent's choices. |

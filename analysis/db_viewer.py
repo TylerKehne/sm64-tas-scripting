@@ -40,10 +40,20 @@ Both run `sc_db.py mirror` in a process of their own, whose output they show as 
 and Stop ends it; a mirror whose sync was stopped holds what it held before. The viewer goes
 on with its queries while a mirror is made, and waits for a Sync of the mirror it reads.
 
-The window has the filter panel on the left (viewer_shared.py, the viewer's), the plot, the
-query box under it and a table of the result's rows. The panel lists the columns of
-squish_cancels: checkboxes with counts for a column schema.json marks categorical, and for
-the setup's columns; a least and a greatest value for any other. After pushLongest it lists
+The window has, on the left, the partition section over the filter panel (viewer_shared.py,
+the viewer's); then the plot, the query box under it and a table of the result's rows. The
+partition section (the maintainer, 2026-12-12) has checkboxes for the main ways the store
+divides its squish cancels, each a level of its folders: Corner, laid out as the level lies
+on the plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge
+along x or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he
+did). Any of them may be checked together. A row passes a line when its value is checked
+there; a line with all its boxes checked, or none, passes every row, a row with no record
+of the track platform among them. The section is always shown, and at every start it has
+corner 3, along x and unassisted checked: the work in hand. Its conditions come first in
+the query, the panel's counts and ranges are made under them, and New mirror... takes them;
+Clear all leaves them. The panel lists the other columns of squish_cancels: checkboxes with
+counts for a column schema.json marks categorical, and for the pyramid; a least and a
+greatest value for any other. After pushLongest it lists
 a push's distance and angle, push_distance and push_angle (the maintainer, 2026-12-08), two
 macros of the store's that give a push's values in the table of pushes from its number. A
 squish cancel passes their filter when one of its pushes is within both ranges, and the query
@@ -138,10 +148,25 @@ HEX_COLUMNS = set(sc_db.ACTION_COLUMNS)  # Mario's actions, shown in hex as the 
 # which give a push's values in the table of pushes from its number, each beside that column of
 # the table. A squish cancel passes them when one of its pushes is in all their ranges.
 PUSH_COLUMNS = {"push_distance": "distance", "push_angle": "angle"}
+# The partition section, above the filter panel (the maintainer, 2026-12-12): the main ways the
+# store divides its squish cancels, each a level of its folders, as checkboxes that are always
+# shown. Its columns, each with its values in the order the section lists them.
+PARTITION_VALUES = {"corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (False, True)}
+# What the section has checked at every start: the work in hand (the maintainer, 2026-12-12),
+# corner 3, the squish edge along x, and squish cancels whose Mario did not touch the track
+# platform.
+PARTITION_START = {"corner": {3}, "edge": {"x"}, sc_db.CONTACT: {False}}
+# The corners as the section lays them out, as the plot shows the level: -x on the left and -z
+# at the top. Corner 3 is -x -z, 2 is +x -z, 4 is -x +z and 1 is +x +z.
+CORNER_GRID = (("Z-", (3, 2)), ("Z+", (4, 1)))
+# A file's folder values in its path (sc_db's setup_folder and contact_folder): corner=3, edge=x,
+# trackPlatformContact=false.
+FOLDER_VALUE = re.compile(r"[\\/](corner|edge|trackPlatformContact)=([^\\/]+)(?=[\\/])")
 # The filter panel's groups and their columns in order (the maintainer, 2026-12-08). A column
 # named in none, one added to sc_db.py since, goes into the panel's last group, "Other columns".
+# The partition section's columns are in none: the panel does not list them.
 FILTER_GROUPS = [
-    ("Setup", ["pyramid", "corner", "edge"]),
+    ("Setup", ["pyramid"]),
     ("Mario at the squish", ["marioX", "marioY", "marioZ", "faceYaw", "fSpd", "xzYaw", "xzSpeed", "xSpeed", "zSpeed", "ySpeed",
                              "squishAction", "squishFrame"]),
     ("Place at the squish edge", ["edgeAlong", "edgeOutside", "heightAboveLava", "edgeFacing"]),
@@ -150,7 +175,7 @@ FILTER_GROUPS = [
                                   "leaveEdgeDistance", "strainBackFrames", "nutLandings", "ceilingStop"]),
     ("Bully pushes", ["pushCount", "pushShortest", "pushLongest", *PUSH_COLUMNS, "placementsPlayed", "probeIndex", "probeDx", "probeDz",
                       "probeSpeed", "probeHeight"]),
-    ("Track platform", ["trackPlatformContact", "trackPlatformIndex"]),
+    ("Track platform", ["trackPlatformIndex"]),
     ("Run", ["run", "ordinal", "checkedOnGame", "deterministic", "inputsStored", "inputsParent"]),
     ("Run config", []),  # CONFIG_GROUP, whose columns come with the first Run
 ]
@@ -288,9 +313,16 @@ class StoreData:
     whose config has it. The panel's query joins each squish cancel to its run's config and
     filters on it (query). Everywhere else one condition holds the filters on all of them:
     the squish cancel's run is one of the runs whose config passes them, a query on the runs
-    table (conditions)."""
+    table (conditions).
+
+    The partition section's columns (PARTITION_VALUES) are not the panel's: the section above
+    it filters them, and partition holds the values checked there. Their conditions come
+    first in every list of conditions, so the query, the panel's counts and ranges and a new
+    mirror's filter all take them."""
 
     def __init__(self, columns, names):
+        columns = [column for column in columns if column[0] not in PARTITION_VALUES]
+        self.partition = {column: set(values) for column, values in PARTITION_START.items()}  # the values the section has checked
         self.columns = columns  # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the settings
         self.types = {name: kind for name, kind, _ in columns}
         self.categorical = [name for name, _, categorical in columns if categorical]
@@ -390,10 +422,32 @@ class StoreData:
             terms.append(f"contains(lower({name}), {literal(part['contains'].lower())})")  # case ignored
         return " AND ".join(terms)
 
+    def partition_conditions(self):
+        """The partition section's filter as SQL, one condition for each of its columns that
+        has some of its values checked but not all: corner = 3, corner IN (2, 3). A column
+        with all of them checked, or none, has no condition, as a categorical column of the
+        panel with none checked has none: every row passes it, so a row of a run that kept no
+        record of the track platform passes too."""
+        found = []
+        for column, values in PARTITION_VALUES.items():
+            chosen = [literal(value) for value in values if value in self.partition[column]]
+            if len(chosen) == 1:
+                found.append(f"{column} = {chosen[0]}")
+            elif 1 < len(chosen) < len(values):
+                found.append(f"{column} IN ({', '.join(chosen)})")
+        return found
+
+    def partition_folders(self):
+        """The folders the partition section passes, by the names the folders give their
+        values (FOLDER_VALUE): column -> the names passed, for each column with a condition."""
+        return {column: {"true" if value is True else "false" if value is False else str(value) for value in self.partition[column]}
+                for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
+
     def own_conditions(self, leave_out=None):
-        """The filter on squish_cancels' own columns, one condition each, but the one left out."""
-        return [self.condition(column, part) for column, part in self.filter.items()
-                if column != leave_out and column not in self.push_columns and column not in self.settings]
+        """The filter on squish_cancels' own columns, one condition each, but the one left out:
+        the partition section's first, then the panel's."""
+        return self.partition_conditions() + [self.condition(column, part) for column, part in self.filter.items()
+                                              if column != leave_out and column not in self.push_columns and column not in self.settings]
 
     def push_conditions(self):
         """The filter on the push columns, one condition each, on one push of the list, push."""
@@ -477,8 +531,9 @@ class StoreData:
         rows its own bounds pass too). Each column's counts are given as the conditions it
         is counted under, and Queries.facets counts the columns that share them with one
         query (counts_query): every column the filter does not name is counted under the
-        whole filter. A range query over all rows is marked, for
-        Queries.whole_bounds. The push columns' range comes from a query of its own: over the
+        whole filter. A range query under no filter but the partition section's is marked with
+        the folders the section passes and its conditions, for Queries.whole_bounds, which
+        takes most of its ranges from those folders' files. The push columns' range comes from a query of its own: over the
         pushes that pass the push columns' filter, in the squish cancels that pass the rest. It
         keeps those squish cancels first and unnests their lists after, a row for each push,
         and so reads the pushes of every row the rest of the filter passes, with no filter all
@@ -504,11 +559,13 @@ class StoreData:
                                tuple(self.conditions(leave_out=column))))
         names = [name for name, _, _ in self.columns if name not in self.push_columns and name not in self.settings]
         whole = self.conditions()
-        ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels" + where(whole), not whole)]
+        partition = self.partition_conditions()
+        alone = (self.partition_folders(), partition) if whole == partition else None  # no filter but the partition section's
+        ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels" + where(whole), alone)]
         if self.push_columns:
             bounds = ", ".join(f"min({self.named(c)}), max({self.named(c)})" for c in self.push_columns)
             ranges.append((self.push_columns, f"SELECT {bounds} FROM (SELECT unnest(pushes) AS push FROM squish_cancels"
-                           + where(self.own_conditions()) + ")" + where(self.push_conditions()), False))
+                           + where(self.own_conditions()) + ")" + where(self.push_conditions()), None))
         forms = {name: "values" if name in self.categorical else "contains" if name in self.searched else "range" for name in self.settings}
         settings = (tuple(self.squish_conditions()),
                     {column: self.condition(column, part) for column, part in self.filter.items() if column in self.settings},
@@ -836,7 +893,8 @@ class Queries:
                 counted[columns[i]][row[i]] = row[-1]
             for column in columns:
                 found[column] = [(value, counted[column].get(value, 0)) for value, _ in found[column]]
-        bounds = [(group, self.whole_bounds(group, sql) if whole else self.cursor.execute(sql).fetchone()) for group, sql, whole in ranges]
+        bounds = [(group, self.whole_bounds(group, sql, *alone) if alone else self.cursor.execute(sql).fetchone())
+                  for group, sql, alone in ranges]
         return found, bounds, self.setting_facets(*settings)
 
     def config_settings(self):
@@ -904,29 +962,50 @@ class Queries:
             bounds[name] = (min(passed), max(passed)) if passed else (None, None)
         return listed, counts, bounds
 
-    def whole_bounds(self, group, sql):
-        """The least and greatest values of columns over every row, as `sql` finds them, but
-        taken from the files' statistics for the number and flag columns: then none of those
-        is read whole over the network. The rest are read by a query of their own: the text
-        columns, whose statistics may hold text cut short, and those that come from the
-        folders' names, the setup's and the answer on the track platform (sc_db's
-        FOLDER_COLUMNS)."""
-        known = self.file_bounds()
+    def whole_bounds(self, group, sql, folders, conditions):
+        """The least and greatest values of columns over the rows the partition section
+        passes, under no other filter, as `sql` finds them, but taken from the statistics of
+        the files in the folders it passes (folders, conditions: StoreData.partition_folders
+        and partition_conditions) for the number and flag columns: then none of those is read
+        whole over the network. The rest are read by a query of their own under the section's
+        conditions: the text columns, whose statistics may hold text cut short, and the
+        pyramid's, which comes from the folders' names (sc_db's FOLDER_COLUMNS)."""
+        known = self.file_bounds(folders)
         rest = [column for column in group if column not in known]
         if len(rest) == len(group):
             return self.cursor.execute(sql).fetchone()
         found = {}
         if rest:
-            row = self.cursor.execute("SELECT " + ", ".join(f"min({c}), max({c})" for c in rest) + " FROM squish_cancels").fetchone()
+            where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+            row = self.cursor.execute("SELECT " + ", ".join(f"min({c}), max({c})" for c in rest) + " FROM squish_cancels" + where).fetchone()
             found = {column: row[2 * i:2 * i + 2] for i, column in enumerate(rest)}
         return tuple(value for column in group for value in (known.get(column) or found[column]))
 
-    def file_bounds(self):
-        """Each number and flag column's least and greatest values over every row, from the
-        statistics in the files' footers, which DuckDB has fetched already: column -> (least,
-        greatest). Nothing when the view leaves out rows of the files (retracted runs' rows or
-        replaced rows not yet merged away), and nothing for a column a row group has no
-        statistics for."""
+    def file_bounds(self, folders):
+        """Each number and flag column's least and greatest values over the files in the
+        folders passed (StoreData.partition_folders: column -> the names of its folders
+        passed, every folder of a column it does not name), from the statistics in the files'
+        footers: column -> (least, greatest). Nothing when the view leaves out rows of the
+        files (retracted runs' rows or replaced rows not yet merged away), and nothing for a
+        column a row group of those files has no statistics for."""
+        found, missing, seen = {}, set(), set()
+        for path, (bounds, lacking, present) in self.file_statistics().items():
+            values = dict(FOLDER_VALUE.findall(path))
+            if any(values.get(column) not in names for column, names in folders.items()):
+                continue
+            missing |= lacking
+            seen |= present
+            for column, (low, high) in bounds.items():
+                before = found.get(column)
+                found[column] = (low, high) if before is None else (min(before[0], low), max(before[1], high))
+        # A column of NULLs in every row group has no least and no greatest value, as min() finds.
+        return {column: found.get(column, (None, None)) for column in seen - missing}
+
+    def file_statistics(self):
+        """Each file's statistics, from its footer, which DuckDB has fetched already: path ->
+        (column -> (least, greatest), the columns a row group that is not all NULLs has no
+        statistics for, the columns seen), for the number and flag columns. Read once, until
+        the store changes (refresh); none when the view leaves out rows of the files."""
         if self.statistics is not None:
             return self.statistics
         self.statistics = {}
@@ -938,12 +1017,12 @@ class Queries:
         for kind in ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT"):
             convert[kind] = int
         listed = ", ".join(sc_db.sql_text(path) for path in paths)
-        found, missing, seen = {}, set(), set()
-        for column, low, high, nulls, count in self.cursor.execute(
-                "SELECT path_in_schema, stats_min_value, stats_max_value, stats_null_count, num_values "
+        for path, column, low, high, nulls, count in self.cursor.execute(
+                "SELECT file_name, path_in_schema, stats_min_value, stats_max_value, stats_null_count, num_values "
                 f"FROM parquet_metadata([{listed}])").fetchall():
             if self.types.get(column) not in convert:
                 continue
+            found, missing, seen = self.statistics.setdefault(path, ({}, set(), set()))
             seen.add(column)
             if low is None or high is None:
                 if nulls is None or nulls < count:  # no statistics, not a row group of NULLs
@@ -952,8 +1031,6 @@ class Queries:
             low, high = convert[self.types[column]](low), convert[self.types[column]](high)
             before = found.get(column)
             found[column] = (low, high) if before is None else (min(before[0], low), max(before[1], high))
-        # A column of NULLs in every row group has no least and no greatest value, as min() finds.
-        self.statistics = {column: found.get(column, (None, None)) for column in seen - missing}
         return self.statistics
 
     def arrow_rows(self, query, columns, values, place):
@@ -1035,8 +1112,13 @@ class DbViewer:
         self.store_label.bind("<Configure>", lambda event: self.store_label.config(wraplength=max(200, event.width - 8)))
         outer = ttk.PanedWindow(self.root, orient=tk.HORIZONTAL)
         outer.pack(fill=tk.BOTH, expand=True)
-        self.panel = FilterPanel(outer, self.data, self.panel_changed, FILTER_GROUPS)
-        outer.add(self.panel.frame, weight=0)
+        left = tk.Frame(outer)  # the partition section over the filter panel
+        outer.add(left, weight=0)
+        self.partition_boxes = {}  # (column, value) -> the variable of its checkbox in the partition section
+        self.partition_section(left).pack(fill=tk.X, padx=6, pady=(6, 0))
+        ttk.Separator(left, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=(6, 0))
+        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS)
+        self.panel.frame.pack(fill=tk.BOTH, expand=True)
         right = ttk.PanedWindow(outer, orient=tk.VERTICAL)
         outer.add(right, weight=1)
 
@@ -1132,6 +1214,50 @@ class DbViewer:
         for command in (self.sync_command, self.mirror_dialog and self.mirror_dialog.command):
             if command is not None:
                 command.stop()
+
+    # --- the partition section
+
+    def partition_section(self, parent):
+        """The partition section (the maintainer, 2026-12-12): the main ways the store divides
+        its squish cancels, as checkboxes that are always shown. Corner, laid out as the level
+        lies on the plot, X- and X+ over its columns and Z- and Z+ beside its rows
+        (CORNER_GRID); Axis, the squish edge along x or along z; Track platform, unassisted,
+        Mario did not touch it, or assisted, he did. Any of them may be checked together. At
+        every start the section has PARTITION_START checked."""
+        tk = self.tk
+        frame = tk.Frame(parent)
+        bold = ("TkDefaultFont", 9, "bold")
+
+        def box(master, column, value, text=""):
+            var = tk.BooleanVar(value=value in self.data.partition[column])
+            self.partition_boxes[(column, value)] = var
+            return tk.Checkbutton(master, text=text, variable=var, command=lambda: self.partition_changed(column))
+
+        tk.Label(frame, text="Partitions", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        tk.Label(frame, text="Corner", font=bold).grid(row=1, column=0, sticky="w", padx=(0, 10))
+        corners = tk.Frame(frame)
+        corners.grid(row=1, column=1, sticky="w")
+        for column, x in enumerate(("X-", "X+")):
+            tk.Label(corners, text=x).grid(row=0, column=column)
+        for row, (z, pair) in enumerate(CORNER_GRID, start=1):
+            for column, corner in enumerate(pair):
+                box(corners, "corner", corner).grid(row=row, column=column)
+            tk.Label(corners, text=z).grid(row=row, column=2, padx=(2, 0))
+        lines = (("Axis", "edge", ("along x", "along z")), ("Track platform", sc_db.CONTACT, ("unassisted", "assisted")))
+        for row, (title, column, texts) in enumerate(lines, start=2):
+            tk.Label(frame, text=title, font=bold).grid(row=row, column=0, sticky="w", padx=(0, 10))
+            boxes = tk.Frame(frame)
+            boxes.grid(row=row, column=1, sticky="w")
+            for value, text in zip(PARTITION_VALUES[column], texts):
+                box(boxes, column, value, text).pack(side=tk.LEFT)
+        return frame
+
+    def partition_changed(self, column):
+        """A checkbox of the partition section changed: the section's filter is set again, and
+        the panel's query goes into the box as after a change in the panel, unless the box
+        holds a query of the reader's own. Nothing is queried."""
+        self.data.partition[column] = {value for (name, value), var in self.partition_boxes.items() if name == column and var.get()}
+        self.panel.say(self.panel_changed(self.data.filter) or "")
 
     # --- the query box
 

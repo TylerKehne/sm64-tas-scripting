@@ -2103,20 +2103,50 @@ it once with such a Python (on Windows, `py -3.12 analysis/db_viewer.py`). The
 environment's requirements include matplotlib for the database viewer. An environment made
 before that gets it on its first start.
 
-The window has the store line at the top, the filter panel on the left, the plot, the
-query box under the plot and a table of rows at the bottom. Nothing is queried until Run.
+The window has the store line at the top, the partition section over the filter panel on
+the left, the plot, the query box under the plot and a table of rows at the bottom.
+Nothing is queried until Run.
+
+The partition section has the three things the squish cancels divide by first, which are
+also the store's folders (the maintainer, 2026-12-12). It is always shown, with a checkbox
+for each value:
+
+```text
+Partitions
+                 X-   X+
+Corner           [x]  [ ]  Z-
+                 [ ]  [ ]  Z+
+Axis             [x] along x   [ ] along z
+Track platform   [x] unassisted   [ ] assisted
+```
+
+Corner has the four corners laid out as the plot shows the level, -x on the left and -z at
+the top, so the box at the top left is corner 3. Axis is the axis the squish edge runs
+along: along x is uscx, along z is uscz. Track platform says whether Mario touched the
+track platform: unassisted where he did not, assisted where he did. Any boxes may be
+checked together. A line with some of its boxes checked passes the rows whose value is
+checked. A line with all of its boxes checked, or none, passes every row. So a row of a
+run that kept no record of the track platform passes only while both of the Track platform
+boxes are checked, or neither is. At every start corner 3, along
+x and unassisted are checked, the work in hand, whatever the store. The section's
+conditions come first in the panel's query, as in `WHERE corner = 3 AND edge = 'x' AND
+trackPlatformContact = false`, and DuckDB then reads only those folders. The panel's counts
+and ranges are made under them, and New mirror… takes them. The list of filters at the
+top of the panel does not show them, since the section does, and Clear all leaves them as
+they are. docs/viewers.md, "The partition section", has the rest.
 
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
-`squish_cancels` but five, in groups that open and close as the viewer's do: Setup, Mario
+`squish_cancels` but eight, in groups that open and close as the viewer's do: Setup, Mario
 at the squish, Place at the squish edge, Pyramid, Approach, leave and fall, Bully pushes,
 Track platform and Run, then a last group, Run config, for the runs' settings (below).
+Three of the eight are the partition section's: `corner`, `edge` and `trackPlatformContact`.
 Two are `pushes`, the list of bully pushes that cancel the
 squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
 checkbox can filter those. The other three are `approachName`, `leaveActionName` and
 `squishActionName`: the panel shows their names beside the numbers of `approach`,
 `leaveAction` and `squishAction` instead, as in `1 (DIVE_RECOVER)` and, for an action in
-hex, `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex too. The columns `schema.json` marks categorical, and the setup's
-`pyramid`, `corner` and `edge`, have a checkbox for each value. Every other column has a
+hex, `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex too. The columns `schema.json` marks categorical, and
+`pyramid`, have a checkbox for each value. Every other column has a
 box for its least value and one for its greatest; in a text column, such as `run`, they
 take text. Each change rewrites the query in the box: `SELECT * FROM squish_cancels` with a
 `WHERE` for the filters. A Run of that query also counts the panel's values and ranges,

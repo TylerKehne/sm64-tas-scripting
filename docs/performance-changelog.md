@@ -4,6 +4,32 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-12: the database viewer's partition section (ROADMAP 4.7)
+
+Not a framework change. The database viewer only, in `StoreData`, `Queries` and
+`DbViewer` (`analysis/db_viewer.py`). The partition section puts a filter in force from
+the start: corner 3, the squish edge along x, and no contact with the track platform
+(docs/viewers.md, "The partition section"). So a Run with nothing set in the panel makes
+one query more than before: the categorical columns counted under the section's
+conditions. With no filter at all, the list of their values over every row served as
+their counts. The ranges still come from the
+files' statistics, now those of the files in the folders the section passes, and the
+columns the statistics do not cover are read by a query under the section's conditions.
+Measured over R2, read only, on the store of that day: 2.16 million squish cancels of
+124 runs, all in the folder the section starts with. The panel's query through the
+viewer's own `Queries`, each in a process of its own, three of each launched in turn
+with the code before:
+
+| Run | Before, with no filter | With the section as it starts |
+|---|---|---|
+| The first of a session | 2.99 to 3.24 s | 2.97 to 3.25 s |
+| The second | 0.96 to 1.16 s | 1.08 to 1.22 s |
+
+Both found the same ranges. The two ranges overlap in both rows. The second Run may take
+a little longer for the one more query, which was not timed apart. On a store with
+several setups the section reads only the folders it passes; R2 has one setup, so that
+was not timed there.
+
 ## 2026-12-12: the database viewer filters on the settings of the runs' configs (ROADMAP 4.7)
 
 Not a framework change. The database viewer, in `StoreData` and `Queries`
