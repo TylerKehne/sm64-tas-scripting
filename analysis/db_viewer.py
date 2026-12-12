@@ -908,8 +908,9 @@ class Queries:
         """The least and greatest values of columns over every row, as `sql` finds them, but
         taken from the files' statistics for the number and flag columns: then none of those
         is read whole over the network. The rest are read by a query of their own: the text
-        columns, whose statistics may hold text cut short, and the setup's, which come from
-        the folders' names."""
+        columns, whose statistics may hold text cut short, and those that come from the
+        folders' names, the setup's and the answer on the track platform (sc_db's
+        FOLDER_COLUMNS)."""
         known = self.file_bounds()
         rest = [column for column in group if column not in known]
         if len(rest) == len(group):
@@ -1625,7 +1626,7 @@ def view_columns(store, connection):
     pushes."""
     schema = store.opened_schema  # the one the views were made from (sc_db's make_views)
     categorical = ({c["name"] for c in schema["tables"].get("squish_cancels", []) if c.get("categorical")}
-                   | {name for name, _, _, _, flag in sc_db.TABLES["squish_cancels"] if flag} | set(sc_db.SETUP_COLUMNS))
+                   | {name for name, _, _, _, flag in sc_db.TABLES["squish_cancels"] if flag} | set(sc_db.FOLDER_COLUMNS))
     named = {f"{column}Name" for column in sc_db.NAMED_COLUMNS}
     columns = []
     for name, kind, *_ in connection.execute("DESCRIBE squish_cancels").fetchall():
@@ -2072,6 +2073,9 @@ def describe_mirror(manifest):
     if "mirrorRuns" not in manifest:
         return (f"a mirror of {source} made by an sc_db.py from before 2026-12-09, which Sync cannot bring up to date: delete it "
                 "in the store window (Change...) and make it again with New mirror...")
+    if manifest.get("store", 1) < sc_db.LAYOUT:
+        return (f"a mirror of {source} in the first layout of the squish cancels' folders, which the viewer does not read. "
+                "sc_db.py migrate --store <the mirror's folder> moves it to the new layout")
     at = manifest.get("mirroredAt") or ""
     when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ", not brought up to date yet: Sync does it"
     return f"a mirror of {source}, of {' '.join(sc_db.describe_filter(manifest.get('mirrorFilter') or '').split())}{when}"

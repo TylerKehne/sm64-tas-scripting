@@ -539,19 +539,27 @@ chosen last, the mirrors on this machine's list that are there, the one `SC_DB_S
 names, and the store on R2. Its box also takes a store typed in, and Folder… picks a
 folder. Open, or Enter, opens the chosen store on a thread of its own, so that the window
 answers while it opens; Open is greyed meanwhile. A store that cannot be opened is refused
-in the window with the reason: no store in the folder, no key for R2, or R2 refusing the
-key. When the chosen store opens, the window closes and the store is kept in the settings
-file for the next start. Only a store chosen there is kept, so one that `--store` opened
-is not. Typing goes to the box as soon as the window opens, and Enter works from anywhere
-in the window. Cancel, Escape or the window's close button closes it and changes nothing.
+in the window with the reason: no store in the folder, no key for R2, R2 refusing the key,
+or a store still in the first layout of the squish cancels' folders, with the command that
+moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"). The store on R2
+was moved on 2026-12-12 (ROADMAP 4.7). When the chosen store opens, the window closes and
+the store is kept in the settings file for the next start. Only a store chosen there is
+kept, so one that `--store` opened is not. Typing goes to the box as soon as the window
+opens, and Enter works from anywhere in the window. Cancel, Escape or the window's close
+button closes it and changes nothing.
 It opens in the middle of the main window, or of the screen when it is the first window.
 
 Under the box a grey line says what the folder in the box holds, read from its manifest as
 the box changes: a mirror, with the store it copies, its filter and when it was last
 brought up to date, or a store of its own. It says nothing of a store on R2, which it does
-not read. Delete mirror, at the left of the buttons, is greyed unless the box names a
-mirror (the maintainer, 2026-12-09). It asks first, with the mirror's files and their
-bytes, and then deletes it as `sc_db.py mirror --delete` does: its files, its folder
+not read. A mirror made before 2026-12-09 is named as one that Sync cannot bring up to
+date, to be deleted and made again. A later mirror made before 2026-12-12 is in the first
+layout of the store's folders: the line names it as one the viewer does not read, with the
+command that moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"), and
+Open refuses it with the same command. Delete mirror, at the left of the buttons, is
+greyed unless the box names a mirror (the maintainer, 2026-12-09). It asks first, with
+the mirror's files and their bytes, and then deletes it as `sc_db.py mirror --delete`
+does: its files, its folder
 unless that holds files of the reader's, and its place on the list, which the box's list
 loses too. The store it copies is not touched. It refuses the mirror the viewer has open,
 whose files the viewer reads, and a delete that cannot remove a file, as when another
@@ -561,12 +569,11 @@ program has it open, says so and leaves a mirror that can be deleted again.
 
 Along the top runs the store line: "Store", Change…, New mirror…, Sync, and the store's
 location; for a mirror also the store it copies, its filter and when it was last brought
-up to date, or that it has not been yet. A mirror made before 2026-12-09 is named as one
-that Sync cannot bring up to date, to be deleted and made again. The text wraps at the
-window's width. Under it, from left to right: the filter panel; then, from
-top to bottom, the three sizes, the plot and its toolbar, the query bar (Run, Reset,
-Autoscale, Equal scale, Arrow length, Arrows), the query box, the table with its label and "Back
-to the result", and the movies' bar. The status line runs along the bottom and wraps at
+up to date, or that it has not been yet. The text wraps at the window's width. Under it,
+from left to right: the filter panel; then, from top to bottom, the three sizes, the plot
+and its toolbar, the query bar (Run, Reset, Autoscale, Equal scale, Arrow length,
+Arrows), the query box, the table with its label and "Back to the result", and the
+movies' bar. The status line runs along the bottom and wraps at
 the window's width. The panes are separated by sashes. A query runs on a thread of its
 own, one at a time, so the window answers while DuckDB works. Run and the Arrows buttons
 are greyed while a Run's query runs, and the Arrows buttons also while a click's rows are
@@ -804,10 +811,11 @@ skipping matters most there (below, "What it costs").
   read from the statistics in the files' footers for the number and flag
   columns. DuckDB has those footers already, so nothing more is fetched. A text column
   such as `run` is read by a query, since a file's statistics may hold text cut short.
-  So are the setup's three columns, which come from the folders' names, not from the
-  files. While rows of a retracted run, or rows that a copy with values in more columns replaced,
-  are still in the files, the statistics would count them, so the query reads every column
-  instead, until a `merge` drops those rows.
+  So are the columns that come from the folders' names, not from the files: the setup's
+  three and, since 2026-12-12, `trackPlatformContact`. While rows of a retracted run, or
+  rows that a copy with values in more columns replaced, are still in the files, the
+  statistics would count them, so the query reads every column instead, until a `merge`
+  drops those rows.
 
 Two other ways were slower. One query with a `FILTER (WHERE ...)` clause on each of its
 aggregates was 25 times slower in DuckDB on a disk, even with every clause

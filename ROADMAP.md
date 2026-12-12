@@ -685,12 +685,16 @@ goals are (status as stated by the maintainer, 2026-09-08):
       (4.31). So is what came after them: the viewer's launcher and store window, one copy
       of each squish cancel, the pipeline's own `publish`, Mario's velocity over the
       ground, no second copy of a published run, `sc_db.py fetch`, and since 2026-12-12 the
-      viewer's filter on the runs' config settings, which a mirror takes too. Since 2026-12-09,
+      viewer's filter on the runs' config settings, which a mirror takes too, and a folder
+      for each answer on the track platform inside each setup's, with `sc_db.py migrate`,
+      which moved the store on R2 into those folders on 2026-12-12, and copies whose
+      answers differ kept as two. Since 2026-12-09,
       by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
       brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
       reading only the store's files with runs it has not checked; a publish goes to the
       store alone; and each Run of the viewer reads the store as it is.
-      *Open:* the check of a reader's key, which comes last; the rest of the week's test of
+      *Open:* the check of a reader's key, which comes last; a publish to R2 since that
+      move; the rest of the week's test of
       R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
       2026-12-09; the viewer's movies, each of which opens the store again (making movies
       has to be fast, the maintainer, 2026-12-09); `publish`'s refusal that takes any
