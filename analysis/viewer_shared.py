@@ -553,14 +553,20 @@ class FilterPanel:
     holding it that the filter on every other column passes (checked values pass; none
     checked passes every row); every other has a min and a max box, applied with Enter,
     under the least and greatest value among the rows the whole filter passes, the column's
-    own bounds included (the maintainer, 2026-12-07). The filters in force are listed at the
-    top, each with a button that drops it.
+    own bounds included (the maintainer, 2026-12-07). A column the data names in `searched`
+    has a box instead, applied with Enter: a row passes when its text contains what is typed
+    there (the database viewer's titles and run names, the maintainer, 2026-12-12). The
+    filters in force are listed at the top, each with a button that drops it. A column's name
+    heads its section, on more than one line when it is wider than the panel.
     Every change hands the whole filter to on_change, which returns the message when it is
-    refused; the panel shows that and bad entries itself.
+    refused; the panel shows that and bad entries itself. group_of holds the group of each
+    column the viewer named. A viewer whose columns come later, as the database viewer's
+    settings of the runs' configs do, adds them to it before the refresh that shows them.
 
     The data it shows has:
-    - filter: the filter in force, column -> {"min", "max", "values"} with the keys in force;
-      "values" are the texts of the checked boxes;
+    - filter: the filter in force, column -> {"min", "max", "values", "contains"} with the
+      keys in force; "values" are the texts of the checked boxes, "contains" the text typed
+      in a column's box;
     - facets(): per column, in order, (name, value text -> rows holding it, or None for a
       range, the least value, the greatest), the counts over the rows the filter on every
       other column passes and the range over the rows the whole filter passes;
@@ -568,7 +574,9 @@ class FilterPanel:
     - format(name, value): a value as the column shows it;
     - parse_bound(name, text): a bound typed into a box as a value, None when it is not one;
     - describe(name, part): one column's filter as the list at the top shows it;
-    - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values."""
+    - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values;
+    - searched, if it has it: the columns with a box for text they contain, whose facets give
+      no counts."""
 
     WIDTH = 300
     OTHER_GROUP = "Other columns"
@@ -641,8 +649,9 @@ class FilterPanel:
             self.placeholder.destroy()
             self.placeholder = None
         added = False
+        searched = getattr(data, "searched", ())
         for name, counts, lo, hi in facets:
-            kind = "values" if counts is not None else "range"
+            kind = "values" if counts is not None else "contains" if name in searched else "range"
             section = self.sections.get(name)
             if section is None:
                 section = self.sections[name] = self._section(name)
@@ -660,6 +669,11 @@ class FilterPanel:
                         value = hex_number(text)  # a hex cell with a name: ticked by a filter on its value too
                     var.set(text in texts or (value is not None and value in numbers))
                     check.config(text=f"{text}   {counts[text]:,}")  # as the data writes it: a text, hex, a number
+            elif kind == "contains":
+                text = part.get("contains")
+                if text != section["shown"]:
+                    section["contains"].set(text or "")
+                    section["shown"] = text
             else:
                 hint = f"seen {data.format(name, lo)} to {data.format(name, hi)}" if lo is not None else ""
                 if name in data.overflowed:
@@ -681,7 +695,8 @@ class FilterPanel:
         group = self._group(self.group_of.get(name, self.OTHER_GROUP))
         group["columns"].append(name)
         frame = tk.Frame(group["body"])
-        tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill=tk.X)
+        tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w", justify=tk.LEFT,
+                 wraplength=self.WIDTH - 30).pack(fill=tk.X)  # a long name, such as a stage's config setting, on two lines
         body = tk.Frame(frame)
         body.pack(fill=tk.X)
         return {"kind": None, "frame": frame, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
@@ -738,11 +753,22 @@ class FilterPanel:
                 frame.pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
 
     def _build(self, section, name, kind, counts, order=None):
-        """The section's controls for its kind: a checkbox per value, or the min and max boxes."""
+        """The section's controls for its kind: a checkbox per value, the min and max boxes, or
+        the box for text the column contains."""
         tk = self.tk
         for child in section["body"].winfo_children():
             child.destroy()
-        section.update(kind=kind, rows={}, min=None, max=None, shown=None, hint=None)
+        section.update(kind=kind, rows={}, min=None, max=None, contains=None, shown=None, hint=None)
+        if kind == "contains":
+            row = tk.Frame(section["body"])
+            row.pack(fill=tk.X)
+            section["contains"] = tk.StringVar()
+            tk.Label(row, text="contains").pack(side=tk.LEFT, padx=(0, 2))
+            entry = tk.Entry(row, textvariable=section["contains"])
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+            entry.bind("<Return>", lambda event, n=name: self._contains_changed(n))
+            tk.Label(section["body"], text="case ignored; empty for every row", fg="gray", anchor="w").pack(fill=tk.X)
+            return
         if kind == "values":
             if not counts:
                 tk.Label(section["body"], text="no values yet", fg="gray", anchor="w").pack(fill=tk.X)
@@ -766,6 +792,10 @@ class FilterPanel:
     def _values_changed(self, name):
         chosen = {text for text, (var, _) in self.sections[name]["rows"].items() if var.get()}  # the values as written
         self._update(name, values=chosen or None)
+
+    def _contains_changed(self, name):
+        text = self.sections[name]["contains"].get()
+        self._update(name, contains=text if text.strip() else None)
 
     def _range_changed(self, name):
         bounds = {"min": None, "max": None}
@@ -805,7 +835,8 @@ class FilterPanel:
         for name, part in spec.items():
             row = tk.Frame(self.active)
             row.pack(fill=tk.X, pady=1)
-            tk.Button(row, text="✕", padx=4, pady=0, command=lambda n=name: self._update(n, min=None, max=None, values=None)).pack(side=tk.LEFT)
+            tk.Button(row, text="✕", padx=4, pady=0,
+                      command=lambda n=name: self._update(n, min=None, max=None, values=None, contains=None)).pack(side=tk.LEFT)
             tk.Label(row, text=self.data.describe(name, part), anchor="w", justify=tk.LEFT,
                      wraplength=self.WIDTH - 40).pack(side=tk.LEFT, padx=(4, 0))
         if spec:

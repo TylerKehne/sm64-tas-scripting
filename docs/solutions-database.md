@@ -1131,10 +1131,14 @@ and a list of replaced rows of its own (below). It also says when the mirror was
 has checked (`mirrorRuns`), with rows or without.
 
 **A sync.** A sync reads the store's manifest and takes the runs the mirror has not
-checked, less the retracted ones. The store's manifest names the runs in each of its
-files, so the sync reads only the files that hold such a run. DuckDB reads those files
-through the store's view, with its rows kept as the view keeps them, and only the new
-runs' rows that pass the filter go into the mirror's new file. It reads only the columns
+checked, less the retracted ones. It first copies the runs table and the table of pushes
+whole: they are small. The store's manifest names the runs in each of its files, so the
+sync reads only the files that hold such a run. DuckDB reads those files through the
+store's view, with its rows kept as the view keeps them, and only the new runs' rows that
+pass the filter go into the mirror's new file. The filter may also ask the runs table
+about a row's run, as New mirror… writes the database viewer's filter on the runs'
+settings (the maintainer, 2026-12-12). The sync answers that from its copy of the runs table, so it
+reads no more of the store. It reads only the columns
 and the parts of the files it needs: for a filter on the setup, nothing of another
 setup's files; for `fSpd >= 25` on R2, 27 MB of the store's 99 MB file of squish cancels.
 It writes the rows to the disk as it reads them, with DuckDB's memory held to 1 GB, four
@@ -1145,8 +1149,8 @@ new runs replaced: the store keeps one copy of each squish cancel of a setup, so
 run's row with the state of a row the mirror holds is the copy that replaced it
 ("Duplicates"). That holds whether or not the new copy passes the filter. Those rows go on
 the mirror's own list of replaced rows, which its views leave out, since its files keep
-them. It writes the new rows' input trees, copies the runs table, the table of pushes and
-the schema, and fetches the new runs' configs. The manifest is written last, only if
+them. It writes the new rows' input trees, copies the schema, and fetches the new runs'
+configs. The manifest is written last, only if
 nobody changed it since the sync read it. Then the files the manifest does not list are
 removed: the store's runs files that a merge replaced, and any file a stopped sync left. A
 sync that is stopped therefore leaves the mirror as it was. A sync with no new run reads
@@ -1157,10 +1161,20 @@ checked, so a sync does not read it ("The store", the merge's two kinds of work)
 it dropped are already out of the mirror's views: a retracted run's by the store's list,
 which every sync copies, and a replaced row by the mirror's own list.
 
+A run's rows are filtered once, by the sync that first reads the run. Two things follow for
+a filter that asks the runs table. A config that a `merge` fills in later, for a run
+published before that column, is not looked at: the run had no config when the sync read
+it, so its rows passed no filter on the settings. The store on R2 has no such run: each of
+its 124 runs had a config on 2026-12-12. And a filter that compares a run with the others,
+such as the five latest runs, judges each run against the runs table of the sync that
+first read it. A run it passed then stays in the mirror after later runs would leave it
+out.
+
 **Making and deleting one.** `sc_db.py mirror <folder>` with `--where`, `--setup`, both
 or neither makes a mirror in a new or empty folder and syncs it. Run again on the folder,
 it syncs it; given another filter, it refuses, since another filter is another mirror. The
-filter is checked against the view's columns before anything is written. `mirror <folder>
+filter is checked against the columns of the squish cancels' view and of the runs table
+before anything is written. `mirror <folder>
 --delete` deletes a mirror's files, the manifest last, and its folder unless that holds
 files of the reader's. A machine's mirrors are listed in its settings file, which the
 database viewer reads, and a delete takes a mirror off the list. A mirror made before
@@ -1682,6 +1696,18 @@ GROUP BY ALL ORDER BY 1;
 A run's config is about 4,000 characters. To look at the table itself, leave it out:
 `SELECT * EXCLUDE (config) FROM runs`.
 
+The database viewer's panel writes such a filter itself, in its Run config group, for each
+setting that differs between the runs: a min and a max for a setting of numbers, a box for
+text in the stages' titles and the sweep's run names, and a checkbox for each value of any
+other (docs/viewers.md, "The filter panel and the query it writes"). It finds a stage in
+`stages` by its name with `list_filter`, so that its condition is one expression on a
+run's config:
+`(list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = 'dr-final')[1]->>'$.args.normalSpecs.startXzSum')::DOUBLE`.
+Its query joins each squish cancel to its run's config, `JOIN (SELECT run, config FROM
+runs) USING (run)`, and has those conditions in its `WHERE`. A mirror can be made by such
+a filter too ("Mirrors"): New mirror… writes it as a condition, `run IN (SELECT run FROM
+runs WHERE ...)`.
+
 No kind of filter is assumed. The tables are `squish_cancels`, `bully_pushes`, `runs` and
 `inputs`, and a filter may be anything DuckDB's SQL can say over them: an expression (a
 distance from a point, the angle between two facings), a join (squish cancels with their
@@ -1763,7 +1789,8 @@ spec of this app and of the viewer, and of the code they share.
   store, and for a mirror the store it copies, its filter and its last sync. New mirror…
   makes a mirror of the store open, or for a mirror of the store it copies, by the panel's
   filter, which the reader can edit, in a folder under `analysis/mirrors/` or any new or
-  empty one. Sync brings the open mirror up to date by its own filter. The store window
+  empty one. The filter may name the runs' settings (since 2026-12-12). Sync brings the
+  open mirror up to date by its own filter. The store window
   lists the machine's mirrors, says what the folder in its box holds, and deletes a
   mirror, never the one open. Making and syncing run `sc_db.py mirror` in a process of its
   own, whose output the app shows as it comes and which Stop ends. Queries go on while a
@@ -2745,7 +2772,8 @@ of a sweep's run.
 - The maintainer's request: the run's config as a column of `runs`, without its
   comments, so that a query can filter on its settings. No new filter in the database
   viewer for now (the maintainer): its query box takes SQL, and the example under
-  "Filtering" runs there too.
+  "Filtering" runs there too. The panel got that filter on 2026-12-12 ("The runs'
+  settings in the database viewer's panel", below).
 - The column `config`, at the end of `runs` ("A run"). `publish` makes it from the config
   it keeps under `configs/`: without the comments, `//` and `/* */`, and without the keys
   that start with `_`, the stages' `_comment` text, which `bitfs-turn` ignores too. It
@@ -2924,3 +2952,60 @@ of a sweep's run.
   fetched on first use ("Mirrors").
 - Not run: a merge on R2 with the new plan; a sync on Linux; the app's windows by hand. No
   test in CI, as for the rest of `sc_db.py`.
+
+**The runs' settings in the database viewer's panel** (2026-12-12):
+
+- The maintainer's request: to filter the squish cancels by the settings in the runs
+  table's `config`, in the database viewer only.
+- Built in `analysis/db_viewer.py`: a last group in the panel, Run config, with a section
+  for each setting whose value differs between the runs that have squish cancels
+  (docs/viewers.md, "The filter panel and the query it writes"). With a setting filtered,
+  the query joins each squish cancel to its run's config, `JOIN (SELECT run, config FROM
+  runs) USING (run)`, and has the settings' conditions in its `WHERE`: plain DuckDB SQL
+  that `sc_db.py sql` runs as written. The panel's counts and New mirror… take the same
+  filter as a condition, `run IN (SELECT run FROM runs WHERE ...)`. In
+  `analysis/viewer_shared.py` a section's name wraps when it is wider than the panel.
+- The first build gave every setting a checkbox for each value. The maintainer, the same
+  day: most of them should not be checkboxes, and the titles should have a search for text
+  they contain. Asked which text settings get the search, the maintainer chose the titles
+  and the run names. So a setting whose values are numbers has a min and a max, the stages'
+  titles and the sweep's run names have a box for text, case ignored, and the rest keep
+  their checkboxes. The shared panel has the box as a third kind of section, for the
+  columns its data names as searched; the scattershot viewer names none.
+- The maintainer also asked whether a join would be faster than the condition. DuckDB
+  already runs the condition as a join, and a `JOIN` written into the query took as long,
+  over R2 (docs/viewers.md, "What it costs"). The maintainer found a join easier to read
+  all the same, and chose it for the query box. Joined whole, the runs table makes six of
+  the squish cancels' column names ambiguous in the query's `WHERE`, `deterministic` among
+  them, so the box joins only its `run` and `config`. A mirror's filter has to be a
+  condition, so New mirror… keeps the condition. Over R2 the box's join found the same
+  rows as the condition under five filters, as fast.
+- A mirror takes that filter (the maintainer, 2026-12-12). Until then `sc_db.py mirror`
+  refused a filter that named `runs`: it checked and applied the filter with the squish
+  cancels' view alone, so New mirror… refused the panel's filter on the settings. Asked
+  whether to keep that refusal, the maintainer chose that `mirror` read the runs table. Its check
+  now has an empty runs view beside the squish cancels' (`runs_view`, which makes the
+  store's view too), and its sync has one over the copy of the runs table it makes
+  ("Mirrors").
+- On the store on R2 that day, 124 runs and 2.16 million squish cancels, a config has 178
+  settings, and 26 of them differ between the runs: the sweep's tilt, window and axis
+  difference, the target normal, the tilt settings of `are-fix`, `dr` and `dr-final`, and
+  a few that change nothing in the search, such as the stages' titles and CSV periods.
+  Every value's count matched a count made directly in SQL, and the panel's counts took
+  as long with the settings as without them, over R2 (docs/viewers.md, "What it costs"
+  and "How the viewers are checked"). Of the 26, 19 have a range, 4 a box for text and 3
+  checkboxes. A range and a box at once counted the same squish cancels as a count made
+  apart, and the window showed the three forms.
+- The mirror was checked by a script outside the repository, read only on R2. It copied
+  the files of twelve small runs of R2 into a store of its own in a scratch folder, six of
+  them at first. It made a mirror of that store by the panel's own filter: `fSpd >= 2` and
+  `dr-final`'s `minCrossingAxisDiff` at 0.2 or 0.24. The mirror held exactly the rows the
+  store's view passed, 232 of 427, of the three runs with those settings. The script then
+  added the other six runs to the store, as a publish does, and a sync took in the 198
+  rows of the three of them that pass: 430 rows, the same rows as the store's view. A
+  second sync checked no run and changed nothing, a filter on a column `runs` has not got
+  was refused with no folder made, and the store's views came out as the same text as
+  before the change, on R2 and on a store with retracted runs. Made again by a range on
+  that axis difference, 0.2 to 0.24, and `T0.71` in `dr-final`'s title, the mirror held
+  215 rows of 3 runs, and 901 of 8 after the sync, the same rows as the store's view.
+- Not run: the window by hand; Linux; a mirror of the whole store on R2 by such a filter.

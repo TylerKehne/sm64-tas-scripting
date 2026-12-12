@@ -1923,7 +1923,11 @@ its pushes, or a push the row does not list, is refused before anything is playe
 pass a filter, with what their movies need (the maintainer, 2026-12-09). The filter is
 `--where`, a condition on the `squish_cancels` view as a query of `sql` writes one, and
 `--setup 84/3/x` for a setup, which can be given more than once. Give either, both, or
-neither for every squish cancel. `--store` names the store to copy, as for the other
+neither for every squish cancel. The condition may ask the runs table about a row's run,
+as the database viewer's New mirror… writes a filter on the runs' settings:
+`run IN (SELECT run FROM runs WHERE (config->>'$.sweepRun.tilt')::DOUBLE >= 0.65)`. A
+sync applies the filter to a run once, when it first reads the run
+(docs/solutions-database.md, "Mirrors"). `--store` names the store to copy, as for the other
 commands. The folder has to be new or empty.
 
 Making a mirror reads the store's rows once, as the store's views give them, and the folder
@@ -2046,7 +2050,7 @@ one small request to R2, or a read of a file on the disk for a store in a folder
 
 New mirror… beside Change… makes a mirror ("The solutions database"). Its window offers
 the store open, or for a mirror the store that mirror copies, and the panel's filter,
-which you can edit. The folder is a new one under `analysis/mirrors/`, or any new or empty
+which you can edit; a filter on the Run config's settings is taken too. The folder is a new one under `analysis/mirrors/`, or any new or empty
 folder you name. Make makes the mirror and shows what `sc_db.py mirror` prints as it
 works; Stop ends it, and Open it opens the mirror made in place of the store open. The
 main window goes on with its queries meanwhile. Sync, while a mirror is open, brings it up
@@ -2068,7 +2072,8 @@ query box under the plot and a table of rows at the bottom. Nothing is queried u
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
 `squish_cancels` but five, in groups that open and close as the viewer's do: Setup, Mario
 at the squish, Place at the squish edge, Pyramid, Approach, leave and fall, Bully pushes,
-Track platform and Run. Two are `pushes`, the list of bully pushes that cancel the
+Track platform and Run, then a last group, Run config, for the runs' settings (below).
+Two are `pushes`, the list of bully pushes that cancel the
 squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
 checkbox can filter those. The other three are `approachName`, `leaveActionName` and
 `squishActionName`: the panel shows their names beside the numbers of `approach`,
@@ -2093,6 +2098,22 @@ them the query keeps the pushes of each squish cancel's list that are in the ran
 BETWEEN ...)) > 0`. Their least and greatest are those of the pushes that pass, in the
 rows that pass. A squish cancel of a run that did not work out its pushes lists none, and
 passes no filter on them.
+
+The Run config group filters on the settings of the config each squish cancel's run was
+made with, the `config` column of `runs` (the maintainer, 2026-12-12). It lists the
+settings whose value differs between the runs, 26 of 178 on the store on R2 on
+2026-12-12, and finds them at the first Run. A setting outside the stages is named by its
+keys, `sweepRun.tilt`, and a stage's by the stage's name first,
+`dr-final: args.normalSpecs.minCrossingAxisDiff`. A setting whose values are numbers has a
+min and a max. The stages' titles and the sweep's run names have a box: type part of the
+text, such as `-d0.3`, and press Enter, and the runs whose text contains it pass, case
+ignored. Any other setting, such as the sweep's name, has a checkbox for each value, with
+the number of squish cancels whose run had it. With a setting filtered, the query joins
+each squish cancel to its run's config, `JOIN (SELECT run, config FROM runs) USING (run)`,
+and has the settings' conditions in its `WHERE`:
+`(config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68`. New mirror… gets the same
+filter as a condition, `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter
+has to be one. docs/viewers.md, "The filter panel and the query it writes", has the rest.
 
 The query box can be edited, or a query written in it from scratch: any DuckDB query over
 the views that `sc_db.py sql` opens (`squish_cancels`, `runs`, `inputs` and

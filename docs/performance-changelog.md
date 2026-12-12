@@ -4,6 +4,46 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-12: the database viewer filters on the settings of the runs' configs (ROADMAP 4.7)
+
+Not a framework change. The database viewer, in `StoreData` and `Queries`
+(`analysis/db_viewer.py`); a wrap on the titles of the filter panel's sections
+(`analysis/viewer_shared.py`), set once when a section is made; and `sc_db.py mirror`
+(below). A Run now also lists the
+settings that differ between the runs, counts their values, and filters on them through
+the runs table (docs/viewers.md, "The filter panel and the query it writes"). Measured over
+R2, read only, on the store of that day: 2.16 million squish cancels of 124 runs. A first
+Run's counts and ranges, each in a new connection, four of each launched in turn with the
+code before:
+
+| Filter | Before | With the settings |
+|---|---|---|
+| none | 2.42 to 2.75 s | 2.45 to 2.54 s |
+| `fSpd` from 2 to 4 | 2.51 to 2.93 s | 2.59 to 2.89 s |
+
+The difference is within what one Run varies by. Measured apart, finding the settings took
+0.10 to 0.11 s, and counting them under a filter on `fSpd` and on one setting 0.21 to
+0.22 s, once the `run` column had been fetched. A count of the squish cancels under a
+setting's condition took 0.04 s, where one without it took 0.01 to 0.02 s. The first such
+count in a session fetches the `run` column, and took 1.9 s.
+
+`sc_db.py mirror` takes such a filter too. A sync now makes one more view, over its copy of
+the runs table. It made that copy before this change too, so it reads no more of the
+store. Its time was not measured.
+
+The same day a setting of numbers became a range, and the titles and run names a box for
+text (docs/viewers.md, "The filter panel and the query it writes"). That counts less than
+before: a setting with a range or a box has no count of each value, only, for a range, its
+least and greatest over the runs the filter passes, both from the same two queries. Not
+timed apart. A `JOIN` of the runs table in place of the condition was timed against it,
+over R2: no faster, since DuckDB already runs the condition as a join (docs/viewers.md,
+"What it costs"). The query box has a join all the same, of the runs' `run` and `config`
+alone, which the maintainer finds easier to read. Timed against the condition over R2,
+each in new connections, three times in turn: a count took 0.32 s against 0.34 s and
+0.46 s against 0.48 s, a count by `approach` 0.12 to 0.13 s in both, and four columns
+of the rows 0.29 s against 0.33 s and 0.35 s against 0.37 s. The panel's counts keep the
+condition, so they cost what they did.
+
 ## 2026-12-12: a negative speed's arrowhead points the way Mario faces (ROADMAP 4.4, 4.7)
 
 Not a framework change; the two viewers only, in `ArrowPart.place` and `Arrows.draw`
