@@ -49,8 +49,9 @@ over the ground, as the window's Arrows buttons choose (below). It goes from beh
 position to his position, where it ends in an arrowhead: a triangle whose tip is exactly
 on his position (the maintainer, 2026-12-08). So a fast state has a long arrow, its head
 shows which way it points, and the tip marks where Mario is. A state with no speed has no
-shaft, only its head, which still points along the direction. The shafts are 0.4 points
-wide at every zoom.
+shaft, only its head, which still points along the direction. A state with a negative
+speed has its shaft ahead of his position, coming out of the head's tip (below). The
+shafts are 0.4 points wide at every zoom.
 
 A head never hides how long its arrow is (the maintainer, 2026-12-08): it is a third as
 long as its arrow on the screen. At the most it is 6 points long and 4.5 points across its
@@ -83,9 +84,14 @@ Under Velocity a Mario who does not move has no direction of his own: the game g
 0, which would point his head down the plot. So his head points the way
 he faces instead, as under Facing (the maintainer, 2026-12-08). Each viewer makes that
 change where it reads the direction, before it bins: such a state is binned by his facing
-too, so two of them at one place that face two ways are two arrows. A negative speed, as
-a forward speed backward is, begins the arrow ahead of him, and its head points back to
-him: the way he moves.
+too, so two of them at one place that face two ways are two arrows.
+
+A negative speed begins the arrow ahead of him. That is a negative forward speed under
+Facing: Mario moving backward. Its head still points the way he faces, with its tip on
+his position, and the shaft comes out of the head's tip and runs forward (the
+maintainer, 2026-12-12). So an arrow whose shaft is ahead of its head is a Mario moving
+backward. Until then the head pointed back to him, the
+way he moves, and a negative speed looked the same as a positive one the other way.
 
 How far behind his position an arrow begins is the **arrow length** times his speed, the
 speed the Arrows buttons choose (the maintainer, 2026-12-08). On a dense plot long shafts cover one another,
@@ -144,9 +150,10 @@ them or one for each. A later call replaces the arrows in place. The shafts and 
 are two matplotlib collections, `ArrowPart`. Each has one shape, a line for the shafts and
 a triangle for the heads. At every draw, each arrow gets a transform of its own, worked out
 from the plot's scale at that moment: it turns the shape the way the arrow points on the
-screen and moves it to the arrow's place there. So a head points along its shaft and its
-tip is on the position at any zoom, with Equal scale unticked and with an axis inverted
-too. A shaft ends at its head's base. The viewer fades the
+screen and moves it to the arrow's place there. So a head points along the arrow's
+direction and its tip is on the position at any zoom, with Equal scale unticked and with
+an axis inverted too. A shaft ends at its head's base. A negative speed's shaft is ahead
+of the head instead, and runs from the head's tip to where the arrow begins. The viewer fades the
 arrows of old frames, and a shaft that went on to the tip would show as a darker line
 inside a faded head. A shaft along an axis is not moved to the nearest pixel, as
 matplotlib would move it, so it stays on its head's middle line.
@@ -279,7 +286,8 @@ fires. A tab closed before then is left alone.
 ### The filter panel
 
 The panel sits on the left of the plot and works like a shop's filters (the maintainer,
-2026-10-03). It has a section for each column. The sections are in groups of related
+2026-10-03). It has a section for each column, headed by the column's name, on two lines
+when the name is wider than the panel. The sections are in groups of related
 columns, each under a header that opens and closes the group on a click (the maintainer,
 2026-12-08). The database viewer's panel has 57 columns, and in one long list a column
 was hard to find. Every group starts closed, so the panel opens on the list of groups. A
@@ -290,12 +298,14 @@ Each viewer names its groups and their columns in order, `FILTER_GROUPS` in its 
 file. The panel shows the groups that have a column in the data, in that order. A column
 that no group names goes into a last group, "Other columns", in the data's order. So a
 column added to a stage's CSV, or to `sc_db.py`, is still shown before anyone gives it a
-group.
+group. The database viewer's Run config group names no columns. Its columns are the
+settings of the runs' configs, which the panel gets at the first Run. The viewer adds each
+of them to the panel's `group_of` before the panel shows it.
 
 | Viewer | Groups |
 |---|---|
 | The viewer | Search (`Shot`, `Frame`, `Sampled`, `Phase`, `Move`); Mario (his position, facing, speeds and action); Pyramid (the normal, `XzSum`, `StepsX`, `StepsZ`); Oscillation (`Oscillation`, `Crossing`); Approach, leave and fall (`Approach`, `Boosted`, `LeaveAction`, `Departed`, `SquishEdgeDist`, `CeilingStop`); Squish probe (`SquishCancel`, `Catch` and the probe's action, speed and height) |
-| The database viewer | Setup (`pyramid`, `corner`, `edge`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform; Run (`run`, `ordinal`, how it was checked and made, and where its inputs are) |
+| The database viewer | Setup (`pyramid`, `corner`, `edge`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform; Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
 
 What the sections show, and the list above them:
 
@@ -309,6 +319,12 @@ What the sections show, and the list above them:
   and its section says so.
 - Every other column has a **min** and a **max** box, applied with Enter. Under them it
   shows the least and greatest value seen. Either box may be left empty.
+- A column the data names as **searched** has a box for text instead, applied with Enter:
+  a row passes when the column's text contains what is typed there, case ignored, and an
+  empty box passes every row. Only the database viewer has such columns: the stages'
+  titles and the sweep's run names in its Run config group (the maintainer, 2026-12-12),
+  which hold a value for each run, so that a checkbox for each would make a list of a
+  hundred and more.
 - A value's count is over the rows that pass the filter on **every other** column (the
   maintainer, 2026-10-13). So checking a value in one column leaves that column's own
   counts alone: each of its values still shows how many rows the rest of the filter
@@ -328,8 +344,10 @@ The panel does not read data itself. It is given its groups, and an object with 
 these: `facets()`, each column's counts or range; `facet_order(name)`, the order of a
 column's values; `format(name, value)`, a value as the column shows it;
 `parse_bound(name, text)`, a typed bound as a value; `describe(name, part)`, a column's
-filter as the list at the top writes it; and `overflowed`, the categorical columns shown
-as ranges. Every change is handed to a callback as the whole new filter. The viewer's
+filter as the list at the top writes it; `overflowed`, the categorical columns shown
+as ranges; and, if it has them, `searched`, the columns with a box for text. A column's
+filter has the keys `min`, `max`, `values` and `contains`, those in force. Every change is
+handed to a callback as the whole new filter. The viewer's
 `RunData` and the database viewer's `StoreData` are the two such objects.
 
 ### The filter's text
@@ -586,7 +604,10 @@ mirror is made. It offers:
 - the folder: a new one under `analysis/mirrors/`, named by the time, or any new or empty
   folder typed in or picked with Folder…;
 - the filter: the panel's conditions, as the query box has them after its `WHERE`, joined
-  by `AND`, to be edited. Empty, the mirror has every squish cancel of the store.
+  by `AND`, to be edited. Empty, the mirror has every squish cancel of the store. A filter
+  on the Run config's settings is one of those conditions, and `mirror` takes it: it asks
+  the runs table about a row's run (since 2026-12-12; docs/solutions-database.md,
+  "Mirrors").
 
 Make runs `sc_db.py mirror <folder> --store <store> --where <filter>` in a process of its
 own, with no window and no input, and shows what it prints in the window's box as it
@@ -636,9 +657,84 @@ that lists no pushes, from a run that did not work them out, passes no filter on
 range of angles cannot go round from 32767 to -32768, which is the direction of -z: the
 panel refuses a min above its max. `faceYaw` and `xzYaw` have the same limit.
 
+In its last group, Run config, the panel lists the settings of the runs' configs (the
+maintainer, 2026-12-12). They are in the `config` column of `runs`, each run's config as
+JSON (docs/solutions-database.md, "A run"). A config has about 180 settings, and most are
+the same in every run, so a filter on them would pass every row. The panel lists a setting
+only when its value differs between the runs that have squish cancels in the store, or
+some of those runs lack it: 26 of the 178 on the store on R2 on 2026-12-12. A run whose
+`config` is empty plays no part in that choice. Such a run was published before the column
+existed (2026-12-08), and no `merge` has rewritten its row since. Nothing is queried
+before Run, so the panel finds the settings at the first Run of its own query, and again
+after the store changes. A setting it lists stays listed.
+
+A setting outside the stages is named by its keys: `targetNz`, `sweepRun.tilt`. The stages
+are a list, and a config may change their order, so a stage's setting is named by the
+stage's name, then its keys: `dr-final: args.normalSpecs.startXzSum`. The panel breaks a
+long name after the colon. A run that lacks the setting has NULL. Numbers are compared as
+`DOUBLE`, `true` and `false` as `BOOLEAN`, and anything else, a list among them, as its
+JSON text.
+
+How a setting is filtered depends on its values (the maintainer, 2026-12-12):
+
+- A setting whose values are numbers has a min and a max, as a number column has, with
+  the least and greatest of its runs that the whole filter passes: the tilts, the axis
+  differences, the target normal, the CSV periods. 19 of the 26 on R2 that day.
+- The stages' titles and the sweep's run names have a box for text they contain, case
+  ignored: `-d0.3` passes the runs whose name says they were made at an axis difference
+  of 0.3. Each run has a name of its own, so a checkbox for each would make a list of 114
+  on R2 that day. The viewer names these settings by their last key, `title` and `run`
+  (`CONFIG_SEARCHED`), so a new text setting has checkboxes until it is named there.
+- Any other setting has a checkbox for each value, with the number of squish cancels
+  whose run's config has that value: the sweep's name, and true and false. A setting with
+  more than 256 values becomes a range, as a column does.
+
+A squish cancel passes the filter on the settings when its run's config passes it. With a
+setting filtered, the query joins each squish cancel to its run's config, and the
+settings' conditions are in its `WHERE` with the others (the maintainer, 2026-12-12: a
+join reads more easily):
+
+```sql
+SELECT squish_cancels.*
+FROM squish_cancels
+JOIN (SELECT run, config FROM runs) USING (run)
+WHERE fSpd BETWEEN 2 AND 4
+  AND (config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68
+  AND contains(lower(list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = 'dr-final')[1]->>'$.visualize.title'), '-d0.2')
+```
+
+Only the runs' `run` and `config` are joined. Besides `run`, the runs table has six
+columns with the same names as columns of `squish_cancels`, such as `deterministic`.
+Joined whole, it would make a filter on those names ambiguous ("What it costs"). `squish_cancels.*` keeps
+the result to the squish cancels' own 60 columns. The runs table has one row for each run,
+so the join keeps one row for each squish cancel. With no setting filtered, the query is
+`SELECT * FROM squish_cancels` and its `WHERE`, as before.
+
+`->>` reads a setting as text, and the cast makes it a number. A stage's setting first
+finds the stage by its name in the list (`list_filter`), then reads its keys. The text in
+a box is lowered with the setting's value (`lower`), so that case is ignored. This is
+plain DuckDB SQL over the views, with no macro, so the query runs in `sc_db.py sql` as
+written. The list of filters in force names a setting by its name instead:
+`sweepRun.tilt BETWEEN 0.66 AND 0.68`, `dr-final: visualize.title contains '-D0.2'`.
+
+A mirror's filter has to be a condition (docs/solutions-database.md, "Mirrors"), so New
+mirror… gets the same filter written as one: the squish cancel's run is one of the runs
+whose config passes every setting's condition.
+
+```sql
+fSpd BETWEEN 2 AND 4
+AND run IN (SELECT run FROM runs
+              WHERE (config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68
+                AND contains(lower(...), '-d0.2'))
+```
+
+The panel's counts take the filter in that form too, in queries of their own that the box
+does not show.
+
 Each change writes the panel's query into the box: `SELECT * FROM squish_cancels` with a
 `WHERE` that has a condition for each column filtered (`BETWEEN`, `>=`, `<=`, `=`, `IN`,
-and `IS NULL` for a checked NULL). A filter on the push columns adds one condition for
+and `IS NULL` for a checked NULL), or with a setting of the Run config filtered the join
+above. A filter on the push columns adds one condition for
 both of them. It keeps the pushes of the squish cancel's list, `pushes`, that meet every
 push condition (`list_filter`), and passes the squish cancel when it keeps one:
 
@@ -673,8 +769,9 @@ its own, and its range over the rows that pass the whole filter. Every one of th
 groups the filter cannot pass. Over R2 most of a query's cost is what it fetches, so the
 skipping matters most there (below, "What it costs").
 
-- A categorical column's values are listed once a session, with their counts over every
-  row. The store does not change while it is open, so the list holds for the session.
+- A categorical column's values are listed once, with their counts over every row, and
+  the list is kept until the store changes. A Run that finds the store changed makes the
+  views again (since 2026-12-09), and lists the values again.
   When a filter names other columns, a second query counts the values under that filter,
   and a value it finds no row of stays listed at 0. The columns counted under the same
   filter share that query, with a grouping set for each (`GROUP BY GROUPING SETS`): every
@@ -694,6 +791,15 @@ skipping matters most there (below, "What it costs").
   rest of the filter passes, and of every row when there is no filter ("What it costs").
   Until 2026-12-09 it unnested every list and filtered after, with a join to the table
   of pushes, which DuckDB also runs as a join on the lists themselves.
+- The settings of the runs' configs are counted from two queries. One counts each run's
+  squish cancels under the rest of the filter: the squish cancels' own columns and the
+  pushes. With no such filter it is not made: the counts made with the list of settings
+  serve. The other reads, from the small runs table, each run's value of every setting
+  and whether its config passes each setting's filter. A checkbox's count is the sum over
+  the runs that have the value and pass every other setting's filter. A range, for a
+  setting of numbers or one with too many values, is over the runs that pass the whole
+  filter. A box for text has neither. The other columns' counts and ranges are made under
+  the settings' condition as under any other.
 - A range over every row, which is what every column has while there is no filter, is
   read from the statistics in the files' footers for the number and flag
   columns. DuckDB has those footers already, so nothing more is fetched. A text column
@@ -937,6 +1043,51 @@ above), each form in a connection of its own, twice: the push filter's count too
 where the join took 1.0 to 1.9 s on its first read, and a Run's counts and ranges under
 the push filter took 1.7 to 1.8 s, and 0.9 to 1.1 s on a second Run, where they took 7.6
 to 8.8 s. With no filter, nothing changed: the same queries run.
+
+The settings of the runs' configs (2026-12-12) were measured over R2, read only, on the
+store of that day: 2.16 million squish cancels of 124 runs. A first Run's counts and
+ranges, each in a new connection, four of each in turn, took 2.45 to 2.54 s with the
+settings and 2.42 to 2.75 s by the viewer before them; under a filter on `fSpd`, 2.59 to
+2.89 s and 2.51 to 2.93 s. The difference is within what one Run varies by. Measured
+apart, finding the settings took 0.10 to 0.11 s, and counting them under a filter on
+`fSpd` and on one setting 0.21 to 0.22 s, once the `run` column had been fetched. A count
+of the squish cancels under a setting's condition took 0.04 s, where one without it took
+0.01 to 0.02 s. The first such count in a session fetches the `run` column, and took
+1.9 s.
+
+Would a join of the runs table be faster than the condition? No: DuckDB runs
+`run IN (SELECT run FROM runs WHERE ...)` as a join already, a semi join, which keeps
+each squish cancel once. Three forms were timed the same day over R2, each in new
+connections, three times in turn: the condition, a `JOIN runs`, and the runs found first
+and written into the condition as a list of their names. Under a range on `dr-final`'s
+axis difference (385,262 squish cancels) and one on the sweep's tilt (949,496), the first
+count took 0.14 to 0.30 s in every form, a count by `approach` 0.08 to 0.13 s, and four
+columns of the rows 0.43 to 0.71 s, with no form ahead of the others in both filters. The
+list was faster only at a count made again in the same connection: 0.017 to 0.018 s
+against 0.026 to 0.031 s. But the query would then name runs, not the setting. A mirror
+made by it would keep the runs of the day it was made, and a sync would pass no new run.
+
+The query box has a join all the same: the maintainer finds it easier to read (the same
+day). A join of the whole runs table costs two things the condition does not, and the
+box's join is written to avoid the first. First, the runs table shares seven column names
+with `squish_cancels`: `run`, `pyramid`, `corner`, `edge`, `deterministic`,
+`checkedOnGame` and `inputsStored`. With the whole runs table joined, the query's `WHERE`
+sees both tables, and DuckDB refuses a bare `deterministic` there as ambiguous. Every
+condition on those columns, the panel's and the reader's own, would need `squish_cancels.`
+before the name. `SELECT *` would give 101 columns, joined by `run`, with the other six
+names twice and each run's whole config on every row of the table. The box joins only the
+runs' `run` and `config`, so no name is ambiguous, and selects `squish_cancels.*`. Second,
+a mirror's filter is a condition: a sync puts it after the `WHERE` of its own query on the
+squish cancels (docs/solutions-database.md, "Mirrors"). A `JOIN` belongs in the query's
+`FROM`, which `mirror` writes itself. So New mirror… gets the panel's filter as the
+condition, and the box and the mirror's filter write one filter two ways.
+
+The box's join was timed against the condition over R2 the same day, each in new
+connections, three times in turn, with `fSpd >= 2` beside a range on `dr-final`'s axis
+difference (310,837 squish cancels) and beside one on the sweep's tilt (542,121). A count
+took 0.32 s against 0.34 s and 0.46 s against 0.48 s, a count by `approach` 0.12 to
+0.13 s in both, and four columns of the rows 0.29 s against 0.33 s and 0.35 s against
+0.37 s. Both forms found the same rows. The runs table had 124 rows for 124 runs.
 
 ## What a redraw costs
 
@@ -1223,6 +1374,39 @@ measured against these tables.
   counts; opened, a filter in two of them counted 1 each in their headers; closing one
   left the others in place. The database viewer's panel was built on its real columns
   with no store open, and showed its eight groups and the push columns in Bully pushes.
+- **The settings of the runs' configs** (2026-12-12) were checked by scripts outside the
+  repository, read only on the store on R2: 2.16 million squish cancels of 124 runs.
+  Through the viewer's own `StoreData` and `Queries`, every value's count of the 26
+  settings was compared with a count made directly in SQL. That was done with no filter,
+  and with a filter on `fSpd` and on two settings, `targetNx` and `targetNz`. Every count
+  matched. Each setting's counts added up to the rows of the panel's query, and a filtered
+  setting's checked values to those rows. Each value's checkbox alone, up to 12 values of
+  each setting, gave a query with as many rows as its count. The panel's query gave the
+  same count in a new connection of the store, as `sc_db.py sql` opens it. The window was
+  driven on the store. After a Run, the Run config group listed the 26 settings. Ticking
+  `dr-final: args.normalSpecs.minCrossingAxisDiff` at 0.3 wrote the condition into the box.
+  A second Run drew the 1,142,428 squish cancels of those runs, and counted the other
+  settings under that filter. A mirror by such a filter was made and synced with the text
+  New mirror… gives `sc_db.py mirror`, on stores in a scratch folder made from R2's runs
+  (docs/solutions-database.md, "Built", the runs' settings): it held the rows the store's
+  view passes, before and after six runs were added. The window was not driven for it.
+  The settings' three forms were checked the same day, on R2. 19 settings had a range, 4 a
+  box for text (the three titles and `sweepRun.run`) and 3 checkboxes. A range on
+  `sweepRun.tilt` with `-D0.2` in `dr-final`'s title passed 183,342 squish cancels of 16
+  runs under `fSpd >= 2`, as a count made apart did. The sweep's checkbox counts and the
+  tilt's "seen" were the same as worked out apart. In the window, the group showed the
+  three forms, and the two filters, typed in and applied with Enter, were in the list of
+  filters in force.
+  The mirror was made again by a range and a box, with the same result. The scattershot
+  viewer's panel, which is the same code, was built on CI's sample CSV in a hidden window:
+  it had only ranges and checkboxes, a range and a checkbox both applied, and the ✕ of one
+  filter dropped it and kept the other. The box's join was checked on R2 the same day
+  against the condition, under five filters. They included filters on all six names the
+  runs table shares with `squish_cancels` and on a push's distance. Both forms found the
+  same rows, 310,837 to 1,142,428 of them, and the joined query's result had its 60
+  columns, none twice. With no setting filtered, the query was the one written before. The
+  window ran the joined query: 267,436 rows, binned, with the counts of the drive before
+  the change.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -1240,6 +1424,14 @@ measured against these tables.
   mirror stopped it. The store window described a mirror and a store of its own, greyed
   Delete mirror for the store, deleted a mirror and took it off its list, and refused the
   mirror open.
+- **A negative speed's arrow** (2026-12-12) has no test in CI: CI's samples have no
+  negative speed. A script outside the repository checked it on matplotlib 3.9.4 and
+  3.11.2, with Equal scale ticked and unticked, at the arrow lengths 0.5, 1 and 0. It drew
+  six facings, each with a speed of 30 and of -30. Every head pointed the way its arrow
+  faces on the screen, with its tip on the position. A positive speed's shaft left from
+  the head's base, and a negative speed's from the tip, ahead of the head. Every shaft
+  began where its arrow begins. A click inside each head and on the middle of each shaft
+  picked its own arrow. On the code before, 66 of the script's checks failed.
 
 ## The maintainer's decisions
 
@@ -1269,3 +1461,8 @@ measured against these tables.
 | 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). |
 | 2026-12-09 | A query on R2 reads the store as it is: the database viewer makes its views again at a Run when the store has changed. A reader works on mirrors of filters, made and brought up to date from the app, never by themselves; a machine can have several, and one can be deleted. A publish goes to R2 alone. |
 | 2026-12-09 | Both plots show the level from above: -x on the left, +x on the right, -z at the top and +z at the bottom. Until then z ran across the plot and x up it. It is a change of the viewers alone (2026-12-10): a run's parameters keep `MarioZ` as `x` and `MarioX` as `y`, and the viewer draws `y` across and `x` down. |
+| 2026-12-12 | An arrowhead always points along its arrow's direction: under Facing, the way Mario faces. A negative speed's shaft comes out of the head's tip, forward, so it is not mistaken for a positive speed the other way. Until then its head pointed back to him. |
+| 2026-12-12 | The database viewer's panel filters on the settings of the runs' configs, in the database viewer only. Which settings it lists (those that differ between the runs) and their names are the agent's choices, not yet reviewed. |
+| 2026-12-12 | Most of the settings are not checkboxes: a setting whose values are numbers has a min and a max, and the stages' titles and the sweep's run names have a box for text they contain. The rest, such as the sweep's name, keep a checkbox for each value. |
+| 2026-12-12 | New mirror… takes a filter on the runs' settings: `sc_db.py mirror` reads the runs table where it checks and applies its filter. Until then it refused a filter that named `runs`. |
+| 2026-12-12 | With a setting filtered, the query box joins each squish cancel to its run's `run` and `config`, with the settings' conditions in its `WHERE`: a join reads more easily. New mirror… gets the same filter as `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter has to be a condition. |

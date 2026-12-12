@@ -609,7 +609,8 @@ Goal: finish the thing the framework was built for.
       Arrows buttons in each window that draw Mario's facing and forward speed, at start,
       or his velocity over the ground; and the panel's columns in groups that open and
       close. Since 2026-12-09 both plots show the level from above, x across and z down.
-      CI renders a sample headless with `--once`. docs/viewers.md is the
+      Since 2026-12-12 a head always points along its arrow's direction, and a negative
+      speed's shaft comes out of the head's tip. CI renders a sample headless with `--once`. docs/viewers.md is the
       spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 
@@ -683,7 +684,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       store on Cloudflare R2 with `mirror`, `retract` and `merge`; and the bully pushes
       (4.31). So is what came after them: the viewer's launcher and store window, one copy
       of each squish cancel, the pipeline's own `publish`, Mario's velocity over the
-      ground, no second copy of a published run, and `sc_db.py fetch`. Since 2026-12-09,
+      ground, no second copy of a published run, `sc_db.py fetch`, and since 2026-12-12 the
+      viewer's filter on the runs' config settings, which a mirror takes too. Since 2026-12-09,
       by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
       brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
       reading only the store's files with runs it has not checked; a publish goes to the

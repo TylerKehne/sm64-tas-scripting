@@ -35,8 +35,9 @@ has bitfs-turn play them on the game, compare the state with the row's and write
 build (--export-solution), checks the row's squish cancel against the row, and keeps the
 rerun's solutions in analysis/reruns/<run>/ for the run's other movies. mirror makes a
 mirror in a new or empty folder: the squish cancels of the store that pass a filter (--where,
---setup; every one without), with the input trees and the configs and hand-overs their
-movies need, and the runs table whole. Run again on the mirror's folder, it brings the mirror
+which may ask the runs table about a row's run, and --setup; every one without), with the
+input trees and the configs and hand-overs their movies need, and the runs table whole.
+Run again on the mirror's folder, it brings the mirror
 up to date by the same filter, reading only the store's files that hold runs the mirror has
 not checked. Nothing else does: a publish leaves the mirrors as they are. --delete deletes a
 mirror. A mirror's folder goes on this machine's list of mirrors, which the database viewer
@@ -800,6 +801,17 @@ def squish_cancels_view(paths, names, rows_kept=None, missing=()):
             + (f" WHERE {rows_kept}" if rows_kept else ""))
 
 
+def runs_view(paths, retracted=(), missing=()):
+    """The runs' view as a query over some of the table's files: every column of the table
+    (table_files), with the retracted runs marked. The store's view is this over all its
+    files. A mirror's filter may ask the runs table about a row's run, as the database
+    viewer's New mirror... writes a filter on the runs' settings, so a sync of a mirror
+    applies the filter with this view beside the rows, over the runs table it copied."""
+    listed = ", ".join(sql_text(run) for run in retracted)
+    marked = f"SELECT * REPLACE (coalesce(retracted, false) OR run IN ({listed}) AS retracted)" if retracted else "SELECT *"
+    return f"{marked} FROM {table_files('runs', paths, missing)}"
+
+
 def empty_manifest():
     return {"store": 1, "tables": {name: [] for name in TABLES}, "retracted": [], "replaced": [], "replacedRows": []}
 
@@ -889,13 +901,12 @@ class Store:
             return [self.path(entry["path"]) for entry in manifest["tables"].get(table, [])]
 
         keep = f" WHERE run NOT IN ({listed})" if retracted else ""
-        runs = f"SELECT * REPLACE (coalesce(retracted, false) OR run IN ({listed}) AS retracted)" if retracted else "SELECT *"
         statements = [f"-- The solutions database at {self.location} (docs/solutions-database.md, \"Filtering\")."]
         if printable and isinstance(self, R2Store):
             statements.append("-- Your key goes in place of the three <...>: the values of your environment variables of those names.")
         statements += self.duckdb_settings(printable)
         statements += [
-            f"CREATE OR REPLACE VIEW runs AS {runs} FROM {table_files('runs', files('runs'), missing.get('runs', ()))};",
+            f"CREATE OR REPLACE VIEW runs AS {runs_view(files('runs'), retracted, missing.get('runs', ()))};",
             "CREATE OR REPLACE VIEW squish_cancels AS " + squish_cancels_view(
                 files("squish_cancels"), names, kept_rows(retracted, manifest["replacedRows"]), missing.get("squish_cancels", ())) + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {table_files('inputs', files('inputs'), missing.get('inputs', ()))}{keep};",
@@ -2295,7 +2306,9 @@ def describe_filter(where):
 
 def check_filter(where):
     """Refuses a filter that is not a condition on squish_cancels, such as one that names a
-    column the view has not got. Only the condition is checked, against the view's columns: no
+    column the view has not got. The condition may ask the runs table about the row's run, as
+    the database viewer's New mirror... writes a filter on the runs' settings: run IN (SELECT
+    run FROM runs WHERE ...). Only the condition is checked, against the views' columns: no
     file is read."""
     if not where:
         return
@@ -2303,9 +2316,10 @@ def check_filter(where):
     connection = duckdb.connect()
     try:
         connection.execute("\n".join(push_macros()))
+        connection.execute(f"CREATE VIEW runs AS {runs_view([])}")
         connection.execute(f"DESCRIBE SELECT * FROM ({squish_cancels_view([], {})}) WHERE ({where})")
     except duckdb.Error as error:
-        refuse(f"the filter is not a condition on squish_cancels: {error}")
+        refuse(f"the filter is not a condition on squish_cancels, with the runs table beside it: {error}")
     finally:
         connection.close()
 
@@ -2339,16 +2353,19 @@ def sync_mirror(source, target):
 
     For each setup, the new runs' rows that pass the filter, as the store's view gives them,
     go into a file of the mirror's own, part-mirror-<time>.parquet. DuckDB streams them to the
-    disk, its memory held to 1 GB, so the disk holds no more than the mirror. Then the sync
-    looks for the rows of the mirror that the new runs replaced (publish), by their state: the
-    store keeps one copy of each squish cancel of a setup, so a new run's row with the state of
-    a row the mirror holds is the copy that replaced it. They go on the mirror's own list of
-    replaced rows, which its views leave out, since its files keep them. It writes the input
-    trees the new rows' inputs are in, each cut to the nodes those rows need, copies the runs
-    table, the table of pushes and the schema whole, and fetches the configs of the runs the
-    new rows are of. Their hand-overs, 1.6 MB a run on 2026-12-09, are fetched only when a push
-    or a rerun first needs them (run_file): a movie of a row whose inputs are stored needs
-    neither. The manifest is written last, with the store's list of
+    disk, its memory held to 1 GB, so the disk holds no more than the mirror. The runs table
+    and the table of pushes are copied whole before that, and a filter that asks the runs
+    table about a row's run reads that copy. A run's rows are filtered once, by the sync that
+    first reads the run: a config that a merge fills in later, for a run published before
+    that column, is not looked at. Then the sync looks for the rows of the mirror that the
+    new runs replaced (publish), by their state: the store keeps one copy of each squish
+    cancel of a setup, so a new run's row with the state of a row the mirror holds is the
+    copy that replaced it. They go on the mirror's own list of replaced rows, which its views
+    leave out, since its files keep them. It writes the input trees the new rows' inputs are
+    in, each cut to the nodes those rows need, copies the schema, and fetches the configs of
+    the runs the new rows are of. Their hand-overs, 1.6 MB a run on 2026-12-09, are fetched
+    only when a push or a rerun first needs them (run_file): a movie of a row whose inputs
+    are stored needs neither. The manifest is written last, with the store's list of
     retracted runs, whose rows the views leave out. Then the files the manifest does not list
     are removed: those the store no longer lists, and any left by a sync that was stopped. A
     sync that is stopped leaves the mirror as it was."""
@@ -2380,7 +2397,11 @@ def sync_mirror(source, target):
         copied = [0, 0]
         for entry in store["tables"]["runs"] + store["tables"].get("bully_pushes", []):
             fetch_into(source, target, entry["path"], entry["bytes"], copied)
-        runs_files = ", ".join(sql_text(target.path(entry["path"])) for entry in store["tables"]["runs"])
+        runs_paths = [target.path(entry["path"]) for entry in store["tables"]["runs"]]
+        runs_files = ", ".join(sql_text(path) for path in runs_paths)
+        # The runs table as the store's view has it, from that copy: the filter may ask it
+        # about a row's run (check_filter).
+        connection.execute(f"CREATE VIEW runs AS {runs_view(runs_paths, retracted, missing_columns(connection, 'runs', runs_paths))}")
 
         # The squish cancels, a setup at a time: the new runs' rows the filter passes, and the
         # rows of the mirror that the new runs replaced.
@@ -3260,7 +3281,9 @@ def main():
                                         "copies, reading only the store's files that hold runs it has not checked.")
     p.add_argument("folder", help="the mirror's folder; read it with --store <folder>")
     p.add_argument("--where", help="a new mirror's filter: a condition on squish_cancels as a query's WHERE has it, such as \"fSpd > 30 AND "
-                                   "corner = 3\" (default: every squish cancel). A mirror keeps the filter it was made with")
+                                   "corner = 3\" (default: every squish cancel). It may ask the runs table about the row's run, such as "
+                                   "\"run IN (SELECT run FROM runs WHERE (config->>'$.sweepRun.tilt')::DOUBLE >= 0.65)\". A mirror keeps the "
+                                   "filter it was made with")
     p.add_argument("--setup", action="append", help="only this setup's squish cancels, <pyramid>/<corner>/<edge> such as 84/3/x, in a new "
                                                     "mirror's filter; may be given more than once")
     p.add_argument("--delete", action="store_true", help="delete the mirror: its files, and its place on this machine's list of mirrors")

@@ -166,11 +166,13 @@ def arrow_part_type():
         shaft is a line from (0, 0) to (1, 0). At every draw each arrow gets a transform of
         its own, worked out from the plot's scale at that moment. It turns the shape the way
         the arrow points on the screen and moves it to the arrow's place there; a shaft's
-        transform also stretches the line from the head's base to where the arrow begins.
+        transform also stretches the line from the head's base to where the arrow begins,
+        or for a negative speed from the head's tip, ahead of the head.
 
-        So a head's tip is exactly on Mario's position, and the head points along its shaft
-        at any zoom, with Equal scale unticked or an axis inverted too. A head is a third of
-        its arrow's length on the screen, at most HEAD_LENGTH points (place).
+        So a head's tip is exactly on Mario's position, and the head points along the
+        arrow's direction at any zoom, with Equal scale unticked or an axis inverted too. A
+        head is a third of its arrow's length on the screen, at most HEAD_LENGTH points
+        (place).
         matplotlib's EllipseCollection draws with transforms set at each draw in the same
         way."""
 
@@ -187,12 +189,13 @@ def arrow_part_type():
             self.set_transform(IdentityTransform())  # each arrow's transform takes the shape to pixels on its own
             self.head = head
             self.zoom = zoom  # Arrows.zoom, which the two parts share
-            # The positions, the directions as unit vectors, and the arrows' lengths, in the
-            # plot's units; the heads have None for the lengths at an arrow length of 0.
+            # The positions, the directions as unit vectors, the arrows' lengths, in the
+            # plot's units, and which arrows are of a negative speed; the heads have None for
+            # the lengths at an arrow length of 0.
             self.arrows = None
 
-        def set_arrows(self, tips, direction, length, colors):
-            self.arrows = (tips, direction, length)
+        def set_arrows(self, tips, direction, length, backward, colors):
+            self.arrows = (tips, direction, length, backward)
             self._transforms = np.zeros((len(tips), 3, 3))  # filled in at each draw by place()
             self._transforms[:, 2, 2] = 1.0
             self.set_offsets(np.zeros((len(tips), 2)))  # matplotlib draws the shape once per offset; the place is in the transform
@@ -252,8 +255,10 @@ def arrow_part_type():
             hid the arrows' lengths at the view the window sets, more so zoomed in.) At an
             arrow length of 0 there is no arrow to measure a head against, and every head is
             HEAD_LENGTH points long. The shafts always have their arrows' lengths: at 0 they
-            are hidden, and not placed."""
-            tips, direction, length = self.arrows
+            are hidden, and not placed. A shaft runs from its head's base back to where its
+            arrow begins. For a negative speed the arrow begins ahead of Mario, and its shaft
+            runs from the head's tip forward to there, the whole length of the arrow."""
+            tips, direction, length, backward = self.arrows
             to_screen = self.axes.transData
             at = to_screen.transform(tips)
             along = direction @ to_screen.get_affine().get_matrix()[:2, :2].T  # one unit along each arrow, in pixels (the plot's axes are linear)
@@ -273,11 +278,15 @@ def arrow_part_type():
                 t[:, 0, 1] = -sin * size
                 t[:, 0, 2], t[:, 1, 2] = at[:, 0], at[:, 1]
             else:
-                outside = np.maximum(reach - head, 0.0)  # the shaft beyond the head; an arrow shorter than its head has none
-                t[:, 0, 0] = -outside * cos
-                t[:, 1, 0] = -outside * sin
-                t[:, 0, 2] = at[:, 0] - head * cos
-                t[:, 1, 2] = at[:, 1] - head * sin
+                # Pixels behind the tip, along the arrow's direction: where the shaft leaves
+                # the head, and where the arrow begins. An arrow shorter than its head has no
+                # shaft behind it; a negative speed's shaft leaves from the tip, forward.
+                leaves = np.where(backward, 0.0, head)
+                begins = np.where(backward, -reach, np.maximum(reach, head))
+                t[:, 0, 0] = (leaves - begins) * cos
+                t[:, 1, 0] = (leaves - begins) * sin
+                t[:, 0, 2] = at[:, 0] - leaves * cos
+                t[:, 1, 2] = at[:, 1] - leaves * sin
 
         def fill_as_one(self, renderer):
             """All the heads as one shape, filled in one pass, for a single colour. matplotlib
@@ -313,8 +322,11 @@ class Arrows:
     speed (ArrowLength, the maintainer, 2026-12-08): half the speed at the 0.5 every window
     starts with, where the R script's arrows began; the whole speed at 1, so that the arrow
     is as long as the speed (under Velocity, the distance he moves in a frame); at 0 no
-    shaft is drawn, only the heads. A negative speed begins the arrow ahead of him, and its
-    head points back along the direction, the way he moves.
+    shaft is drawn, only the heads. A negative speed, as a forward speed backward is, begins
+    the arrow ahead of him. Its head still points along the direction, the way he faces, and
+    its shaft comes out of the head's tip, forward (the maintainer, 2026-12-12). Until then
+    the head pointed back to him, and a negative speed looked like a positive one the other
+    way.
 
     The plot shows the level from above (the maintainer, 2026-12-09): the game's x across
     it, -x on the left and +x on the right, and the game's z down it, -z at the top and +z
@@ -361,8 +373,8 @@ class Arrows:
             x0, y0 = x, y  # no shaft: an arrow is its head, for fit and nearest
         segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x, y], axis=1)], axis=1)
         tips = segments[:, 1]
-        forward = np.where(speed < 0, -1.0, 1.0)  # a negative speed: the arrow begins ahead of Mario and points back to him
-        direction = np.stack([s * forward, c * forward], axis=1)
+        direction = np.stack([s, c], axis=1)  # the head's, whatever the speed's sign
+        backward = speed < 0  # the arrow begins ahead of Mario, and its shaft comes out of the head's tip
         first = self.shafts is None
         if first:
             ArrowPart = arrow_part_type()
@@ -381,8 +393,8 @@ class Arrows:
         if first:
             self.axes.autoscale(None)
         lengths = np.abs(speed) * length  # each arrow's length, in the plot's units
-        self.shafts.set_arrows(tips, direction, lengths, colors)
-        self.heads.set_arrows(tips, direction, lengths if length > 0 else None, colors)  # None: no arrow to measure a head against
+        self.shafts.set_arrows(tips, direction, lengths, backward, colors)
+        self.heads.set_arrows(tips, direction, lengths if length > 0 else None, backward, colors)  # None: no arrow to measure a head against
         self.shafts.set_visible(length > 0)  # hidden, the shafts take no time to draw, and a click cannot pick them
         self.heads.set_visible(True)
         self.segments = segments
@@ -425,7 +437,8 @@ class Arrows:
         the screen shows it: the line from where it begins to its tip, or from its head's
         base for an arrow shorter than its head. The line goes on through the head, where
         the shaft stops at the head's base, so a click inside a head is measured to the
-        head's middle, not to the end of its shaft."""
+        head's middle, not to the end of its shaft. For a negative speed the line runs from
+        where the arrow begins, ahead of the head, through the tip to the head's base."""
         import numpy as np
         if self.segments is None:
             return None
@@ -437,7 +450,9 @@ class Arrows:
         b = heads[:, :, 2]  # the tip
         a = heads @ np.array([-HEAD_LENGTH, 0.0, 1.0])  # the head's base
         if self.shafts.get_visible():
-            a = self.shafts.get_transforms()[indices, :2] @ np.array([1.0, 0.0, 1.0])  # where the shaft begins; the base for an arrow shorter than its head
+            backward = self.shafts.arrows[3][indices]
+            b = np.where(backward[:, None], a, b)  # a negative speed's line ends at the head's base, past the tip
+            a = self.shafts.get_transforms()[indices, :2] @ np.array([1.0, 0.0, 1.0])  # where the arrow begins; the base for an arrow shorter than its head
         ab = b - a
         point = np.array([mouse.x, mouse.y], dtype=float)
         along = np.clip(((point - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0.0, 1.0)
@@ -538,14 +553,20 @@ class FilterPanel:
     holding it that the filter on every other column passes (checked values pass; none
     checked passes every row); every other has a min and a max box, applied with Enter,
     under the least and greatest value among the rows the whole filter passes, the column's
-    own bounds included (the maintainer, 2026-12-07). The filters in force are listed at the
-    top, each with a button that drops it.
+    own bounds included (the maintainer, 2026-12-07). A column the data names in `searched`
+    has a box instead, applied with Enter: a row passes when its text contains what is typed
+    there (the database viewer's titles and run names, the maintainer, 2026-12-12). The
+    filters in force are listed at the top, each with a button that drops it. A column's name
+    heads its section, on more than one line when it is wider than the panel.
     Every change hands the whole filter to on_change, which returns the message when it is
-    refused; the panel shows that and bad entries itself.
+    refused; the panel shows that and bad entries itself. group_of holds the group of each
+    column the viewer named. A viewer whose columns come later, as the database viewer's
+    settings of the runs' configs do, adds them to it before the refresh that shows them.
 
     The data it shows has:
-    - filter: the filter in force, column -> {"min", "max", "values"} with the keys in force;
-      "values" are the texts of the checked boxes;
+    - filter: the filter in force, column -> {"min", "max", "values", "contains"} with the
+      keys in force; "values" are the texts of the checked boxes, "contains" the text typed
+      in a column's box;
     - facets(): per column, in order, (name, value text -> rows holding it, or None for a
       range, the least value, the greatest), the counts over the rows the filter on every
       other column passes and the range over the rows the whole filter passes;
@@ -553,7 +574,9 @@ class FilterPanel:
     - format(name, value): a value as the column shows it;
     - parse_bound(name, text): a bound typed into a box as a value, None when it is not one;
     - describe(name, part): one column's filter as the list at the top shows it;
-    - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values."""
+    - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values;
+    - searched, if it has it: the columns with a box for text they contain, whose facets give
+      no counts."""
 
     WIDTH = 300
     OTHER_GROUP = "Other columns"
@@ -626,8 +649,9 @@ class FilterPanel:
             self.placeholder.destroy()
             self.placeholder = None
         added = False
+        searched = getattr(data, "searched", ())
         for name, counts, lo, hi in facets:
-            kind = "values" if counts is not None else "range"
+            kind = "values" if counts is not None else "contains" if name in searched else "range"
             section = self.sections.get(name)
             if section is None:
                 section = self.sections[name] = self._section(name)
@@ -645,6 +669,11 @@ class FilterPanel:
                         value = hex_number(text)  # a hex cell with a name: ticked by a filter on its value too
                     var.set(text in texts or (value is not None and value in numbers))
                     check.config(text=f"{text}   {counts[text]:,}")  # as the data writes it: a text, hex, a number
+            elif kind == "contains":
+                text = part.get("contains")
+                if text != section["shown"]:
+                    section["contains"].set(text or "")
+                    section["shown"] = text
             else:
                 hint = f"seen {data.format(name, lo)} to {data.format(name, hi)}" if lo is not None else ""
                 if name in data.overflowed:
@@ -666,7 +695,8 @@ class FilterPanel:
         group = self._group(self.group_of.get(name, self.OTHER_GROUP))
         group["columns"].append(name)
         frame = tk.Frame(group["body"])
-        tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w").pack(fill=tk.X)
+        tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w", justify=tk.LEFT,
+                 wraplength=self.WIDTH - 30).pack(fill=tk.X)  # a long name, such as a stage's config setting, on two lines
         body = tk.Frame(frame)
         body.pack(fill=tk.X)
         return {"kind": None, "frame": frame, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
@@ -723,11 +753,22 @@ class FilterPanel:
                 frame.pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
 
     def _build(self, section, name, kind, counts, order=None):
-        """The section's controls for its kind: a checkbox per value, or the min and max boxes."""
+        """The section's controls for its kind: a checkbox per value, the min and max boxes, or
+        the box for text the column contains."""
         tk = self.tk
         for child in section["body"].winfo_children():
             child.destroy()
-        section.update(kind=kind, rows={}, min=None, max=None, shown=None, hint=None)
+        section.update(kind=kind, rows={}, min=None, max=None, contains=None, shown=None, hint=None)
+        if kind == "contains":
+            row = tk.Frame(section["body"])
+            row.pack(fill=tk.X)
+            section["contains"] = tk.StringVar()
+            tk.Label(row, text="contains").pack(side=tk.LEFT, padx=(0, 2))
+            entry = tk.Entry(row, textvariable=section["contains"])
+            entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
+            entry.bind("<Return>", lambda event, n=name: self._contains_changed(n))
+            tk.Label(section["body"], text="case ignored; empty for every row", fg="gray", anchor="w").pack(fill=tk.X)
+            return
         if kind == "values":
             if not counts:
                 tk.Label(section["body"], text="no values yet", fg="gray", anchor="w").pack(fill=tk.X)
@@ -751,6 +792,10 @@ class FilterPanel:
     def _values_changed(self, name):
         chosen = {text for text, (var, _) in self.sections[name]["rows"].items() if var.get()}  # the values as written
         self._update(name, values=chosen or None)
+
+    def _contains_changed(self, name):
+        text = self.sections[name]["contains"].get()
+        self._update(name, contains=text if text.strip() else None)
 
     def _range_changed(self, name):
         bounds = {"min": None, "max": None}
@@ -790,7 +835,8 @@ class FilterPanel:
         for name, part in spec.items():
             row = tk.Frame(self.active)
             row.pack(fill=tk.X, pady=1)
-            tk.Button(row, text="✕", padx=4, pady=0, command=lambda n=name: self._update(n, min=None, max=None, values=None)).pack(side=tk.LEFT)
+            tk.Button(row, text="✕", padx=4, pady=0,
+                      command=lambda n=name: self._update(n, min=None, max=None, values=None, contains=None)).pack(side=tk.LEFT)
             tk.Label(row, text=self.data.describe(name, part), anchor="w", justify=tk.LEFT,
                      wraplength=self.WIDTH - 40).pack(side=tk.LEFT, padx=(4, 0))
         if spec:

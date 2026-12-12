@@ -47,7 +47,18 @@ the setup's columns; a least and a greatest value for any other. After pushLonge
 a push's distance and angle, push_distance and push_angle (the maintainer, 2026-12-08), two
 macros of the store's that give a push's values in the table of pushes from its number. A
 squish cancel passes their filter when one of its pushes is within both ranges, and the query
-filters its list of pushes for it (list_filter). It writes the query into the
+filters its list of pushes for it (list_filter). Last, in its Run config group (the
+maintainer, 2026-12-12), it lists the settings of the runs' configs, from the config column
+of the runs table. It lists those that differ between the runs with squish cancels, and
+finds them at the first Run. A setting is named by its keys in the config, sweepRun.tilt,
+and a stage's by the stage's name first: dr-final: args.normalSpecs.startXzSum. A setting
+whose values are numbers has a min and a max; the stages' titles and the sweep's run names
+have a box for text they contain; any other has a checkbox for each value, with the squish
+cancels of the runs whose config has it (the maintainer, 2026-12-12). A squish cancel
+passes their filter when its run's config passes it: the query joins each squish cancel to
+its run's config, JOIN (SELECT run, config FROM runs) USING (run), and has the settings'
+conditions in its WHERE. A mirror's filter has to be a condition, so New mirror... is given
+the same filter as run IN (SELECT run FROM runs WHERE ...). It writes the query into the
 box. The query can be edited, or written from scratch, and Run sends it; nothing is queried
 before. Run on the panel's own query also counts the panel's values and ranges: a column's
 values over the rows that pass every filter but its own, and its range over the rows that
@@ -141,7 +152,17 @@ FILTER_GROUPS = [
                       "probeSpeed", "probeHeight"]),
     ("Track platform", ["trackPlatformContact", "trackPlatformIndex"]),
     ("Run", ["run", "ordinal", "checkedOnGame", "deterministic", "inputsStored", "inputsParent"]),
+    ("Run config", []),  # CONFIG_GROUP, whose columns come with the first Run
 ]
+# The settings of the runs' configs, which the panel filters on in a group of their own (the
+# maintainer, 2026-12-12). They come from the config column of the runs table, and the panel
+# learns them at the first Run of its query (Queries.config_settings).
+CONFIG_GROUP = "Run config"
+# The settings the panel searches by the text they contain, in a box in place of checkboxes,
+# named by their last key: the stages' titles and the sweep's run names, which have a value
+# for each run (the maintainer, 2026-12-12). A setting whose values are numbers has a min and
+# a max instead, and any other a checkbox for each value (setting_form).
+CONFIG_SEARCHED = ("title", "run")
 OWN_QUERY = ("The query box holds a query of your own, so the panel's filters are not in it, and Run does not "
              "count the panel's values. Reset puts the panel's query back.")
 
@@ -189,6 +210,60 @@ def plural(count, noun):
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
+def config_settings(config):
+    """A run's config as its settings: (name, stage, keys, value) for each value in it that is
+    not an object. The stage is None for a setting outside the stages, and the keys lead from
+    the config, or from the stage, to the value. A stage is found by its name, since stages is
+    a list whose order a config may change, and its setting is named by the stage's name and
+    its keys, dr-final: args.normalSpecs.startXzSum. The space after the colon is where the
+    panel breaks a name too long for one line. Any other list is one value."""
+    def walk(mapping, keys):
+        for key, value in mapping.items():
+            if isinstance(value, dict) and value:
+                yield from walk(value, keys + [key])
+            else:
+                yield keys + [key], value
+
+    for keys, value in walk({key: item for key, item in config.items() if key != "stages"}, []):
+        yield ".".join(keys), None, keys, value
+    for stage in config.get("stages") or []:
+        if isinstance(stage, dict) and isinstance(stage.get("name"), str):
+            for keys, value in walk({key: item for key, item in stage.items() if key != "name"}, []):
+                yield f"{stage['name']}: {'.'.join(keys)}", stage["name"], keys, value
+
+
+def setting_kind(values):
+    """The type a setting's values are compared as in SQL: DOUBLE for numbers, BOOLEAN for
+    flags, and text for the rest, a list's JSON text among them, or for values of more than
+    one kind."""
+    kinds = {type(value) for value in values if value is not None}
+    if kinds == {bool}:
+        return "BOOLEAN"
+    if kinds and kinds <= {int, float}:
+        return "DOUBLE"
+    return "VARCHAR"
+
+
+def setting_form(keys, kind):
+    """How the panel filters a setting (the maintainer, 2026-12-12): "range", a min and a max,
+    for numbers; "contains", a box for text the value contains, for text whose last key
+    CONFIG_SEARCHED names; "values", a checkbox for each value, for the rest: other text, and
+    true and false."""
+    if kind == "DOUBLE":
+        return "range"
+    return "contains" if kind == "VARCHAR" and keys[-1] in CONFIG_SEARCHED else "values"
+
+
+def setting_sql(stage, keys, kind):
+    """A setting's value in a run's config, as SQL on the runs table: the stage's object, found
+    by its name, then the value at the keys as text (->>), cast for a number or a flag. A run
+    whose config lacks the stage or the setting has NULL."""
+    base = "config" if stage is None else f"list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = {literal(stage)})[1]"
+    path = "$." + ".".join(key if re.fullmatch(r"[A-Za-z_]\w*", key) else f'"{key}"' for key in keys)
+    value = f"{base}->>{literal(path)}"
+    return f"({value})::{kind}" if kind in ("DOUBLE", "BOOLEAN") else value
+
+
 # ------------------------------------------------------------------------- the panel's data
 
 class StoreData:
@@ -202,13 +277,26 @@ class StoreData:
     distance and angle. One condition holds the filters on all the push columns: a squish
     cancel passes when one of its pushes is in every range, the same push for the distance and
     the angle. The query keeps one row for each squish cancel, however many of its pushes
-    pass."""
+    pass.
+
+    And it filters on the settings of the runs' configs (the maintainer, 2026-12-12), which
+    the first Run of the panel's query finds (Queries.config_settings) and take adds after
+    the view's columns, each in its form (setting_form). A setting whose values are numbers
+    has a range. One whose last key CONFIG_SEARCHED names is in `searched`, which the panel
+    shows as a box for text the value contains: its filter is {"contains": text}, with case
+    ignored. Any other is categorical: a value's count is the squish cancels of the runs
+    whose config has it. The panel's query joins each squish cancel to its run's config and
+    filters on it (query). Everywhere else one condition holds the filters on all of them:
+    the squish cancel's run is one of the runs whose config passes them, a query on the runs
+    table (conditions)."""
 
     def __init__(self, columns, names):
-        self.columns = columns  # (name, DuckDB type, categorical) for each column a filter can name, in the view's order
+        self.columns = columns  # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the settings
         self.types = {name: kind for name, kind, _ in columns}
         self.categorical = [name for name, _, categorical in columns if categorical]
         self.push_columns = [name for name, _, _ in columns if name in PUSH_COLUMNS]
+        self.settings = {}  # a config setting's name -> its value in a run's config as SQL (setting_sql), from the first Run on
+        self.searched = set()  # the settings with a box for text they contain (setting_form), which the panel shows so
         self.names = names  # schema.json's: column -> {value: its name}, for the numbered kinds
         self.filter = {}
         self.overflowed = set()
@@ -252,12 +340,18 @@ class StoreData:
         return text if self.types[column] == "VARCHAR" else number(text)
 
     def describe(self, column, part):
-        """One column's filter as the panel's list shows it: its condition in the query."""
-        return self.condition(column, part)
+        """One column's filter as the panel's list shows it: its condition in the query, and a
+        setting's by its name, not by the SQL that finds it in a config. Text it contains is
+        said so: dr-final: visualize.title contains 'd0.3'."""
+        if part.get("contains"):
+            return f"{column} contains {literal(part['contains'])}"
+        return self.condition(column, part, column if column in self.settings else None)
 
     def set_filter(self, spec):
-        """Replace the filter; the message when a min is above its max."""
-        spec = {column: {k: v for k, v in part.items() if v is not None and v != set()} for column, part in spec.items()}
+        """Replace the filter; the message when a min is above its max. A text of spaces alone
+        is no filter."""
+        spec = {column: {k: v for k, v in part.items() if v is not None and v != set() and not (isinstance(v, str) and not v.strip())}
+                for column, part in spec.items()}
         spec = {column: part for column, part in spec.items() if part}
         for column, part in spec.items():
             if "min" in part and "max" in part and part["min"] > part["max"]:
@@ -267,14 +361,18 @@ class StoreData:
 
     def named(self, column):
         """A column as the query names it: a push column as its macro on a push of the list,
-        push_distance(push), and any other by its name."""
+        push_distance(push), a setting as its value in the runs table's config, and any other
+        by its name."""
+        if column in self.settings:
+            return self.settings[column]
         return f"{column}(push)" if column in self.push_columns else column
 
-    def condition(self, column, part):
-        """One column's filter as SQL."""
+    def condition(self, column, part, name=None):
+        """One column's filter as SQL, the column named as the query names it unless name is
+        given."""
         terms = []
         low, high = part.get("min"), part.get("max")
-        name = self.named(column)
+        name = name or self.named(column)
         if low is not None and high is not None:
             terms.append(f"{name} BETWEEN {literal(low)} AND {literal(high)}")
         elif low is not None:
@@ -288,23 +386,25 @@ class StoreData:
             if None in chosen:
                 either.append(f"{name} IS NULL")
             terms.append(either[0] if len(either) == 1 else "(" + " OR ".join(either) + ")")
+        if part.get("contains"):
+            terms.append(f"contains(lower({name}), {literal(part['contains'].lower())})")  # case ignored
         return " AND ".join(terms)
 
     def own_conditions(self, leave_out=None):
         """The filter on squish_cancels' own columns, one condition each, but the one left out."""
         return [self.condition(column, part) for column, part in self.filter.items()
-                if column != leave_out and column not in self.push_columns]
+                if column != leave_out and column not in self.push_columns and column not in self.settings]
 
     def push_conditions(self):
         """The filter on the push columns, one condition each, on one push of the list, push."""
         return [self.condition(column, part) for column, part in self.filter.items() if column in self.push_columns]
 
-    def conditions(self, leave_out=None):
-        """The whole filter as the conditions of a WHERE on squish_cancels, but for the column
-        left out: one for each of its own columns filtered, and one for the push columns
-        together. That one keeps the squish cancel's pushes that meet every push column's
-        condition (list_filter), and passes it when one is kept. It is laid out for the query
-        box, where it follows `WHERE ` or `  AND `.
+    def squish_conditions(self, leave_out=None):
+        """The filter on the squish cancels' own values, as conditions of a WHERE on
+        squish_cancels, but for the column left out: one for each of its own columns filtered,
+        and one for the push columns together. That one keeps the squish cancel's pushes that
+        meet every push column's condition (list_filter), and passes it when one is kept. It is
+        laid out for the query box, where it follows `WHERE ` or `  AND `.
 
         Until 2026-12-09 that condition joined the pushes to the table of pushes, `EXISTS
         (SELECT 1 FROM unnest(squish_cancels.pushes) ... JOIN bully_pushes ...)`. DuckDB runs
@@ -317,10 +417,54 @@ class StoreData:
                          "              " + "\n              AND ".join(pushes) + ")) > 0")
         return found
 
+    def setting_conditions(self, leave_out=None):
+        """The filter on the settings of the runs' configs, one condition each on the runs
+        table, but the one left out."""
+        return [self.condition(column, part) for column, part in self.filter.items() if column in self.settings and column != leave_out]
+
+    def conditions(self, leave_out=None):
+        """The whole filter as the conditions of a WHERE on squish_cancels, but for the column
+        left out: the squish cancels' own (squish_conditions), and one for the settings of the
+        runs' configs together. That one passes a squish cancel whose run is one of the runs
+        whose config passes every setting's condition:
+
+            run IN (SELECT run FROM runs
+                    WHERE (config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68)
+
+        The panel's counts take the filter so, and so does New mirror…, since a mirror's
+        filter has to be a condition (sc_db.py mirror). The query box joins the runs instead
+        (query).
+
+        Measured on the store on R2 (2026-12-12, 2.16 million squish cancels of 124 runs), a
+        count with such a condition took 0.04 s once the run column was fetched, where one
+        without it took 0.01 to 0.02 s. The first, which fetched that column, took 1.9 s.
+        DuckDB runs the condition as a join (a semi join), and a JOIN of the runs table took
+        as long. So did the runs found first and written into the condition as a list of
+        their names, but for a count made again in the same connection, 0.018 s against
+        0.03 s. Such a list would also keep a mirror's filter to the runs of the day it was
+        made (docs/viewers.md, "What it costs")."""
+        found = self.squish_conditions(leave_out)
+        settings = self.setting_conditions(leave_out)
+        if settings:
+            found.append("run IN (SELECT run FROM runs\n"
+                         "              WHERE " + "\n                AND ".join(settings) + ")")
+        return found
+
     def query(self):
-        """The panel's query: every row of squish_cancels the filter passes, once."""
-        conditions = self.conditions()
-        return "SELECT *\nFROM squish_cancels" + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
+        """The panel's query: every row of squish_cancels the filter passes, once. With a filter
+        on the settings of the runs' configs, it joins each squish cancel to its run's config,
+        and the settings' conditions are in its WHERE with the others (the maintainer,
+        2026-12-12: a join reads more easily than the condition of conditions()). Only the
+        runs' run and config are joined, so that no column the runs table shares with
+        squish_cancels, such as deterministic, is ambiguous in the WHERE, and squish_cancels.*
+        keeps the result to its own columns. The runs table has one row for each run, so the
+        join keeps one row for each squish cancel. Over R2 it found the same rows as the
+        condition, as fast (docs/viewers.md, "What it costs")."""
+        settings = self.setting_conditions()
+        conditions = self.squish_conditions() + settings
+        head = ("SELECT squish_cancels.*\nFROM squish_cancels\nJOIN (SELECT run, config FROM runs) USING (run)" if settings
+                else "SELECT *\nFROM squish_cancels")
+        return head + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
 
     def facet_queries(self):
         """What counts and ranges the panel's columns under the filter in force, as the
@@ -342,6 +486,11 @@ class StoreData:
         as a join on the lists themselves: 29 to 40 s under a filter on the speed, on 22
         million squish cancels, where this takes 0.6 s (docs/viewers.md, "What it costs").
 
+        The settings of the runs' configs are counted by Queries.setting_facets, from what it
+        is given here: the filter on the squish cancels' own values, each filtered setting's
+        condition on the runs table, and the settings the panel lists, with their types, SQL
+        and forms.
+
         Every filter is a WHERE, so DuckDB skips the row groups it cannot pass: over R2 a
         `count(*) FILTER (WHERE ...)` for each value read the filter's columns for every row
         (docs/viewers.md, "The filter panel and the query it writes"). One query with a
@@ -350,20 +499,40 @@ class StoreData:
             return f" WHERE {' AND '.join(conditions)}" if conditions else ""
         values = []
         for column in self.categorical:
-            values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
-                           tuple(self.conditions(leave_out=column))))
-        names = [name for name, _, _ in self.columns if name not in self.push_columns]
+            if column not in self.settings:
+                values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
+                               tuple(self.conditions(leave_out=column))))
+        names = [name for name, _, _ in self.columns if name not in self.push_columns and name not in self.settings]
         whole = self.conditions()
         ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels" + where(whole), not whole)]
         if self.push_columns:
             bounds = ", ".join(f"min({self.named(c)}), max({self.named(c)})" for c in self.push_columns)
             ranges.append((self.push_columns, f"SELECT {bounds} FROM (SELECT unnest(pushes) AS push FROM squish_cancels"
                            + where(self.own_conditions()) + ")" + where(self.push_conditions()), False))
-        return values, ranges
+        forms = {name: "values" if name in self.categorical else "contains" if name in self.searched else "range" for name in self.settings}
+        settings = (tuple(self.squish_conditions()),
+                    {column: self.condition(column, part) for column, part in self.filter.items() if column in self.settings},
+                    {name: (self.types[name], sql, forms[name]) for name, sql in self.settings.items()})
+        return values, ranges, settings
 
     def take(self, found):
-        """The counts and ranges a Run of the panel's query found (Queries.run)."""
-        values, ranges = found
+        """The counts and ranges a Run of the panel's query found (Queries.run). A setting of
+        the runs' configs that the panel does not list yet is added after the columns it
+        lists, in its form: a range, a box for text it contains (searched), or a categorical
+        column."""
+        values, ranges, (settings, counted, bounds) = found
+        for name, kind, sql, form in settings:
+            if name not in self.settings:
+                self.settings[name] = sql
+                self.columns.append((name, kind, form == "values"))
+                self.types[name] = kind
+                if form == "values":
+                    self.categorical.append(name)
+                    self.counts[name], self.values[name] = {}, {}
+                elif form == "contains":
+                    self.searched.add(name)
+        values = {**values, **counted}
+        ranges = list(ranges) + [([name], bound) for name, bound in bounds.items()]
         self.overflowed = {column for column, rows in values.items() if len(rows) > FACET_VALUES_CAP}
         for column, rows in values.items():
             if column not in self.overflowed:
@@ -519,6 +688,7 @@ class Queries:
         self.files = store.view_files("squish_cancels")  # the squish cancels' files and whether their rows are the view's
         self.types = types or {}  # the view's column types
         self.listed = {}  # a categorical column's values over all rows, by its query, until the store changes
+        self.configs = None  # the settings of the runs' configs that differ, and each run's squish cancels, until the store changes
         self.statistics = None
         self.jobs = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
@@ -558,6 +728,7 @@ class Queries:
         if self.store.refresh(self.cursor):
             self.files = self.store.view_files("squish_cancels")
             self.listed = {}
+            self.configs = None
             self.statistics = None
             self.results.put(("store changed", quiet))
 
@@ -646,10 +817,11 @@ class Queries:
 
     def facets(self, facet_queries):
         """The panel's counts and ranges, by the queries of StoreData.facet_queries. A column's
-        values over every row are listed once a session; a value that the filter on the other
-        columns passes no row of stays listed at 0. The columns counted under the same
-        conditions are counted by one query (counts_query)."""
-        values, ranges = facet_queries
+        values over every row are listed once, until the store changes (refresh); a value
+        that the filter on the other columns passes no row of stays listed at 0. The columns
+        counted under the same conditions are counted by one query (counts_query). The
+        settings of the runs' configs are counted by setting_facets."""
+        values, ranges, settings = facet_queries
         found = {}
         counting = {}  # conditions -> the columns counted under them
         for column, listing, conditions in values:
@@ -665,7 +837,72 @@ class Queries:
             for column in columns:
                 found[column] = [(value, counted[column].get(value, 0)) for value, _ in found[column]]
         bounds = [(group, self.whole_bounds(group, sql) if whole else self.cursor.execute(sql).fetchone()) for group, sql, whole in ranges]
-        return found, bounds
+        return found, bounds, self.setting_facets(*settings)
+
+    def config_settings(self):
+        """The settings of the runs' configs that the panel lists, as [(name, DuckDB type,
+        SQL, form)], and each run's squish cancels in the view, run -> rows. A setting is listed when
+        its value differs between the runs that have squish cancels, or some of them lack it:
+        a setting that is the same in every run filters nothing (on 2026-12-12, 26 of the 178
+        settings of the store on R2). A run whose config the runs table does not have takes no
+        part in that test: such a run was published before the column, and no merge has
+        rewritten its row since. Found once, until the store changes."""
+        if self.configs is None:
+            rows = dict(self.cursor.execute("SELECT run, count(*) FROM squish_cancels GROUP BY run").fetchall())
+            found = {}  # name -> (stage, keys, run -> value)
+            configured = 0
+            for run, text in self.cursor.execute("SELECT run, config FROM runs WHERE config IS NOT NULL ORDER BY run").fetchall():
+                if run in rows:
+                    configured += 1
+                    for name, stage, keys, value in config_settings(json.loads(text)):
+                        found.setdefault(name, (stage, keys, {}))[2][run] = value
+            listed = []
+            for name, (stage, keys, values) in found.items():
+                if len(values) < configured or len({json.dumps(value, sort_keys=True) for value in values.values()}) > 1:
+                    kind = setting_kind(values.values())
+                    listed.append((name, kind, setting_sql(stage, keys, kind), setting_form(keys, kind)))
+            self.configs = (listed, rows)
+        return self.configs
+
+    def setting_facets(self, squish, filtered, known):
+        """The panel's counts and ranges of the settings of the runs' configs, from
+        StoreData.facet_queries: the filter on the squish cancels' own values (squish), each
+        filtered setting's condition on the runs table (filtered) and the settings the panel
+        lists already (known, which stay listed after a change of the store). A categorical
+        setting's count of a value is the squish cancels the squish filter passes, of the runs
+        whose config has the value and passes every other setting's filter, as for any
+        categorical column. A range, for a setting whose values are numbers or for one with too
+        many values, is over the runs that pass the whole filter. A box for text the value
+        contains needs neither. That takes one query of each run's squish cancels under the
+        squish filter, with none when there is no such filter, and one of each run's values on
+        the runs table, which is small. Returns the settings, name -> [(value, rows)] for the
+        categorical ones, and name -> (least, greatest)."""
+        listed, everything = self.config_settings()
+        names = {name for name, *_ in listed}
+        listed = listed + [(name, kind, sql, form) for name, (kind, sql, form) in known.items() if name not in names]
+        if not listed:
+            return [], {}, {}
+        rows = everything
+        if squish:
+            rows = dict(self.cursor.execute(f"SELECT run, count(*) FROM squish_cancels WHERE {' AND '.join(squish)} GROUP BY run").fetchall())
+        flags = list(filtered)
+        selected = [sql for _, _, sql, _ in listed] + [f"coalesce({filtered[name]}, false)" for name in flags]
+        runs = {run: (values[:len(listed)], dict(zip(flags, values[len(listed):])))
+                for run, *values in self.cursor.execute(f"SELECT run, {', '.join(selected)} FROM runs").fetchall() if run in everything}
+        counts, bounds = {}, {}
+        for i, (name, _, _, form) in enumerate(listed):
+            if form == "contains":
+                continue
+            counted, passed = {}, []
+            for run, (values, passes) in runs.items():
+                others = all(ok for flag, ok in passes.items() if flag != name)
+                counted[values[i]] = counted.get(values[i], 0) + (rows.get(run, 0) if others else 0)
+                if others and passes.get(name, True) and rows.get(run) and values[i] is not None:
+                    passed.append(values[i])
+            if form == "values":
+                counts[name] = list(counted.items())
+            bounds[name] = (min(passed), max(passed)) if passed else (None, None)
+        return listed, counts, bounds
 
     def whole_bounds(self, group, sql):
         """The least and greatest values of columns over every row, as `sql` finds them, but
@@ -1049,6 +1286,7 @@ class DbViewer:
 
     def took_facets(self, found):
         self.data.take(found)
+        self.panel.group_of.update((name, CONFIG_GROUP) for name in self.data.settings)  # the settings come with the first Run
         self.panel.refresh()
 
     def took_done(self, sent, drawn, source, source_names, seconds, binned, undrawn):
@@ -1592,7 +1830,10 @@ class MirrorDialog:
     """New mirror... (the maintainer, 2026-12-09): makes a mirror of a store by a filter, with
     `sc_db.py mirror` in a process of its own (ScDbCommand), whose output it shows as it
     comes. The store starts as the first of sources; the filter as the panel's, a condition
-    on squish_cancels, which can be edited, and which is given to sc_db even when empty, so
+    on squish_cancels that may ask the runs table about a row's run (sc_db.check_filter):
+    the query box joins the runs for a filter on the Run config, and here the same filter
+    is run IN (SELECT run FROM runs WHERE ...). The filter can be edited, and it is given to
+    sc_db even when empty, so
     that a folder that holds a mirror by another filter is refused; the folder as a new one
     under analysis/mirrors/. The window does not hold the viewer up: its queries go on while
     the mirror is made. Stop ends the process. The folder then holds a mirror with what it
@@ -1625,8 +1866,10 @@ class MirrorDialog:
         self.folder = tk.StringVar(value=str(MIRRORS / time.strftime("%Y%m%d-%H%M%S")))
         tk.Entry(grid, textvariable=self.folder).grid(row=1, column=1, sticky="ew", pady=(6, 0))
         tk.Button(grid, text="Folder…", command=self.browse).grid(row=1, column=2, padx=(6, 0), pady=(6, 0))
-        tk.Label(frame, text="By the filter, a condition on squish_cancels: the panel's to begin with. With none, the mirror has "
-                             "every squish cancel of the store.", justify=tk.LEFT, anchor="w", wraplength=760).pack(fill=tk.X, pady=(10, 2))
+        tk.Label(frame, text="By the filter, a condition on squish_cancels: the panel's to begin with. A filter on the Run config "
+                             "is written here as run IN (SELECT run FROM runs WHERE ...), where the query box joins the runs, since a "
+                             "mirror's filter has to be a condition. With none, the mirror has every squish cancel of the store.",
+                 justify=tk.LEFT, anchor="w", wraplength=760).pack(fill=tk.X, pady=(10, 2))
         self.filter = tk.Text(frame, height=5, font="TkFixedFont", wrap=tk.NONE, undo=True)
         self.filter.insert("1.0", where)
         self.filter.pack(fill=tk.X)
