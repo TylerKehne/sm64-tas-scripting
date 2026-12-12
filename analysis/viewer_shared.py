@@ -166,11 +166,13 @@ def arrow_part_type():
         shaft is a line from (0, 0) to (1, 0). At every draw each arrow gets a transform of
         its own, worked out from the plot's scale at that moment. It turns the shape the way
         the arrow points on the screen and moves it to the arrow's place there; a shaft's
-        transform also stretches the line from the head's base to where the arrow begins.
+        transform also stretches the line from the head's base to where the arrow begins,
+        or for a negative speed from the head's tip, ahead of the head.
 
-        So a head's tip is exactly on Mario's position, and the head points along its shaft
-        at any zoom, with Equal scale unticked or an axis inverted too. A head is a third of
-        its arrow's length on the screen, at most HEAD_LENGTH points (place).
+        So a head's tip is exactly on Mario's position, and the head points along the
+        arrow's direction at any zoom, with Equal scale unticked or an axis inverted too. A
+        head is a third of its arrow's length on the screen, at most HEAD_LENGTH points
+        (place).
         matplotlib's EllipseCollection draws with transforms set at each draw in the same
         way."""
 
@@ -187,12 +189,13 @@ def arrow_part_type():
             self.set_transform(IdentityTransform())  # each arrow's transform takes the shape to pixels on its own
             self.head = head
             self.zoom = zoom  # Arrows.zoom, which the two parts share
-            # The positions, the directions as unit vectors, and the arrows' lengths, in the
-            # plot's units; the heads have None for the lengths at an arrow length of 0.
+            # The positions, the directions as unit vectors, the arrows' lengths, in the
+            # plot's units, and which arrows are of a negative speed; the heads have None for
+            # the lengths at an arrow length of 0.
             self.arrows = None
 
-        def set_arrows(self, tips, direction, length, colors):
-            self.arrows = (tips, direction, length)
+        def set_arrows(self, tips, direction, length, backward, colors):
+            self.arrows = (tips, direction, length, backward)
             self._transforms = np.zeros((len(tips), 3, 3))  # filled in at each draw by place()
             self._transforms[:, 2, 2] = 1.0
             self.set_offsets(np.zeros((len(tips), 2)))  # matplotlib draws the shape once per offset; the place is in the transform
@@ -252,8 +255,10 @@ def arrow_part_type():
             hid the arrows' lengths at the view the window sets, more so zoomed in.) At an
             arrow length of 0 there is no arrow to measure a head against, and every head is
             HEAD_LENGTH points long. The shafts always have their arrows' lengths: at 0 they
-            are hidden, and not placed."""
-            tips, direction, length = self.arrows
+            are hidden, and not placed. A shaft runs from its head's base back to where its
+            arrow begins. For a negative speed the arrow begins ahead of Mario, and its shaft
+            runs from the head's tip forward to there, the whole length of the arrow."""
+            tips, direction, length, backward = self.arrows
             to_screen = self.axes.transData
             at = to_screen.transform(tips)
             along = direction @ to_screen.get_affine().get_matrix()[:2, :2].T  # one unit along each arrow, in pixels (the plot's axes are linear)
@@ -273,11 +278,15 @@ def arrow_part_type():
                 t[:, 0, 1] = -sin * size
                 t[:, 0, 2], t[:, 1, 2] = at[:, 0], at[:, 1]
             else:
-                outside = np.maximum(reach - head, 0.0)  # the shaft beyond the head; an arrow shorter than its head has none
-                t[:, 0, 0] = -outside * cos
-                t[:, 1, 0] = -outside * sin
-                t[:, 0, 2] = at[:, 0] - head * cos
-                t[:, 1, 2] = at[:, 1] - head * sin
+                # Pixels behind the tip, along the arrow's direction: where the shaft leaves
+                # the head, and where the arrow begins. An arrow shorter than its head has no
+                # shaft behind it; a negative speed's shaft leaves from the tip, forward.
+                leaves = np.where(backward, 0.0, head)
+                begins = np.where(backward, -reach, np.maximum(reach, head))
+                t[:, 0, 0] = (leaves - begins) * cos
+                t[:, 1, 0] = (leaves - begins) * sin
+                t[:, 0, 2] = at[:, 0] - leaves * cos
+                t[:, 1, 2] = at[:, 1] - leaves * sin
 
         def fill_as_one(self, renderer):
             """All the heads as one shape, filled in one pass, for a single colour. matplotlib
@@ -313,8 +322,11 @@ class Arrows:
     speed (ArrowLength, the maintainer, 2026-12-08): half the speed at the 0.5 every window
     starts with, where the R script's arrows began; the whole speed at 1, so that the arrow
     is as long as the speed (under Velocity, the distance he moves in a frame); at 0 no
-    shaft is drawn, only the heads. A negative speed begins the arrow ahead of him, and its
-    head points back along the direction, the way he moves.
+    shaft is drawn, only the heads. A negative speed, as a forward speed backward is, begins
+    the arrow ahead of him. Its head still points along the direction, the way he faces, and
+    its shaft comes out of the head's tip, forward (the maintainer, 2026-12-12). Until then
+    the head pointed back to him, and a negative speed looked like a positive one the other
+    way.
 
     The plot shows the level from above (the maintainer, 2026-12-09): the game's x across
     it, -x on the left and +x on the right, and the game's z down it, -z at the top and +z
@@ -361,8 +373,8 @@ class Arrows:
             x0, y0 = x, y  # no shaft: an arrow is its head, for fit and nearest
         segments = np.stack([np.stack([x0, y0], axis=1), np.stack([x, y], axis=1)], axis=1)
         tips = segments[:, 1]
-        forward = np.where(speed < 0, -1.0, 1.0)  # a negative speed: the arrow begins ahead of Mario and points back to him
-        direction = np.stack([s * forward, c * forward], axis=1)
+        direction = np.stack([s, c], axis=1)  # the head's, whatever the speed's sign
+        backward = speed < 0  # the arrow begins ahead of Mario, and its shaft comes out of the head's tip
         first = self.shafts is None
         if first:
             ArrowPart = arrow_part_type()
@@ -381,8 +393,8 @@ class Arrows:
         if first:
             self.axes.autoscale(None)
         lengths = np.abs(speed) * length  # each arrow's length, in the plot's units
-        self.shafts.set_arrows(tips, direction, lengths, colors)
-        self.heads.set_arrows(tips, direction, lengths if length > 0 else None, colors)  # None: no arrow to measure a head against
+        self.shafts.set_arrows(tips, direction, lengths, backward, colors)
+        self.heads.set_arrows(tips, direction, lengths if length > 0 else None, backward, colors)  # None: no arrow to measure a head against
         self.shafts.set_visible(length > 0)  # hidden, the shafts take no time to draw, and a click cannot pick them
         self.heads.set_visible(True)
         self.segments = segments
@@ -425,7 +437,8 @@ class Arrows:
         the screen shows it: the line from where it begins to its tip, or from its head's
         base for an arrow shorter than its head. The line goes on through the head, where
         the shaft stops at the head's base, so a click inside a head is measured to the
-        head's middle, not to the end of its shaft."""
+        head's middle, not to the end of its shaft. For a negative speed the line runs from
+        where the arrow begins, ahead of the head, through the tip to the head's base."""
         import numpy as np
         if self.segments is None:
             return None
@@ -437,7 +450,9 @@ class Arrows:
         b = heads[:, :, 2]  # the tip
         a = heads @ np.array([-HEAD_LENGTH, 0.0, 1.0])  # the head's base
         if self.shafts.get_visible():
-            a = self.shafts.get_transforms()[indices, :2] @ np.array([1.0, 0.0, 1.0])  # where the shaft begins; the base for an arrow shorter than its head
+            backward = self.shafts.arrows[3][indices]
+            b = np.where(backward[:, None], a, b)  # a negative speed's line ends at the head's base, past the tip
+            a = self.shafts.get_transforms()[indices, :2] @ np.array([1.0, 0.0, 1.0])  # where the arrow begins; the base for an arrow shorter than its head
         ab = b - a
         point = np.array([mouse.x, mouse.y], dtype=float)
         along = np.clip(((point - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-12), 0.0, 1.0)

@@ -1457,7 +1457,10 @@ begin, as a share of his speed. Every arrow ends in an arrowhead whose tip is ex
 his position, and the head shows which way the arrow points (the maintainer, 2026-12-08; until
 then it went on one unit past it and ended in a dot). A head is a third as long as its
 arrow, so it never hides the arrow's length, and 6 points long at the most at every zoom.
-A state with no speed still has a small head, which grows as the plot is zoomed in. The length is 0.5 at
+A state with no speed still has a small head, which grows as the plot is zoomed in. A
+negative speed, a Mario moving backward under Facing, begins the arrow ahead of him: the
+head still points the way he faces, and the shaft comes out of its tip (the maintainer,
+2026-12-12). The length is 0.5 at
 every start, where the arrows always began. At 1 an arrow is as long as the speed (under
 Velocity, the distance he moves in a frame), and at 0 only the heads are drawn. Its up and down buttons
 step it by 0.1, and a number typed in, 0 or more, is applied with Enter. A plot is

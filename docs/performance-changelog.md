@@ -4,6 +4,19 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-12: a negative speed's arrowhead points the way Mario faces (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, in `ArrowPart.place` and `Arrows.draw`
+(`analysis/viewer_shared.py`). A head always points along the arrow's direction, and a
+negative speed's shaft runs forward from the head's tip (docs/viewers.md, "The arrows").
+Placing the shafts takes two more passes over the arrows, to choose where each shaft
+leaves its head and where it ends: 9.8 ms for 200,000 arrows, the plot's cap, against
+9.0 ms before (best of 50, three launches of each, matplotlib 3.9.4). A whole redraw of
+those arrows, a fifth of them with a negative speed, took 418 to 458 ms (the medians of
+six launches) against 408 to 451 ms before, launched in turn with the code before. The
+two ranges overlap, and the difference between them is within the spread of each.
+Tier D, which times the viewer as it follows two runs, was not run.
+
 ## 2026-12-09: the ending's C-up move gives Mario first person (ROADMAP 4.11)
 
 Not a framework change. A script can read one more symbol by name on the corner, and the

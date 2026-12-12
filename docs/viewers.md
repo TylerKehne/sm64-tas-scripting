@@ -49,8 +49,9 @@ over the ground, as the window's Arrows buttons choose (below). It goes from beh
 position to his position, where it ends in an arrowhead: a triangle whose tip is exactly
 on his position (the maintainer, 2026-12-08). So a fast state has a long arrow, its head
 shows which way it points, and the tip marks where Mario is. A state with no speed has no
-shaft, only its head, which still points along the direction. The shafts are 0.4 points
-wide at every zoom.
+shaft, only its head, which still points along the direction. A state with a negative
+speed has its shaft ahead of his position, coming out of the head's tip (below). The
+shafts are 0.4 points wide at every zoom.
 
 A head never hides how long its arrow is (the maintainer, 2026-12-08): it is a third as
 long as its arrow on the screen. At the most it is 6 points long and 4.5 points across its
@@ -83,9 +84,14 @@ Under Velocity a Mario who does not move has no direction of his own: the game g
 0, which would point his head down the plot. So his head points the way
 he faces instead, as under Facing (the maintainer, 2026-12-08). Each viewer makes that
 change where it reads the direction, before it bins: such a state is binned by his facing
-too, so two of them at one place that face two ways are two arrows. A negative speed, as
-a forward speed backward is, begins the arrow ahead of him, and its head points back to
-him: the way he moves.
+too, so two of them at one place that face two ways are two arrows.
+
+A negative speed begins the arrow ahead of him. That is a negative forward speed under
+Facing: Mario moving backward. Its head still points the way he faces, with its tip on
+his position, and the shaft comes out of the head's tip and runs forward (the
+maintainer, 2026-12-12). So an arrow whose shaft is ahead of its head is a Mario moving
+backward. Until then the head pointed back to him, the
+way he moves, and a negative speed looked the same as a positive one the other way.
 
 How far behind his position an arrow begins is the **arrow length** times his speed, the
 speed the Arrows buttons choose (the maintainer, 2026-12-08). On a dense plot long shafts cover one another,
@@ -144,9 +150,10 @@ them or one for each. A later call replaces the arrows in place. The shafts and 
 are two matplotlib collections, `ArrowPart`. Each has one shape, a line for the shafts and
 a triangle for the heads. At every draw, each arrow gets a transform of its own, worked out
 from the plot's scale at that moment: it turns the shape the way the arrow points on the
-screen and moves it to the arrow's place there. So a head points along its shaft and its
-tip is on the position at any zoom, with Equal scale unticked and with an axis inverted
-too. A shaft ends at its head's base. The viewer fades the
+screen and moves it to the arrow's place there. So a head points along the arrow's
+direction and its tip is on the position at any zoom, with Equal scale unticked and with
+an axis inverted too. A shaft ends at its head's base. A negative speed's shaft is ahead
+of the head instead, and runs from the head's tip to where the arrow begins. The viewer fades the
 arrows of old frames, and a shaft that went on to the tip would show as a darker line
 inside a faded head. A shaft along an axis is not moved to the nearest pixel, as
 matplotlib would move it, so it stays on its head's middle line.
@@ -1240,6 +1247,14 @@ measured against these tables.
   mirror stopped it. The store window described a mirror and a store of its own, greyed
   Delete mirror for the store, deleted a mirror and took it off its list, and refused the
   mirror open.
+- **A negative speed's arrow** (2026-12-12) has no test in CI: CI's samples have no
+  negative speed. A script outside the repository checked it on matplotlib 3.9.4 and
+  3.11.2, with Equal scale ticked and unticked, at the arrow lengths 0.5, 1 and 0. It drew
+  six facings, each with a speed of 30 and of -30. Every head pointed the way its arrow
+  faces on the screen, with its tip on the position. A positive speed's shaft left from
+  the head's base, and a negative speed's from the tip, ahead of the head. Every shaft
+  began where its arrow begins. A click inside each head and on the middle of each shaft
+  picked its own arrow. On the code before, 66 of the script's checks failed.
 
 ## The maintainer's decisions
 
@@ -1269,3 +1284,4 @@ measured against these tables.
 | 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). |
 | 2026-12-09 | A query on R2 reads the store as it is: the database viewer makes its views again at a Run when the store has changed. A reader works on mirrors of filters, made and brought up to date from the app, never by themselves; a machine can have several, and one can be deleted. A publish goes to R2 alone. |
 | 2026-12-09 | Both plots show the level from above: -x on the left, +x on the right, -z at the top and +z at the bottom. Until then z ran across the plot and x up it. It is a change of the viewers alone (2026-12-10): a run's parameters keep `MarioZ` as `x` and `MarioX` as `y`, and the viewer draws `y` across and `x` down. |
+| 2026-12-12 | An arrowhead always points along its arrow's direction: under Facing, the way Mario faces. A negative speed's shaft comes out of the head's tip, forward, so it is not mistaken for a positive speed the other way. Until then its head pointed back to him. |

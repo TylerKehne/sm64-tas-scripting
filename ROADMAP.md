@@ -609,7 +609,8 @@ Goal: finish the thing the framework was built for.
       Arrows buttons in each window that draw Mario's facing and forward speed, at start,
       or his velocity over the ground; and the panel's columns in groups that open and
       close. Since 2026-12-09 both plots show the level from above, x across and z down.
-      CI renders a sample headless with `--once`. docs/viewers.md is the
+      Since 2026-12-12 a head always points along its arrow's direction, and a negative
+      speed's shaft comes out of the head's tip. CI renders a sample headless with `--once`. docs/viewers.md is the
       spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 
