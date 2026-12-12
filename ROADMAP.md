@@ -685,12 +685,17 @@ goals are (status as stated by the maintainer, 2026-09-08):
       (4.31). So is what came after them: the viewer's launcher and store window, one copy
       of each squish cancel, the pipeline's own `publish`, Mario's velocity over the
       ground, no second copy of a published run, `sc_db.py fetch`, and since 2026-12-12 the
-      viewer's filter on the runs' config settings, which a mirror takes too. Since 2026-12-09,
+      viewer's filter on the runs' config settings, which a mirror takes too, and a folder
+      for each answer on the track platform inside each setup's, with `sc_db.py migrate`,
+      which moved the store on R2 into those folders on 2026-12-12, and copies whose
+      answers differ kept as two, and the viewer's partition section, which filters by
+      corner, squish edge and track platform from the start. Since 2026-12-09,
       by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
       brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
       reading only the store's files with runs it has not checked; a publish goes to the
       store alone; and each Run of the viewer reads the store as it is.
-      *Open:* the check of a reader's key, which comes last; the rest of the week's test of
+      *Open:* the check of a reader's key, which comes last; a publish to R2 since that
+      move; the rest of the week's test of
       R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
       2026-12-09; the viewer's movies, each of which opens the store again (making movies
       has to be fast, the maintainer, 2026-12-09); `publish`'s refusal that takes any
@@ -698,7 +703,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
       round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
       a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
-      a whole setup; and Linux, where none of it has run. The file has the rest under the
+      a whole setup; the agent's choices in the partition section; and Linux, where none
+      of it has run. The file has the rest under the
       "Open:" of each part.
       [Detail](docs/roadmap/4.7-solutions-database.md).
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point

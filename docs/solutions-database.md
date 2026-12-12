@@ -47,7 +47,8 @@ What the maintainer asked for (2026-12-03):
   seed, the config.
 - **Row**: one squish cancel.
 - **Duplicate**: a squish cancel with the same setup and the same state as another,
-  whatever its inputs and its run. The store keeps one copy of each ("Duplicates").
+  whatever its inputs and its run, unless both say whether Mario touched the track
+  platform and they say it differently. The store keeps one copy of each ("Duplicates").
 - **Store**: the folder the database's files are in. It can be a folder on a disk or a
   bucket on Cloudflare R2, the host. The files are the same either way.
 - **Parquet**: a file format that holds a table column by column, compressed. A reader
@@ -976,6 +977,29 @@ store, also those that another run found too, whose copies were left out. Of two
 to one setup at the same time, the second is refused and has to be run again: `publish`
 does not check again and retry by itself. "Duplicates" under "The design" has how.
 
+The maintainer's decision of 2026-12-12: two copies that both say whether Mario touched
+the track platform, and say it differently, are not duplicates. They reached the state by
+different ways, and the store keeps both. A copy that says nothing of the platform is
+still a duplicate of one that does.
+
+### A folder for each answer on the track platform
+
+The maintainer's request (2026-12-12): the squish cancels divide at three points, the
+oscillation corner, the squish edge and whether Mario touched the track platform. A
+typical mirror holds one combination of the three, and sometimes several. A filter on one
+combination should not have to read the rest of the store. The corner and the edge were
+already folders, with the pyramid: the setup's folder ("The store"). Whether Mario
+touched the platform was a column in the files, and a filter on a column reads that
+column for every row it cannot skip. So since that day each setup's folder has a folder
+for each answer: true, false, and no record, for the rows of runs that could not know it.
+The answer is in the folder's name and no longer in the files. A filter that names the
+setup and the answer reads one folder, and one that names several combinations reads
+their folders.
+
+Two more decisions of the same day, on copies of `sc_db.py` from before it: such a copy is
+not stopped from writing to a store in the new layout, and `sc_db.py migrate` repairs the
+store when its publish has broken it ("The two layouts" under "The store").
+
 ### No second copy of a published run
 
 The maintainer's decision (2026-12-08): once a run's data is published, the repository
@@ -1031,7 +1055,7 @@ Three things follow from the file being gone:
   runs/                    one row for each published run
   configs/<sha256>.json    each distinct config, once
   handovers/<sha256>.json  the hand-overs a run started from, once each
-  squish_cancels/pyramid=84/corner=3/edge=x/part-*.parquet
+  squish_cancels/pyramid=84/corner=3/edge=x/trackPlatformContact=true/part-*.parquet
   bully_pushes.parquet     every push the probe can make: 26 distances, 4096 angles
   inputs/part-*.parquet    the input trees of the runs that store their inputs
 ```
@@ -1041,8 +1065,13 @@ on a disk, and fetches only the columns and the row groups a filter needs. Nothi
 in the cloud, so there is no compute to pay for and none to keep alive.
 
 The squish cancels are in one folder for each setup: the pyramid (slot 84 or 83), the
-oscillation corner (1 to 4) and the squish edge (x or z), 16 folders in all. A filter that
-names the setup opens that folder only.
+oscillation corner (1 to 4) and the squish edge (x or z), 16 setups in all. Inside each is
+a folder for each answer on the track platform: `trackPlatformContact=true` where Mario
+touched it, `trackPlatformContact=false` where he did not, and `trackPlatformContact=NULL`
+for the rows of runs that could not know it ("A row"). That makes 48 folders at most. A
+filter that names the setup opens that setup's folders only, and one that names the
+answer as well opens one folder (the maintainer, 2026-12-12; "A folder for each answer on
+the track platform").
 
 A data file is never changed once written; `manifest.json` is the one file that is. A
 publish adds files. Small files are merged into large sorted ones now and then (`merge`
@@ -1095,6 +1124,40 @@ A run's hand-overs are kept for every run, as the solutions file the stage read.
 needs them, and anyone can go on from them. Runs that start from the same hand-overs
 share one file.
 
+**The two layouts.** Until 2026-12-12 the squish cancels had a folder for each setup and
+no folders inside it, and their files had the column `trackPlatformContact`: the first
+layout. The folder for each answer is the second. `manifest.json` says which layout a
+store is in, as its `store`: 2 for the second, 1 or nothing for the first. The current
+`sc_db.py` refuses a store or a mirror in the first layout and says to run `migrate`.
+`sc_db.py migrate` moves a store, or a mirror given as `--store <its folder>`, from the
+first to the second. It writes each file of the squish cancels again, as one file in the
+folder of each answer its rows have, under the file's own name, with the rows in the same
+order and without that column. It checks that the new files hold as many rows as the old
+one, and as the manifest says. The new files go in first. Then `manifest.json` is written
+with the new files in the old ones' place and the layout's number, and nothing else
+changed. It is written only if nobody changed it since `migrate` read it. Otherwise
+`migrate` deletes the new files and refuses, and can be run again. In a store the old
+files stay for 24 hours, as the files a merge replaces do, and a merge after that deletes
+them. In a mirror they are deleted at once. The input trees, the runs table and the table
+of pushes are the same in both layouts, and `migrate` does not touch them. On a store on
+R2 it downloads each file once and works on that copy.
+
+An `sc_db.py` from before 2026-12-12 is not stopped from writing to a store in the second
+layout (the maintainer, 2026-12-12). It reads the same `manifest.json`. Its publish puts
+the run's file in the setup's folder, beside the answers' folders, and removes the run's
+solutions file, as every publish does. DuckDB refuses to read files of both layouts in
+one view. So from then on every query on the store fails ("Hive partition mismatch"),
+whichever `sc_db.py` makes it, a query on the runs table among them. `migrate` repairs
+such a store (the maintainer, the same day). Run on a store in the second layout, it moves
+the files of the first layout that the manifest lists, as it moves a whole store, and
+leaves the others. The run's squish cancels are kept. The likeliest cause of such a
+publish is the official build of an earlier commit, run in a clone at its commit as
+README.md asks ("The official build"): the pipeline publishes with that commit's
+`sc_db.py`. A merge and a retraction by an older `sc_db.py` were tried as well, on a copy
+of the store. Both left it readable, with the same rows less those of the run retracted.
+The merge combines the files of an answer's folder, and writes the answer into the merged
+file as a column too, with the value the folder's name gives.
+
 ### Mirrors
 
 The maintainer's workflow (2026-12-09). A query on R2 always reads the store as it is. A
@@ -1108,8 +1171,9 @@ copied the store's files, all of them or those of some setups, and a publish fro
 machine brought its mirrors up to date (the maintainer, 2026-12-05); both are gone.
 
 **What a mirror holds.** The squish cancels that pass its filter, in files of its own,
-`squish_cancels/<setup folder>/part-mirror-<time>-<6 hex digits>.parquet`: one for each
-setup at each sync that added rows to it. The input trees of those rows' runs, in
+`squish_cancels/<setup folder>/trackPlatformContact=<answer>/part-mirror-<time>-<6 hex
+digits>.parquet`: one for each folder at each sync that added rows to it. The input trees
+of those rows' runs, in
 `inputs/part-mirror-...parquet`, each cut to the nodes the rows' inputs go through, from
 their last frames up to the root, so a movie is made from the mirror alone. The store's
 files of the runs table and the table of pushes, whole: they are small. `schema.json`, and
@@ -1139,15 +1203,20 @@ pass the filter go into the mirror's new file. The filter may also ask the runs 
 about a row's run, as New mirror… writes the database viewer's filter on the runs'
 settings (the maintainer, 2026-12-12). The sync answers that from its copy of the runs table, so it
 reads no more of the store. It reads only the columns
-and the parts of the files it needs: for a filter on the setup, nothing of another
-setup's files; for `fSpd >= 25` on R2, 27 MB of the store's 99 MB file of squish cancels.
+and the parts of the files it needs: for a filter on the setup or on the answer on the
+track platform, no row of the other folders, only the footers of their files, where DuckDB
+finds which columns a file has; for `fSpd >= 25` on R2, 27 MB of the store's 99 MB file
+of squish cancels. It names each folder that gave rows, and counts those that gave none.
 It writes the rows to the disk as it reads them, with DuckDB's memory held to 1 GB, four
 threads, and a folder to spill to, so the disk never holds more than the mirror. Uncapped,
 DuckDB took 2.6 GB of memory for ten copies of the store's file; capped so, about 600 MB
 for 1, 10 and 40 copies alike (ROADMAP 4.7). Then it finds the rows of the mirror that the
 new runs replaced: the store keeps one copy of each squish cancel of a setup, so a new
-run's row with the state of a row the mirror holds is the copy that replaced it
-("Duplicates"). That holds whether or not the new copy passes the filter. Those rows go on
+run's row with the state of a row the mirror holds is the copy that replaced it, unless
+the two give different answers on whether Mario touched the track platform
+("Duplicates"). A copy with an answer can replace a row without one, and the two are then
+in different folders of the setup, so the sync looks through all of the setup's new rows.
+That holds whether or not the new copy passes the filter. Those rows go on
 the mirror's own list of replaced rows, which its views leave out, since its files keep
 them. It writes the new rows' input trees, copies the schema, and fetches the new runs'
 configs. The manifest is written last, only if
@@ -1171,7 +1240,10 @@ first read it. A run it passed then stays in the mirror after later runs would l
 out.
 
 **Making and deleting one.** `sc_db.py mirror <folder>` with `--where`, `--setup`, both
-or neither makes a mirror in a new or empty folder and syncs it. Run again on the folder,
+or neither makes a mirror in a new or empty folder and syncs it. `--setup 84/3/x` names a
+setup, and `--setup 84/3/x/true` one of its folders: `true`, `false`, or `null` for the
+rows of runs that kept no record of the track platform. Each `--setup` may be given more
+than once, and the mirror then holds the rows of any of them. Run again on the folder,
 it syncs it; given another filter, it refuses, since another filter is another mirror. The
 filter is checked against the columns of the squish cancels' view and of the runs table
 before anything is written. `mirror <folder>
@@ -1179,6 +1251,9 @@ before anything is written. `mirror <folder>
 files of the reader's. A machine's mirrors are listed in its settings file, which the
 database viewer reads, and a delete takes a mirror off the list. A mirror made before
 2026-12-09 has no `mirrorRuns`: a sync refuses it, and says to delete it and make it again.
+A mirror in the first layout is refused too, and `sc_db.py migrate --store <its folder>`
+moves it to the second ("The two layouts" under "The store"). A sync of a store that is
+still in the first layout is refused the same way.
 
 **Measured** (2026-12-09). On a store in a folder of 45 runs, the 41 of R2 and four made
 from them for the test, in two setups, four mirrors of different filters were made. They
@@ -1256,8 +1331,9 @@ vocabulary. Each number has the game's own type.
 | `squishAction` | Mario's action on the frame before the squish, as `leaveAction` is his action on the frame before the departure. Empty in a row published before 2026-12-08 (below) |
 | `leaveFirstPerson` | whether Mario was in first person when he left the platform: the update that took him off began with the camera's C-up mode on, in an action that allows first person. Empty in a row published before 2026-12-09 (below) |
 
-The setup is in the folder's name, and DuckDB shows it as the columns `pyramid`, `corner`
-and `edge`.
+The setup is in the folders' names, and so is `trackPlatformContact` since 2026-12-12
+("The store"). DuckDB shows them as the columns `pyramid`, `corner`, `edge` and
+`trackPlatformContact`, and the files do not hold them.
 
 `deterministic`, `inputsStored` and `checkedOnGame` are the run's, and the reader's view
 could take them from the runs table. They are in the row's file too, so that a filter on them needs no
@@ -1515,7 +1591,9 @@ rows, since `publish` leaves out duplicates ("Duplicates").
    movie is checked on the game when it is made ("Getting a row's movie").
 3. It leaves out the run's duplicates ("Duplicates"). With stored inputs it builds the
    input tree from the rows it keeps, rebuilds every row's inputs from it and compares
-   them. It sorts the rows and writes the Parquet files.
+   them. It sorts the rows and writes the Parquet files: one for each answer on the
+   track platform that the run's squish cancels have, in that answer's folder ("The
+   store").
 4. It shows what it is about to upload: the rows, the bytes, this run's input bytes a
    row, and the store's size and price a month after. It asks, unless told not to, and
    always when the price after is over the maintainer's figure ("No cap on the bill").
@@ -1547,7 +1625,9 @@ cancels of one setup are duplicates when their state is the same: the ten values
 his forward and vertical speed, his facing, and the pyramid's normal's x, y and z
 (`EXPORT_STATE` in `sc_db.py`). They are compared as numbers, so 0 and -0 count as the
 same. Everything else may differ: the inputs, how Mario left the platform, the run and its
-seed. The row's other state columns follow from those ten.
+seed. The row's other state columns follow from those ten. The one exception is the track
+platform: two copies that both say whether Mario touched it, and say it differently, are
+not duplicates (the maintainer, 2026-12-12; below).
 
 Which copy the store keeps:
 
@@ -1614,11 +1694,22 @@ determinism check's config: the first on a corner without the platform, the seco
 it. The first run's 61 rows had both columns empty, and the second run's 61 copies
 replaced all of them.
 
-The ten values of the state do not include the two new ones. The store keeps one copy of
-a state, with that copy's own inputs, contact and index. A second copy that reached the
-same state another way is left out, also when it differs in the contact or the index:
-when only one of the two touched the platform on its way, or when one of them paused
-and the other did not. No such pair has been seen (ROADMAP 4.28).
+The ten values of the state do not include the two new ones. Until 2026-12-12 the store
+kept one copy of a state, with that copy's own inputs, contact and index, and left out a
+second copy that reached the same state another way, also when only one of the two had
+touched the platform on its way. Since that day the contact counts (the maintainer). Two
+copies that both say whether Mario touched the platform, and say it differently, reached
+the state by different ways, and the store keeps both, each in the folder of its answer
+("The store"). A copy that says nothing of the platform is still a duplicate of one that
+does. Of a run's own copies of a state, the first of each answer is kept, as above, and a
+copy with no answer is left out when the run has a copy with one. Against the store, a
+copy with no answer is left out where a row has an answer, since it has no value where
+the row has one. A copy with an answer replaces a row without one, by the rule above,
+when it has a value in every other column the row has. So a run can replace a row of
+another folder of its setup. The index still does not count: two copies that differ only
+in it, as when one of them paused and the other did not, are duplicates. No pair that
+differs in either had been seen by then (ROADMAP 4.28), and on 2026-12-12 every one of
+the 2.16 million squish cancels on R2 said Mario did not touch the platform.
 
 ### Getting a row's movie
 
@@ -1718,7 +1809,11 @@ in DuckDB's place.
 What a filter costs follows from one rule: it reads the columns it names, for every row
 it cannot skip. Two things let it skip.
 
-- The setup's folder. A filter that names the setup reads one of 16.
+- The folders. A filter that names the setup reads that setup's folders only, one setup of
+  16, and one that also names the answer on the track platform (`trackPlatformContact =
+  true`, `= false` or `IS NULL`) reads one folder of its three. Several combinations
+  joined by `OR` read their folders only. DuckDB still reads the footers of the other
+  files the view names, a few kilobytes each, but none of their rows.
 - The rows' order. Merged files are sorted in the balanced order of "Filtering 102
   million rows". A filter with a range on the normal, the place along the edge, the speed
   or the facing skips most row groups: 10 to 180 MB to fetch in that test, where a scan
@@ -1799,9 +1894,18 @@ spec of this app and of the viewer, and of the code they share.
 - It shares the viewer's filter panel and its arrows. They move into a module the two
   import, and the viewer works as it did. Reading a CSV, and the port through which the
   search hands a run to the viewer, stay in the viewer.
-- The window has the filter panel on the left, the plot, a box with the query under the
-  plot, and a table of the result's rows.
-- The filter panel lists the columns of `squish_cancels`. A column that `schema.json`
+- The window has the partition section over the filter panel on the left, the plot, a
+  box with the query under the plot, and a table of the result's rows.
+- The partition section (the maintainer, 2026-12-12) has the three things the squish
+  cancels divide by first, the levels of the store's folders: the corner, the axis the
+  squish edge runs along, and whether Mario touched the track platform ("A folder for
+  each answer on the track platform"). It is always shown, with a checkbox for each value,
+  the corners laid out as the plot shows the level. Any boxes may be checked together. At
+  every start the work in hand is checked: corner 3, along x, and unassisted, where Mario
+  did not touch the platform. Its conditions come first in the panel's query, so DuckDB
+  reads only the folders it passes, and the panel's counts, its ranges and New mirror…
+  take them (docs/viewers.md, "The partition section").
+- The filter panel lists the other columns of `squish_cancels`. A column that `schema.json`
   marks categorical gets checkboxes with counts, any other a least and a greatest value.
   As in the viewer, a column's counts and range are over the rows that pass every filter
   but its own.
@@ -1881,8 +1985,8 @@ Kept on R2, a machine's year of rows costs $1.80 a month and the planning size $
 the first 10 GB are free.
 
 Nothing in the design has to change between a million rows and 10 billion. What grows is
-the number of large files in a setup's folder: about 33 of 1 GB each at the planning
-size.
+the number of large files in a folder of the squish cancels: about 33 of 1 GB each for a
+setup at the planning size, shared among its folders by the answers on the track platform.
 
 ### What changes in the repository
 
@@ -1899,8 +2003,9 @@ size.
   build, and the determinism check after it. `scripts/determinism_check.py` compares the
   check's runs.
 - `scripts/sc_db.py` with its requirements file: `publish`, `m64`, `sql`, `mirror`,
-  `merge`, `retract`. `publish` also removes a published run's solutions file ("No second
-  copy of a published run").
+  `merge`, `retract`, and `migrate`, which moves a store or a mirror to the folders of
+  2026-12-12 ("The store"). `publish` also removes a published run's solutions file ("No
+  second copy of a published run").
 - `analysis/db_viewer.py`, the database viewer, and `analysis/viewer_shared.py`, the filter
   panel and the arrows, moved out of `analysis/visualizer.py` for the two to share.
 - Nothing under `tasfw-core`, `tasfw-scattershot` or `tasfw-resources`. The search does
@@ -3009,3 +3114,107 @@ of a sweep's run.
   that axis difference, 0.2 to 0.24, and `T0.71` in `dr-final`'s title, the mirror held
   215 rows of 3 runs, and 901 of 8 after the sync, the same rows as the store's view.
 - Not run: the window by hand; Linux; a mirror of the whole store on R2 by such a filter.
+
+**A folder for each answer on the track platform** (2026-12-12):
+
+- The maintainer's request: the squish cancels divide at the corner, the edge and whether
+  Mario touched the track platform, and a mirror of one combination should not have to
+  read the rest of the store ("A folder for each answer on the track platform"). Asked
+  about duplicates, the maintainer decided that two copies whose answers differ are not
+  duplicates ("One copy of each squish cancel"). Asked about copies of `sc_db.py` from
+  before that day, the maintainer decided that they are not stopped from writing to a
+  store in the new layout, and that `migrate` repairs a store one of them has broken ("The
+  two layouts" under "The store").
+- Built in `scripts/sc_db.py`. `publish` writes a file for each answer its run's squish
+  cancels have, in that answer's folder, and applies the new rule for duplicates. `mirror
+  --setup` takes an answer as a fourth part. A sync looks for replaced rows among all of a
+  setup's new rows. `merge` and `retract` work as before, a folder at a time. `migrate`
+  moves a store or a mirror to the second layout, and moves the files of the first that an
+  older `sc_db.py` adds to a store in the second. In `analysis/db_viewer.py`, the store
+  window names a mirror in the first layout with the command that moves it, and the panel
+  takes the bounds of `trackPlatformContact` from a query, as it does for the setup's
+  columns.
+- Checked with scripts outside the repository, on stores in a scratch folder made from the
+  live files of R2: 124 runs, 2,157,106 squish cancels, 148 MB in 84 files. `migrate` took
+  5.3 s, and every view gave the same rows before, read by the `sc_db.py` of the commit
+  before, and after: the same count and the same hash over every column of each of the
+  four tables. A store of six rows with all three answers, published by the commit
+  before, was moved through a stand-in with the calls of a store on R2: each file was
+  downloaded once, and the values were the same. An older `sc_db.py`'s write, simulated
+  during a move, made `migrate` refuse, delete its new files and leave the store as it
+  was, still read by the commit before.
+- The `sc_db.py` of the commit before, on a moved copy: `sql` read it, with
+  `trackPlatformContact` as text, from the folders' names. Its publish of a test run put
+  the run's file in the setup's folder, beside the answers' folders, and removed the run's
+  solutions file. Every query then failed with "Hive partition mismatch", in both
+  versions. `migrate` repaired the copy: the run's three squish cancels went to the
+  folders of their answers, and a second `migrate` found nothing to move. Its merge, on
+  another copy, combined the files of the `false` folder into one that also holds the
+  column, and its retraction left the run out. That copy read the same rows as before,
+  but for the retracted run.
+- Two runs made from rows of the store, published with the checks of the build skipped,
+  went through the cases of "Duplicates": a copy kept for another answer, one left out
+  for the same answer, one without an answer left out beside a row with one, a repeat
+  without an answer left out beside the run's copies with answers, and a copy with an
+  answer that replaced a row without one, in another folder. Three mirrors were brought up
+  to date through them: one made by the commit before, by a setup and a frame, then moved
+  by `migrate`, and two made by `--setup 84/3/x/null` and `--setup 84/3/x/TRUE`. After
+  each step each held the rows of the store's view under its filter. The mirror of the
+  rows without an answer lost its one row to the copy in the `true` folder. The query a
+  sync runs on a folder its filter rules out read none of the folder's 85 files. Then a
+  `merge`, which combined each folder's files and dropped the folder whose one row had
+  been replaced, with the same rows in every view. The database viewer's functions that
+  read a folder's manifest were called on a store and a mirror of each layout.
+- Then `migrate` moved the store on R2 itself, the same day, at the maintainer's go, with
+  nothing publishing to it. It took 46 s and wrote the 84 files again, all of them into
+  the folder `trackPlatformContact=false`. Every view gave the same rows after as before:
+  the same count and the same hash, as on the copies. The `sc_db.py` of the commit before
+  still read the store, with the answer as text. A mirror made from it by `--setup
+  84/3/x/false` and a frame held the 213 squish cancels that the same filter gave on a
+  copy, and a second sync found no new run.
+- Not run: a publish to R2 since the move, which waits for the next run of an official
+  build; the viewer's window; Linux. No test in CI, as for the rest of `sc_db.py`.
+- The agent's choices, not yet reviewed: `migrate` for mirrors as well as stores, a
+  mirror's old files deleted at once; `--setup` with a fourth part; a copy with an answer
+  replacing a row without one, which the agent proposed and the maintainer did not object
+  to; and the footers of the files in the folders a filter rules out, which DuckDB still
+  reads (ROADMAP 4.7).
+
+**The database viewer's partition section** (2026-12-12):
+
+- The maintainer's request, the same day: a small section at the top left of the database
+  viewer, never closed, for the filters on the columns the store's folders are divided by.
+  The corner as checkboxes in a grid, the axis (along x and along z) and the track
+  platform (unassisted and assisted), all checkboxes and none exclusive, with what is
+  being worked on checked by default.
+- Built in `analysis/db_viewer.py`: the section, titled Partitions, over the filter panel
+  (docs/viewers.md, "The partition section"). The corners are laid out as the plot shows
+  the level, X- and X+ over the columns and Z- and Z+ beside the rows. The panel no longer
+  lists `corner`, `edge` and `trackPlatformContact`, and its Setup group keeps `pyramid`.
+  At every start corner 3, along x and unassisted are checked. A line with some of its
+  boxes checked, but not all, writes a condition: `corner = 3` for one box, `corner IN (1,
+  3)` for two. The conditions come first in the panel's query, and the panel's counts, its
+  ranges and New mirror… take them. When the section's conditions are the only filter, as
+  at the first Run, a range is still read from the files' statistics: now from the files
+  in the folders the section passes.
+- Checked with scripts outside the repository, on a store in a scratch folder: a copy of
+  the store on R2 with its files merged, and small runs added in four other setups, with
+  all three answers among them. It held 2,157,123 squish cancels in 11 folders. Through
+  the viewer's own `StoreData` and `Queries`, ten choices of the boxes, two of them with a
+  filter in the panel as well, each gave the rows, every count of every categorical column
+  and every range that plain SQL gave. Under five of the choices the counts and ranges of
+  the runs' settings matched a join written apart as well. The window, driven by a script,
+  started with the three boxes checked and their conditions in the query box. Clicks, a
+  filter in the panel, Clear all, Reset, a query of the reader's own and New mirror… each
+  did what the spec says.
+- Over R2 the first Run of a session took as long as before the section: 2.97 to 3.25 s,
+  against 2.99 to 3.24 s with no filter. A second Run took 1.08 to 1.22 s, against 0.96 to
+  1.16 s. Each was run three times, the two in turn (docs/viewers.md, "What it costs").
+- Not run: the window by hand; Linux. No test in CI, as for the rest of the viewer.
+- The agent's choices, not yet reviewed: the title Partitions; a line with all its boxes
+  checked, or none, writes no condition, so a row with no answer on the track platform
+  shows only while both Track platform boxes are checked, or neither is; the section's
+  filters left out of the list of filters and of Clear all, since the section shows them;
+  the same defaults for every store, a mirror of other corners among them, and none kept
+  for the next start; no counts beside the section's boxes; and `pyramid` left in the
+  panel (ROADMAP 4.7).

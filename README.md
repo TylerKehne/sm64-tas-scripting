@@ -1695,10 +1695,11 @@ folder.
 python scripts/sc_db.py publish <output directory or run manifest> [--inputs stored|none] [--by <name>] [--yes]
 python scripts/sc_db.py sql [<query>] [--rows <n>]
 python scripts/sc_db.py m64 <run> <ordinal> -o <out.m64> [--push <n>] [--exe <bitfs-turn>] [--config <file>]
-python scripts/sc_db.py mirror <folder> [--where <condition>] [--setup <pyramid>/<corner>/<edge>]...
+python scripts/sc_db.py mirror <folder> [--where <condition>] [--setup <pyramid>/<corner>/<edge>[/<answer>]]...
 python scripts/sc_db.py mirror <folder> --delete [--yes]
 python scripts/sc_db.py retract [<run>...] [--commit <sha>] [--reason <text>] [--by <name>] [--yes]
 python scripts/sc_db.py merge [--yes] [--keep-hours <hours>] [--file-mb <MB>]
+python scripts/sc_db.py migrate [--yes]
 python scripts/sc_db.py fetch [<commit>]
 ```
 
@@ -1775,7 +1776,11 @@ one of the row's pushes. `trackPlatformIndex` is the platform's index on the fra
 before the squish, 0 for a platform that never started. Each is empty where the run
 could not know it, and in every row published before the columns existed. A run that
 has the values replaces the rows of the same squish cancels that lack them, by the rule
-for duplicates below.
+for duplicates below. Since 2026-12-12 the store keeps the squish cancels of each answer
+in `trackPlatformContact` in a folder of their own, inside the setup's folder: `true`,
+`false`, and `NULL` for the rows that could not know it (the maintainer;
+docs/solutions-database.md, "The store"). So a filter or a mirror that names the setup
+and the answer reads only that folder.
 
 Four columns are Mario's velocity over the ground on the frame before the squish (the
 maintainer, 2026-12-07): `xSpeed` and `zSpeed`, its x and z; `xzSpeed`, its size; and
@@ -1807,7 +1812,10 @@ The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two
 cancels of one setup are duplicates when their state is the same: the squish frame,
 Mario's x, y and z, his forward and vertical speed, his facing, and the pyramid's normal,
 the values `--export-row` checks against the game. Their inputs, how Mario left the
-platform, and the run and its seed may differ. `publish` leaves out a squish cancel whose
+platform, and the run and its seed may differ. Two copies that both say whether Mario
+touched the track platform, and say it differently, are not duplicates: the store keeps
+both (the maintainer, 2026-12-12). A copy that says nothing of it is a duplicate of one
+that does. `publish` leaves out a squish cancel whose
 state comes earlier in the run or is in a row of the store, and before it asks whether to go ahead it says how
 many it leaves out and which runs hold their copies. The rows it adds keep their numbers
 from the solutions file, so the numbers have gaps, and `m64` of a number left out says so.
@@ -1870,8 +1878,9 @@ its number, the values of its row in that table: `push_distance(push)` and
 (docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes"). The
 `squish_cancels` view adds `approachName`,
 `leaveActionName` and `squishActionName`, the names behind the numbers in `approach`,
-`leaveAction` and `squishAction`, and `pyramid`, `corner` and `edge`, taken from the
-names of its folders. A row stores the numbers only. Mario's actions, `leaveAction` and
+`leaveAction` and `squishAction`, and `pyramid`, `corner`, `edge` and
+`trackPlatformContact`, taken from the names of its folders. A row stores the numbers
+only. Mario's actions, `leaveAction` and
 `squishAction`, are printed in hex, as the game's header writes them: `0x0C400201` is
 `ACT_IDLE`. The `runs` view has each run's settings in `config`: its config as JSON,
 without the comments and the keys that start with `_`, for queries that filter on them
@@ -1922,8 +1931,10 @@ its pushes, or a push the row does not list, is refused before anything is playe
 `mirror <folder>` makes a mirror: a folder that holds the squish cancels of a store that
 pass a filter, with what their movies need (the maintainer, 2026-12-09). The filter is
 `--where`, a condition on the `squish_cancels` view as a query of `sql` writes one, and
-`--setup 84/3/x` for a setup, which can be given more than once. Give either, both, or
-neither for every squish cancel. The condition may ask the runs table about a row's run,
+`--setup 84/3/x` for a setup, which can be given more than once. A fourth part keeps one
+answer on the track platform: `--setup 84/3/x/true`, `84/3/x/false`, or `84/3/x/null` for
+the rows of runs that kept no record of it. Give either, both, or neither for every
+squish cancel. The condition may ask the runs table about a row's run,
 as the database viewer's New mirror… writes a filter on the runs' settings:
 `run IN (SELECT run FROM runs WHERE (config->>'$.sweepRun.tilt')::DOUBLE >= 0.65)`. A
 sync applies the filter to a run once, when it first reads the run
@@ -1933,7 +1944,9 @@ commands. The folder has to be new or empty.
 Making a mirror reads the store's rows once, as the store's views give them, and the folder
 keeps only those the filter passes. DuckDB writes them to the disk as it reads, with its
 memory held to 1 GB, so the disk never holds more than the mirror. It reads only the
-columns and the parts of the files that the filter needs. A mirror of R2 by `fSpd >= 25`,
+columns and the parts of the files that the filter needs. A filter on the setup and on the
+answer on the track platform reads no row of the other folders, only the small footers
+of their files. A mirror of R2 by `fSpd >= 25`,
 706 squish cancels from 25 of the store's 41 runs, took 5 s. It downloaded 27 MB of the
 store's 99 MB file of squish cancels and 4 MB of input trees, and it is 0.56 MB on the
 disk (2026-12-09). R2 charges nothing for downloads. A mirror also holds its rows' input
@@ -1961,7 +1974,8 @@ the mirror has not checked yet, and of those only the new runs' rows. It adds th
 that pass the filter, and leaves out the rows of the store's retracted runs, as the
 store's views do. Where a new run's row has the state of a row the mirror holds, the new
 row replaced the old one in the store (the store keeps one copy of each squish cancel), so
-the mirror leaves the old one out too. A sync that is stopped leaves the mirror as it was,
+the mirror leaves the old one out too, unless the two give different answers on whether
+Mario touched the track platform. A sync that is stopped leaves the mirror as it was,
 and the next one removes what it left behind.
 
 `mirror` puts the folder on this machine's list of mirrors, which the database viewer
@@ -1969,7 +1983,8 @@ lists. `mirror <folder> --delete` deletes a mirror, after asking unless `--yes`:
 its folder unless that holds files of yours, and its place on the list. The store it
 copies is not touched. A mirror made by an `sc_db.py` from before 2026-12-09 copied whole
 files of the store, and it has no list of the runs it checked, so it cannot be brought up
-to date by a filter: delete it and make it again.
+to date by a filter: delete it and make it again. A mirror made before 2026-12-12 is in the
+first layout of the folders: `migrate --store <its folder>` moves it to the second (below).
 
 `retract <run>...` withdraws runs found to be wrong, with a `--reason`. `--commit <sha>`
 withdraws every run of that commit's official build. The store's manifest lists the
@@ -2002,6 +2017,28 @@ of the manifest puts them in the old ones' place. The old files stay in the stor
 hours (`--keep-hours`). A reader whose session opened the store before, or a sync of a
 mirror that read the manifest before, still finds them. A `merge` run after that time
 deletes them.
+
+`migrate` moves a store, or a mirror given as `--store <its folder>`, to the folders of
+2026-12-12 (docs/solutions-database.md, "The store"). Until then each setup had one
+folder, and the files held `trackPlatformContact` as a column: the first layout. The store
+on R2 was moved on 2026-12-12. `migrate`
+writes each file of the squish cancels again, a file for each answer its rows have, in
+that answer's folder, and checks that no row is lost. It shows what it will write and
+asks, as `publish` does, unless `--yes`. In a store the old files stay for 24 hours, as
+after a `merge`; in a mirror they are deleted at once. Every other command refuses a store
+or a mirror in the first layout, and names `migrate`. Run it on a store while nothing
+publishes to it. A publish during the move can be refused, and then has to be run again
+with the command its log gives. Or it can make `migrate` refuse, and then `migrate` has to
+be run again.
+
+An `sc_db.py` from before 2026-12-12 is not stopped from writing to a store in the new
+layout (the maintainer, 2026-12-12). Its publish puts the run's file where the first
+layout had it, and every query on the store then fails with "Hive partition mismatch",
+whichever `sc_db.py` makes it. The official build of an earlier commit does this when it
+publishes from the pipeline in a clone at its commit, since the pipeline runs that
+commit's `sc_db.py`. `migrate` repairs such a store: run again, it moves those files into
+the answers' folders, and the run's squish cancels are kept. A merge or a retraction by an
+older `sc_db.py` leaves the store readable.
 
 `fetch` reads no store. It gets the official build of a commit ready to run: the binary
 from the commit's release in `build/releases/<commit>/`, and a config beside it whose
@@ -2066,20 +2103,50 @@ it once with such a Python (on Windows, `py -3.12 analysis/db_viewer.py`). The
 environment's requirements include matplotlib for the database viewer. An environment made
 before that gets it on its first start.
 
-The window has the store line at the top, the filter panel on the left, the plot, the
-query box under the plot and a table of rows at the bottom. Nothing is queried until Run.
+The window has the store line at the top, the partition section over the filter panel on
+the left, the plot, the query box under the plot and a table of rows at the bottom.
+Nothing is queried until Run.
+
+The partition section has the three things the squish cancels divide by first, which are
+also the store's folders (the maintainer, 2026-12-12). It is always shown, with a checkbox
+for each value:
+
+```text
+Partitions
+                 X-   X+
+Corner           [x]  [ ]  Z-
+                 [ ]  [ ]  Z+
+Axis             [x] along x   [ ] along z
+Track platform   [x] unassisted   [ ] assisted
+```
+
+Corner has the four corners laid out as the plot shows the level, -x on the left and -z at
+the top, so the box at the top left is corner 3. Axis is the axis the squish edge runs
+along: along x is uscx, along z is uscz. Track platform says whether Mario touched the
+track platform: unassisted where he did not, assisted where he did. Any boxes may be
+checked together. A line with some of its boxes checked passes the rows whose value is
+checked. A line with all of its boxes checked, or none, passes every row. So a row of a
+run that kept no record of the track platform passes only while both of the Track platform
+boxes are checked, or neither is. At every start corner 3, along
+x and unassisted are checked, the work in hand, whatever the store. The section's
+conditions come first in the panel's query, as in `WHERE corner = 3 AND edge = 'x' AND
+trackPlatformContact = false`, and DuckDB then reads only those folders. The panel's counts
+and ranges are made under them, and New mirror… takes them. The list of filters at the
+top of the panel does not show them, since the section does, and Clear all leaves them as
+they are. docs/viewers.md, "The partition section", has the rest.
 
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
-`squish_cancels` but five, in groups that open and close as the viewer's do: Setup, Mario
+`squish_cancels` but eight, in groups that open and close as the viewer's do: Setup, Mario
 at the squish, Place at the squish edge, Pyramid, Approach, leave and fall, Bully pushes,
 Track platform and Run, then a last group, Run config, for the runs' settings (below).
+Three of the eight are the partition section's: `corner`, `edge` and `trackPlatformContact`.
 Two are `pushes`, the list of bully pushes that cancel the
 squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
 checkbox can filter those. The other three are `approachName`, `leaveActionName` and
 `squishActionName`: the panel shows their names beside the numbers of `approach`,
 `leaveAction` and `squishAction` instead, as in `1 (DIVE_RECOVER)` and, for an action in
-hex, `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex too. The columns `schema.json` marks categorical, and the setup's
-`pyramid`, `corner` and `edge`, have a checkbox for each value. Every other column has a
+hex, `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex too. The columns `schema.json` marks categorical, and
+`pyramid`, have a checkbox for each value. Every other column has a
 box for its least value and one for its greatest; in a text column, such as `run`, they
 take text. Each change rewrites the query in the box: `SELECT * FROM squish_cancels` with a
 `WHERE` for the filters. A Run of that query also counts the panel's values and ranges,
