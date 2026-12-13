@@ -651,7 +651,7 @@ count; 4 on Linux), then run everything about the game that is exact:
   database, kept with their inputs in `tasfw-tests/data/sc_db_rows.json`, each made into a
   movie twice. `bitfs-turn --export-row` plays the row on the game and writes the movie
   only if the game reaches the row's state. `sc_db.py`'s `write_movie` writes the same
-  movie with no game, as the released database viewer will (ROADMAP 4.52). The step
+  movie with no game, as the database viewer's release does (ROADMAP 4.52). The step
   fails unless the two files are the same, byte for byte. The rows come from runs made
   on wafel v0.8.1, and CI plays them on the bitfs-sbb build, so the step also shows that
   the two builds play a published row alike;

@@ -1983,7 +1983,8 @@ disk (2026-12-09). R2 charges nothing for downloads. A mirror also holds its row
 trees, cut to the nodes
 those rows need, the runs table, the table of pushes, the configs of its runs and their
 source movies. The store has kept each run's source movie since 2026-12-12, for the
-database viewer's planned release, which has no clone to take it from (ROADMAP 4.52). A sync
+database viewer's release, which has no clone to take it from ("The database viewer as a
+download"). A sync
 fetches any source movie of its runs that the mirror lacks, and says when the store has
 no copy of one yet: the first publish of a run made from that movie uploads it. A run's
 hand-overs, which a push (`m64 --push`) and a rerun need, are read from the store the first
@@ -2320,4 +2321,83 @@ run's official build ("The solutions database"). `m64` downloads that build unle
 name a `--exe`, and a named one has to be that build. The first such movie of a run takes as long as
 the run took, and the status line says so. The run's other movies then take seconds.
 The first movie that fails stops the rest, and the database viewer shows why it failed.
-Stop ends the movies once the one being made is done.
+Stop ends the movies once the one being made is done. The database viewer's release writes
+its movies without the game ("The database viewer as a download").
+
+# The database viewer as a download
+
+The database viewer also comes ready to run, for a reader who has no clone of the
+repository (ROADMAP 4.52). It is the same program, packed with its own Python and the
+packages it needs, so nothing has to be installed. Every merge to master makes a release
+of it on GitHub, `db-viewer-<commit>`, with a pack for Windows and a pack for Linux, each
+with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
+2026-12-13). These links always download the newest packs:
+
+- Windows, 64-bit Windows 10 or 11:
+  https://github.com/TylerKehne/sm64-tas-scripting/releases/latest/download/db-viewer-windows.zip
+- Linux, 64-bit on Intel or AMD processors, with the C library of Ubuntu 22.04 or a newer
+  one (glibc 2.35 or later):
+  https://github.com/TylerKehne/sm64-tas-scripting/releases/latest/download/db-viewer-linux.tar.gz
+
+**Starting it.** Unpack the pack into a folder you can write to, such as your Documents or
+Downloads folder. It holds one folder, `db-viewer`. Start `db_viewer.exe` in it on
+Windows, or `./db_viewer` on Linux, where it opens its window through X11, which Linux
+desktops have (Wayland ones through XWayland). In a folder you cannot write to, such as
+Program Files, it says so and stops, since it keeps the files it writes beside itself.
+
+The program is not signed (the maintainer, 2026-12-13), so the first time it starts
+Windows warns that it protected your PC. Click "More info", then "Run anyway". Windows
+does not ask again for that copy.
+
+**What it writes.** Every file it writes goes into the `data` folder beside the program,
+and it writes nothing anywhere else (the maintainer, 2026-12-12): its settings, the key
+file, the mirrors that New mirror… makes unless you name another folder, matplotlib's font
+cache and its temporary files. The movies go into the folder you choose for them. To
+remove it, delete its folder. To update it, unpack a newer pack over the old one: the pack
+has no `data` folder, so your settings, your key and your mirrors stay.
+
+**The store on R2.** The store window starts with the store on R2, which needs a key.
+Ask the maintainer for a read-only key of your own (the maintainer, 2026-12-12). Then
+click Key… and type in its three values: the Account ID, the Access Key ID and the Secret
+Access Key. The release saves the key in its own key file, `data/sc_db_keys.json`, and
+only once R2 has taken it. On Windows a folder inside your user folder, such as Documents
+or Downloads, can be read only by you and the machine's administrators. In a folder
+elsewhere, other accounts on the machine may be able to read the key. On Linux the release
+refuses a key file that other users can read, as `sc_db.py` does. A mirror needs no key:
+make one with New mirror…, and the release reads it from the disk.
+
+**What it does not do.** It has no `bitfs-turn` and no game (the maintainer,
+2026-12-12). So it writes a row's movie itself, as `bitfs-turn --export-row` writes it:
+the run's source movie up to the run's start frame, which it reads from the store, then
+the row's inputs, then five seconds of no input. No game checks these movies. A test in
+CI makes movies both ways and finds them the same, byte for byte
+(`scripts/sc_db_movie_test.py`). It writes the movie of every row, a row whose squish
+cancel was never played on the game (`checkedOnGame` false) among them, and such a movie
+might not end in the squish cancel. A row of a run that stored no inputs gets no movie
+from it, and it plays no bully push: both need the game, so a clone of the repository.
+Its window does everything the database viewer's does, and it runs `sc_db.py`'s commands
+for it as programs of its own, `db_viewer sc-db <command>`.
+
+**How it is made.** `.github/workflows/db-viewer-release.yml` makes the release on every
+push to master. One job for each system packs it on a runner of that system:
+`analysis/release/build.py` runs PyInstaller in its one-folder mode, and packs DuckDB's
+extension for `r2://` beside the program. Then the job checks the pack
+(`analysis/release/smoke_test.py`). The pack, unpacked, opens a small store,
+`tasfw-tests/data/sc_db_store`, makes a mirror of it and makes three of its rows' movies,
+which must be the files `bitfs-turn --export-row` wrote for them and checked on the game.
+It refuses a push, asks R2 with a key of made-up values, and opens its window. All the
+while the temporary folder, the home folder and the user's settings folders are empty
+folders of the check's own, and they must still be empty at the end. Once both packs have
+passed, the last job publishes the release and marks it as the repository's latest. The
+official build's releases are not marked so, which keeps the links above on the viewer.
+Started by hand, the workflow packs and checks, and publishes nothing. To make a pack on
+your own machine, in a Python of 3.11 or later:
+
+```
+python -m pip install -r scripts/sc_db_requirements.txt pyinstaller==6.22.3
+python analysis/release/build.py
+python analysis/release/smoke_test.py build/db-viewer-release/db-viewer-windows.zip
+```
+
+On Linux the pack is `db-viewer-linux.tar.gz`, and the check needs `xvfb-run -a` before
+`python` and xdotool, to find the window.

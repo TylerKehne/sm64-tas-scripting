@@ -668,9 +668,11 @@ the end), so that it can be compared with the search's swings (ROADMAP 4.6).
 No stage writes a movie (the maintainer, 2026-12-07). Until then `export` was a stage type
 that passed its input through, and `"export": true` on any stage wrote one movie per
 solution under `<outputDirectory>/m64/<stage>/`. A config that names either is refused. A
-squish cancel's movie is made from its row in the solutions database instead: the database
-viewer and `sc_db.py m64` run `bitfs-turn --export-row` (`ExportRow`), which writes the
-movie only if the game reaches the row's state, and ends it with five seconds of no input.
+squish cancel's movie is made from its row in the solutions database instead: in a clone,
+the database viewer and `sc_db.py m64` run `bitfs-turn --export-row` (`ExportRow`), which
+writes the movie only if the game reaches the row's state, and ends it with five seconds
+of no input. The database viewer's release has no game, and writes the same file itself,
+unchecked (ROADMAP 4.52).
 
 ## Coupling to the game binary
 

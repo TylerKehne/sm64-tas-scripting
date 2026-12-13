@@ -1,0 +1,114 @@
+# The database viewer as a download (ROADMAP 4.52; README.md, "The database viewer as a
+# download"): the viewer packed with its own Python and packages, for a reader without a
+# clone of the repository.
+#
+# On every push to master, one job for each system packs the release on a runner of that
+# system (analysis/release/build.py) and checks the pack (analysis/release/smoke_test.py):
+# the pack, unpacked, makes a mirror of a small store and movies of its rows, opens its
+# window, and writes nothing outside its own folder. Once both have passed, the last job
+# publishes one GitHub release named for the commit, db-viewer-<commit>, with both packs and
+# their SHA-256s. It is marked as the repository's latest release, and the official build's
+# releases are not, so releases/latest/download/<pack> always downloads the newest pack. A
+# commit's release is made once and never replaced.
+#
+# Started by hand (Actions, "database viewer release", "Run workflow"), it packs and checks,
+# and publishes nothing: the packs are the run's artifacts.
+name: database viewer release
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+# Two runs for one commit, a push's and one started by hand, take turns.
+concurrency:
+  group: db-viewer-release-${{ github.sha }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+env:
+  TAG: db-viewer-${{ github.sha }}
+jobs:
+  pack:
+    name: pack and check, ${{ matrix.system }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: Windows
+            os: windows-2025
+            pack: db-viewer-windows.zip
+          # The oldest Ubuntu runner: a pack runs on Linux systems with the C library of the
+          # system it was packed on, or a newer one.
+          - system: Linux
+            os: ubuntu-22.04
+            pack: db-viewer-linux.tar.gz
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: A screen for the window, xdotool to find it, and Tk
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool libtk8.6
+      - name: sc_db.py's packages and PyInstaller
+        shell: bash
+        run: |
+          python -m pip install --quiet -r scripts/sc_db_requirements.txt pyinstaller==6.22.3
+          python -c "import tkinter; tkinter.Tcl(); print('Tk', tkinter.TkVersion)"
+      - name: Pack
+        shell: bash
+        run: python analysis/release/build.py
+      - name: Check the pack
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a python analysis/release/smoke_test.py "build/db-viewer-release/${{ matrix.pack }}"
+          else
+            python analysis/release/smoke_test.py "build/db-viewer-release/${{ matrix.pack }}"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.pack }}
+          path: |
+            build/db-viewer-release/${{ matrix.pack }}
+            build/db-viewer-release/${{ matrix.pack }}.sha256
+          if-no-files-found: error
+  publish:
+    name: release
+    needs: pack
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release and its tag
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packs
+          merge-multiple: true
+      - name: Release the packs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "$TAG is made already, and is kept"
+            exit 0
+          fi
+          cd packs
+          sha256sum -c ./*.sha256
+          windows=$(cut -d' ' -f1 db-viewer-windows.zip.sha256)
+          linux=$(cut -d' ' -f1 db-viewer-linux.tar.gz.sha256)
+          cat > notes.md <<EOF
+          The database viewer at commit $GITHUB_SHA, packed to run without a clone of the repository: README.md, "The database viewer as a download", says how to start it and open the store. Made by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.
+          - db-viewer-windows.zip, for 64-bit Windows 10 and 11. SHA-256: \`$windows\`.
+          - db-viewer-linux.tar.gz, for 64-bit Linux on Intel or AMD processors, with the C library of Ubuntu 22.04 or a newer one (glibc 2.35 or later). SHA-256: \`$linux\`.
+          - Unpack it into a folder you can write to, and start db_viewer in its db-viewer folder. Every file it writes goes into the data folder beside the program, and it writes nothing anywhere else.
+          - It writes a row's movie without the game, which it does not have, so no game has checked its movies. A clone of the repository checks each movie on the game.
+          - This release is never replaced.
+          EOF
+          gh release create "$TAG" db-viewer-windows.zip db-viewer-windows.zip.sha256 db-viewer-linux.tar.gz db-viewer-linux.tar.gz.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "database viewer ${GITHUB_SHA:0:7}" --notes-file notes.md

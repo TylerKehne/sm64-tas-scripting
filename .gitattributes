@@ -2,3 +2,7 @@
 # does not run on Linux, and cmd.exe expects CR LF.
 *.sh text eol=lf
 *.cmd text eol=crlf
+
+# The test store of the database viewer's release (analysis/release/smoke_test.py) is a store's
+# files byte for byte: a config is named by its SHA-256, which a change of its line endings breaks.
+tasfw-tests/data/sc_db_store/** -text

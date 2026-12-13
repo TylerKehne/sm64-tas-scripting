@@ -1129,11 +1129,12 @@ needs them, and anyone can go on from them. Runs that start from the same hand-o
 share one file.
 
 A run's source movie is kept as well, under `movies/` and named by its SHA-256 (the
-maintainer, 2026-12-12; ROADMAP 4.52). The database viewer's planned release has no clone
-of the repository, and is to begin each row's movie with that file. Runs made from the
-same movie share one file. The 124 runs on R2 on 2026-12-12 all used one movie, published
-before the store kept it, so the first publish of a run made from that movie uploads the
-one file that covers them all.
+maintainer, 2026-12-12; ROADMAP 4.52). The database viewer's release has no clone of the
+repository, and begins each row's movie with that file ("Getting a row's movie"). Runs
+made from the same movie share one file. The 124 runs on R2 on 2026-12-12 all used one movie, the track
+movie, published before the store kept it. The first run published from it after that
+uploaded it: 20261213-045459-bd783822, made by the official build of 1052c63 on
+2026-12-13. Since then every run on R2 has its source movie in the store.
 
 **The two layouts.** Until 2026-12-12 the squish cancels had a folder for each setup and
 no folders inside it, and their files had the column `trackPlatformContact`: the first
@@ -1194,7 +1195,7 @@ of those rows' runs, in
 their last frames up to the root, so a movie is made from the mirror alone. The store's
 files of the runs table and the table of pushes, whole: they are small. `schema.json`, the
 configs of the runs it has rows of, and their source movies, which the database viewer's
-planned release is to begin its movies with (ROADMAP 4.52). A sync fetches any source
+release begins its movies with (ROADMAP 4.52). A sync fetches any source
 movie of the mirror's runs that the mirror lacks, so a mirror made before the store kept
 them gets them at its next sync. When the store has no copy of one yet, the sync says so.
 Not the runs' hand-overs: a push (`m64 --push`) and a rerun read a run's hand-overs from
@@ -1636,8 +1637,8 @@ rows, since `publish` leaves out duplicates ("Duplicates").
    the corner with its replay check turned off (`"replayOnGame": false`). The maintainer
    made the check optional for the time it takes (2026-12-04): 668.4 s of an ending
    that kept 100,000 squish cancels, where its search took 352 s. The rows say
-   whether their squish cancels were played on the game (`checkedOnGame`), and a row's
-   movie is checked on the game when it is made ("Getting a row's movie").
+   whether their squish cancels were played on the game (`checkedOnGame`), and in a
+   clone a row's movie is checked on the game when it is made ("Getting a row's movie").
 3. It leaves out the run's duplicates ("Duplicates"). With stored inputs it builds the
    input tree from the rows it keeps, rebuilds every row's inputs from it and compares
    them. It sorts the rows and writes the Parquet files: one for each answer on the
@@ -1799,8 +1800,18 @@ the 2.16 million squish cancels on R2 said Mario did not touch the platform.
 A rerun's movies are made by the run's own build. A build made before the five seconds of
 no input were added (2026-12-12) writes them without those frames.
 
-Either way the movie is made by the framework, not by joining bytes in Python, and every
-fetch checks the row against the game.
+In a clone, either way the movie is made by the framework, not by joining bytes in
+Python, and every fetch checks the row against the game. The released viewer has neither
+`bitfs-turn` nor the game (the maintainer, 2026-12-12). It writes a row's movie itself, as
+`ExportRow` writes it: the run's source movie up to its start frame, then the row's
+inputs, then five seconds of no input. It does this for every row, a row whose squish
+cancel was never played on the game (`checkedOnGame` false) among them, and the game
+checks none of these movies. A row of a run that stored no inputs gets no movie there:
+it needs a rerun, so a clone. The released viewer plays no push. A test in CI, on the
+game, makes movies both ways and requires them to be the same, byte for byte. The
+released viewer reads the source movie from the store it reads, or from the mirror, and
+checks it by the run's `movieSha256` (`m64_without_game` in `sc_db.py`; README.md, "The
+database viewer as a download").
 
 ### Filtering
 
@@ -2016,9 +2027,10 @@ spec of this app and of the viewer, and of the code they share.
 - Movies: for the rows selected in the table, or for the whole result up to a number the
   reader sets, the app runs `sc_db.py m64` and writes the movies to a folder, each named
   from its row's run and ordinal. For a binned result they are the rows of the query it
-  bins. Each movie is played in the game and checked ("Getting a row's movie"). So
-  exporting needs the game's DLL and `bitfs-turn` on the reader's machine, and the app
-  says so when they are missing.
+  bins. In a clone each movie is played in the game and checked ("Getting a row's
+  movie"). So exporting needs the game's DLL and `bitfs-turn` on the reader's machine,
+  and the app says so when they are missing. The app's release writes its movies without
+  the game (ROADMAP 4.52).
 
 ### Growth: how much data, and what it costs
 

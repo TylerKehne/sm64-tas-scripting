@@ -1,0 +1,877 @@
+{
+ "tables": {
+  "squish_cancels": [
+   {
+    "name": "run",
+    "type": "string",
+    "unit": "",
+    "meaning": "the run that found it",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "ordinal",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "its number in the run's solutions file, from 0; with run, the row's name",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "marioX",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's x on the frame before the squish, where the row's inputs end",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "marioY",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's height on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "marioZ",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's z on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "fSpd",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's forward speed on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "ySpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's vertical speed on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "faceYaw",
+    "type": "int16",
+    "unit": "angle units",
+    "meaning": "Mario's facing on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pyraNormX",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the pyramid's normal on the frame before the squish: x",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pyraNormY",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the pyramid's normal on the frame before the squish: y",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pyraNormZ",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the pyramid's normal on the frame before the squish: z",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "xzSum",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the tilt on the frame before the squish: the normal's |x| + |z|",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "edgeAlong",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario along the squish edge from the pyramid's home, positive away from the target corner",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "edgeOutside",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "how far Mario is past the squish edge as it stands on that frame",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "heightAboveLava",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's height above the lava",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "edgeFacing",
+    "type": "int16",
+    "unit": "angle units",
+    "meaning": "Mario's facing from straight off the squish edge, positive turned away from the target corner",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "squishFrame",
+    "type": "int32",
+    "unit": "frame",
+    "meaning": "the frame before the squish, where the row's inputs end",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeNormX",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the pyramid's normal on the squish's frame: x",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeNormZ",
+    "type": "float32",
+    "unit": "",
+    "meaning": "the pyramid's normal on the squish's frame: z",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeIndex",
+    "type": "int16",
+    "unit": "",
+    "meaning": "the probe's placement of the bully for the first push that cancels the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeDx",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "the bully's place for that push, from Mario: x",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeDz",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "the bully's place for that push, from Mario: z",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeSpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's speed after that push",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "probeHeight",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's height after that push",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pushes",
+    "type": "list<uint32>",
+    "unit": "",
+    "meaning": "the pushes that cancel the squish, as their rows in the table of pushes; empty for a run that did not work them out",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pushCount",
+    "type": "uint16",
+    "unit": "",
+    "meaning": "how many pushes cancel the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pushShortest",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "the shortest push that cancels the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pushLongest",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "the longest push that cancels the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "placementsPlayed",
+    "type": "uint16",
+    "unit": "",
+    "meaning": "how many placements of the bully were played",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "framesToSpare",
+    "type": "int8",
+    "unit": "frames",
+    "meaning": "the frames after the squish's own on which the side under the squish edge would still have been steep",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "ceilingStop",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the fall ended in a ceiling stop",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "approach",
+    "type": "int8",
+    "unit": "",
+    "meaning": "how Mario came to the squish edge; the names are in schema.json",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "boosted",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether a boost came before the approach",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "departureFrame",
+    "type": "int32",
+    "unit": "frame",
+    "meaning": "the first frame at whose end the pyramid is not Mario's platform",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "leaveAction",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "Mario's action on the frame before the departure; the names are in schema.json",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "leaveSpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's forward speed on the frame before the departure",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "leaveYaw",
+    "type": "int16",
+    "unit": "angle units",
+    "meaning": "Mario's facing on the frame before the departure",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "quickturn",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the leave walked from a stop and went to idle on the next frame",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "leaveEdgeDistance",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "Mario's distance from the top's nearest edge when he left",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "strainBackFrames",
+    "type": "int8",
+    "unit": "frames",
+    "meaning": "frames after the departure with the pyramid his platform again while he is in the air",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "nutLandings",
+    "type": "int8",
+    "unit": "",
+    "meaning": "landings on the platform after the departure",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "checkedOnGame",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the squish cancel was played on the game before it was kept: by a stage on the game, or by a corner stage's replay check",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "deterministic",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the run was made in the search's deterministic mode, so it can be made again from its seed",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputsStored",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the row's inputs are in the store",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputsParent",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "the row's parent node in its run's input tree",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputsTail",
+    "type": "binary",
+    "unit": "",
+    "meaning": "the row's own last frames of input, after its parent node's, 4 bytes a frame as in an .m64 file",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "trackPlatformContact",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether Mario touched the track platform with the platform's index at 100 or more: one of his collision checks found a floor, a wall or a ceiling of it, on a frame the stage played up to the squish, or on the squish's frame under one of the row's pushes; empty where the run kept no record (a stage on the game, or a corner without the platform)",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "trackPlatformIndex",
+    "type": "int32",
+    "unit": "",
+    "meaning": "the track platform's index on the frame before the squish: how many times it has updated since its last frame at rest, 0 for a platform that has not started; empty where the run had no platform",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "xSpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's velocity along x on the frame before the squish; this and the three after it are empty in a row of a run made before 2026-12-07",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "zSpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's velocity along z on the frame before the squish",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "xzSpeed",
+    "type": "float32",
+    "unit": "units a frame",
+    "meaning": "Mario's speed over the ground on the frame before the squish: the length of xSpeed and zSpeed. In a fall it is not fSpd, since a stick held across his facing moves him sideways",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "xzYaw",
+    "type": "int16",
+    "unit": "angle units",
+    "meaning": "the direction Mario moves in over the ground on the frame before the squish, counted as faceYaw is: the game's atan2s of zSpeed and xSpeed, 0 with no velocity",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "squishAction",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "Mario's action on the frame before the squish, squishFrame; the names are in schema.json. Empty in a row of a run made before 2026-12-08",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "leaveFirstPerson",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether Mario was in first person on the departure frame: the camera's C-up mode was on, which a C-up press turns on for the frames after it, and his action allowed it. Empty in a row of a run made before 2026-12-09",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   }
+  ],
+  "runs": [
+   {
+    "name": "run",
+    "type": "string",
+    "unit": "",
+    "meaning": "the run's id: its start time, UTC, and 8 digits of its manifest's SHA-256, so ids sort by time",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "commit",
+    "type": "string",
+    "unit": "",
+    "meaning": "the commit the official build was made from; empty for a build that is not one",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "branch",
+    "type": "string",
+    "unit": "",
+    "meaning": "the branch of that commit",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "exeSha256",
+    "type": "string",
+    "unit": "",
+    "meaning": "the SHA-256 of the bitfs-turn that ran",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "compiler",
+    "type": "string",
+    "unit": "",
+    "meaning": "the compiler that built it",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "platform",
+    "type": "string",
+    "unit": "",
+    "meaning": "the system and processor it was built for",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "game",
+    "type": "string",
+    "unit": "",
+    "meaning": "the game's version: jp or us",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "dllSha256",
+    "type": "string",
+    "unit": "",
+    "meaning": "the SHA-256 of the game's DLL",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "movie",
+    "type": "string",
+    "unit": "",
+    "meaning": "the source movie, as a path in the repository",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "movieSha256",
+    "type": "string",
+    "unit": "",
+    "meaning": "the SHA-256 of the source movie",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "stage",
+    "type": "string",
+    "unit": "",
+    "meaning": "the stage's name in its config",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "stageType",
+    "type": "string",
+    "unit": "",
+    "meaning": "the stage's type",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "startFrame",
+    "type": "int32",
+    "unit": "frame",
+    "meaning": "the frame the stage's inputs start at",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "seed",
+    "type": "int32",
+    "unit": "",
+    "meaning": "the search's seed",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "threads",
+    "type": "int16",
+    "unit": "",
+    "meaning": "the search's threads",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "deterministic",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the search ran in its deterministic mode",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "shots",
+    "type": "int64",
+    "unit": "",
+    "meaning": "the shots the search was given (maxShots)",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "maxSolutions",
+    "type": "int32",
+    "unit": "",
+    "meaning": "the most solutions the search keeps",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputsStored",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the rows' inputs are in the store",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pushesStored",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the rows' pushes were worked out",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "pyramid",
+    "type": "int16",
+    "unit": "",
+    "meaning": "the pyramid's object slot",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "corner",
+    "type": "int8",
+    "unit": "",
+    "meaning": "the corner the oscillations ran in, 1 to 4",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "edge",
+    "type": "string",
+    "unit": "",
+    "meaning": "the squish edge: x or z, the axis it runs along",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "targetNx",
+    "type": "float64",
+    "unit": "",
+    "meaning": "the setup's target normal in the config: x",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "targetNz",
+    "type": "float64",
+    "unit": "",
+    "meaning": "the setup's target normal in the config: z",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "configSha256",
+    "type": "string",
+    "unit": "",
+    "meaning": "the config, kept once under configs/<sha256>.json",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputSha256",
+    "type": "string",
+    "unit": "",
+    "meaning": "the hand-overs the run started from, kept once under handovers/<sha256>.json",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "inputRun",
+    "type": "string",
+    "unit": "",
+    "meaning": "the run that made the hand-overs, when that run is published",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "handOvers",
+    "type": "int32",
+    "unit": "",
+    "meaning": "how many hand-overs the run started from",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "solutions",
+    "type": "int32",
+    "unit": "",
+    "meaning": "how many squish cancels the run kept",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "replayedOnGame",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the solutions were replayed on the game before they counted (a stage on the corner)",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "checkedOnGame",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether the squish cancels were played on the game before they were kept: by a stage on the game, or by a corner stage's replay check",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "seconds",
+    "type": "float64",
+    "unit": "s",
+    "meaning": "the stage's wall time",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "frameAdvances",
+    "type": "int64",
+    "unit": "",
+    "meaning": "the frames the stage advanced, over every thread",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "sweep",
+    "type": "string",
+    "unit": "",
+    "meaning": "the sweep the run belongs to: the sweep's name and the time it started; empty for a run that is not a sweep's",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "mode",
+    "type": "string",
+    "unit": "",
+    "meaning": "pipeline or targeted; empty until the targeted mode exists",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "publishedBy",
+    "type": "string",
+    "unit": "",
+    "meaning": "who published it",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "publishedAt",
+    "type": "string",
+    "unit": "",
+    "meaning": "when, UTC",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "retracted",
+    "type": "bool",
+    "unit": "",
+    "meaning": "whether it was withdrawn",
+    "categorical": true,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "sweepRun",
+    "type": "string",
+    "unit": "",
+    "meaning": "the run's name in its sweep: its number, its window's floor, the tilt it tested and, in a sweep over the axis difference too, the difference it set, as 03-w0.63-t0.6432 or 03-w0.63-t0.6432-d0.39; empty for a run that is not a sweep's (a new column goes at the end, as in the squish cancels' table)",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "minCrossingAxisDiff",
+    "type": "float64",
+    "unit": "",
+    "meaning": "the least difference between |nX| and |nZ| at a crossing, in the oscillation stage that made the hand-overs (the config's minCrossingAxisDiff of the ending's input stage; 0: none). The differences a crossing can have lie 0.02 apart, so the hand-overs have the first of them at or above it, or more. Empty for a run whose manifest does not have it: a run made by a bitfs-turn from before the column, the first official sweep's (2026-12-08) among them",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "config",
+    "type": "json",
+    "unit": "",
+    "meaning": "the run's config as JSON, for filters on its settings: the file under configs/ without its comments, // and /* */, and without its keys that start with _, which bitfs-turn ignores. Empty in a run published before the column until a merge rewrites the run's row",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   }
+  ],
+  "inputs": [
+   {
+    "name": "run",
+    "type": "string",
+    "unit": "",
+    "meaning": "whose tree",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "node",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "the node's number in its run's tree, from 1; node 0 is the root, the run's start frame",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "parent",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "the parent node's number, 0 for the root",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "start",
+    "type": "uint16",
+    "unit": "frames",
+    "meaning": "how many frames after the run's start frame this node's frames begin",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "frames",
+    "type": "binary",
+    "unit": "",
+    "meaning": "the frames the node adds to its parent, 4 bytes a frame as in an .m64 file",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   }
+  ],
+  "bully_pushes": [
+   {
+    "name": "push",
+    "type": "uint32",
+    "unit": "",
+    "meaning": "the push's number: its distance's step times 4096, plus its angle's HAU",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "distanceStep",
+    "type": "int8",
+    "unit": "",
+    "meaning": "which of the 26 push distances, 0 the shortest",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "distance",
+    "type": "float32",
+    "unit": "units",
+    "meaning": "how far the knockback moves Mario: 52.1 at the shortest, 2.512 more a step, 114.9 at the longest",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "hau",
+    "type": "uint16",
+    "unit": "",
+    "meaning": "the angle of collision's HAU, the angle divided by 16: 0 to 4095",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   },
+   {
+    "name": "angle",
+    "type": "int16",
+    "unit": "angle units",
+    "meaning": "the angle of collision, the direction from the bully to Mario, in the game's units: the HAU times 16",
+    "categorical": false,
+    "commit": "1052c630e9e7b204db7b42f8908f113358b46baf"
+   }
+  ]
+ },
+ "names": {
+  "approach": {
+   "1": "DIVE_RECOVER",
+   "2": "BRAKE",
+   "3": "DIVE_SLIDE",
+   "5": "RUN_OFF"
+  },
+  "leaveAction": {
+   "67109952": "ACT_WALKING",
+   "67109962": "ACT_DECELERATING",
+   "1091": "ACT_TURNING_AROUND",
+   "8914006": "ACT_DIVE_SLIDE"
+  },
+  "squishAction": {
+   "16779404": "ACT_FREEFALL"
+  }
+ }
+}

@@ -104,7 +104,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# The database viewer's release (ROADMAP 4.52) runs this file packed by PyInstaller, with no
+# clone of the repository: FROZEN. ROOT is then the release's folder, and every file the
+# release writes goes into DATA, the data folder beside its program (the maintainer,
+# 2026-12-12: nothing outside the release's own folder).
+FROZEN = bool(getattr(sys, "frozen", False))
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"  # the release's own files; a clone has none
 VENV = ROOT / "scripts" / ".sc_db-venv"
 REQUIREMENTS = ROOT / "scripts" / "sc_db_requirements.txt"
 
@@ -377,7 +383,10 @@ def bootstrap(script=None, modules=()):
     """Return if the packages import, DuckDB 2 among them, and the modules the calling script
     needs besides; else make scripts/.sc_db-venv, or install what its requirements gained,
     and run the script (this one unless another is named) again from it. The database viewer
-    (analysis/db_viewer.py) runs in this environment too."""
+    (analysis/db_viewer.py) runs in this environment too. The database viewer's release has its
+    packages packed in, and makes no environment (ROADMAP 4.52)."""
+    if FROZEN:
+        return
     script = Path(script or __file__).resolve()
     try:
         import importlib
@@ -443,6 +452,25 @@ def utc_now():
 
 def refuse(message):
     raise SystemExit("refused: " + message)
+
+
+def duckdb_connect(database=":memory:"):
+    """A DuckDB connection, as every command opens one. In the database viewer's release,
+    DuckDB loads its extension for r2://, httpfs, from the release's own folder, which the
+    release was packed with, and downloads none. Its home folder and the files it spills to
+    disk are in the data folder. Without that, DuckDB would download httpfs into the user's
+    home folder at its first read of R2, and spill into the folder it was started from
+    (ROADMAP 4.52). In a clone, DuckDB's own defaults."""
+    import duckdb
+    if not FROZEN:
+        return duckdb.connect(database)
+    return duckdb.connect(database, config={
+        "extension_directory": str(Path(getattr(sys, "_MEIPASS")) / "duckdb_extensions"),
+        "autoinstall_known_extensions": False,
+        "home_directory": str(DATA / "duckdb"),
+        "secret_directory": str(DATA / "duckdb" / "secrets"),
+        "temp_directory": str(DATA / "tmp" / "duckdb"),
+    })
 
 
 def release_file(commit, name):
@@ -693,7 +721,10 @@ def rebuild_inputs(nodes, parent, tail):
 
 def user_folder():
     """The folder of the user's own files of the tool, the settings and the key file: tasfw in
-    the place each system keeps such files."""
+    the place each system keeps such files. In the database viewer's release, its data folder
+    (ROADMAP 4.52)."""
+    if FROZEN:
+        return DATA
     if os.name == "nt":
         folder = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
@@ -973,8 +1004,11 @@ def refuse_newer_layout(manifest, location):
     number back. A newer sc_db.py reads it, as does a newer release of the database viewer,
     which runs this file (ROADMAP 4.52)."""
     if manifest.get("store", 1) > LAYOUT:
-        refuse(f"{location} is in a newer layout than this sc_db.py reads: its manifest says layout {manifest['store']}, and this "
-               f"sc_db.py reads layout {LAYOUT}. A newer sc_db.py reads it (git pull), as does a newer release of the database viewer")
+        this = "this release of the database viewer" if FROZEN else "this sc_db.py"
+        newer = ("A newer release of the database viewer reads it" if FROZEN else
+                 "A newer sc_db.py reads it (git pull), as does a newer release of the database viewer")
+        refuse(f"{location} is in a newer layout than {this} reads: its manifest says layout {manifest['store']}, and {this} "
+               f"reads layout {LAYOUT}. {newer}")
 
 
 def refuse_other_layout(manifest, location):
@@ -1105,8 +1139,7 @@ class Store:
 
     def connect(self):
         """A DuckDB connection with the store's views (make_views)."""
-        import duckdb
-        connection = duckdb.connect()
+        connection = duckdb_connect()
         self.make_views(connection)
         return connection
 
@@ -1685,10 +1718,9 @@ def write_table(path, table, data, runs):
     the columns the table's files hold (file_columns), in the store's order. A JSON column is
     text to Arrow, and DuckDB writes it with Parquet's JSON type, so a reader gets it as
     JSON."""
-    import duckdb
     import pyarrow as pa
     staged = pa.table({name: pa.array(data[name], type=arrow_type(kind)) for name, kind, _, _, _ in file_columns(table)})
-    connection = duckdb.connect()
+    connection = duckdb_connect()
     connection.register("staged", staged)
     casts = ", ".join(f'CAST("{name}" AS JSON) AS "{name}"' for name, kind, _, _, _ in file_columns(table) if kind == "json")
     return copy_to_parquet(connection, ordered(table, f"(SELECT * REPLACE ({casts}) FROM staged)" if casts else "staged"), path, runs)
@@ -1778,7 +1810,6 @@ def duplicates(store, setup, data, count, inputs_stored):
     they replace, {run: [ordinal, ...]}; the ordinals left out as repeats of an earlier one of
     the run; those left out as in the store, {ordinal: a run that has it}; and the runs of the
     setup that were looked through, for the check that no publish added one meanwhile."""
-    import duckdb
     import pyarrow as pa
     kinds = {name: kind for name, kind, *_ in SQUISH_CANCELS}
     names = [name for name in kinds if name not in ("run", "ordinal")]
@@ -1803,7 +1834,7 @@ def duplicates(store, setup, data, count, inputs_stored):
     # The run's own: of each state and answer on the track platform the first, or a later one
     # that has more information (more); and no copy without an answer where the state has one
     # with an answer.
-    connection = duckdb.connect()
+    connection = duckdb_connect()
     connection.register("incoming", states(list(range(count))))
     repeats = set()
     for ordinals, contacts in connection.execute(f"SELECT list(ordinal ORDER BY ordinal), list({CONTACT} ORDER BY ordinal) FROM incoming "
@@ -2255,10 +2286,13 @@ def m64(args):
     row = dict(zip(names, row))
     found = connection.execute("SELECT * FROM runs WHERE run = ?", [args.run])
     run = dict(zip([d[0] for d in found.description], found.fetchone()))
+    out = Path(args.out).resolve()
+    if FROZEN:
+        m64_without_game(store, connection, run, row, args, out)
+        return
     movie = ROOT / run["movie"]
     if not movie.exists() or sha256_file(movie) != run["movieSha256"]:
         raise SystemExit(f"{movie} is not the run's movie: it is missing or another file than the one the run played")
-    out = Path(args.out).resolve()
     if args.push is not None:
         if not run["pushesStored"]:
             raise SystemExit(f"run {args.run} did not work out its pushes (pushesStored), so its rows list none to play")
@@ -2269,15 +2303,7 @@ def m64(args):
         m64_by_rerun(store, run, row, movie, args, out)
         return
 
-    nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
-             connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [args.run]).fetchall()}
-    # A run whose rows share no frames, as a run of one squish cancel does, has a tree with
-    # no node: each row's tail holds all its inputs, and its parent is the root (0).
-    if not nodes and row["inputsParent"] != 0:
-        raise SystemExit(f"{store.location} holds no input tree of run {args.run}, which the row's movie is made from")
-    data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
-    if run["startFrame"] + len(data) // 4 != row["squishFrame"]:
-        raise SystemExit(f"the row's inputs are {len(data) // 4} frames from frame {run['startFrame']}; they should end on the frame before its squish, {row['squishFrame']}")
+    data = row_inputs(store, connection, run, row)
     exe = Path(args.exe).resolve() if args.exe else default_exe()  # Windows starts a program by a relative path with / in it only sometimes
     if not exe.exists():
         raise SystemExit(f"{exe} does not exist; build it (scripts/build.ps1 -Config Release) or name one with --exe")
@@ -2297,6 +2323,43 @@ def m64(args):
         export_row(exe, config, movie, run, row, frames, out, args.push)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def row_inputs(store, connection, run, row):
+    """A row's inputs from its run's start frame, four bytes a frame as a movie holds them:
+    rebuilt from the run's input tree (rebuild_inputs), and checked to end on the frame before
+    the row's squish."""
+    nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
+             connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [run["run"]]).fetchall()}
+    # A run whose rows share no frames, as a run of one squish cancel does, has a tree with
+    # no node: each row's tail holds all its inputs, and its parent is the root (0).
+    if not nodes and row["inputsParent"] != 0:
+        raise SystemExit(f"{store.location} holds no input tree of run {run['run']}, which the row's movie is made from")
+    data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
+    if run["startFrame"] + len(data) // 4 != row["squishFrame"]:
+        raise SystemExit(f"the row's inputs are {len(data) // 4} frames from frame {run['startFrame']}; they should end on the frame before its squish, {row['squishFrame']}")
+    return data
+
+
+def m64_without_game(store, connection, run, row, args, out):
+    """A row's movie in the database viewer's release, which has neither bitfs-turn nor the
+    game (ROADMAP 4.52). write_movie writes it from the run's source movie, which the store
+    keeps (run_file, checked by the run's movieSha256), and the row's inputs. No game plays
+    it, so nothing checks that it ends in the row's squish cancel; in a clone, m64 checks
+    that. A push and a run that stores no inputs need the game, and are refused."""
+    if args.push is not None:
+        raise SystemExit("this release of the database viewer has no game, so it plays no push: a clone of the repository plays it "
+                         "(README.md, \"The database viewer as a download\")")
+    if not run["inputsStored"]:
+        raise SystemExit(f"run {run['run']} stores no inputs, so its movies come from running it again on the game, which this release "
+                         "of the database viewer has not got: a clone of the repository makes them (README.md, \"The database viewer "
+                         "as a download\")")
+    data = row_inputs(store, connection, run, row)
+    source = run_file(store, f"movies/{run['movieSha256']}.m64", "the movie the run was made from")
+    if hashlib.sha256(source).hexdigest() != run["movieSha256"]:
+        raise SystemExit(f"{store.location} has another file under the name of the movie run {run['run']} was made from")
+    write_movie(source, run["startFrame"], data, out)
+    print(f"wrote {out}, which no game has played")
 
 
 def export_row(exe, config, movie, run, row, frames, out, push=None):
@@ -2581,7 +2644,8 @@ def mirror(args):
     change_settings(lambda settings: dict(settings, mirrors=listed_once(settings.get("mirrors", []) + [target.location])))
     sync_mirror(source, target)
     if made:
-        print(f"read it with --store {quoted_folder(target.location)}, and bring it up to date with "
+        print("open it in the database viewer's store window, and bring it up to date with its Sync" if FROZEN else
+              f"read it with --store {quoted_folder(target.location)}, and bring it up to date with "
               f"sc_db.py mirror {quoted_folder(target.location)}")
 
 
@@ -2641,7 +2705,7 @@ def check_filter(where):
     if not where:
         return
     import duckdb
-    connection = duckdb.connect()
+    connection = duckdb_connect()
     try:
         connection.execute("\n".join(push_macros()))
         connection.execute(f"CREATE VIEW runs AS {runs_view([])}")
@@ -2703,7 +2767,6 @@ def sync_mirror(source, target):
     retracted runs, whose rows the views leave out. Then the files the manifest does not list
     are removed: those the store no longer lists, and any left by a sync that was stopped. A
     sync that is stopped leaves the mirror as it was."""
-    import duckdb
     copy, version = target.read_json("manifest.json")
     store = source.manifest()
     if not store["tables"].get("runs"):
@@ -2719,7 +2782,7 @@ def sync_mirror(source, target):
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
     notes = {"sc_db.mirrorOf": source.location, "sc_db.mirrorFilter": where}
     work = Path(tempfile.mkdtemp(prefix="sc_db_mirror_"))
-    connection = duckdb.connect()
+    connection = duckdb_connect()
     try:
         connection.execute(f"SET memory_limit = '{MIRROR_MEMORY}'; SET threads = {MIRROR_THREADS}; SET enable_external_file_cache = false; "
                            f"SET temp_directory = {sql_text((work / 'spill').as_posix())};")
@@ -3069,7 +3132,6 @@ def merge(args):
     The old files stay in the store for --keep-hours (24): a reader whose session opened the
     views before, or a sync of a mirror that read the manifest before, still finds them. merge
     deletes them when it runs again after that time."""
-    import duckdb
     store = open_store(args.store).writable()
     file_bytes = int(args.file_mb * (1 << 20))
     delete_replaced(store, args.keep_hours)
@@ -3077,7 +3139,7 @@ def merge(args):
     retracted = sorted({entry["run"] for entry in manifest["retracted"]})
     replaced_rows = list(manifest["replacedRows"])
     replaced_runs = {entry["run"] for entry in replaced_rows}
-    footers = duckdb.connect()
+    footers = duckdb_connect()
     footers.execute("\n".join(store.duckdb_settings()))
     plan = []
     for table in TABLES:
@@ -3109,7 +3171,7 @@ def merge(args):
         done = []
         for table, folder, entries in plan:
             # A database file of its own, so a sort larger than memory goes to the disk.
-            connection = duckdb.connect(str(work / f"merge-{len(done)}.duckdb"))
+            connection = duckdb_connect(str(work / f"merge-{len(done)}.duckdb"))
             connection.execute(f"SET temp_directory = {sql_text((work / 'spill').as_posix())};")
             connection.execute("\n".join(store.duckdb_settings()))
             source = (f"read_parquet([{', '.join(sql_text(store.path(entry['path'])) for entry in entries)}], "
@@ -3299,7 +3361,6 @@ def migrate(args):
     writing to the second layout, and its publish puts its file in the setup's folder, beside
     the answers' folders. DuckDB then refuses to read the store, for every reader. migrate
     moves those files as it moves a store of the first layout, and leaves the others."""
-    import duckdb
     store = open_store(args.store)
     old, version = store.read_json("manifest.json")
     if old is None:
@@ -3325,7 +3386,7 @@ def migrate(args):
         return
     notes = {"sc_db.mirrorOf": old["mirrorOf"], "sc_db.mirrorFilter": old.get("mirrorFilter") or ""} if mirror else None
     work = Path(tempfile.mkdtemp(prefix="sc_db_migrate_"))
-    connection = duckdb.connect()
+    connection = duckdb_connect()
     try:
         connection.execute(f"SET temp_directory = {sql_text((work / 'spill').as_posix())};")
         new_entries, rows_by_folder, written_from = [], {}, {}
@@ -3750,7 +3811,10 @@ def fetch(args):
                          "if you still want them")
 
 
-def main():
+def main(argv=None):
+    """The command line; argv is the arguments after the program's name, sys.argv's when None.
+    The database viewer's release passes them, since its program runs this file's commands
+    as db_viewer sc-db <command> (ROADMAP 4.52)."""
     parser = argparse.ArgumentParser(description="The solutions database (docs/solutions-database.md).")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--store", help=f"the store: r2://<bucket>[/<folder>], or a folder, a mirror among them "
@@ -3827,7 +3891,7 @@ def main():
     p.add_argument("commit", nargs="?", default="HEAD", help="the commit (default: the one checked out)")
     p.set_defaults(handler=fetch)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     redacted(args.handler, args)
 
 
