@@ -525,9 +525,10 @@ shows only when that store cannot be opened.
 
 A store is a folder, a mirror among them, or `r2://<bucket>[/<folder>]`, and is opened as
 `sc_db.py sql` opens it (the maintainer, 2026-12-04: there is no `--mirror`). The store on
-R2 needs a key in the environment: the publisher's for now, a reader's once the readers'
-keys are made (the maintainer, 2026-12-04). The window's title names the store, and no
-message shows the key.
+R2 needs a key in the user's key file (README.md, "The solutions database"): the
+publisher's for now, a reader's once the readers' keys are made (the maintainer,
+2026-12-04). Key… in the store window saves it there ("The key window"). The window's
+title names the store, and no message shows the key.
 
 The app runs in `sc_db.py`'s environment and makes it on its first start, which needs
 Python 3.11 or later. A start with no console that finds the environment in need of an
@@ -555,12 +556,15 @@ It opens in the middle of the main window, or of the screen when it is the first
 
 Under the box a grey line says what the folder in the box holds, read from its manifest as
 the box changes: a mirror, with the store it copies, its filter and when it was last
-brought up to date, or a store of its own. It says nothing of a store on R2, which it does
-not read. A mirror made before 2026-12-09 is named as one that Sync cannot bring up to
-date, to be deleted and made again. A later mirror made before 2026-12-12 is in the first
-layout of the store's folders: the line names it as one the viewer does not read, with the
-command that moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"), and
-Open refuses it with the same command. Delete mirror, at the left of the buttons, is
+brought up to date, or a store of its own. For a store on R2 it says whether the key file
+has a key for the store's bucket, has one without a value for each field, or has none,
+or that there is no key file yet or that it cannot be read. It never shows a value of a
+key, and it reads nothing from R2. A mirror made before 2026-12-09 is named as one that
+Sync cannot bring up to date, to be deleted and made again. A later mirror made before
+2026-12-12 is in the first layout of the store's folders: the line names it as one the
+viewer does not read, with the command that moves it, `sc_db.py migrate`
+(docs/solutions-database.md, "The store"), and Open refuses it with the same command.
+Delete mirror, at the left of the buttons, is
 greyed unless the box names a mirror (the maintainer, 2026-12-09). It asks first, with
 the mirror's files and their bytes, and then deletes it as `sc_db.py mirror --delete`
 does: its files, its folder
@@ -568,6 +572,55 @@ unless that holds files of the reader's, and its place on the list, which the bo
 loses too. The store it copies is not touched. It refuses the mirror the viewer has open,
 whose files the viewer reads, and a delete that cannot remove a file, as when another
 program has it open, says so and leaves a mirror that can be deleted again.
+
+Key…, beside Folder…, is greyed unless the box names a store on R2 (the maintainer,
+2026-12-12). It opens the key window for that store's bucket (below). Once a key is
+saved, the grey line says the key file has one, and the message says where it was saved.
+When the viewer has a store of that bucket open, the message adds that the open store
+keeps the key it was opened with until it is opened again: the viewer's connections to
+the store were made with that key, and keep it.
+
+### The key window
+
+It saves the key for one bucket on R2 in the user's key file (README.md, "The solutions
+database"): the bucket of the store in the store window's box (the maintainer,
+2026-12-12). Its text names the bucket and the file's path, and says where Cloudflare's
+dashboard shows the three values. It has a box for each: Account ID, Access Key ID and
+Secret Access Key. The secret's box shows a dot for each letter. The boxes start empty,
+and a key saved before is never shown. Typing goes to the first box when the window opens.
+
+Save, or Enter, takes the three values with spaces at their ends left off, and asks for
+all three. It then checks the key on a thread of its own, so that the window answers
+meanwhile: Save is greyed, and the message says that R2 is being asked. The check
+(`R2Store.check` in `sc_db.py`) reads one byte of the store's manifest with the key, and
+tries once. It takes about a second. A command tries five times, which takes several
+seconds after a wrong Account ID. A manifest that is not there is no refusal, so the key
+of a new bucket can be saved. When R2 takes the key, the key is saved (`save_r2_key`), and
+the window closes. The file's keys for other buckets stay. The file is written whole and
+at once, and on Linux and macOS it is the user's alone (0600) before the key is in it.
+When R2 does not take the key, the window stays, nothing is saved, and the message says
+why, in red:
+
+- An Account ID with a character that cannot be in an address, such as a space, is
+  refused before R2 is asked.
+- R2 makes no secure connection to the address of the Account ID. It makes none for an
+  account that it does not have, so the Account ID is most likely wrong.
+- R2 answers 401: it knows no token with the Access Key ID in the account of the Account
+  ID. One of the two is wrong, or the token was deleted.
+- R2 answers 403 SignatureDoesNotMatch: the Secret Access Key is not that token's.
+- R2 answers 403 AccessDenied: the token may not read the bucket. A token made for one
+  bucket gets the same answer for a bucket that the account does not have.
+- R2 answers 404 NoSuchBucket: the account has no such bucket.
+- R2 cannot be reached at all: the message asks whether the machine is online.
+- Any other answer is given as R2's code and message, with the key's values replaced by
+  the names of their boxes.
+
+A key file that is not JSON, or not a JSON object, is not written over, since it may hold
+keys the user wants to keep. The message says so, and the grey line under the store
+window's box has said so already. Cancel, Escape or the window's close button closes the
+window and saves nothing, even while a check is under way. The window opens in the middle
+of the store window. Until it closes, the app's other windows take no clicks or keys;
+then the store window takes them again.
 
 ### The window
 
@@ -1533,6 +1586,16 @@ measured against these tables.
   the head's base, and a negative speed's from the tip, ahead of the head. Every shaft
   began where its arrow begins. A click inside each head and on the middle of each shaft
   picked its own arrow. On the code before, 66 of the script's checks failed.
+- **The key window** (2026-12-12) has no test in CI. Scripts outside the repository
+  checked it with made-up keys in scratch key files: the save, the line under the store
+  window's box, and the check's answer to each kind of refusal from a stand-in for R2.
+  On R2 itself they checked the maintainer's key, and that key with one value at a time
+  made up (docs/solutions-database.md, "Built", "The key saved from the database
+  viewer"). A script drove the two windows. A box left empty was asked for, and a made-up
+  key was refused with nothing saved. A key that the stand-in took was saved; the line
+  under the box then said so, and the message said where. Opened from a window standing in
+  for the viewer, the store window took the clicks and keys again once the key window had
+  closed, after Cancel and after a save.
 
 ## The maintainer's decisions
 
@@ -1568,3 +1631,4 @@ measured against these tables.
 | 2026-12-12 | New mirror… takes a filter on the runs' settings: `sc_db.py mirror` reads the runs table where it checks and applies its filter. Until then it refused a filter that named `runs`. |
 | 2026-12-12 | With a setting filtered, the query box joins each squish cancel to its run's `run` and `config`, with the settings' conditions in its `WHERE`: a join reads more easily. New mirror… gets the same filter as `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter has to be a condition. |
 | 2026-12-12 | Above its panel the database viewer has a section, always shown, for the main ways the squish cancels divide: the corner, as boxes laid out as the level lies, X- and X+ over them and Z- and Z+ beside them; the axis, along x or along z; and the track platform, unassisted or assisted. Every value is a checkbox, and any may be checked together. It starts at the work in hand: corner 3, along x, unassisted. Its name, and what it does with all or none of a line's boxes checked, are the agent's choices. |
+| 2026-12-12 | Key… in the store window saves the key for the bucket of the store in its box, in the user's key file. It first reads the bucket with the key, and saves the key only if R2 takes it: a wrong value is said in the window, and nothing is saved. The boxes start empty, and a key saved before is never shown. |

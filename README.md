@@ -255,7 +255,7 @@ official build"). A stage run again only to make a movie (`--export-solution`, a
 first `python3`. `sc_db.py` then runs in its own environment. Where that environment does
 not exist yet, the first publish makes it, and that needs Python 3.11 or later ("The
 solutions database"). It publishes to the store `SC_DB_STORE` names, else to the store on
-R2, with the key from the environment.
+R2, with the key from your key file ("The solutions database").
 
 `--export-row <file> --out <out.m64>` makes one squish cancel's movie and checks it. The
 file is a solutions file with one solution, which `sc_db.py m64` writes from a row of the
@@ -1708,14 +1708,39 @@ Each but `fetch`, and `mirror` with `--delete`, takes `--store`: `r2://<bucket>`
 Without `--store` the store is the one the environment variable `SC_DB_STORE` names, and
 without that the store on R2, `r2://sm64-bitfs-squish-cancels`.
 
-The store on R2 needs a key, in three user environment variables: `R2_ACCOUNT_ID`,
-`R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. Each reader is to get a key of their own
-from the maintainer, a key that only reads; the publisher's key also writes
+The store on R2 needs a key, in a file of yours, the key file: `sc_db_keys.json` in the
+folder of the settings file below, `%APPDATA%\tasfw\` on Windows, `~/.config/tasfw/` on
+Linux and `~/Library/Application Support/tasfw/` on macOS. The environment variable
+`SC_DB_KEY_FILE` names another file. It holds a key for each bucket: the account's id, and
+the two values Cloudflare shows when the bucket's token is made, its Access Key ID and its
+Secret Access Key:
+
+```json
+{
+  "sm64-bitfs-squish-cancels": {
+    "accountId": "<the account's id>",
+    "accessKeyId": "<the token's Access Key ID>",
+    "secretAccessKey": "<the token's Secret Access Key>"
+  }
+}
+```
+
+You make the file in either of two ways. Key… in the database viewer's store window takes
+the three values in boxes and saves them for the bucket of the store in its box ("The
+database viewer"). It first reads the bucket with the key, and saves the key only if R2
+takes it: a wrong value is said in the window, and nothing is saved. Or write the file in
+any editor. No command of `sc_db.py` writes it, and a command that needs the key and finds
+none prints where the file goes and this text. On Linux and macOS the file has to be
+yours alone. Key… saves it that way; a file you write yourself needs `chmod 600`. The tool
+refuses the file while other users can read it. On Windows the folder is yours alone
+already. Each reader is to get a key of their own from the maintainer, a key that only
+reads; the publisher's key also writes
 (docs/solutions-database.md, "Setting up the store on R2"). The readers' keys come last,
 and until then the publisher's key is used for everything (the maintainer, 2026-12-04).
-Keep the key as you would a password: not in the
-repository, a config file or a chat. `sc_db.py` never prints it: where a message would show
-one of its values, it shows the variable's name.
+Keep the key as you would a password: in the key file and a password manager, never in the
+repository, the pipeline's config, an environment variable or a chat (the maintainer,
+2026-12-12). `sc_db.py` never prints it: where a message would show one of its values, it
+shows the field's name, such as `<secretAccessKey>`.
 
 The tool runs in its own environment, `scripts/.sc_db-venv`, which it makes on its first
 start from `scripts/sc_db_requirements.txt`. It makes it with the Python it was started
@@ -1891,7 +1916,7 @@ none of the store's files has yet, such as a column added to `sc_db.py` since th
 store's last publish: that column is empty in every row. For the store on R2 the
 statements begin with the key and the settings of docs/solutions-database.md,
 "Filtering". The key is printed as three
-placeholders, `'<R2_ACCESS_KEY_ID>'` and the like: put your key's values in their place to
+placeholders, `'<accessKeyId>'` and the like: put your key's values in their place to
 paste the statements into DuckDB yourself. Given a query, `sql` runs it after them, with
 your key, and prints the first rows of the result:
 
@@ -2073,6 +2098,23 @@ with the reason in red: choose another store, or Cancel to quit. `--store` opens
 once, for one start; the store window then shows only if that store cannot be opened.
 Delete mirror deletes the mirror in the box, after asking, as `sc_db.py mirror --delete`
 does. It refuses the mirror the viewer has open, whose files the viewer reads.
+
+For a store on R2, the line under the box says whether your key file has a key for its
+bucket, and Key… beside Folder… saves one (the maintainer, 2026-12-12). Its window has a
+box for each of the key's three values: the Account ID, the Access Key ID and the Secret
+Access Key, which shows as dots. The boxes start empty, and a key saved before is never
+shown. Save reads one byte of the bucket with the key, which takes about a second. Only if
+R2 takes the key does it save it in the key file, beside the keys the file holds for
+other buckets. Otherwise it saves nothing and says why, as far as R2's answer tells:
+
+- R2 made no secure connection to the address of the Account ID. The Account ID is then
+  most likely wrong.
+- R2 knows no token with the Access Key ID in the account of the Account ID. One of the
+  two is wrong, or the token was deleted.
+- The Secret Access Key is not that token's secret.
+- The token may not read the bucket.
+
+A store the viewer has open keeps the key it was opened with until it is opened again.
 
 The store line at the top of the main window names the store it reads, and for a mirror
 the store it copies, its filter and when it was last brought up to date. Change… beside it

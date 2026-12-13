@@ -689,7 +689,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       for each answer on the track platform inside each setup's, with `sc_db.py migrate`,
       which moved the store on R2 into those folders on 2026-12-12, and copies whose
       answers differ kept as two, and the viewer's partition section, which filters by
-      corner, squish edge and track platform from the start. Since 2026-12-09,
+      corner, squish edge and track platform from the start, and the key for R2 in a file
+      of the user's, no longer in environment variables, with Key… in the viewer's store
+      window to save it there once R2 takes it. Since 2026-12-09,
       by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
       brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
       reading only the store's files with runs it has not checked; a publish goes to the
@@ -703,9 +705,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
       round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
       a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
-      a whole setup; the agent's choices in the partition section; and Linux, where none
-      of it has run. The file has the rest under the
-      "Open:" of each part.
+      a whole setup; the agent's choices in the partition section; a plain message from the
+      commands, as the key window gives, for a wrong `accountId` in the key file; and
+      Linux, where none of it has run. The file
+      has the rest under the "Open:" of each part.
       [Detail](docs/roadmap/4.7-solutions-database.md).
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point
       precise target values from a sufficiently close starting movie. Taken up 2026-09-21,

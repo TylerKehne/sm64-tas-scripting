@@ -11,8 +11,8 @@ analysis/db_viewer.sh elsewhere. The store is a folder, a mirror among them, or
 r2://<bucket>[/<folder>]. The first window is the store window, and it waits for the
 reader (the maintainer, 2026-12-05). Its box starts with the store last chosen in it, kept
 in this machine's settings (sc_db.py, settings_path()); before any, the one the environment
-variable SC_DB_STORE names, else the store on R2, with the key in the environment
-variables R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. Open or Enter opens it,
+variable SC_DB_STORE names, else the store on R2, with the key from the user's key file
+(sc_db.py, r2_key()). Open or Enter opens it,
 or another; a store that cannot be opened is refused there, with the reason. --store opens
 a store at once, for one start, and is not kept. The viewer runs in sc_db.py's environment,
 scripts/.sc_db-venv, and makes it on its first start as sc_db.py does, from a Python of
@@ -22,8 +22,12 @@ The store line at the top names the store, and for a mirror the store it copies,
 and when it was last brought up to date. Change... opens the store window: this machine's
 mirrors, the store on R2 and a box for any store, with what the store in the box is under
 it; Folder... to pick a folder; Open, which opens the chosen store in a new window of the
-viewer and keeps it for the next start; and Delete mirror, which deletes the mirror in the
-box after asking, unless the viewer has it open. Each Run reads the store's manifest first.
+viewer and keeps it for the next start; Delete mirror, which deletes the mirror in the
+box after asking, unless the viewer has it open; and Key..., for a store on R2 (the
+maintainer, 2026-12-12). Key... opens the key window: the key for the store's bucket typed
+in, checked with one read of the bucket, and saved in the key file only if R2 takes it. The
+line under the box says whether the key file has a key for the bucket, and never shows one.
+Each Run reads the store's manifest first.
 When the store has changed since the views were made (a publish, a merge or a retraction,
 or for a mirror a sync), the views are made again, so a query reads the store as it is when
 it runs (the maintainer, 2026-12-09).
@@ -1768,14 +1772,16 @@ def view_columns(store, connection):
 # ------------------------------------------------------------------------- the store window
 
 STORE_HELP = ("The store the viewer reads: a folder, a mirror made by New mirror... or sc_db.py mirror or a store of "
-              "your own, or the store on R2, which needs your key. The store opened here is the one in this box at the "
-              "viewer's next start.")
+              "your own, or the store on R2, which needs your key: Key... saves it. The store opened here is the one in "
+              "this box at the viewer's next start.")
 
 
 class StoreDialog:
     """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
     whose box takes a location typed in too, what the store in the box is under it, Folder...
-    to pick a folder, Open, and Delete mirror (the maintainer, 2026-12-09). Open opens the
+    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), and Key... for a
+    store on R2, which saves the key for its bucket in the key file (KeyDialog; the
+    maintainer, 2026-12-12). Open opens the
     store on a thread of its own, so that the window answers meanwhile, and says why when the
     store cannot be opened. The store Open opened is kept in this machine's settings, for the
     next start. With no master the window is the viewer's first, and it waits for the reader
@@ -1794,6 +1800,7 @@ class StoreDialog:
         self.note = None  # what the viewer says first: that the choice could not be kept
         self.closed = False
         self.opening = False
+        self.modal = master is not None  # the viewer takes no clicks or keys while it is open, nor while the key window is
         self.current = current
         self.found = queue.Queue()
         self.window = tk.Tk() if master is None else tk.Toplevel(master)
@@ -1808,6 +1815,8 @@ class StoreDialog:
         self.box = ttk.Combobox(line, textvariable=self.location, values=known_stores(location), width=80)
         self.box.pack(side=tk.LEFT, fill=tk.X, expand=True)
         tk.Button(line, text="Folder\u2026", command=self.browse).pack(side=tk.LEFT, padx=(6, 0))
+        self.key_button = tk.Button(line, text="Key\u2026", command=self.change_key, state=tk.DISABLED)
+        self.key_button.pack(side=tk.LEFT, padx=(6, 0))
         self.about = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=640, fg="gray25")
         self.about.pack(fill=tk.X, pady=(6, 0))
         self.message = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=640)
@@ -1898,13 +1907,45 @@ class StoreDialog:
         self.close()
 
     def describe(self):
-        """What the store in the box is, under it, read from its manifest for a folder: a
-        mirror, of what and by which filter, or a store of its own. Nothing is read from R2.
-        Delete mirror is offered for a mirror."""
-        manifest = folder_manifest(self.location.get().strip())
+        """What the store in the box is, under it. For a folder it is read from the folder's
+        manifest: a mirror, of what and by which filter, or a store of its own. For a store on
+        R2 it is whether the key file has a key for the bucket (key_state); nothing is read
+        from R2. Delete mirror is offered for a mirror, Key... for a store on R2."""
+        location = self.location.get().strip()
+        bucket = r2_bucket(location)
+        manifest = folder_manifest(location)
         about = describe_mirror(manifest) if manifest is not None else None
-        self.about.config(text="" if manifest is None else f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder.")
+        if bucket:
+            text = key_state(bucket)
+        elif manifest is None:
+            text = ""
+        else:
+            text = f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder."
+        self.about.config(text=text)
         self.delete_button.config(state=self.tk.NORMAL if about else self.tk.DISABLED)
+        self.key_button.config(state=self.tk.NORMAL if bucket else self.tk.DISABLED)
+
+    def change_key(self):
+        """Key...: the key window for the bucket of the store on R2 in the box. Once a key is
+        saved, the line under the box says so, and the message where it was saved."""
+        location = self.location.get().strip()
+        bucket = r2_bucket(location)
+        if not bucket:
+            return
+        saved = KeyDialog(self.window, location, bucket).saved
+        if self.modal:
+            try:
+                self.window.grab_set()  # the key window had the clicks and keys, and Tk gives them back to no window by itself
+            except self.tk.TclError:
+                pass
+        if saved is None:
+            return
+        self.describe()
+        if r2_bucket(self.current or "") == bucket:
+            self.show(f"The key for the bucket {bucket} is saved in {saved}. The store the viewer has open keeps the key it "
+                      "was opened with until it is opened again: Open does that.")
+        else:
+            self.show(f"The key for the bucket {bucket} is saved in {saved}. Open opens the store with it.")
 
     def delete(self):
         """Delete mirror: deletes the mirror in the box after asking, with how many files and
@@ -1935,6 +1976,124 @@ class StoreDialog:
         self.location.set(self.current or "")
         self.show(f"Deleted the mirror at {target.location}: {count:,} files, {size:,} bytes"
                   + ("; the folder stays, since it holds files that are not the mirror's." if stays else "."))
+
+    def show(self, text, error=False):
+        self.message.config(text=text, fg="firebrick" if error else "black")
+
+    def close(self):
+        self.closed = True
+        self.window.destroy()
+
+
+# ------------------------------------------------------------------------------ the key window
+
+KEY_HELP = ("The key for the bucket {bucket} on R2. The viewer and sc_db.py read it from your key file, {path}. Copy its "
+            "three values from Cloudflare's dashboard: the Account ID from the R2 page, and the Access Key ID and the Secret "
+            "Access Key from the page that shows them once, when the token is made. Save first reads the bucket with the "
+            "key, and saves the key only if R2 takes it. The file's keys for other buckets stay as they are. A key saved "
+            "before is never shown here.")
+
+
+class KeyDialog:
+    """Key... in the store window (the maintainer, 2026-12-12): the key for a bucket on R2,
+    typed in, checked with R2 and saved in the key file. The three boxes start empty, and the
+    secret's shows dots: a key saved before is never shown. Save checks the key on a thread
+    of its own (R2Store.check), so that the window answers meanwhile, and saves it
+    (sc_db.save_r2_key) only when R2 takes it; else it says why, and nothing is saved. saved
+    is the key file's path once the key is saved, else None."""
+
+    FIELDS = (("Account ID", ""), ("Access Key ID", ""), ("Secret Access Key", "•"))  # each box's name and what it shows for a letter
+
+    def __init__(self, master, location, bucket):
+        import tkinter as tk
+        self.tk = tk
+        self.location, self.bucket = location, bucket
+        self.saved = None
+        self.closed = False
+        self.checking = False
+        self.found = queue.Queue()
+        self.window = tk.Toplevel(master)
+        self.window.title("TASFW solutions database: the key for R2")
+        self.window.protocol("WM_DELETE_WINDOW", self.close)
+        frame = tk.Frame(self.window, padx=12, pady=10)
+        frame.pack(fill=tk.BOTH, expand=True)
+        tk.Label(frame, text=KEY_HELP.format(bucket=bucket, path=sc_db.key_file_path()), justify=tk.LEFT, anchor="w",
+                 wraplength=600).pack(fill=tk.X)
+        grid = tk.Frame(frame)
+        grid.pack(fill=tk.X, pady=(10, 0))
+        grid.columnconfigure(1, weight=1)
+        self.values = []
+        for row, (name, shows) in enumerate(self.FIELDS):
+            tk.Label(grid, text=name).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=(6 if row else 0, 0))
+            value = tk.StringVar()
+            entry = tk.Entry(grid, textvariable=value, show=shows, width=70)
+            entry.grid(row=row, column=1, sticky="ew", pady=(6 if row else 0, 0))
+            if not row:
+                entry.focus_set()
+            self.values.append(value)
+        self.message = tk.Label(frame, text="", justify=tk.LEFT, anchor="w", wraplength=600)
+        self.message.pack(fill=tk.X, pady=(10, 0))
+        buttons = tk.Frame(frame)
+        buttons.pack(fill=tk.X, pady=(10, 0))
+        tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
+        self.save_button = tk.Button(buttons, text="Save", width=10, command=self.save)
+        self.save_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.window.bind("<Return>", lambda event: self.save())
+        self.window.bind("<Escape>", lambda event: self.close())
+        self.window.transient(master)
+        self.window.update_idletasks()
+        x = master.winfo_rootx() + (master.winfo_width() - self.window.winfo_reqwidth()) // 2
+        y = master.winfo_rooty() + (master.winfo_height() - self.window.winfo_reqheight()) // 3
+        self.window.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        try:
+            self.window.wait_visibility()  # X11 refuses a grab of a window not yet shown
+            self.window.grab_set()
+        except tk.TclError:
+            pass
+        master.wait_window(self.window)
+
+    def save(self):
+        if self.checking:
+            return
+        key = tuple(value.get().strip() for value in self.values)
+        if not all(key):
+            self.show("Fill in all three: the Account ID, the Access Key ID and the Secret Access Key.", error=True)
+            return
+        self.checking = True
+        self.save_button.config(state=self.tk.DISABLED)
+        self.show(f"Asking R2 whether it takes the key: a read of the bucket {self.bucket}...")
+        threading.Thread(target=lambda: self.found.put(self.check(key)), daemon=True).start()
+        self.window.after(50, self.poll, key)
+
+    def check(self, key):
+        """On the thread: None when R2 takes the key, else why not. An error the check does
+        not foresee is said too, so that the window never waits for an answer that will not
+        come."""
+        try:
+            return sc_db.R2Store(self.location, key=key).check()
+        except Exception as error:
+            return sc_db.redact(f"{type(error).__name__}: {error}", zip(key, (name for name, _ in self.FIELDS)))
+
+    def poll(self, key):
+        """The check's answer: the key saved and the window closed, or why not."""
+        if self.closed:
+            return
+        try:
+            why = self.found.get_nowait()
+        except queue.Empty:
+            self.window.after(50, self.poll, key)
+            return
+        self.checking = False
+        self.save_button.config(state=self.tk.NORMAL)
+        if why is not None:
+            self.show(f"Not saved. {why}", error=True)
+            return
+        try:
+            self.saved = sc_db.save_r2_key(self.bucket, key)
+        except (OSError, SystemExit) as error:
+            self.show(f"R2 takes the key, but it was not saved: {error.code if isinstance(error, SystemExit) else error}", error=True)
+            return
+        self.close()
 
     def show(self, text, error=False):
         self.message.config(text=text, fg="firebrick" if error else "black")
@@ -2221,6 +2380,33 @@ def folder_manifest(location):
     except (OSError, ValueError):
         return None
     return manifest if isinstance(manifest, dict) else None
+
+
+def r2_bucket(location):
+    """The bucket of a store on R2, or None for a location that names none."""
+    if not location.startswith("r2://"):
+        return None
+    return location[len("r2://"):].strip("/").partition("/")[0] or None
+
+
+def key_state(bucket):
+    """Whether the key file has a key for a bucket on R2, in words with none of its values,
+    for the line under the store window's box. Who may read the file is not looked at: on
+    Linux and macOS, Open says so when other users can."""
+    path = sc_db.key_file_path()
+    try:
+        keys = sc_db.read_key_file(path)
+    except FileNotFoundError:
+        return f"There is no key file yet: Key… saves the key for the bucket {bucket} in {path}."
+    except OSError as error:
+        return f"The key file {path} cannot be read ({error.strerror}). Key… saves no key in it until it can."
+    except SystemExit as stop:
+        return f"{stop.code}. Key… saves no key in it until then."
+    if bucket not in keys:
+        return f"The key file has no key for the bucket {bucket}: Key… saves one in {path}."
+    if sc_db.whole_key(keys, bucket) is None:
+        return f"The key file's key for the bucket {bucket} lacks a value: Key… replaces it."
+    return f"The key file has a key for the bucket {bucket}: Key… replaces it."
 
 
 def same_folder(first, second):

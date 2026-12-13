@@ -1297,13 +1297,39 @@ Cloudflare's own pages in November 2026, and may have moved since.
 5. **The publisher's key**: on the R2 page, "Manage API tokens", then "Create Account API
    token", with "Object Read & Write" on this bucket alone. The page then shows an Access
    Key ID and a Secret Access Key, the secret only once. They go into a password manager,
-   and on the publisher's machine into the user environment variables `R2_ACCESS_KEY_ID`
-   and `R2_SECRET_ACCESS_KEY`, beside `R2_ACCOUNT_ID`, the account's id that the R2 page
-   shows. The week's test and `sc_db.py` read them from there. They never go into the
-   repository, a config file or a chat.
+   and on the publisher's machine into the key file, beside the account's id that the R2
+   page shows: with Key… in the database viewer's store window, which saves them once R2
+   takes them, or by hand (README.md, "The solutions database", has the file's place and
+   its text). `sc_db.py` reads them from there. They never go into the repository, the
+   pipeline's config, an environment variable or a chat.
 6. **A reader's key** for each person: the same, with "Object Read only" on this bucket,
    named after its reader. The pair goes to that reader alone, who keeps it the same way.
    Deleting the token shuts them out within about a minute.
+
+**Where the key is kept** (the maintainer, 2026-12-12). In a file of the user's, the key
+file, and nowhere else on the machine. Not in environment variables, for two reasons.
+Names such as `R2_ACCESS_KEY_ID` are the ones any other project on R2 would choose, and a
+user's variables are shared by all of the user's programs, so two projects would overwrite
+each other's. And every program the user starts gets a copy of each variable: every shell
+an agent runs, every child process, and a full memory dump of any of those. On Linux the
+variables would also live in a shell's startup file, which a program started from the
+desktop often does not read. The key file is read only by the tool that needs it, and it
+has one place on each system, the folder of the tool's settings file. It is plain text, as
+a variable is in the Windows registry; on Linux and macOS the tool refuses it while other
+users can read it, as ssh refuses such a key. It is a file of its own, apart from the
+settings file: the tool rewrites the settings file, and people and agents open it to look
+at the list of mirrors. It is not in the repository, even ignored by git, since agents
+read and search the repository all the time. The operating system's own store of
+passwords (Windows Credential Manager, the macOS Keychain, GNOME Keyring) was weighed too:
+the maintainer judged it more than the key needs, and doubtful on Linux, where a machine
+with no desktop has none.
+
+The user writes the file, in an editor or with Key… in the database viewer's store window
+(the maintainer, the same day; docs/viewers.md, "The key window"). Key… takes the three
+values in boxes and saves them for the bucket of the store in the window's box. It saves
+them only once R2 has taken the key, with one read of the bucket, so that a value copied
+wrong is found at once, in plain words, and never reaches the file. No command of
+`sc_db.py` writes the file: the commands only read it.
 
 ### A row
 
@@ -1875,7 +1901,9 @@ spec of this app and of the viewer, and of the code they share.
   opens another at once, for one start. It opens the store as `sc_db.py sql` does, on R2
   or on a mirror, and runs in `sc_db.py`'s environment. It makes that environment on its
   first start, as the viewer makes its own, from a Python of 3.11 or later, which DuckDB
-  2.0 needs.
+  2.0 needs. For a store on R2 the first window also saves the key for the store's
+  bucket in the key file, with Key…, once R2 has taken it (the maintainer, 2026-12-12;
+  "Where the key is kept").
 - Each Run reads the store's manifest first, and when the store has changed since the
   views were made, it makes them again before the query (the maintainer, 2026-12-09: a
   query on R2 reads the store as it is). Until that day the views were made when the store
@@ -2340,10 +2368,11 @@ does not show that every run will be.
 
 - `sc_db.py` works on the store on R2 as on a folder, and the store on R2 is its default:
   `r2://sm64-bitfs-squish-cancels`, unless `--store` or `SC_DB_STORE` names another,
-  `r2://<bucket>[/<folder>]` or a folder. The key comes from the three environment
-  variables of "Setting up the store on R2". The tool prints none of their values: every
-  message, a traceback among them, shows the variable's name where its value would be,
-  and `sql` prints the statements with placeholders in the key's place. boto3 reads and
+  `r2://<bucket>[/<folder>]` or a folder. The key came from three environment variables
+  until 2026-12-12, and since then from the key file ("The key in a file of the user's",
+  below). The tool prints none of its values: every message, a traceback among them,
+  shows a name where a value would be, and `sql` prints the statements with placeholders
+  in the key's place. boto3 reads and
   writes the store's files, and DuckDB reads its tables. On Windows DuckDB is given
   certifi's certificate bundle, for duckdb-httpfs issue #470.
 - The writes are conditional, as "The store" says. A data file is written only where the
@@ -3218,3 +3247,77 @@ of a sweep's run.
   the same defaults for every store, a mirror of other corners among them, and none kept
   for the next start; no counts beside the section's boxes; and `pyramid` left in the
   panel (ROADMAP 4.7).
+
+**The key in a file of the user's** (2026-12-12):
+
+- The maintainer's request, the same day: the key's three environment variables had names
+  too generic, which could clash with other projects', and the maintainer asked whether
+  variables were the right place for the key at all, on every system. Three places were
+  put to the maintainer: the variables under names of the tool's own, the operating
+  system's store of passwords, and a file. The maintainer chose the file ("Where the key
+  is kept", under "Setting up the store on R2").
+  Until then the key was in `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and
+  `R2_SECRET_ACCESS_KEY`.
+- Built in `scripts/sc_db.py`: the key file, `sc_db_keys.json` in the folder of the
+  settings file, or the file `SC_DB_KEY_FILE` names, with a key for each bucket
+  (`r2_key`). The tool reads no environment variable for the key. A missing file, or a
+  file with no key for the store's bucket, is refused with the file's path and the text to
+  put in it. A file that is not JSON, or a key without its three values, is refused with no
+  value of the file in the message. On Linux and macOS a file that other users can read is
+  refused, with the `chmod 600` that mends it. The file may begin with a byte order mark,
+  which PowerShell writes. Every message shows each value of any key in the file as its
+  field's name, `<secretAccessKey>` and the like, and `sql` prints the key as those names.
+- Checked with a script outside the repository, on made-up keys: 42 checks of the file's
+  place, its refusals, the check on Linux and macOS of who may read the file (simulated on
+  Windows), the names in place of the values, and the messages for R2's refusals. From the
+  command line, with the three old variables still set, the tool refused because there
+  was no key file. A made-up key's error from R2 showed none of its values. The database
+  viewer's store window, opened on R2 with no key file, showed the file's path and the
+  text to put in it. The maintainer's key then went from the variables into the key file,
+  checked value for value, and the store on R2 was read with it alone: 124 runs and
+  2,157,106 squish cancels. At the maintainer's go the three variables were deleted the
+  same day.
+- Not run: Linux and macOS, where the tool checks who may read the file; the database
+  viewer opening the store on R2 with the key, which it does as `sql` does.
+- Open (ROADMAP 4.7): a wrong `accountId` gives a traceback of a failed TLS handshake, not
+  a plain message, since R2 has no certificate for an account that does not exist. It did
+  so with the variables as well. The database viewer's key window says it plainly since
+  the same day (the next entry); the commands still give the traceback.
+
+**The key saved from the database viewer** (2026-12-12)
+
+- The maintainer's request, the same day: a way to choose and change the key in the
+  viewer. Asked which key Key… would work on, the maintainer chose the key for the bucket
+  of the store in the store window's box. Asked whether to check a key, the maintainer
+  chose a check with R2 before the key is saved.
+- Built: Key… in the store window opens the key window (docs/viewers.md, "The key
+  window"). It has three boxes, the secret's showing dots. They start empty, and no saved
+  key is shown. Save checks the key with `R2Store.check` in `sc_db.py`: a read of one byte
+  of the store's manifest, tried once. A manifest that is not there is no refusal.
+- R2's answers were measured that day, with the maintainer's key and one of its values at
+  a time made up. An Access Key ID that R2 does not know gets 401 Unauthorized, and a
+  Secret Access Key that is not the token's gets 403 SignatureDoesNotMatch. A bucket that
+  is not there gets 403 AccessDenied, and a file that is not there 404 NoSuchKey. An
+  Account ID that is no account's fails the TLS handshake. Each has its own message in the
+  window.
+- When R2 takes the key, `save_r2_key` writes it into the key file. The file's other keys
+  stay, the file is written whole and at once, and on Linux and macOS it is set to 0600
+  before the key is in it. A key file that cannot be read is not written over. The line
+  under the store window's box says whether the file has a key for the bucket, and never
+  shows a value.
+- The commands' messages for R2's refusals now go by R2's error code as well as its
+  status. Until then a wrong secret was called a key that is not of the bucket, and the
+  message for 401 named a wrong secret as one of its causes.
+- Checked with scripts outside the repository, on made-up keys in scratch key files:
+  45 checks of the save, the line under the box, the names in place of typed values, and
+  the check's answer to each kind of refusal from a stand-in for R2. The 42 checks of the
+  key file are 45 now, with the refusals by error code. On R2 itself the check took the
+  maintainer's key in 0.52 s, and a folder of the bucket with no manifest in 0.25 s. It
+  answered each made-up value in 0.17 to 0.36 s, with the message for that value. A
+  script drove the two windows and took pictures: a refusal shown and nothing saved, then
+  a key saved and the line under the box changed. Opened from a window standing in for
+  the viewer, the store window took the clicks and keys again once the key window had
+  closed, after Cancel and after a save. The maintainer's key file was not touched, and
+  `sql` read the store on R2 with it as before: 124 runs, 2,157,106 squish cancels.
+- Not run: Linux and macOS. The mode a save gives the file there was simulated on Windows:
+  set to 0600 while the file is still empty.
