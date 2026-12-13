@@ -39,7 +39,8 @@ build (--export-solution), checks the row's squish cancel against the row, and k
 rerun's solutions in analysis/reruns/<run>/ for the run's other movies. mirror makes a
 mirror in a new or empty folder: the squish cancels of the store that pass a filter (--where,
 which may ask the runs table about a row's run, and --setup; every one without), with the
-input trees and the configs and hand-overs their movies need, and the runs table whole.
+input trees, the configs and hand-overs and the source movies their movies need, and the
+runs table whole.
 Run again on the mirror's folder, it brings the mirror
 up to date by the same filter, reading only the store's files that hold runs the mirror has
 not checked. Nothing else does: a publish leaves the mirrors as they are. --delete deletes a
@@ -117,6 +118,7 @@ BUILDS = ROOT / "build" / "releases"
 RERUNS = ROOT / "analysis" / "reruns"  # a rerun's output directory for each run, kept for the run's other movies
 
 FRAME = struct.Struct(">Hbb")  # a frame of input as an .m64 file holds it: the buttons, big-endian, then the stick's x and y
+PADDING_FRAMES = 150  # the frames of no input at the end of a row's movie, ExportRow::PaddingFrames: five seconds (the maintainer, 2026-12-12)
 ROW_GROUP_ROWS = 122880
 R2_DOLLARS_PER_GB_MONTH = 0.015  # R2's Standard class, past its free 10 GB (docs/solutions-database.md, "Growth")
 R2_FREE_GB = 10
@@ -769,7 +771,9 @@ KEEP_REPLACED_HOURS = 24  # a file a merge replaced stays this long, for the rea
 # since 2026-12-12, has inside each a folder for each answer on the track platform:
 # trackPlatformContact=true, =false and =NULL, the last for a run that kept no record of it
 # (the maintainer). migrate moves a store or a mirror from the first to the second, and every
-# other command refuses the first (refuse_first_layout). An sc_db.py from before that day is
+# other command refuses the first (refuse_other_layout). Every command but mirror --delete
+# refuses a layout newer than this one (refuse_newer_layout), which this sc_db.py does not
+# know how to read (ROADMAP 4.52). An sc_db.py from before that day is
 # not stopped from writing to a store in the second layout (the maintainer, 2026-12-12). Its
 # publish puts the run's file in the setup's folder, and DuckDB then refuses to read the
 # store; migrate repairs it (the maintainer, the same day).
@@ -962,10 +966,23 @@ def empty_manifest():
     return {"store": LAYOUT, "tables": {name: [] for name in TABLES}, "retracted": [], "replaced": [], "replacedRows": []}
 
 
-def refuse_first_layout(manifest, location):
-    """Refuses a store or a mirror whose manifest is of the first layout of the squish cancels'
-    folders (LAYOUT above), which this sc_db.py does not read. A manifest without the layout's
+def refuse_newer_layout(manifest, location):
+    """Refuses a store or a mirror whose manifest is of a layout newer than this sc_db.py's
+    (LAYOUT above). It does not know that layout's folders: it would read some of the squish
+    cancels or none, and a command that writes the manifest would put the older layout's
+    number back. A newer sc_db.py reads it, as does a newer release of the database viewer,
+    which runs this file (ROADMAP 4.52)."""
+    if manifest.get("store", 1) > LAYOUT:
+        refuse(f"{location} is in a newer layout than this sc_db.py reads: its manifest says layout {manifest['store']}, and this "
+               f"sc_db.py reads layout {LAYOUT}. A newer sc_db.py reads it (git pull), as does a newer release of the database viewer")
+
+
+def refuse_other_layout(manifest, location):
+    """Refuses a store or a mirror whose manifest is not of this sc_db.py's layout (LAYOUT
+    above): one of the first layout of the squish cancels' folders, which migrate moves to the
+    second, or one of a newer layout (refuse_newer_layout). A manifest without the layout's
     number is of the first."""
+    refuse_newer_layout(manifest, location)
     if manifest.get("store", 1) < LAYOUT:
         refuse(f"{location} is in the first layout of the squish cancels' folders, a folder for each setup, which this sc_db.py "
                f"does not read: since 2026-12-12 each setup's folder has a folder for each answer on the track platform. "
@@ -993,9 +1010,10 @@ class Store:
 
     def manifest(self):
         """The store's manifest; an empty one for a store with none yet. Refuses a store or a
-        mirror in the first layout of the squish cancels' folders (refuse_first_layout)."""
+        mirror in the first layout of the squish cancels' folders, or in a newer layout
+        (refuse_other_layout)."""
         manifest = self.read_json("manifest.json")[0] or empty_manifest()
-        refuse_first_layout(manifest, self.location)
+        refuse_other_layout(manifest, self.location)
         manifest.setdefault("retracted", [])
         manifest.setdefault("replaced", [])
         manifest.setdefault("replacedRows", [])
@@ -1964,6 +1982,10 @@ def publish(args):
         extras = {f"configs/{config_sha}.json": config_text.encode("utf-8")}
         if record:
             extras[f"handovers/{record['sha256']}.json"] = handovers_file.read_bytes()
+        # The run's source movie, with which the database viewer's release begins a row's movie
+        # (ROADMAP 4.52): the file committed under its path at the run's commit, which check_run
+        # compared with the run's.
+        extras[f"movies/{manifest['movie']['sha256']}.m64"] = git("show", f"{manifest['commit']}:{movie}", binary=True)
         extras = {name: content for name, content in extras.items() if not store.exists(name)}
         for name, content in extras.items():
             (staging / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1986,7 +2008,7 @@ def publish(args):
             print(f"  the pushes that cancel each squish, {listed / count:.1f} on average: {push_bytes / count:.1f} bytes a row with their summary columns")
         if add_pushes_table:
             print(f"  the table of pushes, which the store has not got yet, {BULLY_PUSHES_FILE}: {sizes[BULLY_PUSHES_FILE]:,} bytes")
-        print(f"  the run's row, and {len(extras)} file(s) under configs/ and handovers/: {new_bytes:,} bytes in all")
+        print(f"  the run's row, and {len(extras)} file(s) under configs/, handovers/ and movies/: {new_bytes:,} bytes in all")
         if not confirm_upload(store, new_bytes, args.yes, "add them?"):
             # An error's exit status: publish exits 0 only when the run is in the store, which the
             # pipeline goes by when it publishes (README.md, "Publishing from the pipeline").
@@ -2304,6 +2326,35 @@ def export_row(exe, config, movie, run, row, frames, out, push=None):
         raise SystemExit(f"bitfs-turn --export-row failed (exit {result.returncode})" + ("; no movie" if push is None else ""))
 
 
+def write_movie(source, start_frame, inputs, out):
+    """A row's movie as bitfs-turn's ExportRow writes it, made with no game (ROADMAP 4.52): for
+    the database viewer's release, which is to have neither bitfs-turn nor the game, so no game
+    checks the movie. source is the run's source movie, as bytes, and inputs the row's inputs from the
+    run's start frame, four bytes a frame as a movie holds them. The movie is the source movie's
+    inputs before the start frame, then the row's, then five seconds of no input. Its header is
+    the one M64::save writes into a new file, with the source movie's game: the ROM's CRC and
+    the country code. A test in CI makes movies both ways and requires them to be the same file
+    (scripts/sc_db_movie_test.py)."""
+    if len(source) < 0x400:
+        raise SystemExit(f"the run's source movie is {len(source)} bytes, too short for a movie's header")
+    frames = source[0x400:]
+    frames = frames[:len(frames) // 4 * 4]  # whole frames, as M64::load reads them
+    # The source's frames before the start frame; a frame past the source's end has no input.
+    body = frames[:4 * start_frame].ljust(4 * start_frame, b"\0") + inputs + bytes(4 * PADDING_FRAMES)
+    header = bytearray(0x400)
+    header[0x00:0x05] = b"M64\x1a\x03"  # the signature, and the format's version, 3
+    header[0x0C:0x10] = b"\xff\xff\xff\xff"  # the count of the emulator's frames, which M64::save does not keep
+    header[0x14:0x16] = bytes([60, 1])  # 60 frames a second, and one controller
+    struct.pack_into("<I", header, 0x18, len(body) // 4)  # how many inputs the movie has: an emulator plays that many and stops
+    header[0x1C:0x1E] = b"\x00\x02"  # how the movie starts, in M64::save's bytes
+    header[0x20] = 1  # controller 1 is plugged in
+    header[0xC4:0xC4 + 14] = b"SUPER MARIO 64"  # the ROM's name
+    header[0xE4:0xEA] = source[0xE4:0xEA]  # the game: the ROM's CRC and the country code, as the source has them
+    temporary = Path(str(out) + ".tmp")
+    temporary.write_bytes(bytes(header) + body)
+    os.replace(temporary, out)
+
+
 def m64_by_rerun(store, run, row, movie, args, out):
     """A row's movie by a rerun of its run (docs/solutions-database.md, "Getting a row's
     movie"), for a deterministic run that does not store its inputs. The run is made again
@@ -2372,11 +2423,11 @@ def stored_run_config(store, run):
 
 
 def run_file(store, name, what):
-    """A file the store keeps for a run, under configs/ or handovers/, as bytes. A mirror holds
-    the configs of its runs, and a run's hand-overs only once a push or a rerun has needed
-    them (sync_mirror). A file the mirror has not got is read from the store it copies, which
-    needs that store's key for one on R2, and kept in the mirror for the next time. what names
-    the file, for the refusal when neither has it."""
+    """A file the store keeps for a run, under configs/, handovers/ or movies/, as bytes. A
+    mirror holds the configs and the source movies of its runs, and a run's hand-overs only
+    once a push or a rerun has needed them (sync_mirror). A file the mirror has not got is
+    read from the store it copies, which needs that store's key for one on R2, and kept in
+    the mirror for the next time. what names the file, for the refusal when neither has it."""
     data = store.read(name)[0]
     source = store.mirror_of() if data is None and isinstance(store, FolderStore) else None
     if source:
@@ -2480,15 +2531,16 @@ def compare_with_row(run, row, solution):
 #
 # A mirror is a copy of some of a store in a folder on this disk (the maintainer, 2026-12-09):
 # the squish cancels that pass its filter and what their movies need, the input trees their
-# inputs are in and the configs and hand-overs of their runs, with the runs table, the table of
-# pushes and the schema whole. It is read with no key and no network. It keeps the filter it
-# was made with, and is brought up to date by that filter only when its reader asks: by
-# sc_db.py mirror run on its folder, or Sync in the database viewer. A publish does not.
+# inputs are in, and the configs, hand-overs and source movies of their runs, with the runs
+# table, the table of pushes and the schema whole. It is read with no key and no network. It
+# keeps the filter it was made with, and is brought up to date by that filter only when its
+# reader asks: by sc_db.py mirror run on its folder, or Sync in the database viewer. A publish
+# does not.
 
 MIRROR_MEMORY = "1GB"  # what DuckDB may hold while a sync copies rows: it holds about 600 MB, and the rows go to the disk as they come (ROADMAP 4.7)
 MIRROR_THREADS = 4
 MIRROR_TABLE_FOLDERS = ("squish_cancels", "inputs", "runs")  # where a mirror keeps its tables' files
-MIRROR_OTHER_FOLDERS = ("configs", "handovers")
+MIRROR_OTHER_FOLDERS = ("configs", "handovers", "movies")
 
 
 def mirror(args):
@@ -2538,7 +2590,7 @@ def mirror_manifest(target):
     Refuses a folder that holds a store of its own, a mirror made by an sc_db.py from before
     2026-12-09: that copied the store's files whole, and has no list of the runs it has
     checked, which a sync goes by; and a mirror in the first layout of the squish cancels'
-    folders, which migrate moves to the second (refuse_first_layout)."""
+    folders, which migrate moves to the second, or in a newer layout (refuse_other_layout)."""
     copy = target.read_json("manifest.json")[0] if target.root.is_dir() else None
     if copy is None:
         return None
@@ -2548,7 +2600,7 @@ def mirror_manifest(target):
         refuse(f"{target.location} is a mirror made by an sc_db.py from before 2026-12-09, which copied the store's files whole, so it "
                f"cannot be brought up to date by a filter. Delete it (sc_db.py mirror {quoted_folder(target.location)} --delete) and "
                "make it again")
-    refuse_first_layout(copy, target.location)
+    refuse_other_layout(copy, target.location)
     return copy
 
 
@@ -2644,9 +2696,10 @@ def sync_mirror(source, target):
     folder of the setup. They go on the mirror's own list of replaced rows, which its views
     leave out, since its files keep them. It writes the input trees the new rows' inputs are
     in, each cut to the nodes those rows need, copies the schema, and fetches the configs of
-    the runs the new rows are of. Their hand-overs, 1.6 MB a run on 2026-12-09, are fetched
-    only when a push or a rerun first needs them (run_file): a movie of a row whose inputs
-    are stored needs neither. The manifest is written last, with the store's list of
+    the runs the new rows are of, and the source movie of any run of the mirror that it lacks
+    (the database viewer's release begins a row's movie with it; ROADMAP 4.52). Their
+    hand-overs, 1.6 MB a run on 2026-12-09, are fetched only when a push or a rerun first
+    needs them (run_file): a movie of a row whose inputs are stored needs neither. The manifest is written last, with the store's list of
     retracted runs, whose rows the views leave out. Then the files the manifest does not list
     are removed: those the store no longer lists, and any left by a sync that was stopped. A
     sync that is stopped leaves the mirror as it was."""
@@ -2779,6 +2832,22 @@ def sync_mirror(source, target):
                                                 f"union_by_name = true) WHERE {wanted}").fetchall():
                 if config:
                     fetch_into(source, target, f"configs/{config}.json")
+        # The source movies of every run the mirror has rows of, its earlier runs among them, for
+        # the database viewer's release (ROADMAP 4.52). A mirror made before the store kept them
+        # gets them at its next sync. A store that has not got one yet is told of: the first
+        # publish of a run made from that movie uploads it.
+        mirrored = sorted({run for entry in copy["tables"].get("squish_cancels", []) + added for run in entry["runs"]} - set(retracted))
+        movies_lacking = []
+        if mirrored:
+            of_mirrored = f"run IN ({', '.join(sql_text(run) for run in mirrored)})"
+            for (movie,) in connection.execute(f"SELECT DISTINCT movieSha256 FROM read_parquet([{runs_files}], "
+                                               f"union_by_name = true) WHERE {of_mirrored}").fetchall():
+                name = f"movies/{movie}.m64"
+                if not (target.root / name).exists():
+                    if source.exists(name):
+                        fetch_into(source, target, name)
+                    else:
+                        movies_lacking.append(name)
         when = {}
         if replaced:
             replacing = ", ".join(sql_text(by) for by in sorted({by for _, by in replaced}))
@@ -2831,6 +2900,9 @@ def sync_mirror(source, target):
           f"and added {sum(entry['rows'] for entry in added):,} squish cancels"
           + (f"; {found:,} of the mirror's are replaced by a new run's copy, which has values where they have none" if found else "")
           + (f"; it copied {copied[0]} file(s) of the runs and the pushes, {copied[1]:,} bytes" if copied[0] else "")
+          + (f"; the store has no copy yet of {len(movies_lacking)} source movie(s) of the mirror's runs, which the database "
+             "viewer's release needs for their movies: the first publish of a run made from such a movie uploads it"
+             if movies_lacking else "")
           + (f"; {len(stuck)} file(s) it no longer lists could not be removed, being open in another program: the next sync "
              "removes them" if stuck else ""))
 
@@ -2838,8 +2910,8 @@ def sync_mirror(source, target):
 def mirror_files(target, tables_only=False):
     """The files in a mirror's folder that are the mirror's, each with any .tmp a stop left:
     those under the folders of its tables and its table of pushes, and unless tables_only its
-    configs and hand-overs, its schema and its manifest, the manifest last. A file the reader
-    put in the folder is none of them."""
+    configs, hand-overs and source movies, its schema and its manifest, the manifest last. A
+    file the reader put in the folder is none of them."""
     found = []
     for folder in MIRROR_TABLE_FOLDERS + (() if tables_only else MIRROR_OTHER_FOLDERS):
         if (target.root / folder).is_dir():
@@ -3232,6 +3304,7 @@ def migrate(args):
     old, version = store.read_json("manifest.json")
     if old is None:
         raise SystemExit(f"there is no store at {store.location}: it has no manifest.json")
+    refuse_newer_layout(old, store.location)
     mirror = bool(old.get("mirrorOf"))
     if mirror and "mirrorRuns" not in old:
         refuse(f"{store.location} is a mirror made by an sc_db.py from before 2026-12-09, which copied the store's files whole, so it "

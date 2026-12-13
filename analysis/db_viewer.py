@@ -2351,7 +2351,8 @@ def describe_mirror(manifest):
     """A mirror in words, from its manifest: the store it copies, its filter and when it was
     last brought up to date. None for a store of its own. A mirror made by an sc_db.py from
     before 2026-12-09 copied whole files of its store and cannot be brought up to date by a
-    filter, and the text says so."""
+    filter, and the text says so. So does the text of a mirror in a layout this viewer does
+    not read: the first, which migrate moves, or a newer one (ROADMAP 4.52)."""
     source = manifest.get("mirrorOf")
     if not source:
         return None
@@ -2361,6 +2362,9 @@ def describe_mirror(manifest):
     if manifest.get("store", 1) < sc_db.LAYOUT:
         return (f"a mirror of {source} in the first layout of the squish cancels' folders, which the viewer does not read. "
                 "sc_db.py migrate --store <the mirror's folder> moves it to the new layout")
+    if manifest.get("store", 1) > sc_db.LAYOUT:
+        return (f"a mirror of {source} in a newer layout than this viewer reads (layout {manifest['store']}, where this viewer reads "
+                f"layout {sc_db.LAYOUT}), which a newer viewer reads: git pull")
     at = manifest.get("mirroredAt") or ""
     when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ", not brought up to date yet: Sync does it"
     return f"a mirror of {source}, of {' '.join(sc_db.describe_filter(manifest.get('mirrorFilter') or '').split())}{when}"

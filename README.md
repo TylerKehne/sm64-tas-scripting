@@ -1981,7 +1981,11 @@ of their files. A mirror of R2 by `fSpd >= 25`,
 store's 99 MB file of squish cancels and 4 MB of input trees, and it is 0.56 MB on the
 disk (2026-12-09). R2 charges nothing for downloads. A mirror also holds its rows' input
 trees, cut to the nodes
-those rows need, the runs table, the table of pushes and the configs of its runs. A run's
+those rows need, the runs table, the table of pushes, the configs of its runs and their
+source movies. The store has kept each run's source movie since 2026-12-12, for the
+database viewer's planned release, which has no clone to take it from (ROADMAP 4.52). A sync
+fetches any source movie of its runs that the mirror lacks, and says when the store has
+no copy of one yet: the first publish of a run made from that movie uploads it. A run's
 hand-overs, which a push (`m64 --push`) and a rerun need, are read from the store the first
 time one of them needs them, and then kept in the mirror. A movie of a row whose run stores
 its inputs needs neither: it took 0.5 s from that mirror, where the same movie took 2.9 s
@@ -2069,6 +2073,12 @@ publishes from the pipeline in a clone at its commit, since the pipeline runs th
 commit's `sc_db.py`. `migrate` repairs such a store: run again, it moves those files into
 the answers' folders, and the run's squish cancels are kept. A merge or a retraction by an
 older `sc_db.py` leaves the store readable.
+
+Every command, `migrate` among them, refuses a store or a mirror in a layout newer than
+the one it reads, and says that a newer `sc_db.py` reads it: `git pull` first (ROADMAP
+4.52). Such a command would not know the newer layout's folders, and one that writes the
+manifest would put the older layout's number back. `mirror --delete` still deletes such a
+mirror.
 
 `fetch` reads no store. It gets the official build of a commit ready to run: the binary
 from the commit's release in `build/releases/<commit>/`, and a config beside it whose

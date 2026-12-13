@@ -16,7 +16,9 @@
 # bitfs-sbb libsm64 build, unlock it into res/ on the runner, and run everything that is
 # exact: the libsm64 test group on movies/bitfs-pyramid-jp.m64, dllcheck's layout checks
 # (with fixed-slice coverage on Windows) and a dirty-mode leak scan that must restore every
-# byte, the pipeline's dry run (the real config on Windows), the Tier C exact counts and
+# byte, the pipeline's dry run (the real config on Windows), on Windows the movies sc_db.py
+# writes with no game against bitfs-turn --export-row's, byte for byte
+# (scripts/sc_db_movie_test.py, ROADMAP 4.52), the Tier C exact counts and
 # the CI-sized Tier D workload's exact counts (perf/tierd-ci*.json) against the committed
 # baselines (scripts/perf_compare.py --counts-only). The unlocked binary never leaves the
 # runner. The 24.04 jobs cannot run the Linux .so (it needs glibc 2.43), hence the 26.04
@@ -232,6 +234,11 @@ jobs:
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
         shell: bash
         run: ${{ matrix.bindir }}/out/bitfs-turn --dry-run
+
+      - name: sc_db.py writes a row's movie as bitfs-turn does (scripts/sc_db_movie_test.py, ROADMAP 4.52)
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        shell: bash
+        run: python scripts/sc_db_movie_test.py --exe ${{ matrix.bindir }}/out/bitfs-turn.exe
 
       - name: Tier C exact counts against the committed baseline
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''

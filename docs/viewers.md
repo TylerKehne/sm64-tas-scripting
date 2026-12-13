@@ -545,9 +545,10 @@ names, and the store on R2. Its box also takes a store typed in, and Folder… p
 folder. Open, or Enter, opens the chosen store on a thread of its own, so that the window
 answers while it opens; Open is greyed meanwhile. A store that cannot be opened is refused
 in the window with the reason: no store in the folder, no key for R2, R2 refusing the key,
-or a store still in the first layout of the squish cancels' folders, with the command that
-moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"). The store on R2
-was moved on 2026-12-12 (ROADMAP 4.7). When the chosen store opens, the window closes and
+a store still in the first layout of the squish cancels' folders, with the command that
+moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"), or a store in a
+layout newer than the viewer reads, which a newer viewer reads (`git pull`; ROADMAP 4.52).
+The store on R2 was moved on 2026-12-12 (ROADMAP 4.7). When the chosen store opens, the window closes and
 the store is kept in the settings file for the next start. Only a store chosen there is
 kept, so one that `--store` opened is not. Typing goes to the box as soon as the window
 opens, and Enter works from anywhere in the window. Cancel, Escape or the window's close
@@ -564,6 +565,8 @@ Sync cannot bring up to date, to be deleted and made again. A later mirror made 
 2026-12-12 is in the first layout of the store's folders: the line names it as one the
 viewer does not read, with the command that moves it, `sc_db.py migrate`
 (docs/solutions-database.md, "The store"), and Open refuses it with the same command.
+A mirror in a layout newer than the viewer reads is named as one that a newer viewer
+reads (`git pull`), and Open refuses it. Delete mirror still deletes it.
 Delete mirror, at the left of the buttons, is
 greyed unless the box names a mirror (the maintainer, 2026-12-09). It asks first, with
 the mirror's files and their bytes, and then deletes it as `sc_db.py mirror --delete`

@@ -647,6 +647,14 @@ count; 4 on Linux), then run everything about the game that is exact:
 - the pipeline's dry run: `bitfs-turn --dry-run` on the real `config.json` on Windows, and
   on `perf/tierd-ci-linux.json` on Linux (the `VerifyLayout` script to the first stage's
   frame, the same check a real run makes before its first stage);
+- the movie test on Windows, `scripts/sc_db_movie_test.py`: three rows of the solutions
+  database, kept with their inputs in `tasfw-tests/data/sc_db_rows.json`, each made into a
+  movie twice. `bitfs-turn --export-row` plays the row on the game and writes the movie
+  only if the game reaches the row's state. `sc_db.py`'s `write_movie` writes the same
+  movie with no game, as the released database viewer will (ROADMAP 4.52). The step
+  fails unless the two files are the same, byte for byte. The rows come from runs made
+  on wafel v0.8.1, and CI plays them on the bitfs-sbb build, so the step also shows that
+  the two builds play a published row alike;
 - Tier C with `perf_compare.py --counts-only` against the committed baseline, three
   repetitions like the suite's; the Framework benchmarks warm the resource with one
   unmeasured run first, so a cold first repetition cannot read the symbol table
