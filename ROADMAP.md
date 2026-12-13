@@ -689,7 +689,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       for each answer on the track platform inside each setup's, with `sc_db.py migrate`,
       which moved the store on R2 into those folders on 2026-12-12, and copies whose
       answers differ kept as two, and the viewer's partition section, which filters by
-      corner, squish edge and track platform from the start. Since 2026-12-09,
+      corner, squish edge and track platform from the start, and the key for R2 in a file
+      of the user's, no longer in environment variables, with Key… in the viewer's store
+      window to save it there once R2 takes it. Since 2026-12-09,
       by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
       brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
       reading only the store's files with runs it has not checked; a publish goes to the
@@ -703,9 +705,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
       round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
       a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
-      a whole setup; the agent's choices in the partition section; and Linux, where none
-      of it has run. The file has the rest under the
-      "Open:" of each part.
+      a whole setup; the agent's choices in the partition section; a plain message from the
+      commands, as the key window gives, for a wrong `accountId` in the key file; and
+      Linux, where none of it has run. The file
+      has the rest under the "Open:" of each part.
       [Detail](docs/roadmap/4.7-solutions-database.md).
 - [ ] **4.8 Fine-tuned targeting.** A squish-cancel brute forcer that hits floating-point
       precise target values from a sufficiently close starting movie. Taken up 2026-09-21,
@@ -1457,6 +1460,27 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `test_scattershot_mock.cpp` runs two searches that start in the same second into
       one folder and finds two files, each with its own rows. Without the fix it finds
       one.
+
+- [ ] **4.52 The database viewer as a download.** Raised 2026-12-12 by the maintainer:
+      official releases of the database viewer that a user downloads and runs without a
+      clone, doing everything the viewer does now, with as little to install and set up
+      as possible. Decided the same day (the maintainer): the release has no `bitfs-turn`
+      and no game, and in a clone the viewer keeps both. So the release writes a row's
+      movie itself, for every row, and the game does not check it: the run's source movie
+      up to its start frame, the row's inputs, and the five seconds of no input `ExportRow`
+      adds. A run that stored no inputs gives it nothing to write: those movies need a
+      rerun, so a clone. It plays no push. The store keeps each run's source movie, named
+      by its SHA-256. The release is packed by PyInstaller and writes nothing outside its
+      own folder. Each reader types their own read-only key into Key…. Every merge to
+      master builds a release, one job each for Windows, Linux and macOS. Not built yet.
+      *Open:* signing on Windows and on macOS, and whether Intel Macs get a pack. The
+      detail has a suggestion for each.
+      *Done when:* a release on GitHub starts with nothing installed on Windows, Linux and
+      macOS, opens the store on R2 with a reader's key and a mirror without one, writes
+      movies of rows and leaves nothing outside its folder; it refuses a store layout
+      newer than its own; a test in CI on the game finds its movies the same, byte for
+      byte, as `--export-row`'s; and README.md says how to get and start it.
+      [Detail](docs/roadmap/4.52-db-viewer-release.md).
 
 ## Phase 5: toward a game- and console-agnostic framework
 

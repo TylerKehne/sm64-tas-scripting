@@ -4,6 +4,28 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-12: a movie written over an existing file gets its own count of inputs and length (ROADMAP 4.7)
+
+A bug fix in `tasfw-core`, in `M64::save` alone (`tasfw-core/src/core/M64.cpp`). Written
+over an existing file, it now writes the count of inputs into the header and shortens the
+file to end at its last input. It did neither before (ROADMAP 4.7's file describes the
+bug). A new file gets the same writes in the same order as before, and one more check of
+whether the file is new. No stage of the pipeline writes a movie (since 2026-12-07), so
+the pipeline's work is unchanged.
+
+The `BM_M64` family, run twice with `scripts\perf.ps1 -NoBuild -NoTierD -Filter 'BM_M64'
+-Reference <the previous commit's build>`. That runs the previous commit's
+`tasfw-perf.exe` interleaved with the current one, built in a scratch worktree that was
+removed afterwards:
+
+| Row | Run 1, against the previous commit | Run 2 |
+|---|---|---|
+| `BM_M64_Save_10k` | +1.1% (cycles +0.9%) | +0.6% (cycles +0.6%) |
+| `BM_M64_Load_10k` | -4.0% (cycles -3.7%) | -1.5% (cycles -1.6%) |
+
+`M64::load` did not change, so its row shows how much two launches differ, and the save
+row is within that. Allocations stayed at 0 a save and 27 a load.
+
 ## 2026-12-12: the database viewer's partition section (ROADMAP 4.7)
 
 Not a framework change. The database viewer only, in `StoreData`, `Queries` and

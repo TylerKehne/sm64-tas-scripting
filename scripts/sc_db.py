@@ -69,16 +69,21 @@ kept: it may have been edited for a run. A binary already there that is not the 
 file is refused.
 
 The store is --store, r2://<bucket>[/<folder>] or a folder; else the environment variable
-SC_DB_STORE; else the store on R2. R2 takes a key from the environment variables
-R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, which the tool never prints: a
-reader's key reads, a publisher's also writes. An upload to R2 that leaves the price over $20
-a month, or the environment variable SC_DB_ASK_ABOVE's figure, is asked about even with
---yes (docs/solutions-database.md, "No cap on the bill").
+SC_DB_STORE; else the store on R2. An upload to R2 that leaves the price over $20 a month, or
+the environment variable SC_DB_ASK_ABOVE's figure, is asked about even with --yes
+(docs/solutions-database.md, "No cap on the bill").
 
-This machine's settings of the tool and of the database viewer are a file of the user's:
-tasfw/sc_db.json in %APPDATA% on Windows, in ~/Library/Application Support on macOS, and in
-$XDG_CONFIG_HOME or else ~/.config elsewhere; the environment variable SC_DB_SETTINGS names
-another. It holds the list of mirrors and the store last chosen in the database viewer.
+Two files of the user's are in a folder named tasfw: in %APPDATA% on Windows, in
+~/Library/Application Support on macOS, and in $XDG_CONFIG_HOME or else ~/.config elsewhere.
+sc_db.json holds this machine's settings of the tool and of the database viewer: the list of
+mirrors and the store last chosen in the viewer. The environment variable SC_DB_SETTINGS
+names another file. sc_db_keys.json, the key file, holds the key for R2: for each bucket, the
+accountId, accessKeyId and secretAccessKey of the bucket's token. A reader's key reads, a
+publisher's also writes. The environment variable SC_DB_KEY_FILE names another file. The user
+makes the key file, in an editor or with Key... in the database viewer's store window, which
+saves a key once R2 takes it. No command of the tool writes it, and none prints the key. On
+Linux and macOS the tool refuses the file while other users can read it (the maintainer,
+2026-12-12; docs/solutions-database.md, "Setting up the store on R2").
 
 The tool runs in its own
 environment, scripts/.sc_db-venv, which it makes on first start from
@@ -682,20 +687,35 @@ def rebuild_inputs(nodes, parent, tail):
     return bytes(data + tail)
 
 
-# --- this machine's settings ----------------------------------------------------------------
+# --- this machine's settings and the key file -----------------------------------------------
 
-def settings_path():
-    """The file of this machine's settings of the tool and of the database viewer, the user's
-    own: SC_DB_SETTINGS, else tasfw/sc_db.json in the place each system keeps such files."""
-    if os.environ.get("SC_DB_SETTINGS"):
-        return Path(os.environ["SC_DB_SETTINGS"])
+def user_folder():
+    """The folder of the user's own files of the tool, the settings and the key file: tasfw in
+    the place each system keeps such files."""
     if os.name == "nt":
         folder = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     elif sys.platform == "darwin":
         folder = Path.home() / "Library" / "Application Support"
     else:
         folder = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return folder / "tasfw" / "sc_db.json"
+    return folder / "tasfw"
+
+
+def settings_path():
+    """The file of this machine's settings of the tool and of the database viewer, the user's
+    own: SC_DB_SETTINGS, else sc_db.json in user_folder()."""
+    if os.environ.get("SC_DB_SETTINGS"):
+        return Path(os.environ["SC_DB_SETTINGS"])
+    return user_folder() / "sc_db.json"
+
+
+def key_file_path():
+    """The key file, which holds the key for R2 (r2_key): SC_DB_KEY_FILE, else sc_db_keys.json
+    in user_folder(). A file of its own, apart from the settings, which the tool rewrites and
+    which people and agents open to look at the list of mirrors."""
+    if os.environ.get("SC_DB_KEY_FILE"):
+        return Path(os.environ["SC_DB_KEY_FILE"])
+    return user_folder() / "sc_db_keys.json"
 
 
 def read_settings():
@@ -738,7 +758,7 @@ def listed_once(folders):
 # --- the store ------------------------------------------------------------------------------
 
 DEFAULT_STORE = "r2://sm64-bitfs-squish-cancels"  # the bucket of "Setting up the store on R2" (docs/solutions-database.md)
-R2_KEYS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")  # a reader's or a publisher's key, from the environment
+KEY_FIELDS = ("accountId", "accessKeyId", "secretAccessKey")  # a bucket's key in the key file: its account's id, and its token's key id and secret
 ASK_ABOVE = 20.0  # dollars a month on R2 (the maintainer, 2026-12-04): an upload that leaves the price over it is asked about even with --yes
 BALANCED = ["probeNormX", "probeNormZ", "edgeAlong", "fSpd", "faceYaw"]  # the columns of the squish cancels' order
 MERGE_FILE_BYTES = 1 << 30  # merge writes files of about this size (docs/solutions-database.md, "Growth")
@@ -760,15 +780,106 @@ FOLDER_OPTIONS = (", hive_partitioning = true, hive_types = {"
                   + ", ".join(f"'{column}': {kind}" for column, kind in FOLDER_COLUMNS.items()) + "}")
 
 
-def redact(text):
-    """Text with the names of the R2 key's variables in place of their values, for every
-    message the tool prints. An error from boto3 or DuckDB can hold the account's id in an
-    address, and a statement that failed can hold the key."""
+def r2_key(bucket, location):
+    """The key for a bucket on R2, from the key file: its accountId, accessKeyId and
+    secretAccessKey. No environment variable holds it (the maintainer, 2026-12-12): every
+    program the user starts would get a copy, and the names would clash with other projects'.
+    The user makes the file, in an editor or with the database viewer's Key... (save_r2_key).
+    On Linux and macOS it is refused while other users can read it, as ssh refuses such a key;
+    on Windows the folder it is in is the user's alone."""
+    path = key_file_path()
+    template = json.dumps({bucket: {"accountId": "<the account's id>", "accessKeyId": "<the token's Access Key ID>",
+                                    "secretAccessKey": "<the token's Secret Access Key>"}}, indent=2)
+    try:
+        mode = path.stat().st_mode
+    except FileNotFoundError:
+        private = "" if os.name == "nt" else f", and make it yours alone with  chmod 600 {path}"
+        raise SystemExit(f"the store at {location} needs a key for R2, and there is no key file at {path}. Make it with this text, "
+                         f"the key's values in place of the <...>{private} (README.md, \"The solutions database\"):\n{template}\n"
+                         "Or save the key with Key... in the database viewer's store window. A mirror needs no key: give its "
+                         "folder as the store") from None
+    if os.name != "nt" and mode & 0o077:
+        raise SystemExit(f"{path}, the key file, can be read by other users of this machine: make it yours alone with  chmod 600 {path}")
+    keys = read_key_file(path)
+    if bucket not in keys:
+        raise SystemExit(f"the store at {location} needs a key for R2, and {path}, the key file, has none for the bucket {bucket}. "
+                         f"Add one, the key's values in place of the <...>:\n{template}\n"
+                         "Or save it with Key... in the database viewer's store window")
+    key = whole_key(keys, bucket)
+    if key is None:
+        raise SystemExit(f"the key for the bucket {bucket} in {path} needs {', '.join(KEY_FIELDS[:-1])} and {KEY_FIELDS[-1]}, "
+                         "each a text that is not empty")
+    return key
+
+
+def read_key_file(path):
+    """The keys in the key file at path, by bucket. The file is a JSON object, and may begin
+    with a byte order mark, which PowerShell writes; anything else is refused."""
+    try:
+        keys = json.loads(path.read_text(encoding="utf-8-sig"))
+    except ValueError as error:
+        raise SystemExit(f"{path}, the key file, is not JSON ({error}): mend it") from None
+    if not isinstance(keys, dict):
+        raise SystemExit(f"{path}, the key file, is not a JSON object with a key for each bucket: mend it")
+    return keys
+
+
+def whole_key(keys, bucket):
+    """A bucket's key among the key file's keys, its values in the order of KEY_FIELDS; None
+    when the file has none for the bucket, or one without a text for each field."""
+    key = keys.get(bucket)
+    if not isinstance(key, dict) or not all(isinstance(key.get(field), str) and key[field] for field in KEY_FIELDS):
+        return None
+    return tuple(key[field] for field in KEY_FIELDS)
+
+
+def save_r2_key(bucket, key):
+    """Writes a bucket's key into the key file, its values in the order of KEY_FIELDS, and
+    returns the file's path. The file's keys for other buckets stay. This is for the database
+    viewer's Key..., which saves a key only once R2 takes it (the maintainer, 2026-12-12); no
+    command of the tool writes the file. The file is written whole and at once, and on Linux
+    and macOS it is the user's alone (0600) before the key is in it. A file that cannot be
+    read is refused, since it may hold keys the user wants to keep."""
+    path = key_file_path()
+    try:
+        keys = read_key_file(path)
+    except FileNotFoundError:
+        keys = {}
+    keys[bucket] = dict(zip(KEY_FIELDS, key))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        if os.name != "nt":
+            os.fchmod(file.fileno(), 0o600)  # a file left by an earlier save keeps the mode it was made with
+        file.write(json.dumps(keys, indent=2) + "\n")
+    os.replace(temporary, path)
+    return path
+
+
+def key_values():
+    """The values of every key in the key file, each with its field's name, the longest
+    first; none when the file cannot be read. redact reads them whatever store the process
+    opened: a child's output can hold a key that the process itself never read."""
+    try:
+        keys = json.loads(key_file_path().read_text(encoding="utf-8-sig"))
+        found = [(value, field) for key in keys.values() if isinstance(key, dict)
+                 for field, value in key.items() if field in KEY_FIELDS and isinstance(value, str) and len(value) >= 8]
+    except (OSError, ValueError, AttributeError):
+        return []
+    return sorted(found, key=lambda pair: -len(pair[0]))
+
+
+def redact(text, typed=()):
+    """Text with each value of the key file's keys replaced by its field's name,
+    <secretAccessKey> and the like, for every message the tool prints. An error from boto3 or
+    DuckDB can hold the account's id in an address, and a statement that failed can hold the
+    key. typed adds values that are not in the file, each with its name: a key typed into the
+    database viewer's Key... and not saved yet."""
     text = str(text)
-    for name in R2_KEYS:
-        value = os.environ.get(name)
-        if value and len(value) >= 8:
-            text = text.replace(value, f"<{name}>")
+    found = key_values() + [(value, name) for value, name in typed if len(value) >= 8]
+    for value, field in sorted(found, key=lambda pair: -len(pair[0])):
+        text = text.replace(value, f"<{field}>")
     return text
 
 
@@ -1085,26 +1196,27 @@ class FolderStore(Store):
 
 class R2Store(Store):
     """The store on R2, r2://<bucket>[/<folder>] (docs/solutions-database.md, "The host:
-    Cloudflare R2"). The key is a reader's or a publisher's, from the environment variables
-    R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, and is never printed. DuckDB
-    reads the tables; boto3 reads and writes the files, with R2's conditional writes: a data
-    file is written only where there is none, and the manifest and the schema only if they
-    did not change since they were read."""
+    Cloudflare R2"). The key is a reader's or a publisher's, the bucket's in the key file
+    (r2_key), and is never printed; key gives another, its values in the order of KEY_FIELDS,
+    as the database viewer's Key... does to check a key before saving it. DuckDB reads the
+    tables; boto3 reads and writes the files, with R2's conditional writes: a data file is
+    written only where there is none, and the manifest and the schema only if they did not
+    change since they were read."""
 
     size_label = "the bucket"
 
-    def __init__(self, location):
+    def __init__(self, location, key=None):
         rest = location[len("r2://"):].strip("/")
         self.bucket, _, self.prefix = rest.partition("/")
         if not self.bucket:
             raise SystemExit(f"{location}: no bucket; the store on R2 is r2://<bucket>[/<folder>]")
         self.location = f"r2://{rest}"
-        missing = [name for name in R2_KEYS if not os.environ.get(name)]
-        if missing:
-            unset = "none of them is set" if len(missing) == len(R2_KEYS) else f"{' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} not set"
-            raise SystemExit(f"the store at {self.location} needs a key for R2 in the environment variables {', '.join(R2_KEYS)}, "
-                             f"and {unset} (README.md, \"The solutions database\"). A mirror needs no key: give its folder as the store")
-        self.account, self.key_id, self.secret = (os.environ[name] for name in R2_KEYS)
+        if key is None:
+            self.account, self.key_id, self.secret = r2_key(self.bucket, self.location)
+            self.whose = f"the key for the bucket {self.bucket} in {key_file_path()}"
+        else:
+            self.account, self.key_id, self.secret = key
+            self.whose = "the key given"
         self._client = None
 
     def key(self, name):
@@ -1113,16 +1225,21 @@ class R2Store(Store):
     @property
     def client(self):
         if self._client is None:
-            import boto3
-            from botocore.config import Config
-            # Checksums only where a request needs one: R2 does not take the ones boto3 adds
-            # to every upload since 1.36.
-            self._client = boto3.client("s3", endpoint_url=f"https://{self.account}.r2.cloudflarestorage.com", region_name="auto",
-                                        aws_access_key_id=self.key_id, aws_secret_access_key=self.secret,
-                                        config=Config(retries={"max_attempts": 5, "mode": "standard"},
-                                                      request_checksum_calculation="when_required",
-                                                      response_checksum_validation="when_required"))
+            self._client = self.new_client(attempts=5)
         return self._client
+
+    def new_client(self, attempts):
+        """A boto3 client of the bucket's account with the key, which makes each request up to
+        attempts times."""
+        import boto3
+        from botocore.config import Config
+        # Checksums only where a request needs one: R2 does not take the ones boto3 adds to
+        # every upload since 1.36.
+        return boto3.client("s3", endpoint_url=f"https://{self.account}.r2.cloudflarestorage.com", region_name="auto",
+                            aws_access_key_id=self.key_id, aws_secret_access_key=self.secret,
+                            config=Config(retries={"max_attempts": attempts, "mode": "standard"},
+                                          request_checksum_calculation="when_required",
+                                          response_checksum_validation="when_required"))
 
     @staticmethod
     def status(error):
@@ -1152,18 +1269,64 @@ class R2Store(Store):
         return True
 
     def refused(self, error, name, writing=False):
-        """R2's refusals of the key, said plainly: 401 for a key R2 does not know, such as one
-        whose token was deleted, and 403 for a key that may not do this, such as a reader's
-        that tries to write. Any other error is left to the caller."""
+        """R2's refusals of the key, said plainly (refusal). Any other error is left to the
+        caller."""
+        why = self.refusal(error, writing)
+        if why is not None:
+            raise SystemExit(f"R2 refused to {'write' if writing else 'read'} {name} at {self.location} with {self.whose}. {why}")
+
+    def refusal(self, error, writing=False):
+        """Why R2 refused the key, in words, from its answer; None for an answer that is not
+        about the key. R2 answers 401 to an Access Key ID it does not know in the account the
+        Account ID names, 403 SignatureDoesNotMatch to a Secret Access Key that is not the
+        token's, and 403 AccessDenied to a key that may not do this: one for other buckets, or
+        a reader's that tries to write (measured 2026-12-12)."""
         status = self.status(error)
         if status == 401:
-            raise SystemExit(f"R2 does not take the key in R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY ({name} at {self.location}): "
-                             "it is not a key of the account in R2_ACCOUNT_ID, or its token was deleted, or the secret is not its own")
+            return ("R2 knows no token with the key's Access Key ID in the account its Account ID names: one of the two is "
+                    "wrong, or the token was deleted")
+        if error.response.get("Error", {}).get("Code") == "SignatureDoesNotMatch":
+            return "R2 knows the key's Access Key ID, but its Secret Access Key is not that token's"
         if status == 403 and writing:
-            raise SystemExit(f"R2 refused to write {name} at {self.location}: the key in R2_ACCESS_KEY_ID may only read. "
-                             "Publishing, merging and retracting need the publisher's key")
+            return "The key may only read: publishing, merging and retracting need the publisher's key"
         if status == 403:
-            raise SystemExit(f"R2 refused to read {name} at {self.location}: the key in R2_ACCESS_KEY_ID is not a key of this bucket")
+            return f"The key may not read the bucket {self.bucket}: its token is for other buckets, or the account has no such bucket"
+        return None
+
+    def check(self):
+        """Whether R2 takes the key: None when it does, else why not, in words that hold none
+        of the key's values. It reads one byte of the store's manifest, a manifest that is not
+        there being no refusal, and tries once: a wrong Account ID is then said in a second,
+        where the five tries of the commands take several. For the database viewer's Key...,
+        which saves a key only once R2 takes it (the maintainer, 2026-12-12)."""
+        from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError, SSLError
+        if not re.fullmatch(r"[A-Za-z0-9-]+", self.account):
+            return "That Account ID cannot be right: an account's id has only letters and digits."
+        try:
+            answer = self.new_client(attempts=1).get_object(Bucket=self.bucket, Key=self.key("manifest.json"), Range="bytes=0-0")
+        except SSLError:
+            return ("R2 made no secure connection to the address of that Account ID, so the Account ID is most likely wrong. "
+                    "It is the id that the R2 page of Cloudflare's dashboard shows for the account.")
+        except EndpointConnectionError:
+            return "R2 could not be reached. Is this machine online?"
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code")
+            if code in ("NoSuchKey", "InvalidRange"):
+                return None
+            if code == "NoSuchBucket":
+                return f"The account of that Account ID has no bucket {self.bucket}."
+            why = self.refusal(error)
+            if why is not None:
+                return why + "."
+            return self.hidden(f"R2 answered {self.status(error)} {code}: {error.response.get('Error', {}).get('Message')}")
+        except (BotoCoreError, ValueError) as error:
+            return self.hidden(f"R2 could not be asked: {error}")
+        answer["Body"].close()
+        return None
+
+    def hidden(self, text):
+        """Text with the key's values replaced by their names, a key given among them."""
+        return redact(text, [(self.account, "Account ID"), (self.key_id, "Access Key ID"), (self.secret, "Secret Access Key")])
 
     def replace(self, name, data, version):
         return self.put(name, data, {"IfMatch": version} if version else {"IfNoneMatch": "*"})
@@ -1227,7 +1390,7 @@ class R2Store(Store):
         change, so DuckDB keeps what it fetched and asks no file whether it changed; at most 8
         requests at once; and on Windows a certificate bundle, for duckdb-httpfs issue #470."""
         if printable:
-            key_id, secret, account = "'<R2_ACCESS_KEY_ID>'", "'<R2_SECRET_ACCESS_KEY>'", "'<R2_ACCOUNT_ID>'"
+            key_id, secret, account = "'<accessKeyId>'", "'<secretAccessKey>'", "'<accountId>'"
         else:
             key_id, secret, account = sql_text(self.key_id), sql_text(self.secret), sql_text(self.account)
         settings = [f"CREATE OR REPLACE SECRET sc_db (TYPE r2, KEY_ID {key_id}, SECRET {secret}, ACCOUNT_ID {account});",
@@ -2086,7 +2249,9 @@ def m64(args):
 
     nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
              connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [args.run]).fetchall()}
-    if not nodes:
+    # A run whose rows share no frames, as a run of one squish cancel does, has a tree with
+    # no node: each row's tail holds all its inputs, and its parent is the root (0).
+    if not nodes and row["inputsParent"] != 0:
         raise SystemExit(f"{store.location} holds no input tree of run {args.run}, which the row's movie is made from")
     data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
     if run["startFrame"] + len(data) // 4 != row["squishFrame"]:

@@ -126,13 +126,18 @@ int M64::save(long initFrame)
 			uint8_t nControllers = 1;
 			f.write(reinterpret_cast<char*>(&fps), sizeof(uint8_t));
 			f.write(reinterpret_cast<char*>(&nControllers), sizeof(uint8_t));
+		}
 
-			// number of inputs
-			f.seekp(0x18, std::ios_base::beg);
-			uint32_t samples = uint32_t(lastFrame + 1);
-			f.write(reinterpret_cast<char*>(&samples), sizeof(uint32_t));
+		// The number of inputs, in a new file and an existing one alike. An emulator plays that
+		// many and stops, so a count left in the file by an earlier, shorter movie would end
+		// this one early.
+		f.seekp(0x18, std::ios_base::beg);
+		uint32_t samples = uint32_t(uint64_t(initFrame) + lastFrame + 1);
+		f.write(reinterpret_cast<char*>(&samples), sizeof(uint32_t));
 
-			// m64 type
+		if (newFile)
+		{
+			// m64 type, at 0x1C right after the count, so it needs no seek of its own
 			uint16_t m64Type = byteswap((uint16_t)2);
 			f.write(reinterpret_cast<char*>(&m64Type), sizeof(uint16_t));
 
@@ -184,6 +189,22 @@ int M64::save(long initFrame)
 	{
 		std::cerr << e.what() << std::endl;
 		return 0;
+	}
+
+	// An existing file keeps the rest of its header, and loses whatever an earlier, longer
+	// movie left after this one's last frame.
+	if (!newFile)
+	{
+		f.exceptions(std::ios_base::goodbit); // a failed close is a false return, not an exception
+		f.close();
+		if (f.fail())
+			return 0;
+		uintmax_t end = 0x400 + 4 * (uintmax_t(initFrame) + lastFrame + 1); // where the last frame ends
+		std::error_code error;
+		if (std::filesystem::file_size(fileName, error) > end && !error)
+			std::filesystem::resize_file(fileName, end, error);
+		if (error)
+			return 0;
 	}
 
 	return 1;

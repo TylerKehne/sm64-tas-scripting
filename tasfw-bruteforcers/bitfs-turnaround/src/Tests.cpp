@@ -25,6 +25,7 @@
 #include <LibSm64.hpp>
 #include <tasfw/Inputs.hpp>
 
+#include "ExportSolutions.hpp"
 #include "PipelineConfig.hpp"
 #include "SolutionSet.hpp"
 #include "StageArgs.hpp"
@@ -1769,9 +1770,10 @@ TEST_CASE("sc-ending: the stage's rules accept the southwest example and its pro
 // movie"; ROADMAP 4.7). The fourth example's squish cancel, as the ending finds it with the
 // movie's own inputs, made into a row with the values the database keeps of its state. The
 // export replays it, finds that state bit for bit and writes the movie, and the movie played
-// from the game's start reaches the same state. A value one bit off, a frame off, a value
-// missing, or a float the row holds more precisely than a float can be is named, alone, and
-// no movie is written.
+// from the game's start reaches the same state. The movie ends with five seconds of no input
+// after the row's inputs (ExportRow::PaddingFrames). A value one bit off, a frame off, a
+// value missing, or a float the row holds more precisely than a float can be is named, alone,
+// and no movie is written.
 TEST_CASE("export-row: a squish cancel's row replays to its state and writes its movie; a value that differs is named")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -1817,6 +1819,19 @@ TEST_CASE("export-row: a squish cancel's row replays to its state and writes its
 	const std::string firstProblem = problems.empty() ? std::string() : problems.front();
 	CHECK_MESSAGE(problems.empty(), firstProblem);
 	REQUIRE(fs::exists(out));
+
+	// The row's inputs end on the frame before the squish, and the movie goes on from there
+	// with no input.
+	{
+		M64 written(out);
+		REQUIRE(written.load());
+		CHECK(written.frames.size() == size_t(squish.squishFrame + ExportRow::PaddingFrames));
+		for (int64_t frame = squish.squishFrame; frame < squish.squishFrame + ExportRow::PaddingFrames; frame++)
+		{
+			REQUIRE(written.frames.contains(uint64_t(frame)));
+			CHECK(written.frames.at(uint64_t(frame)) == Inputs());
+		}
+	}
 
 	// The movie on its own: played from the game's start, the same state at the same frame.
 	SolutionSet replay = row;

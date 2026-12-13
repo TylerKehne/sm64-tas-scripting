@@ -670,7 +670,7 @@ that passed its input through, and `"export": true` on any stage wrote one movie
 solution under `<outputDirectory>/m64/<stage>/`. A config that names either is refused. A
 squish cancel's movie is made from its row in the solutions database instead: the database
 viewer and `sc_db.py m64` run `bitfs-turn --export-row` (`ExportRow`), which writes the
-movie only if the game reaches the row's state.
+movie only if the game reaches the row's state, and ends it with five seconds of no input.
 
 ## Coupling to the game binary
 
@@ -704,10 +704,13 @@ Everything below assumes the pinned DLL in `res/` (see `docs/libsm64.md`):
   itself has no layout concept.
 - `M64` reads the game a movie is for from its header (the ROM CRC and country code, `Rom`
   and `CountryCode` in `M64.hpp`) and writes it back; `ExportM64` marks an export with
-  its source movie's. Whether a movie and a DLL are the same game is libsm64's question, not
-  the framework's (`LibSm64::CheckMovie`, asked by the pipeline before its first stage, the
-  tests and `dllcheck`); the pipeline's `dllPattern` picks the DLLs by the movie's game
-  (`{version}`).
+  its source movie's. Written over an existing movie, `M64::save` writes its count of
+  inputs and its game into the header and keeps the header's other fields, such as the
+  description. It shortens the file to end at the movie's last input, so nothing of an
+  earlier, longer movie is left. Whether a movie and a DLL are the same game is libsm64's
+  question, not the framework's (`LibSm64::CheckMovie`, asked by the pipeline before its
+  first stage, the tests and `dllcheck`); the pipeline's `dllPattern` picks the DLLs by
+  the movie's game (`{version}`).
 
 The decomp checkout at `C:\repos\sm64` is not part of the build; it is reference material,
 and `scripts/decomp_diff.py --checkout` reads the pinned upstream files from it instead of
