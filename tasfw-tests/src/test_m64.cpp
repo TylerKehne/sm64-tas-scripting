@@ -74,6 +74,56 @@ TEST_CASE("M64 save fills gaps with neutral inputs")
 	std::filesystem::remove(path);
 }
 
+// A movie saved into an existing file: the count of inputs at 0x18 is the new movie's, which
+// an emulator plays and then stops, and the file ends at the new movie's last frame. The
+// rest of the file's header stays, here a byte of the description at 0x300.
+TEST_CASE("M64 save into an existing file writes the new movie's count and length")
+{
+	auto path = TempMovie("tasfw-tests-existing.m64");
+	std::filesystem::remove(path);
+	auto count = [&]
+		{
+			std::ifstream f(path, std::ios::binary);
+			f.seekg(0x18);
+			unsigned char bytes[4];
+			f.read(reinterpret_cast<char*>(bytes), 4);
+			return uint32_t(bytes[0]) | uint32_t(bytes[1]) << 8 | uint32_t(bytes[2]) << 16 | uint32_t(bytes[3]) << 24;
+		};
+
+	M64 shorter(path);
+	for (int i = 0; i < 5; i++)
+		shorter.frames[i] = Inputs(uint16_t(i + 1), 0, 0);
+	REQUIRE(shorter.save() == 1);
+	CHECK(count() == 5);
+	{
+		std::fstream f(path, std::ios::binary | std::ios::in | std::ios::out);
+		f.seekp(0x300);
+		f.put('d');
+	}
+
+	// A longer movie over it, as a movie remade with more frames: the count grows with it.
+	M64 longer(path);
+	for (int i = 0; i < 20; i++)
+		longer.frames[i] = Inputs(uint16_t(i + 1), 0, 0);
+	REQUIRE(longer.save() == 1);
+	CHECK(count() == 20);
+	CHECK(std::filesystem::file_size(path) == 0x400 + 4 * 20);
+
+	// A shorter one again: the frames after its last are gone.
+	REQUIRE(shorter.save() == 1);
+	CHECK(count() == 5);
+	CHECK(std::filesystem::file_size(path) == 0x400 + 4 * 5);
+	M64 reader(path);
+	REQUIRE(reader.load() == 1);
+	CHECK(reader.frames.size() == 5);
+	{
+		std::ifstream f(path, std::ios::binary);
+		f.seekg(0x300);
+		CHECK(f.get() == 'd');
+	}
+	std::filesystem::remove(path);
+}
+
 TEST_CASE("M64 identity: a fresh movie is the JP game, and the game a movie is saved as loads back")
 {
 	auto path = TempMovie("tasfw-tests-identity.m64");
