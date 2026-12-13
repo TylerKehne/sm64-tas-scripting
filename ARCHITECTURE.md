@@ -670,7 +670,7 @@ that passed its input through, and `"export": true` on any stage wrote one movie
 solution under `<outputDirectory>/m64/<stage>/`. A config that names either is refused. A
 squish cancel's movie is made from its row in the solutions database instead: the database
 viewer and `sc_db.py m64` run `bitfs-turn --export-row` (`ExportRow`), which writes the
-movie only if the game reaches the row's state.
+movie only if the game reaches the row's state, and ends it with five seconds of no input.
 
 ## Coupling to the game binary
 

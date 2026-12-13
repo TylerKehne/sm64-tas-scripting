@@ -23,7 +23,8 @@
 // movie"). Replays the row's inputs from `startFrame` and compares the state at their end
 // with the one the row records, bit for bit: the frame (`squishFrame`, the frame before the
 // squish), Mario's position, speed, vertical speed and facing, and the normal of the
-// pyramid in slot `pyramid`. Writes the movie only when every one is the same.
+// pyramid in slot `pyramid`. Writes the movie only when every one is the same. The movie
+// goes on past the row's inputs for five seconds with no input (PaddingFrames).
 class ExportRow : public TopLevelScript<Sm64Resource>
 {
 public:
@@ -35,6 +36,12 @@ public:
 		std::vector<std::string> problems;
 	};
 	CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+	// The frames with no input at the movie's end: five seconds, at the game's 30 inputs a
+	// second. Without them an emulator that closes when a movie ends closes on the frame
+	// before the squish (the maintainer, 2026-12-12). They are played on the game like the
+	// rest, after the comparisons, which they do not change.
+	static constexpr int PaddingFrames = 150;
 
 	ExportRow(int64_t startFrame, const SolutionRecord& row, int pyramid, std::filesystem::path out)
 		: _startFrame(startFrame), _row(row), _pyramid(pyramid), _out(std::move(out)) {}
@@ -60,7 +67,11 @@ public:
 		CompareFloat("pyraNormY", pyramid->oTiltingPyramidNormalY);
 		CompareFloat("pyraNormZ", pyramid->oTiltingPyramidNormalZ);
 
-		if (CustomStatus.problems.empty() && !ExportM64(_out))
+		if (!CustomStatus.problems.empty())
+			return true;
+		for (int frame = 0; frame < PaddingFrames; frame++)
+			AdvanceFrameWrite(Inputs());
+		if (!ExportM64(_out))
 			CustomStatus.problems.push_back("the movie could not be written to " + _out.string());
 		return true;
 	}

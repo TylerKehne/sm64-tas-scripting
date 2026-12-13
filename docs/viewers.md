@@ -1070,8 +1070,11 @@ Each movie is made by `sc_db.py m64`, in a process of its own: it is played in t
 and written only if the game reaches the row's state bit for bit. So it needs
 `bitfs-turn` (`--exe`, else `build/Release/out`'s) and the game's DLL that its config
 names (`--config`, else the `config.json` beside the executable), and the app says so
-when either is missing. Making movies is a common workflow, and it has to be fast (the
-maintainer, 2026-12-09). A movie took 0.50 s from a mirror and 2.9 s from R2 that day,
+when either is missing. A movie ends with five seconds of no input after the row's
+inputs, so that an emulator that closes when a movie ends does not close on the frame
+before the squish (the maintainer, 2026-12-12). Making movies is a common workflow, and
+it has to be fast (the maintainer, 2026-12-09). A movie took 0.50 s from a mirror and
+2.9 s from R2 that day,
 the same movie byte for byte. About 0.4 s of the half second is starting `sc_db.py` and
 opening the store, which each movie does again; the game takes about 0.1 s (ROADMAP
 4.7). The movie of a row whose run stores no inputs is made by making

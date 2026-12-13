@@ -2,6 +2,7 @@
 #include <BitFsObjects.hpp>
 #include <BitfsCorner.hpp>
 #include <LibSm64.hpp>
+#include <MarioDeath.hpp>
 #include <sm64/Camera.hpp>
 #include <sm64/ObjectFields.hpp>
 #include <sm64/Sm64.hpp>
@@ -66,11 +67,15 @@
 // scripts/test.ps1 names when it is there) is played on the corner and on the game cut to
 // the corner's objects, from the earliest frame any of them leaves the source movie, and
 // compared after every frame; TASFW_PARITY_MOVIE_LIMIT says how many (40 unless set, 0 for
-// all). The cut, not the whole game, because the way onto the pyramid passes a yellow coin
-// (slot 23) the corner has not got: on the whole game it changes Mario's coin count and
-// heals him, nothing the search reads. That the coin is all the whole game adds along the
-// movies is its own case: the whole game with its yellow coins unloaded against the cut
-// game, everything compared, on the same movies.
+// all). A movie is played to its end, or to the first frame on which Mario is dying
+// (MarioDeath::IsDying): the game then plays the death out and reloads the level, which the
+// corner refuses. A movie made from the solutions database ends with five seconds of no
+// input after the squish (ExportRow), in which Mario can land in the lava and die. The
+// cut, not the whole game, because the way onto the pyramid passes a yellow coin (slot 23)
+// the corner has not got: on the whole game it changes Mario's coin count and heals him,
+// nothing the search reads. That the coin is all the whole game adds along the movies is
+// its own case: the whole game with its yellow coins unloaded against the cut game,
+// everything compared, on the same movies.
 
 using namespace tasfw::tests;
 
@@ -981,10 +986,12 @@ namespace
 	// at and the solution's inputs from there, so the game plays the source once to the
 	// earliest such frame among the movies chosen, is cut to the corner's objects there,
 	// the corner is imported from it, and each movie's frames from there are played on
-	// both from a load of that state and compared after every frame.
+	// both from a load of that state and compared after every frame. A movie stops at the
+	// first frame on which Mario is dying, before the death the game plays out.
 	struct MovieRun
 	{
-		int movies = 0; // played to their end with no difference
+		int movies = 0; // played to their end, or to the first frame on which Mario is dying, with no difference
+		int dying = 0;  // of those, the movies that stopped where Mario is dying
 		int frames = 0;
 		int framesOnPyramid = 0;
 		int64_t base = 0; // the frame every movie starts from on both resources
@@ -1042,6 +1049,13 @@ namespace
 			const int64_t last = int64_t(movie.frames.rbegin()->first);
 			for (int64_t f = base; f <= last; f++)
 			{
+				// No frame is played from a dying Mario: the game never starts the death's
+				// warp on the frame that leaves him dying, so the reload is not reached.
+				if (MarioDeath::IsDying(*va.mario))
+				{
+					run.dying++;
+					break;
+				}
 				auto it = movie.frames.find(uint64_t(f));
 				const Inputs inputs = it != movie.frames.end() ? it->second : Inputs();
 				a.setInputs(inputs);
@@ -1173,8 +1187,8 @@ namespace
 
 	void ReportMovies(const MovieRun& run, size_t movies)
 	{
-		MESSAGE("played " << run.movies << " of " << movies << " movies to their end, " << run.frames << " frames from " << run.base
-			<< ", on the pyramid " << run.framesOnPyramid);
+		MESSAGE("played " << run.movies << " of " << movies << " movies to their end (" << run.dying << " to the first frame on which Mario is dying), "
+			<< run.frames << " frames from " << run.base << ", on the pyramid " << run.framesOnPyramid);
 		if (!run.mismatch.empty())
 			MESSAGE(run.mismatch);
 		if (!run.refusal.empty())

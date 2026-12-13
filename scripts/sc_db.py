@@ -2249,7 +2249,9 @@ def m64(args):
 
     nodes = {node: (parent, start, bytes(frames)) for node, parent, start, frames in
              connection.execute("SELECT node, parent, start, frames FROM inputs WHERE run = ?", [args.run]).fetchall()}
-    if not nodes:
+    # A run whose rows share no frames, as a run of one squish cancel does, has a tree with
+    # no node: each row's tail holds all its inputs, and its parent is the root (0).
+    if not nodes and row["inputsParent"] != 0:
         raise SystemExit(f"{store.location} holds no input tree of run {args.run}, which the row's movie is made from")
     data = rebuild_inputs(nodes, row["inputsParent"], bytes(row["inputsTail"]))
     if run["startFrame"] + len(data) // 4 != row["squishFrame"]:

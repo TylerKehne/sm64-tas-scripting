@@ -133,11 +133,12 @@ at over 16 of speed and are caught after five air frames,
 the crouch slide beside a turnaround, a frame each, from that run, and what a stick,
 a stick with Z, a stick held back and a stick with B make of a landing stop's first frame.
 Two cases check the movies of the solutions database, from the same example's last
-crossing: a squish cancel's movie made from its row by `--export-row`, with a value
-changed in the row named and no movie written, and with the solution's velocity over the
-ground the game's own on the row's last frame; and the ending run twice in the
-deterministic mode, both runs keeping the same squish cancels, with a solution's movie
-made by `--export-solution` the same file as the one `--export-row` makes from its row.
+crossing: a squish cancel's movie made from its row by `--export-row`, ending with five
+seconds of no input, with a value changed in the row named and no movie written, and
+with the solution's velocity over the ground the game's own on the row's last frame; and
+the ending run twice in the deterministic mode, both runs keeping the same squish
+cancels, with a solution's movie made by `--export-solution` the same file as the one
+`--export-row` makes from its row.
 The regime, the refusals and the first oscillation in every corner run on
 the uscz setup they were measured on, its target normal mirrored into each corner,
 whatever setup the config carries) and hands everything after it
@@ -265,9 +266,12 @@ bit for bit: `squishFrame` with the frame the inputs end on; `marioX`, `marioY`,
 `fSpd`, `ySpeed` and `faceYaw`; and `pyraNormX`, `pyraNormY` and `pyraNormZ` of the pyramid
 the file's `setup` names (slot 84 without one). It writes the movie only when every one
 of them is the same: the source movie up to the solution's end, with the solution's inputs
-in it. Otherwise it names each value that differs, writes nothing and exits 1. `--movie`
-plays another source movie than the config's, on the game version its header names. Like
-`--dry-run` it loads one DLL and runs the layout check first.
+in it, then five seconds with no input (150 frames). Without those an emulator that closes
+when a movie ends closes on the frame before the squish (the maintainer, 2026-12-12). They
+are played on the game too, after the comparison. Otherwise it names each value that
+differs, writes nothing and exits 1. `--movie` plays another source movie than the
+config's, on the game version its header names. Like `--dry-run` it loads one DLL and runs
+the layout check first.
 
 With `--stage <name> --push <n>`, `--export-row` then plays the row's bully pushes and
 prints push `n`: its distance and angle of collision, where the bully was written, and
@@ -1945,7 +1949,8 @@ That takes as long as the run took, and as many copies of the game as the run ha
 threads. The movie is written only if the rerun kept as many squish cancels as the run,
 and its squish cancel with the row's number matches the row bit for bit. The rerun's
 files stay in `analysis/reruns/<run>/`, so the run's other movies take seconds: they come
-from its solutions file through `--export-row`.
+from its solutions file through `--export-row`. The run's own build makes them, so a build
+from before 2026-12-12 writes them without the five seconds of no input at their end.
 
 `--push <n>` plays one of the row's bully pushes once the movie is made, `n` a number from
 the row's `pushes`. It runs `bitfs-turn --export-row --push` with the run's own config and

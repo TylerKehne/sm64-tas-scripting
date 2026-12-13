@@ -1562,6 +1562,9 @@ run's start frame plus the number of frames is `squishFrame`. Anything else is a
 - Sorted by run, one run's tree is a few row groups: 104 kB on the run measured.
 - A row whose inputs are the beginning of another row's has an empty tail. Rows with the
   same inputs have the same parent and the same tail.
+- A run whose rows share no frames, such as a run of one squish cancel, has no node at
+  all, and no row in the table under `inputs/`. Each of its rows has the root as its
+  parent, and its tail holds all its inputs.
 
 ### A run
 
@@ -1752,7 +1755,10 @@ the 2.16 million squish cancels on R2 said Mario did not touch the platform.
    start frame, applies the inputs, compares Mario and the normal at the end with the
    row's, bit for bit, and writes the movie. A difference is an error that names what
    differs. What it compares is the frame (`squishFrame`), Mario's position, speeds and
-   facing, and the normal of the setup's pyramid.
+   facing, and the normal of the setup's pyramid. The movie goes on for five seconds past
+   the row's inputs, 150 frames with no input, played on the game after the comparison
+   (`ExportRow::PaddingFrames`). Without them an emulator that closes when a movie ends
+   closes on the frame before the squish (the maintainer, 2026-12-12).
 
 **By a rerun**, for a deterministic run without stored inputs:
 
@@ -1766,6 +1772,9 @@ the 2.16 million squish cancels on R2 said Mario did not touch the platform.
    rerun did not repeat the run, and is an error.
 4. It keeps the rerun's solutions file in its own folder, so the next movie of the same
    run takes seconds.
+
+A rerun's movies are made by the run's own build. A build made before the five seconds of
+no input were added (2026-12-12) writes them without those frames.
 
 Either way the movie is made by the framework, not by joining bytes in Python, and every
 fetch checks the row against the game.
