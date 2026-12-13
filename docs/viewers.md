@@ -537,6 +537,25 @@ shown in a message box, and on the console when there is one. An error of the ap
 code while it runs is shown on the status line. `--exe` and `--config` are for the movies
 (below), which `sc_db.py m64` makes from the same store.
 
+The app's release (ROADMAP 4.52; README.md, "The database viewer as a download") is the
+same app packed by PyInstaller in its one-folder mode, with its own Python and packages,
+for a reader without a clone: `db_viewer.exe` on Windows and `db_viewer` on Linux, with no
+launcher and no environment to make. It has no Python to start, so it runs `sc_db.py`'s
+commands itself, as `db_viewer sc-db <command>`, and reads their output as it reads
+`sc_db.py`'s. Every file it writes goes into the `data` folder beside its program (the
+maintainer, 2026-12-12): the settings file and the key file of the store window, the
+mirrors New mirror… makes unless told another folder, DuckDB's home and the files it
+spills to disk, matplotlib's settings and font cache, and the temporary files. Its first
+code, a run-time hook (`analysis/release/runtime_hook.py`), sends the temporary folder
+there before any package is imported, and on Linux the cache folder too, where fontconfig
+keeps its cache. The app then gives matplotlib its folder there (`release_start`).
+DuckDB loads its extension for `r2://`, httpfs, from the release's own folder, which the
+release is packed with, and downloads none (`duckdb_connect` in `sc_db.py`). When the
+release cannot write its `data` folder, as in Program Files, it says so in a message box
+and stops. Until the box is closed, the system's temporary folder holds one folder of
+the release's. The code PyInstaller runs at the start makes it for matplotlib, before
+the app's code runs, and removes it when the app ends.
+
 ### The store window
 
 It lists the stores this machine knows: the store open, or asked for at the start, the one
@@ -547,7 +566,8 @@ answers while it opens; Open is greyed meanwhile. A store that cannot be opened 
 in the window with the reason: no store in the folder, no key for R2, R2 refusing the key,
 a store still in the first layout of the squish cancels' folders, with the command that
 moves it, `sc_db.py migrate` (docs/solutions-database.md, "The store"), or a store in a
-layout newer than the viewer reads, which a newer viewer reads (`git pull`; ROADMAP 4.52).
+layout newer than the viewer reads, which a newer viewer reads (`git pull`, or in the
+release a newer release; ROADMAP 4.52).
 The store on R2 was moved on 2026-12-12 (ROADMAP 4.7). When the chosen store opens, the window closes and
 the store is kept in the settings file for the next start. Only a store chosen there is
 kept, so one that `--store` opened is not. Typing goes to the box as soon as the window
@@ -587,8 +607,9 @@ the store were made with that key, and keep it.
 
 It saves the key for one bucket on R2 in the user's key file (README.md, "The solutions
 database"): the bucket of the store in the store window's box (the maintainer,
-2026-12-12). Its text names the bucket and the file's path, and says where Cloudflare's
-dashboard shows the three values. It has a box for each: Account ID, Access Key ID and
+2026-12-12). Its text names the bucket and the file's path, and says that whoever made
+the key has its three values, and where Cloudflare's dashboard shows them: a reader is
+given a key, and does not see the dashboard. It has a box for each: Account ID, Access Key ID and
 Secret Access Key. The secret's box shows a dot for each letter. The boxes start empty,
 and a key saved before is never shown. Typing goes to the first box when the window opens.
 
@@ -1087,6 +1108,15 @@ that build; a named one has to be it. The first such movie of a run takes as lon
 run took, and the status line says so while it is made. The run's other movies then take
 seconds. The first movie that fails stops the rest, with the reason. Stop ends the movies
 once the one being made is done.
+
+The release writes each movie without the game, which it does not have (the maintainer,
+2026-12-12; docs/solutions-database.md, "Getting a row's movie"): `sc_db.py m64` reads the
+run's source movie from the store or the mirror, checks it by the run's `movieSha256`,
+and writes the movie as `bitfs-turn --export-row` writes it (`m64_without_game`). So it
+needs neither `bitfs-turn` nor the game's DLL, and does not look for them. It refuses a
+row of a run that stores no inputs, whose movie needs a rerun, and plays no push; the
+message says that a clone makes them. When the movies are made, the status line says that
+no game has checked them.
 
 ### What it costs
 
@@ -1592,6 +1622,22 @@ measured against these tables.
   the head's base, and a negative speed's from the tip, ahead of the head. Every shaft
   began where its arrow begins. A click inside each head and on the middle of each shaft
   picked its own arrow. On the code before, 66 of the script's checks failed.
+- **The release** (2026-12-13) is checked in CI before it is published
+  (`analysis/release/smoke_test.py`, run by `.github/workflows/db-viewer-release.yml` on
+  each pack). The pack, unpacked, opens the small store `tasfw-tests/data/sc_db_store`,
+  loads httpfs from its own folder, makes a mirror of three rows, writes their movies from
+  the mirror, refuses a push, asks R2 with a key of made-up values and opens its window on
+  the mirror. Its movies must be the files `bitfs-turn --export-row` wrote for those rows
+  and checked on the game. The temporary folder, the home folder, the user's settings
+  folders and the folder it starts in are empty folders of the check's, and must still be
+  empty at the end; the release's own folder must be unchanged but for `data`. On Windows
+  the window is closed as its close button closes it, and the app must end by itself with
+  exit 0. Checked by hand on Windows the same day, not in CI: the store on R2 with the
+  maintainer's key, its window opened on R2, and a movie made from R2, the same file as
+  the clone's, which the game checked; and the message when the release cannot make its
+  `data` folder, after which nothing was left in the user's folders. The Linux pack is
+  checked only in CI, and the workflow has not run yet, so no Linux pack has been made
+  or checked (ROADMAP 4.52).
 - **The key window** (2026-12-12) has no test in CI. Scripts outside the repository
   checked it with made-up keys in scratch key files: the save, the line under the store
   window's box, and the check's answer to each kind of refusal from a stand-in for R2.
@@ -1638,3 +1684,5 @@ measured against these tables.
 | 2026-12-12 | With a setting filtered, the query box joins each squish cancel to its run's `run` and `config`, with the settings' conditions in its `WHERE`: a join reads more easily. New mirror… gets the same filter as `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter has to be a condition. |
 | 2026-12-12 | Above its panel the database viewer has a section, always shown, for the main ways the squish cancels divide: the corner, as boxes laid out as the level lies, X- and X+ over them and Z- and Z+ beside them; the axis, along x or along z; and the track platform, unassisted or assisted. Every value is a checkbox, and any may be checked together. It starts at the work in hand: corner 3, along x, unassisted. Its name, and what it does with all or none of a line's boxes checked, are the agent's choices. |
 | 2026-12-12 | Key… in the store window saves the key for the bucket of the store in its box, in the user's key file. It first reads the bucket with the key, and saves the key only if R2 takes it: a wrong value is said in the window, and nothing is saved. The boxes start empty, and a key saved before is never shown. |
+| 2026-12-12 | The database viewer has a release for a reader without a clone (ROADMAP 4.52): packed by PyInstaller, with every file it writes in the `data` folder beside it and nothing anywhere else. It has no `bitfs-turn` and no game, so it writes every row's movie itself, unchecked, and plays no push. Each reader types their own read-only key into Key…. |
+| 2026-12-13 | The release is made for Windows and Linux, and not signed: README.md says what to click past Windows' warning. There is no pack for macOS. |

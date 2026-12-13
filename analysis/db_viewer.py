@@ -18,6 +18,15 @@ a store at once, for one start, and is not kept. The viewer runs in sc_db.py's e
 scripts/.sc_db-venv, and makes it on its first start as sc_db.py does, from a Python of
 3.11 or later. It opens the store as `sc_db.py sql` does.
 
+The release (ROADMAP 4.52; README.md, "The database viewer as a download") is this file
+packed by PyInstaller with its own Python and packages, for a reader without a clone:
+db_viewer.exe on Windows, db_viewer on Linux (analysis/release/). It runs sc_db.py's
+commands itself, as db_viewer sc-db <command>, since it has no Python to start. Every file
+it writes goes into the data folder beside its program: the settings, the key file, the
+mirrors New mirror... makes unless told another folder, matplotlib's font cache and the
+temporary files (release_start; analysis/release/runtime_hook.py). It has no bitfs-turn
+and no game, so it writes a row's movie itself, unchecked, and plays no push.
+
 The store line at the top names the store, and for a mirror the store it copies, its filter
 and when it was last brought up to date. Change... opens the store window: this machine's
 mirrors, the store on R2 and a box for any store, with what the store in the box is under
@@ -108,9 +117,11 @@ long across the plot as up it. A resize redraws the plot once, when it has ended
 
 The table shows the first 1,000 rows of the result. Movies are made for the rows selected in
 the table, or for the first rows of the result (of a binned result, the first rows of the
-query it bins), by `sc_db.py m64`, each played in the game and checked, so they need
-bitfs-turn and the game's DLL. The first movie of a run that stores no inputs makes the run
-again with its official build, as long as the run took, and the status line says so.
+query it bins), by `sc_db.py m64`. In a clone each is played in the game and checked, so
+they need bitfs-turn and the game's DLL, and the first movie of a run that stores no inputs
+makes the run again with its official build, as long as the run took; the status line says
+so. The release writes each movie without the game, from the run's source movie in the
+store, and refuses a row of a run that stores no inputs (sc_db.py, m64_without_game).
 """
 import argparse
 import json
@@ -125,12 +136,12 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-SC_DB = ROOT / "scripts" / "sc_db.py"
-MIRRORS = HERE / "mirrors"  # where New mirror... puts a mirror, unless told another folder
-sys.path.insert(0, str(SC_DB.parent))
+sys.path.insert(0, str(HERE.parent / "scripts"))
 import sc_db  # noqa: E402  (its top imports the standard library only, so it loads before the bootstrap)
 del sys.path[0]
+ROOT = sc_db.ROOT  # the clone's root, or the release's folder (ROADMAP 4.52)
+SC_DB = ROOT / "scripts" / "sc_db.py"  # in a clone; the release has it packed in, and runs it itself (sc_db_command)
+MIRRORS = (sc_db.DATA if sc_db.FROZEN else HERE) / "mirrors"  # where New mirror... puts a mirror, unless told another folder
 
 from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, ArrowSource, FilterPanel, format_number, number,  # noqa: E402
                            redraw_when_resized, set_equal_scale)
@@ -1566,7 +1577,7 @@ class DbViewer:
             self.say("The mirror is being brought up to date: the movies can be made once that has ended.", error=True)
             return
         exe = self.exe or sc_db.default_exe()
-        if not exe.exists():
+        if not sc_db.FROZEN and not exe.exists():  # the release writes its movies without the game (sc_db.py, m64_without_game)
             self.say(f"No bitfs-turn at {exe}. A movie is played in the game and checked, so it needs bitfs-turn and the "
                      "game's DLL: build it (scripts/build.ps1 -Config Release), or name one with --exe.", error=True)
             return
@@ -1582,8 +1593,9 @@ class DbViewer:
         threading.Thread(target=self.export, args=(pairs, Path(folder)), daemon=True).start()
 
     def export(self, pairs, folder):
-        """Each movie by `sc_db.py m64`, which plays it in the game and checks it; the first
-        that fails stops the rest, and its message is shown. --exe goes to m64 only when the
+        """Each movie by `sc_db.py m64`, which in a clone plays it in the game and checks it,
+        and in the release writes it without the game; the first that fails stops the rest,
+        and its message is shown. --exe goes to m64 only when the
         reader named one: without it m64 takes the local build for a run that stores its
         inputs, and the run's official build for a rerun of one that does not, which any
         other file would be refused for."""
@@ -1603,9 +1615,9 @@ class DbViewer:
                 found = connection.execute("SELECT * FROM runs WHERE run = ?", [run])
                 values = found.fetchone()
                 runs[run] = dict(zip([d[0] for d in found.description], values)) if values else None
-            rerun_seconds = runs[run]["seconds"] if runs[run] and sc_db.rerun_pending(runs[run]) else None
-            self.results.put(("export progress", i, len(pairs), out.name, rerun_seconds))
-            done = subprocess.run([str(console_python()), str(SC_DB), "m64", str(run), str(ordinal), "-o", str(out)] + command,
+            rerun = runs[run] and sc_db.rerun_pending(runs[run]) and not sc_db.FROZEN  # the release makes no rerun, and refuses the row
+            self.results.put(("export progress", i, len(pairs), out.name, runs[run]["seconds"] if rerun else None))
+            done = subprocess.run(sc_db_command(["m64", str(run), str(ordinal), "-o", str(out)] + command),
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", **flags)
             if done.returncode != 0:
                 self.results.put(("export failed", i, len(pairs), out.name, (done.stderr.strip() or done.stdout.strip())))
@@ -1624,7 +1636,9 @@ class DbViewer:
     def took_export_done(self, total, folder):
         self.exporting = False
         self.stop_button.config(state=self.tk.DISABLED)
-        self.say(f"{total:,} movie{'s' if total != 1 else ''} in {folder}, each played in the game and checked.")
+        made = f"{total:,} movie{'s' if total != 1 else ''} in {folder}"
+        self.say(f"{made}. This release of the viewer has no game, so no game has checked them." if sc_db.FROZEN
+                 else f"{made}, each played in the game and checked.")
 
     def took_export_stopped(self, made, total, folder):
         self.exporting = False
@@ -1987,11 +2001,11 @@ class StoreDialog:
 
 # ------------------------------------------------------------------------------ the key window
 
-KEY_HELP = ("The key for the bucket {bucket} on R2. The viewer and sc_db.py read it from your key file, {path}. Copy its "
-            "three values from Cloudflare's dashboard: the Account ID from the R2 page, and the Access Key ID and the Secret "
-            "Access Key from the page that shows them once, when the token is made. Save first reads the bucket with the "
-            "key, and saves the key only if R2 takes it. The file's keys for other buckets stay as they are. A key saved "
-            "before is never shown here.")
+KEY_HELP = ("The key for the bucket {bucket} on R2. {readers} it from your key file, {path}. Type in its three values, "
+            "which whoever made the key has: Cloudflare's dashboard shows the Account ID on its R2 page, and the Access Key ID "
+            "and the Secret Access Key on the page that shows them once, when the key is made. Save first reads the bucket "
+            "with the key, and saves the key only if R2 takes it. The file's keys for other buckets stay as they are. A key "
+            "saved before is never shown here.")
 
 
 class KeyDialog:
@@ -2017,7 +2031,8 @@ class KeyDialog:
         self.window.protocol("WM_DELETE_WINDOW", self.close)
         frame = tk.Frame(self.window, padx=12, pady=10)
         frame.pack(fill=tk.BOTH, expand=True)
-        tk.Label(frame, text=KEY_HELP.format(bucket=bucket, path=sc_db.key_file_path()), justify=tk.LEFT, anchor="w",
+        readers = "The viewer reads" if sc_db.FROZEN else "The viewer and sc_db.py read"  # the release's key file is its own
+        tk.Label(frame, text=KEY_HELP.format(bucket=bucket, path=sc_db.key_file_path(), readers=readers), justify=tk.LEFT, anchor="w",
                  wraplength=600).pack(fill=tk.X)
         grid = tk.Frame(frame)
         grid.pack(fill=tk.X, pady=(10, 0))
@@ -2276,7 +2291,7 @@ class ScDbCommand:
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         self.stopped = False
         self.lines = queue.Queue()
-        self.process = subprocess.Popen([str(console_python()), "-u", str(SC_DB)] + arguments, stdin=subprocess.DEVNULL,
+        self.process = subprocess.Popen(sc_db_command(arguments), stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                         errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"), **flags)
         threading.Thread(target=self._read, daemon=True).start()
@@ -2364,7 +2379,7 @@ def describe_mirror(manifest):
                 "sc_db.py migrate --store <the mirror's folder> moves it to the new layout")
     if manifest.get("store", 1) > sc_db.LAYOUT:
         return (f"a mirror of {source} in a newer layout than this viewer reads (layout {manifest['store']}, where this viewer reads "
-                f"layout {sc_db.LAYOUT}), which a newer viewer reads: git pull")
+                f"layout {sc_db.LAYOUT}), which a newer " + ("release of the viewer reads" if sc_db.FROZEN else "viewer reads: git pull"))
     at = manifest.get("mirroredAt") or ""
     when = f", last brought up to date on {at[:10]} at {at[11:16]} UTC" if len(at) >= 16 else ", not brought up to date yet: Sync does it"
     return f"a mirror of {source}, of {' '.join(sc_db.describe_filter(manifest.get('mirrorFilter') or '').split())}{when}"
@@ -2420,6 +2435,16 @@ def same_folder(first, second):
     return name(first) == name(second)
 
 
+def sc_db_command(arguments):
+    """The command line that runs an sc_db.py command whose output the viewer reads. In a
+    clone, the console's Python runs sc_db.py, unbuffered so that each line comes as it is
+    printed. The release has no Python to start: its own program runs the command, as
+    db_viewer sc-db <command> (ROADMAP 4.52)."""
+    if sc_db.FROZEN:
+        return [sys.executable, "sc-db"] + arguments
+    return [str(console_python()), "-u", str(SC_DB)] + arguments
+
+
 def console_python():
     """The Python that runs sc_db.py for a movie, whose output the viewer reads: this one, or
     the python.exe beside it under pythonw, as the launcher starts the viewer."""
@@ -2462,10 +2487,38 @@ def main():
         opened, note = viewer.next_store or (None, None)
 
 
+def release_start():
+    """What the release does before its first window (ROADMAP 4.52). It keeps every file it
+    writes in its data folder, so it first checks that it can write there. Then it gives
+    matplotlib a folder there for its settings and its font cache. The code PyInstaller runs
+    at the start gives matplotlib a new temporary folder each time, where it would build its
+    font cache again at every start, which takes seconds."""
+    try:
+        sc_db.DATA.mkdir(exist_ok=True)
+        probe = sc_db.DATA / "writable"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as error:
+        raise SystemExit(f"This release of the database viewer keeps every file it writes in its data folder, {sc_db.DATA}, and it "
+                         f"cannot write there ({error.strerror}). Move the release's folder to one you can write to, such as your "
+                         "Documents or Downloads folder.")
+    os.environ["MPLCONFIGDIR"] = str(sc_db.DATA / "matplotlib")
+
+
 if __name__ == "__main__":
-    if sys.stdout is None or sys.stderr is None:  # started by pythonw, as the launcher starts it: no console
+    if sc_db.FROZEN and sys.argv[1:2] == ["sc-db"]:
+        # An sc_db.py command, which the release's program runs for the viewer (sc_db_command).
+        # The viewer reads its output from a pipe, in UTF-8 and line by line as it comes.
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None:
+                stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        sc_db.main(sys.argv[2:])
+        sys.exit()
+    if sys.stdout is None or sys.stderr is None:  # started by pythonw, as the launcher starts it, or as the release: no console
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
     try:
+        if sc_db.FROZEN:
+            release_start()
         sc_db.bootstrap(script=__file__, modules=("matplotlib",))
         sc_db.redacted(main)
     except SystemExit as stop:

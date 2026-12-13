@@ -1,0 +1,46 @@
+{
+ "store": 2,
+ "tables": {
+  "squish_cancels": [
+   {
+    "path": "squish_cancels/pyramid=84/corner=3/edge=x/trackPlatformContact=false/part-20261213-053322-394dc069.parquet",
+    "rows": 199,
+    "bytes": 36659,
+    "runs": [
+     "20261213-053322-394dc069"
+    ]
+   }
+  ],
+  "runs": [
+   {
+    "path": "runs/part-20261213-053322-394dc069.parquet",
+    "rows": 1,
+    "bytes": 10132,
+    "runs": [
+     "20261213-053322-394dc069"
+    ]
+   }
+  ],
+  "inputs": [
+   {
+    "path": "inputs/part-20261213-053322-394dc069.parquet",
+    "rows": 118,
+    "bytes": 3857,
+    "runs": [
+     "20261213-053322-394dc069"
+    ]
+   }
+  ],
+  "bully_pushes": [
+   {
+    "path": "bully_pushes.parquet",
+    "rows": 106496,
+    "bytes": 48983,
+    "runs": []
+   }
+  ]
+ },
+ "retracted": [],
+ "replaced": [],
+ "replacedRows": []
+}

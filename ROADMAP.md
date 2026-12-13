@@ -1464,21 +1464,19 @@ goals are (status as stated by the maintainer, 2026-09-08):
 - [ ] **4.52 The database viewer as a download.** Raised 2026-12-12 by the maintainer:
       official releases of the database viewer that a user downloads and runs without a
       clone, doing everything the viewer does now, with as little to install and set up
-      as possible. Decided the same day (the maintainer): the release has no `bitfs-turn`
-      and no game, and in a clone the viewer keeps both. So the release writes a row's
-      movie itself, as `ExportRow` writes it, for every row, and the game does not check
-      it. A run that stored no inputs gives it nothing to write: those movies need a
-      rerun, so a clone. It plays no push. The store keeps each run's source movie, named
-      by its SHA-256. The release is packed by PyInstaller and writes nothing outside its
-      own folder. Each reader types their own read-only key into Key…. Every merge to
-      master builds a release, one job each for Windows, Linux and macOS. Built
-      (2026-12-12): the movie writer in `sc_db.py` with its test in CI on the game, the
-      source movies in the store, and the refusal of a newer store layout. Left: the
-      release itself, its workflow and README.md.
-      *Open:* signing on Windows and on macOS, and whether Intel Macs get a pack. The
-      detail has a suggestion for each.
-      *Done when:* a release on GitHub starts with nothing installed on Windows, Linux and
-      macOS, opens the store on R2 with a reader's key and a mirror without one, writes
+      as possible. Decided (the maintainer, 2026-12-12 and 13): the release has no
+      `bitfs-turn` and no game, so it writes every row's movie itself, unchecked, and
+      plays no push; a run that stored no inputs needs a clone. The store keeps each
+      run's source movie. PyInstaller packs it, and it writes nothing outside its own
+      folder. Each reader types their own read-only key into Key…. Every merge to master
+      makes a release, for Windows and Linux, not signed; no pack for macOS. Built: the movie
+      writer with its test in CI on the game, the source movies in the store and the
+      refusal of a newer store layout (2026-12-12); the release, its check, its workflow
+      and README.md (2026-12-13), checked on Windows. Left: the workflow's first run,
+      with the first Linux pack, that pack started on a Linux desktop, and a reader's key,
+      not made yet, opened in the release.
+      *Done when:* a release on GitHub starts with nothing installed on Windows and
+      Linux, opens the store on R2 with a reader's key and a mirror without one, writes
       movies of rows and leaves nothing outside its folder; it refuses a store layout
       newer than its own; a test in CI on the game finds its movies the same, byte for
       byte, as `--export-row`'s; and README.md says how to get and start it.
