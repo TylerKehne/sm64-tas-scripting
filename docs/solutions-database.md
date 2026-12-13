@@ -669,7 +669,10 @@ The maintainer's decision, 2026-12-04: either of two builds of the game.
 The two agree on everything compared so far. CI runs bitfs-sbb's build against values
 measured on v0.8.1, and they match: Mario's exact state at frame 3330, and the exact work
 counts of the perf suite's framework workloads, its Tier C (docs/libsm64.md). Ten squish
-cancels' movies made on both builds were the same file ("Built").
+cancels' movies made on both builds were the same file ("Built"). With every pull request
+CI also plays three published squish cancels of runs made on v0.8.1 on bitfs-sbb's
+build, and fails unless each reaches its row's state (`scripts/sc_db_movie_test.py`;
+ROADMAP 4.52).
 
 A run records the build it was made on (`dllSha256`). A reader makes a row's movie on
 their own build, and gets it only if the game reaches the row's state bit for bit. So a
@@ -1055,6 +1058,7 @@ Three things follow from the file being gone:
   runs/                    one row for each published run
   configs/<sha256>.json    each distinct config, once
   handovers/<sha256>.json  the hand-overs a run started from, once each
+  movies/<sha256>.m64      the source movie a run played, once each
   squish_cancels/pyramid=84/corner=3/edge=x/trackPlatformContact=true/part-*.parquet
   bully_pushes.parquet     every push the probe can make: 26 distances, 4096 angles
   inputs/part-*.parquet    the input trees of the runs that store their inputs
@@ -1124,11 +1128,23 @@ A run's hand-overs are kept for every run, as the solutions file the stage read.
 needs them, and anyone can go on from them. Runs that start from the same hand-overs
 share one file.
 
+A run's source movie is kept as well, under `movies/` and named by its SHA-256 (the
+maintainer, 2026-12-12; ROADMAP 4.52). The database viewer's planned release has no clone
+of the repository, and is to begin each row's movie with that file. Runs made from the
+same movie share one file. The 124 runs on R2 on 2026-12-12 all used one movie, published
+before the store kept it, so the first publish of a run made from that movie uploads the
+one file that covers them all.
+
 **The two layouts.** Until 2026-12-12 the squish cancels had a folder for each setup and
 no folders inside it, and their files had the column `trackPlatformContact`: the first
 layout. The folder for each answer is the second. `manifest.json` says which layout a
 store is in, as its `store`: 2 for the second, 1 or nothing for the first. The current
 `sc_db.py` refuses a store or a mirror in the first layout and says to run `migrate`.
+Every command, `migrate` among them, refuses a layout newer than the one it reads. It
+would not know that layout's folders, and a command that writes the manifest would put
+the older number back. It says that a newer `sc_db.py` reads the store, or a newer
+release of the database viewer (ROADMAP 4.52). `mirror --delete` still deletes such a
+mirror.
 `sc_db.py migrate` moves a store, or a mirror given as `--store <its folder>`, from the
 first to the second. It writes each file of the squish cancels again, as one file in the
 folder of each answer its rows have, under the file's own name, with the rows in the same
@@ -1176,11 +1192,15 @@ digits>.parquet`: one for each folder at each sync that added rows to it. The in
 of those rows' runs, in
 `inputs/part-mirror-...parquet`, each cut to the nodes the rows' inputs go through, from
 their last frames up to the root, so a movie is made from the mirror alone. The store's
-files of the runs table and the table of pushes, whole: they are small. `schema.json`, and
-the configs of the runs it has rows of. Not the runs' hand-overs: a push (`m64 --push`) and
-a rerun read a run's hand-overs from the store the first time they need them, and keep
-them in the mirror. A movie of a row whose run stores its inputs needs neither. A run's
-hand-overs were 1.6 MB on 2026-12-09, and a mirror of R2 with 706 squish cancels of 25
+files of the runs table and the table of pushes, whole: they are small. `schema.json`, the
+configs of the runs it has rows of, and their source movies, which the database viewer's
+planned release is to begin its movies with (ROADMAP 4.52). A sync fetches any source
+movie of the mirror's runs that the mirror lacks, so a mirror made before the store kept
+them gets them at its next sync. When the store has no copy of one yet, the sync says so.
+Not the runs' hand-overs: a push (`m64 --push`) and a rerun read a run's hand-overs from
+the store the first time they need them, and keep them in the mirror. A movie of a row
+whose run stores its inputs needs neither. A run's hand-overs were 1.6 MB on 2026-12-09,
+and a mirror of R2 with 706 squish cancels of 25
 runs was 40 MB with them and 0.56 MB without. Making movies is a common workflow, and it
 has to be fast (the maintainer, 2026-12-09). Measured that day on a row of that mirror,
 the same movie byte for byte: 0.50 s from the mirror and 2.9 s from R2. The first push
@@ -1628,6 +1648,9 @@ rows, since `publish` leaves out duplicates ("Duplicates").
    always when the price after is over the maintainer's figure ("No cap on the bill").
    Then it uploads the files, each where there is none of its name, and adds them to the
    manifest, which it writes only if nobody changed it since it read it ("The store").
+   Among them are the run's config, its hand-overs and its source movie, each named by its
+   SHA-256, uploaded only when the store has no file of that name. The movie is the file
+   committed under its path at the run's commit.
 5. It removes the run's solutions file, which the store now has all of, unless the inputs
    were not stored ("No second copy of a published run").
 
