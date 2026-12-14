@@ -3607,5 +3607,7 @@ of a sweep's run.
   ranges of `normX` to `normZ` at offset 0 those of `pyraNormX` to `pyraNormZ` and at
   offset 1 those of `probeNormX` and `probeNormZ`, and the six columns last in the table
   with the point given, also in the query's form that joins the runs. And the time of a
-  Run with them (docs/viewers.md, "What it costs").
+  Run with them (docs/viewers.md, "What it costs"). The test first ran in CI on
+  2026-12-14, in pull request #137, and passed in both Windows jobs, whose `dllcheck` was
+  built with MSVC and with clang-cl.
 - Not run: the store on R2, and Linux.

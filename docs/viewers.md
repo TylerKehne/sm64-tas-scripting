@@ -1992,9 +1992,11 @@ measured against these tables.
   by a script that drove the store window in a clone made to act as the release: the
   line for each answer of the look (a newer release, the latest, GitHub out of reach, a
   pack made outside the workflow), Update up to the closed window with the new release
-  ready, and Move to the new layout on a mirror in the first layout. Until CI runs these
-  checks, no update has run on Linux. None has run from one real release to the next
-  either (ROADMAP 4.52).
+  ready, and Move to the new layout on a mirror in the first layout. The release
+  workflow, started by hand four times on 2026-12-14, ran the update test and the smoke
+  test on both systems. All passed but the first run's Linux smoke test, which failed
+  after the update had worked (ROADMAP 4.52, "The update"). On Linux the update has run
+  only in those runs. None has run from one real release to the next.
 
 ## The maintainer's decisions
 
