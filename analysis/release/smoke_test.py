@@ -248,6 +248,15 @@ def titled(title):
     return pairs
 
 
+def running_program(process):
+    """The program a Linux process runs, from /proc, or None for a process whose program
+    Linux does not show to this user, such as one of root's, or that has ended."""
+    try:
+        return os.readlink(f"/proc/{process}/exe")
+    except OSError:
+        return None
+
+
 def files_by_hash(folder, inside_data):
     """The SHA-256 of each file of the release's folder: of its own files, those outside data/,
     or of the reader's in data/, the settings and the mirrors."""
@@ -315,7 +324,7 @@ def update(release, folder, pack, work):
             # close the window, and Tk does not say which process a window is.
             program = str(release.program.resolve())
             processes = [int(entry.name) for entry in Path("/proc").iterdir() if entry.name.isdigit()
-                         and os.path.realpath(f"/proc/{entry.name}/exe") == program]
+                         and running_program(entry.name) == program]
             if not processes:
                 fail(f"no process runs {program}, though its store window is open")
             for process in processes:
