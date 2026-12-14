@@ -2328,9 +2328,9 @@ its movies without the game ("The database viewer as a download").
 
 The database viewer also comes ready to run, for a reader who has no clone of the
 repository (ROADMAP 4.52). It is the same program, packed with its own Python and the
-packages it needs, so nothing has to be installed. Every merge to master makes a release
-of it on GitHub, `db-viewer-<commit>`, with a pack for Windows and a pack for Linux, each
-with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
+packages it needs, so nothing has to be installed. A merge to master that changes the
+viewer makes a release of it on GitHub, `db-viewer-<commit>`, with a pack for Windows and
+a pack for Linux, each with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
 2026-12-13). These links always download the newest packs:
 
 - Windows, 64-bit Windows 10 or 11:
@@ -2353,8 +2353,34 @@ does not ask again for that copy.
 and it writes nothing anywhere else (the maintainer, 2026-12-12): its settings, the key
 file, the mirrors that New mirror… makes unless you name another folder, matplotlib's font
 cache and its temporary files. The movies go into the folder you choose for them. To
-remove it, delete its folder. To update it, unpack a newer pack over the old one: the pack
-has no `data` folder, so your settings, your key and your mirrors stay.
+remove it, delete its folder.
+
+**Updating it.** The line at the bottom of the store window says which release this is.
+Each time the viewer starts, it asks GitHub for one small file, the latest release's
+version file, and the line then says whether a newer release is out. When one is, an
+Update button appears beside the line. Update downloads the newer pack into `data/update`,
+checks its SHA-256 and unpacks it there. Then the viewer closes, a small window says what
+is being done while the new release takes the old one's place, and the viewer starts
+again. The `data` folder stays as it was, with your settings, your key and your mirrors,
+and so do files of your own in the release's folder. The old release's files are removed.
+If one of them cannot be replaced, for instance because another window of the viewer is
+still open, the old release is put back as it was, and the small window says why. While
+it runs, an update needs room on the disk for two more copies of the release: about 430
+MB on Windows and 540 MB on Linux, which the viewer frees as it starts again. `db_viewer update` does the
+same from a command line, and `db_viewer update --check` only says whether a newer release
+is out. Only a release from GitHub looks for a newer one: a pack you make yourself does
+not, since an update would replace it.
+
+A newer release may read the store in a newer layout of its folders. It then refuses a
+mirror that an older release made, and the store window's Move to the new layout button
+moves the mirror into the new layout.
+
+The first release, `db-viewer-e94f349…`, has no Update button, and is updated by hand,
+once. Close the viewer and delete everything in its `db-viewer` folder except `data`.
+Then unpack the new pack into the folder that holds `db-viewer`, so that the new files go
+into that same `db-viewer` folder: on Windows, choose that folder in Extract All, in place
+of the new folder it offers. Keep the `data` folder where it is: the settings name the
+mirrors by their place on the disk. From then on the release updates itself.
 
 **The store on R2.** The store window starts with the store on R2, which needs a key.
 Ask the maintainer for a read-only key of your own (the maintainer, 2026-12-12). Then
@@ -2378,26 +2404,45 @@ from it, and it plays no bully push: both need the game, so a clone of the repos
 Its window does everything the database viewer's does, and it runs `sc_db.py`'s commands
 for it as programs of its own, `db_viewer sc-db <command>`.
 
-**How it is made.** `.github/workflows/db-viewer-release.yml` makes the release on every
-push to master. One job for each system packs it on a runner of that system:
-`analysis/release/build.py` runs PyInstaller in its one-folder mode, and packs DuckDB's
-extension for `r2://` beside the program. Then the job checks the pack
+**How it is made.** `.github/workflows/db-viewer-release.yml` packs and checks the
+release on every push to master. One job for each system packs it on a runner of that
+system: `analysis/release/build.py` runs PyInstaller in its one-folder mode, with the
+packages `analysis/release/requirements.txt` pins, and packs DuckDB's extension for
+`r2://` beside the program. Then the job checks the pack
 (`analysis/release/smoke_test.py`). The pack, unpacked, opens a small store,
 `tasfw-tests/data/sc_db_store`, makes a mirror of it and makes three of its rows' movies,
 which must be the files `bitfs-turn --export-row` wrote for them and checked on the game.
-It refuses a push, asks R2 with a key of made-up values, and opens its window. All the
-while the temporary folder, the home folder and the user's settings folders are empty
-folders of the check's own, and they must still be empty at the end. Once both packs have
-passed, the last job publishes the release and marks it as the repository's latest. The
-official build's releases are not marked so, which keeps the links above on the viewer.
-Started by hand, the workflow packs and checks, and publishes nothing. To make a pack on
-your own machine, in a Python of 3.11 or later:
+It refuses a push, asks R2 with a key of made-up values, and opens its window. It asks
+GitHub for the latest release's version file. Then the check makes it look older and
+updates it, from the pack itself served as the latest release on the runner, and opens
+the updated viewer's window. All the while the temporary folder, the home folder and the
+user's settings folders are empty folders of the check's own, and they must still be
+empty at the end.
+
+Once both packs have passed, the last job compares them with the latest release's packs,
+and publishes a release only when they differ (the maintainer, 2026-12-14). A pack made
+from the same files is the same, byte for byte: the same viewer, packages, Python and
+PyInstaller, and on Linux the same system libraries, which PyInstaller packs for Python
+and Tk. So a merge that changes none of them, such as one to the C++ alone, makes no
+release, and no reader is offered an update that changes nothing. The packages are pinned
+for that: with version ranges, the new versions of boto3 and botocore alone, 20 of each in
+the 30 days to 2026-12-14, would change almost every pack. A newer Python 3.12 on the
+runners, or newer libraries on the Linux one, changes the packs too, and makes a release
+that brings them to the readers. Only the run of master's newest commit publishes, so two
+runs that end out of order never make an older commit the latest. The release is marked
+as the repository's latest. The official build's releases are not marked so, which keeps
+the links above on the viewer. Started by hand, the workflow packs and checks, and
+publishes nothing. To make a pack on your own machine, use a new virtual environment of
+Python 3.11 or later (the workflow's is 3.12): PyInstaller packs any other package it
+finds there that the viewer's code can import.
 
 ```
-python -m pip install -r scripts/sc_db_requirements.txt pyinstaller==6.22.3
+python -m pip install --no-deps -r analysis/release/requirements.txt
 python analysis/release/build.py
 python analysis/release/smoke_test.py build/db-viewer-release/db-viewer-windows.zip
 ```
 
 On Linux the pack is `db-viewer-linux.tar.gz`, and the check needs `xvfb-run -a` before
-`python` and xdotool, to find the window.
+`python` and xdotool, to find the window. The update has a quicker test of its own, on
+small folders and with no pack, which CI runs on every pull request:
+`python analysis/release/update_test.py`.

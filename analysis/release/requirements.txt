@@ -1,0 +1,37 @@
+# The packages the database viewer's release is packed with, each at an exact version, with
+# PyInstaller and what it needs (ROADMAP 4.52; README.md, "The database viewer as a download").
+#
+# The release workflow installs this list with --no-deps and then runs pip check, so a package
+# that one of these needs and the list lacks fails the workflow, and nothing comes in unpinned.
+# The pins are what make "nothing changed" possible: the workflow publishes a release only when
+# the pack differs from the latest release's, and with version ranges boto3 and botocore alone
+# would make every pack differ (20 new versions each in the 30 days to 2026-12-14).
+#
+# A pack changes when this list does. To take newer packages, change a version here, and the
+# packages it needs if pip check asks for them; the next push to master packs and checks them,
+# and releases the pack if it differs. scripts/sc_db_requirements.txt, the clone's own list,
+# keeps its ranges. pyarrow is left out: only publish uses it, and the release excludes it.
+altgraph==0.17.5
+boto3==1.44.23
+botocore==1.44.23
+certifi==2026.11.20
+contourpy==1.4.0
+cycler==0.12.1
+duckdb==2.0.1
+fonttools==4.69.1
+jmespath==1.1.0
+kiwisolver==1.5.1
+matplotlib==3.11.2
+numpy==2.5.5
+packaging==26.4
+pefile==2024.8.26 ; sys_platform == "win32"
+pillow==13.0.0
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pyparsing==3.3.3
+python-dateutil==2.9.0.post0
+pywin32-ctypes==0.2.3 ; sys_platform == "win32"
+s3transfer==0.19.3
+setuptools==84.2.1
+six==1.17.0
+urllib3==2.8.0

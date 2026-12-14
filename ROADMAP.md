@@ -1469,16 +1469,22 @@ goals are (status as stated by the maintainer, 2026-09-08):
       plays no push; a run that stored no inputs needs a clone. The store keeps each
       run's source movie. PyInstaller packs it, and it writes nothing outside its own
       folder. Each reader types their own read-only key into Key…. Every merge to master
-      makes a release, for Windows and Linux, not signed; no pack for macOS. Built: the movie
+      makes a release, for Windows and Linux, not signed; no pack for macOS. It is
+      published only when its packs changed (2026-12-14). Built: the movie
       writer with its test in CI on the game, the source movies in the store and the
       refusal of a newer store layout (2026-12-12); the release, its check, its workflow
-      and README.md (2026-12-13), checked on Windows. Left: the workflow's first run,
+      and README.md (2026-12-13), checked on Windows; the update (2026-12-14): a look for
+      a newer release at each start, Update in the store window, which keeps the `data`
+      folder, Move to the new layout for a mirror, and pinned packages, checked on
+      Windows. Left: the workflow's first run,
       with the first Linux pack, that pack started on a Linux desktop, and a reader's key,
-      not made yet, opened in the release.
+      not made yet, opened in the release; the update's first runs in CI, on Linux among
+      them, and an update between two real releases.
       *Done when:* a release on GitHub starts with nothing installed on Windows and
       Linux, opens the store on R2 with a reader's key and a mirror without one, writes
       movies of rows and leaves nothing outside its folder; it refuses a store layout
-      newer than its own; a test in CI on the game finds its movies the same, byte for
+      newer than its own; it updates itself to a newer release and keeps its `data`
+      folder; a test in CI on the game finds its movies the same, byte for
       byte, as `--export-row`'s; and README.md says how to get and start it.
       [Detail](docs/roadmap/4.52-db-viewer-release.md).
 

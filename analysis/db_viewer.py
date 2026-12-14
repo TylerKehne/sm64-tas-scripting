@@ -25,7 +25,10 @@ commands itself, as db_viewer sc-db <command>, since it has no Python to start. 
 it writes goes into the data folder beside its program: the settings, the key file, the
 mirrors New mirror... makes unless told another folder, matplotlib's font cache and the
 temporary files (release_start; analysis/release/runtime_hook.py). It has no bitfs-turn
-and no game, so it writes a row's movie itself, unchecked, and plays no push.
+and no game, so it writes a row's movie itself, unchecked, and plays no push. Its store
+window says which release it is and whether a newer one is out, and Update puts the newer
+one in its place, keeping the data folder (analysis/viewer_update.py); db_viewer update
+does the same from a command line.
 
 The store line at the top names the store, and for a mirror the store it copies, its filter
 and when it was last brought up to date. Change... opens the store window: this machine's
@@ -145,6 +148,7 @@ MIRRORS = (sc_db.DATA if sc_db.FROZEN else HERE) / "mirrors"  # where New mirror
 
 from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, ArrowSource, FilterPanel, format_number, number,  # noqa: E402
                            redraw_when_resized, set_equal_scale)
+import viewer_update  # noqa: E402  (the release's update: its top imports the standard library only)
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
@@ -1101,6 +1105,7 @@ class DbViewer:
         self.stopping = False
         self.folder = None
         self.next_store = None  # what the store window opened, for the window that follows this one, and its note
+        self.update = None  # the new release's folder, when the store window's Update fetched one: main puts it in place
         self.sync_command = None  # the Sync running, an ScDbCommand
         self.sync_lines = []  # what it has printed
         self.mirror_dialog = None  # the New mirror... window, while it is open
@@ -1655,9 +1660,10 @@ class DbViewer:
     def change_store(self, location=None):
         """Change...: the store window, and on the store it opens a new window of the viewer in
         this one's place. With a location, the mirror New mirror... made, the store window
-        opens it at once and stays only when it cannot be opened. Not while a query runs,
-        movies are made, or a mirror is made or brought up to date, which would be left
-        running unseen."""
+        opens it at once and stays only when it cannot be opened. When the store window's
+        Update has fetched a newer release, the viewer ends instead, and main puts the new
+        release in place. Not while a query runs, movies are made, or a mirror is made or
+        brought up to date, which would be left running unseen."""
         if self.exporting:
             self.say("Movies are being made: Stop ends them, and then the store can be changed.", error=True)
             return
@@ -1673,9 +1679,12 @@ class DbViewer:
             return
         chosen = StoreDialog(self.root, location or self.store.location, open_now=location is not None, keep=True,
                              current=self.store.location)
-        if chosen.opened is None:
+        if chosen.update is not None:  # the release's Update: the viewer ends, and main puts the new release in place
+            self.update = chosen.update
+        elif chosen.opened is not None:
+            self.next_store = (chosen.opened, chosen.note)
+        else:
             return
-        self.next_store = (chosen.opened, chosen.note)
         self.queries.stop()
         for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):  # the timers, which would fire in the next window
             self.root.after_cancel(job)
@@ -1790,10 +1799,39 @@ STORE_HELP = ("The store the viewer reads: a folder, a mirror made by New mirror
               "this box at the viewer's next start.")
 
 
+class LatestRelease:
+    """The release's look for a newer release (viewer_update.latest), made once a start, on a
+    thread of its own, so that the store window answers meanwhile; every store window of the
+    start reads its answer. take() is None until it has come, then ("found", the latest
+    release's version file or None) or ("failed", why)."""
+
+    def __init__(self):
+        self.thread = None
+        self.answer = None
+
+    def start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._look, daemon=True)
+            self.thread.start()
+
+    def _look(self):
+        try:
+            self.answer = ("found", viewer_update.latest())
+        except viewer_update.UpdateError as error:
+            self.answer = ("failed", str(error))
+
+    def take(self):
+        return self.answer
+
+
+LATEST_RELEASE = LatestRelease()
+
+
 class StoreDialog:
     """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
     whose box takes a location typed in too, what the store in the box is under it, Folder...
-    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), and Key... for a
+    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), Move to the new
+    layout for a mirror in an older layout of the store (ROADMAP 4.52), and Key... for a
     store on R2, which saves the key for its bucket in the key file (KeyDialog; the
     maintainer, 2026-12-12). Open opens the
     store on a thread of its own, so that the window answers meanwhile, and says why when the
@@ -1804,16 +1842,25 @@ class StoreDialog:
     that store at once, for --store and for a mirror just made, and the window then stays
     only when that fails; keep keeps that store for the next start too, as for the mirror.
     current is the store the viewer has open, which Delete mirror refuses. opened is what
-    open_viewed gave, or None when the window was closed."""
+    open_viewed gave, or None when the window was closed.
 
-    def __init__(self, master, location, open_now=False, keep=False, current=None):
+    In the release, a line at the bottom says which release this is and, for a release the
+    release workflow made, whether a newer one is out; then Update downloads it, and the
+    window closes with update the new release's folder, which the viewer puts in place as it
+    ends (viewer_update; ROADMAP 4.52). updated_from is the release this one was updated from,
+    which the line names at the first start after the update."""
+
+    def __init__(self, master, location, open_now=False, keep=False, current=None, updated_from=None):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
         self.opened = None
+        self.update = None  # the new release's folder, once Update has fetched it
         self.note = None  # what the viewer says first: that the choice could not be kept
         self.closed = False
         self.opening = False
+        self.updating = False
+        self.command = None  # the ScDbCommand that moves a mirror to the new layout, while it runs
         self.modal = master is not None  # the viewer takes no clicks or keys while it is open, nor while the key window is
         self.current = current
         self.found = queue.Queue()
@@ -1839,9 +1886,24 @@ class StoreDialog:
         buttons.pack(fill=tk.X, pady=(10, 0))
         self.delete_button = tk.Button(buttons, text="Delete mirror", command=self.delete, state=tk.DISABLED)
         self.delete_button.pack(side=tk.LEFT)
+        self.migrate_button = tk.Button(buttons, text="Move to the new layout", command=self.migrate, state=tk.DISABLED)
+        self.migrate_button.pack(side=tk.LEFT, padx=(6, 0))
         tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
         self.open_button = tk.Button(buttons, text="Open", width=10, command=self.open)
         self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.this = viewer_update.this_version(ROOT) if sc_db.FROZEN else None
+        self.newer = None  # the latest release's version file and its pack for this system, when it is not this release
+        self.updated_from = updated_from
+        if sc_db.FROZEN:
+            release = tk.Frame(frame)
+            release.pack(fill=tk.X, pady=(12, 0))
+            self.update_button = tk.Button(release, text="Update", width=10, command=self.start_update)
+            self.release_line = tk.Label(release, text="", justify=tk.LEFT, anchor="w", wraplength=540, fg="gray25")
+            self.release_line.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            if viewer_update.looks_for_updates(self.this):
+                LATEST_RELEASE.start()
+                self.window.after(50, self.poll_release)
+            self.show_release()
         self.window.bind("<Return>", lambda event: self.open())
         self.window.bind("<Escape>", lambda event: self.close())
         self.location.trace_add("write", lambda *changed: self.describe())
@@ -1890,7 +1952,7 @@ class StoreDialog:
         self.start(location, chosen=True)
 
     def start(self, location, chosen):
-        if self.opening:
+        if self.opening or self.updating or self.command is not None:
             return
         self.opening = True
         self.open_button.config(state=self.tk.DISABLED)
@@ -1924,7 +1986,8 @@ class StoreDialog:
         """What the store in the box is, under it. For a folder it is read from the folder's
         manifest: a mirror, of what and by which filter, or a store of its own. For a store on
         R2 it is whether the key file has a key for the bucket (key_state); nothing is read
-        from R2. Delete mirror is offered for a mirror, Key... for a store on R2."""
+        from R2. Delete mirror is offered for a mirror, Move to the new layout for a mirror in
+        an older layout than the viewer reads, Key... for a store on R2."""
         location = self.location.get().strip()
         bucket = r2_bucket(location)
         manifest = folder_manifest(location)
@@ -1937,6 +2000,7 @@ class StoreDialog:
             text = f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder."
         self.about.config(text=text)
         self.delete_button.config(state=self.tk.NORMAL if about else self.tk.DISABLED)
+        self.migrate_button.config(state=self.tk.NORMAL if older_mirror(manifest) else self.tk.DISABLED)
         self.key_button.config(state=self.tk.NORMAL if bucket else self.tk.DISABLED)
 
     def change_key(self):
@@ -1991,12 +2055,155 @@ class StoreDialog:
         self.show(f"Deleted the mirror at {target.location}: {count:,} files, {size:,} bytes"
                   + ("; the folder stays, since it holds files that are not the mirror's." if stays else "."))
 
+    def migrate(self):
+        """Move to the new layout: moves the mirror in the box to the layout of the store this
+        viewer reads, after asking, by `sc_db.py migrate`, in a process of its own (ScDbCommand),
+        its output on the message line as it comes. A new release that reads a newer layout
+        offers it for the mirrors an older release made. A migration that is stopped leaves the
+        mirror in one layout, the old or the new: migrate writes the manifest that names the
+        layout after the new files (sc_db.py, migrate)."""
+        from tkinter import messagebox
+        location = self.location.get().strip()
+        if self.command is not None or self.updating:
+            return
+        if not older_mirror(folder_manifest(location)):
+            self.show("The box names no mirror in an older layout.", error=True)
+            return
+        if self.current and same_folder(location, self.current):
+            self.show("The viewer has this mirror open. Open another store first.", error=True)
+            return
+        if not messagebox.askyesno("Move the mirror?", f"Move the mirror at {location} to the layout this viewer reads? Each file of "
+                                   "its squish cancels is written again in that layout, and its old files are deleted.",
+                                   parent=self.window):
+            return
+        self.command_lines = []
+        self.command = ScDbCommand(["migrate", "--store", location, "--yes"])
+        for button in (self.open_button, self.migrate_button, self.delete_button):
+            button.config(state=self.tk.DISABLED)
+        self.show(f"Moving the mirror at {location}...")
+        self.window.after(100, self.poll_migrate, location)
+
+    def poll_migrate(self, location):
+        if self.closed:
+            return
+        lines, code = self.command.take()
+        self.command_lines += lines
+        if lines:
+            self.show(lines[-1])
+        if code is None:
+            self.window.after(100, self.poll_migrate, location)
+            return
+        self.command = None
+        self.open_button.config(state=self.tk.NORMAL)
+        self.describe()
+        if code == 0:
+            self.show(f"The mirror at {location} is in the layout this viewer reads: Open opens it.")
+        else:
+            self.show(ScDbCommand.why(self.command_lines) or f"The mirror at {location} was not moved.", error=True)
+
+    def show_release(self):
+        """The line at the bottom of the release's store window: which release this is, and what
+        the look for a newer one found, with Update beside it when a newer one is out."""
+        text = viewer_update.describe(self.this)
+        if self.updated_from:
+            text = f"Updated from {self.updated_from[:7]}. {text}"
+        answer = LATEST_RELEASE.take()
+        self.newer = None
+        if not viewer_update.looks_for_updates(self.this):
+            text += ", so it does not look for a newer release."
+        elif answer is None:
+            text += ". Looking for a newer release..."
+        elif answer[0] == "failed":
+            text += f". It could not look for a newer release: {answer[1]}."
+        else:
+            pack = viewer_update.newer_pack(self.this, answer[1])
+            if pack is None:
+                text += ", the latest." if answer[1] is not None else "."
+            else:
+                self.newer = (answer[1], pack)
+                text += (f". A newer release is out: {str(answer[1].get('commit'))[:7]}, of {str(answer[1].get('made'))[:10]}. "
+                         "Update puts it in this one's place, and keeps the data folder.")
+        self.release_line.config(text=text)
+        if self.newer is not None and not self.update_button.winfo_manager():
+            self.update_button.pack(side=self.tk.RIGHT, padx=(6, 0), before=self.release_line)
+
+    def poll_release(self):
+        if self.closed:
+            return
+        if LATEST_RELEASE.take() is None:
+            self.window.after(100, self.poll_release)
+            return
+        self.show_release()
+
+    def start_update(self):
+        """Update: downloads the newer release into the data folder, after asking, on a thread of
+        its own, with how far it has come on the message line (viewer_update.fetch). Then the
+        window closes, and the viewer puts the new release in place as it ends (main). Cancel, or
+        closing the window, stops the download."""
+        from tkinter import messagebox
+        if self.newer is None or self.updating or self.opening or self.command is not None:
+            return
+        found, pack = self.newer
+        if not messagebox.askyesno("Update the viewer?", f"Download the release {str(found.get('commit'))[:7]}, "
+                                   f"{pack.get('bytes', 0) / 1e6:.0f} MB, and put it in the place of this one, in {ROOT}? The viewer "
+                                   "closes while that is done, and then starts again. The data folder stays as it is: the "
+                                   "settings, the key and the mirrors.", parent=self.window):
+            return
+        self.updating = True
+        for button in (self.open_button, self.update_button, self.migrate_button, self.delete_button):
+            button.config(state=self.tk.DISABLED)
+        self.show("Downloading the new release...")
+        progress = queue.Queue()
+
+        def work():
+            try:
+                staged = viewer_update.fetch(ROOT, found, lambda done, total: progress.put((done, total)), lambda: self.closed)
+                progress.put(("done", staged))
+            except viewer_update.UpdateError as error:
+                progress.put(("failed", str(error)))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.window.after(100, self.poll_update, progress)
+
+    def poll_update(self, progress):
+        if self.closed:
+            return
+        while not progress.empty():
+            first, second = progress.get()
+            if first == "done":
+                self.update = second
+                self.close()
+                return
+            if first == "failed":
+                self.updating = False
+                self.open_button.config(state=self.tk.NORMAL)
+                self.update_button.config(state=self.tk.NORMAL)
+                self.describe()
+                self.show(f"The update stopped: {second}. This release is as it was.", error=True)
+                return
+            if first is None:
+                self.show("Unpacking the new release...")
+            elif second:
+                self.show(f"Downloading the new release: {first / 1e6:.0f} of {second / 1e6:.0f} MB")
+        self.window.after(100, self.poll_update, progress)
+
     def show(self, text, error=False):
         self.message.config(text=text, fg="firebrick" if error else "black")
 
     def close(self):
         self.closed = True
+        if self.command is not None:
+            self.command.stop()  # a mirror whose migration is stopped is left in one layout, the old or the new
+            self.command = None
         self.window.destroy()
+
+
+def older_mirror(manifest):
+    """Whether a folder's manifest is a mirror in an older layout than this viewer reads, which
+    migrate moves: not one made before 2026-12-09, which a filter cannot bring up to date and
+    which has to be made again."""
+    return (manifest is not None and bool(manifest.get("mirrorOf")) and "mirrorRuns" in manifest
+            and manifest.get("store", 1) < sc_db.LAYOUT)
 
 
 # ------------------------------------------------------------------------------ the key window
@@ -2375,8 +2582,8 @@ def describe_mirror(manifest):
         return (f"a mirror of {source} made by an sc_db.py from before 2026-12-09, which Sync cannot bring up to date: delete it "
                 "in the store window (Change...) and make it again with New mirror...")
     if manifest.get("store", 1) < sc_db.LAYOUT:
-        return (f"a mirror of {source} in the first layout of the squish cancels' folders, which the viewer does not read. "
-                "sc_db.py migrate --store <the mirror's folder> moves it to the new layout")
+        return (f"a mirror of {source} in an older layout of the squish cancels' folders, which the viewer does not read: Move to "
+                "the new layout, in the store window, moves it")
     if manifest.get("store", 1) > sc_db.LAYOUT:
         return (f"a mirror of {source} in a newer layout than this viewer reads (layout {manifest['store']}, where this viewer reads "
                 f"layout {sc_db.LAYOUT}), which a newer " + ("release of the viewer reads" if sc_db.FROZEN else "viewer reads: git pull"))
@@ -2475,16 +2682,22 @@ def main():
                                         f"names, else {sc_db.DEFAULT_STORE}")
     parser.add_argument("--exe", help="bitfs-turn, for the movies (default: build/Release/out's)")
     parser.add_argument("--config", help="bitfs-turn's config, for its game DLL (default: the one beside the executable)")
+    parser.add_argument("--updated-from", help=argparse.SUPPRESS)  # the release's own, from the update that started it (viewer_update)
     args = parser.parse_args()
     exe = Path(args.exe).resolve() if args.exe else None
     config = Path(args.config).resolve() if args.config else None
     location = args.store or sc_db.read_settings().get("viewerStore") or os.environ.get("SC_DB_STORE") or sc_db.DEFAULT_STORE
-    first = StoreDialog(None, location, open_now=bool(args.store))
-    opened, note = first.opened, first.note
+    first = StoreDialog(None, location, open_now=bool(args.store), updated_from=args.updated_from)
+    opened, note, update = first.opened, first.note, first.update
     while opened is not None:
         viewer = DbViewer(*opened, exe, config, note=note)
         viewer.run_window()
         opened, note = viewer.next_store or (None, None)
+        update = viewer.update
+    if update is not None:
+        # The release's Update has the new release in the data folder: its program puts it in
+        # this one's place once this process has ended (viewer_update).
+        viewer_update.start_install(ROOT, update, (viewer_update.this_version(ROOT) or {}).get("commit"))
 
 
 def release_start():
@@ -2503,16 +2716,28 @@ def release_start():
                          f"cannot write there ({error.strerror}). Move the release's folder to one you can write to, such as your "
                          "Documents or Downloads folder.")
     os.environ["MPLCONFIGDIR"] = str(sc_db.DATA / "matplotlib")
+    viewer_update.clean(ROOT)  # what an update left in data/update/
 
 
 if __name__ == "__main__":
-    if sc_db.FROZEN and sys.argv[1:2] == ["sc-db"]:
-        # An sc_db.py command, which the release's program runs for the viewer (sc_db_command).
-        # The viewer reads its output from a pipe, in UTF-8 and line by line as it comes.
+    if sc_db.FROZEN and sys.argv[1:2] == ["update-install"]:
+        # The new release's program, started by an Update from data/update/: it puts the new
+        # release in place once the viewer has ended, and starts it (viewer_update).
+        viewer_update.install_main(sys.argv[2:])
+        sys.exit()
+    if sys.argv[1:2] == ["update"] and not sc_db.FROZEN:
+        raise SystemExit("db_viewer update is the release's: in a clone, git pull brings the viewer up to date")
+    if sc_db.FROZEN and sys.argv[1:2] in (["sc-db"], ["update"]):
+        # An sc_db.py command, which the release's program runs for the viewer (sc_db_command),
+        # or db_viewer update. The viewer reads a command's output from a pipe, in UTF-8 and
+        # line by line as it comes.
         for stream in (sys.stdout, sys.stderr):
             if stream is not None:
                 stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-        sc_db.main(sys.argv[2:])
+        if sys.argv[1] == "sc-db":
+            sc_db.main(sys.argv[2:])
+        else:
+            viewer_update.command_line(ROOT, sys.argv[2:])
         sys.exit()
     if sys.stdout is None or sys.stderr is None:  # started by pythonw, as the launcher starts it, or as the release: no console
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")

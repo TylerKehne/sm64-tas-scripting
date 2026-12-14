@@ -5,7 +5,9 @@
 # DWARF table), checks the copied decomp files against their pinned upstream revision on
 # one Linux job (scripts/decomp_diff.py, docs/decomp.md) and the action-name header generated
 # from them (scripts/action_names.py --check), checks on that job that the documentation
-# review hook fires when it should (.claude/hooks/doc-review-test.py), and runs every Tier A
+# review hook fires when it should (.claude/hooks/doc-review-test.py), checks on one Windows
+# and one Linux job that the database viewer's release updates itself, on small folders with
+# no pack (analysis/release/update_test.py, ROADMAP 4.52), and runs every Tier A
 # benchmark briefly to prove the perf binary executes. Benchmark timings from CI runners are not
 # gated; the gate is the local
 # perf.ps1 comparison against a committed baseline.
@@ -182,6 +184,14 @@ jobs:
           $py -c "import json; json.dump({'csv': 'tasfw-tests/data/scattershot_sample.csv', 'title': 'ci', 'finished': True, 'rows': 600, 'categorical': ['MarioAction']}, open('ci.visualizer.json', 'w'))"
           TASFW_VISUALIZER_HEADLESS=1 $py analysis/visualizer.py ci.visualizer.json
           test -s ci.visualizer.summary.json && test -s ci.visualizer.png
+
+      - name: The database viewer's release updates itself (analysis/release/update_test.py, ROADMAP 4.52)
+        if: matrix.name == 'windows-msvc' || matrix.name == 'ubuntu-24.04-gcc'
+        shell: bash
+        run: |
+          py=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then py=python; fi
+          $py analysis/release/update_test.py
 
       - name: Decomp pin (the copied sm64 headers against n64decomp/sm64 at their pinned commits)
         if: matrix.name == 'ubuntu-24.04-gcc'

@@ -554,7 +554,8 @@ release is packed with, and downloads none (`duckdb_connect` in `sc_db.py`). Whe
 release cannot write its `data` folder, as in Program Files, it says so in a message box
 and stops. Until the box is closed, the system's temporary folder holds one folder of
 the release's. The code PyInstaller runs at the start makes it for matplotlib, before
-the app's code runs, and removes it when the app ends.
+the app's code runs, and removes it when the app ends. The release looks for a newer
+release at each start and updates itself from its store window (below).
 
 ### The store window
 
@@ -583,8 +584,9 @@ or that there is no key file yet or that it cannot be read. It never shows a val
 key, and it reads nothing from R2. A mirror made before 2026-12-09 is named as one that
 Sync cannot bring up to date, to be deleted and made again. A later mirror made before
 2026-12-12 is in the first layout of the store's folders: the line names it as one the
-viewer does not read, with the command that moves it, `sc_db.py migrate`
-(docs/solutions-database.md, "The store"), and Open refuses it with the same command.
+viewer does not read, which Move to the new layout moves (below). Open refuses it, and
+names the command that moves it, `sc_db.py migrate` (docs/solutions-database.md, "The
+store"), or in the release that button.
 A mirror in a layout newer than the viewer reads is named as one that a newer viewer
 reads (`git pull`), and Open refuses it. Delete mirror still deletes it.
 Delete mirror, at the left of the buttons, is
@@ -596,12 +598,40 @@ loses too. The store it copies is not touched. It refuses the mirror the viewer 
 whose files the viewer reads, and a delete that cannot remove a file, as when another
 program has it open, says so and leaves a mirror that can be deleted again.
 
+Move to the new layout, beside Delete mirror, is greyed unless the box names a mirror in
+an older layout of the store's folders than the viewer reads (ROADMAP 4.52). It asks
+first, then moves the mirror as `sc_db.py migrate` does, in a process of its own, and
+shows on the message line what that prints: every file of the mirror's squish cancels is
+written again in the new layout. It refuses the mirror the viewer has open. A move that
+is stopped, as by closing the window, leaves the mirror in one layout, the old or the
+new: the manifest that names the layout is written after the new files. A mirror made
+before 2026-12-09 is not offered it, since it is deleted and made again (above). In a
+clone the button serves the mirrors in the first layout. In the release it serves the
+mirrors an older release made, once an update brings a release that reads a newer
+layout.
+
 Key…, beside Folder…, is greyed unless the box names a store on R2 (the maintainer,
 2026-12-12). It opens the key window for that store's bucket (below). Once a key is
 saved, the grey line says the key file has one, and the message says where it was saved.
 When the viewer has a store of that bucket open, the message adds that the open store
 keeps the key it was opened with until it is opened again: the viewer's connections to
 the store were made with that key, and keep it.
+
+In the release, a line at the bottom of the window says which release this is: its commit
+and the day it was made, from the `version.json` beside its program (the maintainer,
+2026-12-14; ROADMAP 4.52). A release from the release workflow then looks for a newer
+release once each time it starts, on a thread of its own: it reads the latest release's
+version file on GitHub. The line then says one of three things. This is the latest
+release; or a newer one is out, with its commit and its day, and an Update button appears
+beside the line; or the look failed, and why. A pack made outside the workflow says that
+it does not look. Update asks
+first, with the size of the download. It downloads the pack into `data/update/` and checks
+it, with its progress on the message line. Then the store window and the viewer close, and
+the new release's program puts the new release in this one's place and starts the viewer
+again (`analysis/viewer_update.py`). A download that fails says why, and this release stays
+as it was. Closing the window stops a download. After an update, the line in the first
+store window says which release this one was updated from. While Update or Move to the
+new layout runs, Open does nothing.
 
 ### The key window
 
@@ -1648,6 +1678,19 @@ measured against these tables.
   under the box then said so, and the message said where. Opened from a window standing in
   for the viewer, the store window took the clicks and keys again once the key window had
   closed, after Cancel and after a save.
+- **The update** (2026-12-14) is checked in CI. `analysis/release/update_test.py` works
+  on small folders, with made-up releases served from the machine: the look for a newer
+  release, the download and its check, the swap that keeps the reader's files and the
+  `data` folder, a swap that fails and is put back, and the cleanup at the next start.
+  PR CI runs it on Windows and Linux, and the release workflow runs it before it packs.
+  The smoke test updates each pack from the pack itself, served as a newer release, and
+  opens the updated viewer's window. Checked by hand on Windows the same day, not in CI,
+  by a script that drove the store window in a clone made to act as the release: the
+  line for each answer of the look (a newer release, the latest, GitHub out of reach, a
+  pack made outside the workflow), Update up to the closed window with the new release
+  ready, and Move to the new layout on a mirror in the first layout. Until CI runs these
+  checks, no update has run on Linux. None has run from one real release to the next
+  either (ROADMAP 4.52).
 
 ## The maintainer's decisions
 
@@ -1686,3 +1729,4 @@ measured against these tables.
 | 2026-12-12 | Key… in the store window saves the key for the bucket of the store in its box, in the user's key file. It first reads the bucket with the key, and saves the key only if R2 takes it: a wrong value is said in the window, and nothing is saved. The boxes start empty, and a key saved before is never shown. |
 | 2026-12-12 | The database viewer has a release for a reader without a clone (ROADMAP 4.52): packed by PyInstaller, with every file it writes in the `data` folder beside it and nothing anywhere else. It has no `bitfs-turn` and no game, so it writes every row's movie itself, unchecked, and plays no push. Each reader types their own read-only key into Key…. |
 | 2026-12-13 | The release is made for Windows and Linux, and not signed: README.md says what to click past Windows' warning. There is no pack for macOS. |
+| 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |

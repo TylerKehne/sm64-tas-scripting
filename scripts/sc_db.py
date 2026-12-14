@@ -1018,9 +1018,14 @@ def refuse_other_layout(manifest, location):
     number is of the first."""
     refuse_newer_layout(manifest, location)
     if manifest.get("store", 1) < LAYOUT:
-        refuse(f"{location} is in the first layout of the squish cancels' folders, a folder for each setup, which this sc_db.py "
+        # The release has no sc_db.py to run: Move to the new layout, in its store window, runs
+        # migrate on a mirror (ROADMAP 4.52).
+        this = "this release of the database viewer" if FROZEN else "this sc_db.py"
+        move = ("Move to the new layout, in the store window, moves a mirror to the new layout" if FROZEN else
+                f"sc_db.py migrate --store {quoted_folder(location)} moves it to the new layout")
+        refuse(f"{location} is in the first layout of the squish cancels' folders, a folder for each setup, which {this} "
                f"does not read: since 2026-12-12 each setup's folder has a folder for each answer on the track platform. "
-               f"sc_db.py migrate --store {quoted_folder(location)} moves it to the new layout (docs/solutions-database.md, \"The store\")")
+               f"{move} (docs/solutions-database.md, \"The store\")")
 
 
 def open_store(location=None):
