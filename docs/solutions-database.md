@@ -2148,7 +2148,8 @@ spec of this app and of the viewer, and of the code they share.
   only the frames on which some row that the rest of the filter passes has a normal.
 - The panel writes the query into the box: a `WHERE` with a condition for each filter.
   The query can be edited, or written from scratch, and Run sends it. While the box holds
-  a query the panel did not write, the panel says so, until it is reset.
+  a query the panel did not write, the panel says so, until Apply puts the panel's query
+  back. Reset puts the filters and the query back as they are at start (2026-12-14).
 - Nothing is queried before Run is pressed, except what the reader asks of the plot: a
   click on an arrow lists its rows, and a switch of the Arrows buttons runs the query of
   the result on the plot again with the new columns (the maintainer, 2026-12-08). Over R2

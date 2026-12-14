@@ -107,7 +107,11 @@ its run's config, JOIN (SELECT run, config FROM runs) USING (run), and has the s
 conditions in its WHERE. A mirror's filter has to be a condition, so New mirror... is given
 the same filter as run IN (SELECT run FROM runs WHERE ...). It writes the query into the
 box. The query can be edited, or written from scratch, and Run sends it; nothing is queried
-before. Run on the panel's own query also counts the panel's values and ranges: a column's
+before. While the box holds a query of the reader's own, the panel says so, and Apply, beside
+Clear all, puts the panel's query back. Reset, beside Run, puts the panel, the partition
+section and the box back as at every start: no filter, the section's boxes checked as at start,
+frame offset 1 and no point, and the query those write (the maintainer, 2026-12-14). Run on the
+panel's own query also counts the panel's values and ranges: a column's
 values over the rows that pass every filter but its own, and its range over the rows that
 pass the whole filter; for the push columns, over the pushes that pass, of those rows.
 
@@ -268,7 +272,7 @@ FRAME_SETS_MATCH = ("EXISTS (SELECT 1 FROM frame_sets WHERE frame_sets.passes AN
                     "AND frame_sets.pyraNormZ = squish_cancels.pyraNormZ "
                     "AND frame_sets.departure = squish_cancels.departureFrame - squish_cancels.squishFrame)")
 OWN_QUERY = ("The query box holds a query of your own, so the panel's filters are not in it, and Run does not "
-             "count the panel's values. Reset puts the panel's query back.")
+             "count the panel's values. Apply puts the panel's query back.")
 
 
 def literal(value):
@@ -414,8 +418,7 @@ class StoreData:
     def __init__(self, columns, names):
         columns = [column for column in columns if column[0] not in PARTITION_VALUES]
         columns += [(name, "INTEGER" if name == "frameOffset" else "FLOAT", False) for name in (*FRAME_PARAMETERS, *FRAME_COLUMNS)]
-        self.partition = {column: set(values) for column, values in PARTITION_START.items()}  # the values the section has checked
-        self.parameters = dict(FRAME_PARAMETERS)  # the frame offset and the point that the filters on FRAME_COLUMNS use
+        self.reset()  # the filter, the partition section's values and the parameters, as at every start
         # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the pyramid on a
         # frame's, its parameters among them, then the settings
         self.columns = columns
@@ -425,7 +428,6 @@ class StoreData:
         self.settings = {}  # a config setting's name -> its value in a run's config as SQL (setting_sql), from the first Run on
         self.searched = set()  # the settings with a box for text they contain (setting_form), which the panel shows so
         self.names = names  # schema.json's: column -> {value: its name}, for the numbered kinds
-        self.filter = {}
         self.overflowed = set()
         self.counts = {name: {} for name in self.categorical}  # value text -> rows, from the last Run of the panel's query
         self.values = {name: {} for name in self.categorical}  # value text -> the value it stands for
@@ -495,6 +497,19 @@ class StoreData:
             return f"{at_point[0]}: the point comes first, in pointX and pointZ"
         self.filter = spec
         return None
+
+    def reset(self):
+        """No filter, the partition section's values as at every start (PARTITION_START), and
+        the parameters as at every start (FRAME_PARAMETERS): what the window's Reset puts
+        back."""
+        self.filter = {}
+        self.partition = {column: set(values) for column, values in PARTITION_START.items()}  # the values the section has checked
+        self.parameters = dict(FRAME_PARAMETERS)  # the frame offset and the point that the filters on FRAME_COLUMNS use
+
+    def at_start(self):
+        """Whether the filter, the partition section's values and the parameters are as reset
+        leaves them."""
+        return not self.filter and self.partition == PARTITION_START and self.parameters == FRAME_PARAMETERS
 
     def set_parameter(self, name, text):
         """Set the frame offset or one of the point's two values from the text typed in its
@@ -1394,7 +1409,8 @@ class DbViewer:
         self.partition_boxes = {}  # (column, value) -> the variable of its checkbox in the partition section
         self.partition_section(left).pack(fill=tk.X, padx=6, pady=(6, 0))
         ttk.Separator(left, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=(6, 0))
-        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS, self.parameter_changed, PANEL_OPENED, PANEL_PAIRED)
+        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS, self.parameter_changed, PANEL_OPENED, PANEL_PAIRED,
+                                 on_apply=self.apply)
         self.panel.frame.pack(fill=tk.BOTH, expand=True)
         right = ttk.PanedWindow(outer, orient=tk.VERTICAL)
         outer.add(right, weight=1)
@@ -1579,15 +1595,36 @@ class DbViewer:
         self.box_modified()
 
     def box_modified(self, event=None):
-        """The box changed: the panel says so while it holds a query the panel did not write,
-        and Reset is offered while it holds anything but the panel's query."""
+        """The box changed. While it holds a query the panel did not write, the panel says so
+        and offers Apply. Reset is offered while the box, the panel or the partition section
+        is not as at every start: a binning of the start query in the box counts as not."""
         self.text.edit_modified(False)
         box = self.stripped(self.box_text())
-        self.panel.say("" if self.panels(box) else OWN_QUERY)
-        self.reset_button.config(state=self.tk.NORMAL if box != self.stripped(self.panel_query) else self.tk.DISABLED)
+        own = not self.panels(box)
+        self.panel.say(OWN_QUERY if own else "")
+        self.panel.offer_apply(own)
+        start = self.data.at_start() and box == self.stripped(self.panel_query)
+        self.reset_button.config(state=self.tk.DISABLED if start else self.tk.NORMAL)
 
     def reset(self):
+        """Reset (the maintainer, 2026-12-14): the panel, the partition section and the box as
+        at every start. The filters go, the section's boxes and the frame offset and point go
+        back to their start, and the query they write goes into the box, over a query of the
+        reader's own too. Nothing is queried."""
+        self.data.reset()
+        for (column, value), var in self.partition_boxes.items():
+            var.set(value in self.data.partition[column])
+        self.panel_query = self.data.query()
         self.set_box(self.panel_query)
+        self.panel.refresh()
+        self.say("The filters and the query are as at start. Run sends the query.")
+
+    def apply(self):
+        """Apply, in the panel (the maintainer, 2026-12-14): the panel's query back in the box,
+        in place of a query of the reader's own. The panel offers it only while the box holds
+        one. The filters stay as they are."""
+        self.set_box(self.panel_query)
+        self.say("The panel's query is back in the box. Run sends it.")
 
     def parameter_changed(self, name, text):
         """The frame offset or the point of the pyramid on a frame offset changed in the
