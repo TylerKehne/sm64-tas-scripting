@@ -380,7 +380,10 @@ as ranges; and, if it has them, `searched`, the columns with a box for text, and
 `parameter_hint(name)`, the line under its box. A column's filter has the keys `min`,
 `max`, `values` and `contains`, those in force. Every change is handed to a callback as the
 whole new filter, and a parameter's text to a second callback, `on_parameter(name, text)`.
-Each returns the message when it refuses the change. The viewer's `RunData` and the
+Each returns the message when it refuses the change. A viewer that gives a third
+callback, `on_apply`, gets an Apply button beside Clear all that calls it, and turns the
+button on and off with `offer_apply`. Only the database viewer gives one ("The filter
+panel and the query it writes"). The viewer's `RunData` and the
 database viewer's `StoreData` are the two such objects.
 
 ### The filter's text
@@ -1049,9 +1052,19 @@ or `ceilNormY` names `pyramid_ceil_height` or `pyramid_ceil_normal_y`.
 Nothing is queried until Run, since over R2 a query takes a second or more.
 
 The box can be edited, or a query written from scratch over the views `sc_db.py sql`
-opens, with its macros. While it holds a query the panel did not write, the panel says so, a change in the
-panel no longer replaces it, and Reset puts the panel's query back. A binning of the
-panel's query (below) counts as the panel's, whatever its sizes.
+opens, with its macros. While it holds a query the panel did not write, the panel says so,
+and a change in the panel no longer replaces it. A binning of the panel's query (below)
+counts as the panel's, whatever its sizes.
+
+Two buttons put a query back in the box (the maintainer, 2026-12-14):
+
+- **Apply**, at the top of the panel beside Clear all, puts the panel's query back in
+  place of a query of the reader's own. The filters stay as they are. It is on only while
+  the box holds such a query. That is also when the panel's note is shown.
+- **Reset**, beside Run, puts everything back as it is at every start: no filter in the
+  panel, the partition section's boxes checked as at start, frame offset 1 and no point,
+  and the query those write. It is on whenever any of those differs from the start. A
+  binning of the start query in the box counts as different.
 
 A Run of the panel's own query, or of a binning of it, also counts the panel's values and
 ranges, as the viewer does: a column's values over the rows that pass every filter but
@@ -1982,6 +1995,17 @@ measured against these tables.
   that copied and closed left nothing to read: at once, after Tk's update, and after 1.5 s
   of its event loop. The same reader did read text that Windows' own `clip` command had
   copied, so the reader was not at fault.
+- **Reset and Apply** (2026-12-14) have no test in CI either. A script outside the
+  repository drove the window on a copy of the test store and read the two buttons and
+  the panel's note after each step: at start and after a Run of the start query, both
+  grey; a partition box checked, Reset on; a query typed by hand, both on and the note
+  shown, and still so after a filter was set in the panel; Apply, the panel's query back
+  with the filter kept, and Apply grey; an undo of Apply, Apply on again; Reset, the box
+  and the partition boxes as at start and Clear all grey; a binning of the start query,
+  Reset on and Apply grey; the point given and a filter on `floorHeight`, then Reset, the
+  frame offset's box at 1 and the point's two empty; Clear all with the partition section
+  at start, Reset grey; Reset over a query typed by hand, both grey. The window was not
+  shown to anyone, and Linux was not checked.
 - **The update** (2026-12-14) is checked in CI. `analysis/release/update_test.py` works
   on small folders, with made-up releases served from the machine: the look for a newer
   release, the download and its check, the swap that keeps the reader's files and the
@@ -2041,4 +2065,5 @@ measured against these tables.
 | 2026-12-13 | The maintainer's third request about the group: it is named Pyramid on a frame offset, and its box `frameOffset`. A frame offset counts frames from the row's `squishFrame`, and a frame's values are the ones at its start: the game moves the pyramid first in every frame, so the collision data the squish cancel uses is at offset 1, and at offset 0 the normal is the row's `pyraNormX` to `pyraNormZ`. Until then a frame was counted with that pyramid at 0. The macros are named after the columns: `pyramid_floor_height` and `pyramid_floor_triangles`, which were `pyramid_top_height` and `pyramid_top_triangles`. With the point given, the result has the group's six values as columns, whether or not a filter names them. The agent's choices, not yet reviewed: the name `frameOffset`; the box starts at 1; `pyramid_flat_frame_offset`, which was `pyramid_flat_frame`, and `frameOffset` for the last argument of `pyramid_normal`; `pyramid_normal` and `pyramid_ceil_normal_y` keep the word normal; and the six columns come only with the point, though the normal needs none. |
 | 2026-12-13 | The database viewer's table can be copied, to paste elsewhere. The agent's choices, not yet reviewed: a right click on a cell offers the cell, the rows selected, and the rows selected with the column names; Ctrl+C copies the rows selected, without the names; a copy has the values as the table shows them, separated by tabs, a line for each row, except that a text the table cuts short is copied whole. |
 | 2026-12-14 | A double click on a cell of the database viewer's table highlights it, in another colour than the rows selected, and Ctrl+C then copies it. Its row stays selected, for the movies. The agent's choices, not yet reviewed: amber; the highlight ends at a click on a cell, left or right, at a new table, and when its row is no longer selected, so that Ctrl+C copies the rows again; and a copy is written to the clipboard at once on Windows, so that it stays after the viewer has closed. |
+| 2026-12-14 | The database viewer's Reset puts back everything as it is at start: no filter, the partition boxes checked as at start, frame offset 1 and no point, and the query those write. It is on whenever any of those differs from the start. A second button in the filter panel, Apply, puts the panel's query back over a query of the reader's own, and is grey until the reader edits the query by hand. Until then Reset did what Apply does, and was grey after any change in the panel. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |

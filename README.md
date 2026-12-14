@@ -2290,7 +2290,11 @@ the views that `sc_db.py sql` opens (`squish_cancels`, `runs`, `inputs` and
 `bully_pushes`), with its macros. Run, or
 Ctrl+Enter, sends it. While the box holds a query the panel did not write, the panel says
 so, and Run does not count the panel's values. A binning of the panel's query
-(below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
+(below) counts as the panel's, whatever its sizes. Apply, at the top of the panel beside
+Clear all, puts the panel's query back and keeps the filters; it is grey until you edit
+the query by hand. Reset, beside Run, puts everything back as it is at start: no filter,
+the partition section's boxes checked as at start, frame offset 1 and no point, and the query
+those write.
 
 The plot draws an arrow for each row of the result, as the viewer draws a run's states:
 from behind Mario's position to his position, where the tip of its head is, with `marioX`

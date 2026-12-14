@@ -568,7 +568,10 @@ class FilterPanel:
     group's header does not count it as filtered. A column's name heads its section, on more
     than one line when it is wider than the panel. Every change hands the whole filter to
     on_change, and a parameter's text to on_parameter(name, text), each of which returns the
-    message when it is refused; the panel shows that and bad entries itself. group_of holds
+    message when it is refused; the panel shows that and bad entries itself. A viewer that
+    gives on_apply gets an Apply button beside Clear all, which calls it, and turns the button
+    on and off with offer_apply: the database viewer's puts the panel's query back in its
+    query box (the maintainer, 2026-12-14). group_of holds
     the group of each column the viewer named. A viewer whose columns come later, as the
     database viewer's settings of the runs' configs do, adds them to it before the refresh
     that shows them.
@@ -595,7 +598,7 @@ class FilterPanel:
     OTHER_GROUP = "Other columns"
     HEAD_COLOUR = "gray88"  # a group's header, so that it stands apart from the columns in it
 
-    def __init__(self, parent, data, on_change, groups=(), on_parameter=None, opened=(), paired=()):
+    def __init__(self, parent, data, on_change, groups=(), on_parameter=None, opened=(), paired=(), on_apply=None):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
@@ -615,6 +618,10 @@ class FilterPanel:
         tk.Label(self.head, text="Filters", font=("TkDefaultFont", 10, "bold")).pack(side=tk.LEFT)
         self.clear_all = tk.Button(self.head, text="Clear all", state=tk.DISABLED, command=lambda: self.change({}))
         self.clear_all.pack(side=tk.RIGHT)
+        self.apply = None  # Apply, left of Clear all, when the viewer gives on_apply; offer_apply turns it on and off
+        if on_apply is not None:
+            self.apply = tk.Button(self.head, text="Apply", state=tk.DISABLED, command=on_apply)
+            self.apply.pack(side=tk.RIGHT, padx=(0, 6))
         self.active = tk.Frame(self.frame)  # the filters in force, a line each; packed under the head only while there are any
         self.message = tk.Label(self.frame, text="", fg="firebrick", anchor="w", justify=tk.LEFT, wraplength=self.WIDTH - 12)
         self.separator = ttk.Separator(self.frame, orient=tk.HORIZONTAL)  # the message, when there is one, packs above this
@@ -654,6 +661,11 @@ class FilterPanel:
             self.message.pack(fill=self.tk.X, padx=6, before=self.separator)
         else:
             self.message.pack_forget()
+
+    def offer_apply(self, on):
+        """Apply on or off, when the panel has it."""
+        if self.apply is not None:
+            self.apply.config(state=self.tk.NORMAL if on else self.tk.DISABLED)
 
     def refresh(self):
         """Match the panel to the data: the columns, their values and counts, the ranges seen,
