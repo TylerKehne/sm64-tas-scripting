@@ -790,15 +790,26 @@ with a checkbox for each value (the maintainer's sketch, the same day):
 ```text
 Partitions
                  X-   X+
-Corner           [x]  [ ]  Z-
-                 [ ]  [ ]  Z+
+Corner           [ ]  [ ]  Z-
+                 [x]  [ ]  Z+
 Axis             [x] along x   [ ] along z
 Track platform   [x] unassisted   [ ] assisted
 ```
 
-- **Corner**: the four corners laid out as the plot shows the level, -x on the left and
-  -z at the top. The box under X- and beside Z- is corner 3; the others are 2 (X+, Z-),
-  4 (X-, Z+) and 1 (X+, Z+), the corners of the glossary (AGENTS.md).
+- **Corner**: the corner of the pyramid the squish cancels are at (the maintainer,
+  2026-12-13), with the four corners laid out as the plot shows the level, -x on the left
+  and -z at the top. So the box a reader checks is where the plot shows the squish
+  cancels. The box under X- and beside Z- is corner 3; the others are 2 (X+, Z-), 4 (X-,
+  Z+) and 1 (X+, Z+), the corners of the glossary (AGENTS.md). The store's `corner` is
+  another corner: the one the oscillations ran in. The final run goes from there to the
+  neighbouring corner that is on the squish edge, and the squish is at that corner. For an
+  edge along x the two corners differ in z, for an edge along z in x. So the store's
+  corner 3 has its squish cancels at corner 4 (X-, Z+) along x, and at corner 2 (X+, Z-)
+  along z. The section works out the store's corner from the box and the axis
+  (`SQUISH_CORNER` in `db_viewer.py`, as the ending's stage works out its `targetQuadrant`
+  in `Stages.cpp`). Until 2026-12-13 the boxes were the store's corner, so the box checked
+  at start was the top left one, while the plot showed its squish cancels at the bottom
+  left.
 - **Axis**: the axis the squish edge runs along, the store's `edge`. Along x is `x`, the
   squish of uscx; along z is `z`, uscz.
 - **Track platform**: unassisted is a squish cancel whose Mario did not touch the track
@@ -810,9 +821,10 @@ column of the panel with none checked does. So a row of a run that kept no recor
 track platform, `trackPlatformContact` NULL, passes only while both of that line's boxes
 are checked, or neither is.
 
-At every start the section has corner 3, along x and unassisted checked: the work in hand
-(the maintainer, 2026-12-12). It starts so for every store, a mirror of other corners
-among them, and nothing keeps a change for the next start, as with the Arrows buttons.
+At every start the section has the box X-, Z+, along x and unassisted checked: the
+store's corner 3 along x, the work in hand (the maintainer, 2026-12-12). It starts so for
+every store, a mirror of other corners among them, and nothing keeps a change for the next
+start, as with the Arrows buttons.
 
 The section's conditions come first in the panel's query, one for each line that has some
 of its boxes checked but not all. As it starts:
@@ -825,7 +837,12 @@ WHERE corner = 3
   AND trackPlatformContact = false
 ```
 
-Two corners checked give `corner IN (1, 3)`. Each of the three is a level of the store's
+The corners in the query are the store's. The boxes X-, Z+ and X+, Z+ under along x give
+`corner IN (2, 3)`. Under both axes, or neither, a box stands for a different corner of
+the store on each axis, so the query names the store's corner for each axis: the box X-,
+Z+ alone gives `((edge = 'x' AND corner = 3) OR (edge = 'z' AND corner = 1))`. Two
+opposite boxes stand for the same two corners of the store on both axes, so X-, Z+ and
+X+, Z- give `corner IN (1, 3)` alone. Each of the three is a level of the store's
 folders, so DuckDB reads only the folders the section passes. The panel's counts and
 ranges are made under these conditions, and New mirror… takes them: a mirror made with the
 section as it starts holds that corner, axis and answer alone. A click in the section
@@ -1821,7 +1838,20 @@ measured against these tables.
   2,157,117 rows. A filter in the panel joined the section's condition, and Clear all
   dropped it and left the section alone. A click left a query of the reader's own in the
   box, and Reset put the panel's back. New mirror… offered the section's condition as the
-  mirror's filter.
+  mirror's filter. The corner boxes as the corner the squish cancels are at (2026-12-13)
+  were checked by scripts outside the repository. There are 64 ways to check the corner
+  and axis boxes: 16 sets of corners times 4 sets of axes. For each of them, the query
+  and the test on the files' folders passed the same pairs of the store's corner and
+  axis. Those were the right pairs: the ones whose squish cancels are at a corner checked,
+  on an axis checked. The test store (`tasfw-tests/data/sc_db_store`) holds one run, of
+  the store's corner 3 along x. There the query the section starts with found all 199
+  rows, and so did the query of the box X-, Z+ under both axes. The folder test kept the
+  store's one file of squish cancels under both. The section was built on its own in Tk:
+  it had the box X-, Z+ ticked at start, and a click on X+, Z- gave the condition
+  `corner IN (1, 3)`. The whole window was not started for that check. It was started the
+  same day for the Pyramid on a frame offset group (below): the box X-, Z+ was ticked at start,
+  and the plot drew the test store's 199 squish cancels at the pyramid's -x, +z corner, as
+  the box says.
 - **The Pyramid on a frame offset group** (2026-12-13) has no test of the viewer in CI. The
   macros under it are tested on the game in CI (docs/solutions-database.md, "The pyramid
   on a frame"). Scripts outside the repository checked the viewer through its own
@@ -2003,6 +2033,7 @@ measured against these tables.
 | 2026-12-12 | Key… in the store window saves the key for the bucket of the store in its box, in the user's key file. It first reads the bucket with the key, and saves the key only if R2 takes it: a wrong value is said in the window, and nothing is saved. The boxes start empty, and a key saved before is never shown. |
 | 2026-12-12 | The database viewer has a release for a reader without a clone (ROADMAP 4.52): packed by PyInstaller, with every file it writes in the `data` folder beside it and nothing anywhere else. It has no `bitfs-turn` and no game, so it writes every row's movie itself, unchecked, and plays no push. Each reader types their own read-only key into Key…. |
 | 2026-12-13 | The release is made for Windows and Linux, and not signed: README.md says what to click past Windows' warning. There is no pack for macOS. |
+| 2026-12-13 | The partition section's corner boxes are the corner the squish cancels are at, so the box checked is where the plot shows them. Until then they were the store's `corner`, the corner the oscillations ran in: the box checked at start was the top left one, and its squish cancels were drawn at the bottom left. The section works out the store's corner from the box and the axis. It starts with the box X-, Z+ checked, the same query as before. |
 | 2026-12-13 | The database viewer's panel filters on the pyramid as it is on a frame near the squish: its normal on the frame, and the height of its top at a point, worked out to the bit as the game works them out, with no interaction with Mario on any frame. A frame goes back to a row's departure at the earliest, and later frames follow the same rule: a squish cancel succeeds only if Mario slides off the platform during the bully's push. The calculations are DuckDB macros beside the push macros, so that other software can filter the same way, and they need nothing more installed. The agent's choices, not yet reviewed: frame 0 is the squish's own frame, one frame and one point serve the whole group, each in a box of its own, and the frame's box takes only the frames from the earliest departure to the first frame on which every pyramid is flat. |
 | 2026-12-13 | After the maintainer had seen the Pyramid on a frame group: it is open at every start; Enter in any box of the panel applies every box, so that a frame, a point and the filters that use them go in together; its columns are `normX` to `normZ` and `floorHeight`, which were `frameNormX` to `frameNormZ` and `topHeight`; it filters on the ceiling at the point too, its height and its normal's y; and the point's two boxes share a row, with no line under them. The agent's choices, not yet reviewed: the names `ceilHeight` and `ceilNormY`; the ceiling at a point is the side over it, and like the floor's height it ignores the height the game's search starts from and any other ceiling there; and Enter applies every box in the scattershot viewer too, since its panel is the same. |
 | 2026-12-13 | The maintainer's third request about the group: it is named Pyramid on a frame offset, and its box `frameOffset`. A frame offset counts frames from the row's `squishFrame`, and a frame's values are the ones at its start: the game moves the pyramid first in every frame, so the collision data the squish cancel uses is at offset 1, and at offset 0 the normal is the row's `pyraNormX` to `pyraNormZ`. Until then a frame was counted with that pyramid at 0. The macros are named after the columns: `pyramid_floor_height` and `pyramid_floor_triangles`, which were `pyramid_top_height` and `pyramid_top_triangles`. With the point given, the result has the group's six values as columns, whether or not a filter names them. The agent's choices, not yet reviewed: the name `frameOffset`; the box starts at 1; `pyramid_flat_frame_offset`, which was `pyramid_flat_frame`, and `frameOffset` for the last argument of `pyramid_normal`; `pyramid_normal` and `pyramid_ceil_normal_y` keep the word normal; and the six columns come only with the point, though the normal needs none. |

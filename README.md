@@ -2184,23 +2184,28 @@ for each value:
 ```text
 Partitions
                  X-   X+
-Corner           [x]  [ ]  Z-
-                 [ ]  [ ]  Z+
+Corner           [ ]  [ ]  Z-
+                 [x]  [ ]  Z+
 Axis             [x] along x   [ ] along z
 Track platform   [x] unassisted   [ ] assisted
 ```
 
-Corner has the four corners laid out as the plot shows the level, -x on the left and -z at
-the top, so the box at the top left is corner 3. Axis is the axis the squish edge runs
-along: along x is uscx, along z is uscz. Track platform says whether Mario touched the
-track platform: unassisted where he did not, assisted where he did. Any boxes may be
-checked together. A line with some of its boxes checked passes the rows whose value is
-checked. A line with all of its boxes checked, or none, passes every row. So a row of a
-run that kept no record of the track platform passes only while both of the Track platform
-boxes are checked, or neither is. At every start corner 3, along
-x and unassisted are checked, the work in hand, whatever the store. The section's
-conditions come first in the panel's query, as in `WHERE corner = 3 AND edge = 'x' AND
-trackPlatformContact = false`, and DuckDB then reads only those folders. The panel's counts
+Corner is the corner of the pyramid the squish cancels are at, with the four corners laid
+out as the plot shows the level, -x on the left and -z at the top. So the box you check
+is where the plot shows the squish cancels. The store's `corner` is another corner: the
+one the oscillations ran in, a neighbour of the squish's. The section works it out from
+the box and the axis: the box at the bottom left, X- and Z+, is the store's corner 3 along
+x, and the box at the top right, X+ and Z-, is the store's corner 3 along z. Axis is the
+axis the squish edge runs along: along x is uscx, along z is uscz. Track platform says
+whether Mario touched the track platform: unassisted where he did not, assisted where he
+did. Any boxes may be checked together. A line with some of its boxes checked passes the
+rows whose value is checked. A line with all of its boxes checked, or none, passes every
+row. So a row of a run that kept no record of the track platform passes only while both
+of the Track platform boxes are checked, or neither is. At every start the box X- and Z+,
+along x and unassisted are checked, whatever the store: the store's corner 3 along x, the
+work in hand. The section's conditions come first in the panel's query, as in `WHERE
+corner = 3 AND edge = 'x' AND trackPlatformContact = false`, and DuckDB then reads only
+those folders. The panel's counts
 and ranges are made under them, and New mirror… takes them. The list of filters at the
 top of the panel does not show them, since the section does, and Clear all leaves them as
 they are. docs/viewers.md, "The partition section", has the rest.

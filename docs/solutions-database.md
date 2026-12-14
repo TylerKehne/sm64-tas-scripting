@@ -2125,9 +2125,12 @@ spec of this app and of the viewer, and of the code they share.
   cancels divide by first, the levels of the store's folders: the corner, the axis the
   squish edge runs along, and whether Mario touched the track platform ("A folder for
   each answer on the track platform"). It is always shown, with a checkbox for each value,
-  the corners laid out as the plot shows the level. Any boxes may be checked together. At
-  every start the work in hand is checked: corner 3, along x, and unassisted, where Mario
-  did not touch the platform. Its conditions come first in the panel's query, so DuckDB
+  the corners laid out as the plot shows the level. A corner box is the corner the squish
+  cancels are at (the maintainer, 2026-12-13). The store's corner is the one the
+  oscillations ran in, and the section works it out from the box and the axis. Any boxes
+  may be checked together. At every start the work in hand is checked: the box X-, Z+, along x,
+  and unassisted, where Mario did not touch the platform. That is the store's corner 3
+  along x. Its conditions come first in the panel's query, so DuckDB
   reads only the folders it passes, and the panel's counts, its ranges and New mirror…
   take them (docs/viewers.md, "The partition section").
 - The filter panel lists the other columns of `squish_cancels`. A column that `schema.json`
@@ -3449,6 +3452,16 @@ of a sweep's run.
   the same defaults for every store, a mirror of other corners among them, and none kept
   for the next start; no counts beside the section's boxes; and `pyramid` left in the
   panel (ROADMAP 4.7).
+- The corner boxes changed on 2026-12-13. The maintainer found the box checked at start
+  in the wrong place: it was X-, Z-, and the plot drew its squish cancels at X-, Z+. The
+  boxes had been the store's `corner`, the corner the oscillations ran in. They are now
+  the corner the squish cancels are at, and the section works out the store's corner from
+  the box and the axis (docs/viewers.md, "The partition section"). Under both axes a box
+  is a different corner of the store on each axis, so its condition names both: `((edge =
+  'x' AND corner = 3) OR (edge = 'z' AND corner = 1))`. The section starts with the box
+  X-, Z+ checked, which writes the same query as before. It was checked by scripts
+  outside the repository (docs/viewers.md, "How the viewers are checked"); the whole
+  window was not started.
 
 **The key in a file of the user's** (2026-12-12):
 

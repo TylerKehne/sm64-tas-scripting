@@ -59,13 +59,17 @@ on with its queries while a mirror is made, and waits for a Sync of the mirror i
 The window has, on the left, the partition section over the filter panel (viewer_shared.py,
 the viewer's); then the plot, the query box under it and a table of the result's rows. The
 partition section (the maintainer, 2026-12-12) has checkboxes for the main ways the store
-divides its squish cancels, each a level of its folders: Corner, laid out as the level lies
-on the plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge
-along x or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he
-did). Any of them may be checked together. A row passes a line when its value is checked
-there; a line with all its boxes checked, or none, passes every row, a row with no record
-of the track platform among them. The section is always shown, and at every start it has
-corner 3, along x and unassisted checked: the work in hand. Its conditions come first in
+divides its squish cancels, each a level of its folders: Corner, the corner of the pyramid
+the squish cancels are at (the maintainer, 2026-12-13), laid out as the level lies on the
+plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge along x
+or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he did).
+The store's corner is another: the corner the oscillations ran in. It is a neighbour of the
+squish cancels' corner, and which neighbour depends on the axis, so the section works it out
+from the two lines. Any of them may be checked together. A row passes a line when its value
+is checked there; a line with all its boxes checked, or none, passes every row, a row with no
+record of the track platform among them. The section is always shown, and at every start it
+has the box X- Z+, along x and unassisted checked (the store's corner 3 along x): the work in
+hand. Its conditions come first in
 the query, the panel's counts and ranges are made under them, and New mirror... takes them;
 Clear all leaves them. The panel lists the other columns of squish_cancels: checkboxes with
 counts for a column schema.json marks categorical, and for the pyramid; a least and a
@@ -192,12 +196,23 @@ HEX_COLUMNS = set(sc_db.ACTION_COLUMNS)  # Mario's actions, shown in hex as the 
 PUSH_COLUMNS = {"push_distance": "distance", "push_angle": "angle"}
 # The partition section, above the filter panel (the maintainer, 2026-12-12): the main ways the
 # store divides its squish cancels, each a level of its folders, as checkboxes that are always
-# shown. Its columns, each with its values in the order the section lists them.
+# shown. Its columns, each with its values in the order the section lists them. The corner
+# line's values are not the column's: they are the corner the squish cancels are at
+# (SQUISH_CORNER).
 PARTITION_VALUES = {"corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (False, True)}
+# The corner the squish cancels are at, from the store's corner and edge. The store's corner is
+# the corner the oscillations ran in. The final run goes from there to the neighbouring corner
+# that is on the squish edge, and the squish is at that corner. For an edge along x the two
+# corners differ in z, for an edge along z in x (the ending's targetQuadrant, Stages.cpp). So
+# the setup 84/3/x has its squish cancels at corner 4, -x +z. The section's corner boxes are
+# that corner (the maintainer, 2026-12-13): the box the reader checks is where the plot shows
+# the squish cancels. Each table works both ways: given the squish cancels' corner, it gives
+# the store's.
+SQUISH_CORNER = {"x": {1: 2, 2: 1, 3: 4, 4: 3}, "z": {1: 4, 4: 1, 2: 3, 3: 2}}
 # What the section has checked at every start: the work in hand (the maintainer, 2026-12-12),
-# corner 3, the squish edge along x, and squish cancels whose Mario did not touch the track
-# platform.
-PARTITION_START = {"corner": {3}, "edge": {"x"}, sc_db.CONTACT: {False}}
+# the store's corner 3 along x, whose squish cancels are at corner 4, and squish cancels whose
+# Mario did not touch the track platform.
+PARTITION_START = {"corner": {4}, "edge": {"x"}, sc_db.CONTACT: {False}}
 # The corners as the section lays them out, as the plot shows the level: -x on the left and -z
 # at the top. Corner 3 is -x -z, 2 is +x -z, 4 is -x +z and 1 is +x +z.
 CORNER_GRID = (("Z-", (3, 2)), ("Z+", (4, 1)))
@@ -579,26 +594,56 @@ class StoreData:
             terms.append(f"contains(lower({name}), {literal(part['contains'].lower())})")  # case ignored
         return " AND ".join(terms)
 
+    def partition_checked(self):
+        """The partition section's lines that have some of their values checked but not all:
+        column -> the values checked. A line with all of them checked, or none, passes every
+        row, as a categorical column of the panel with none checked does, so a row of a run
+        that kept no record of the track platform passes too. With corners checked, "corner"
+        holds the store's corners instead, worked out from the boxes for each axis passed:
+        edge -> the store's corners. An axis line that passes both axes gets an entry for
+        each, since a box is a different corner of the store on each axis (SQUISH_CORNER)."""
+        checked = {column: [value for value in values if value in self.partition[column]]
+                   for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
+        if "corner" in checked:
+            edges = checked.get("edge", PARTITION_VALUES["edge"])
+            checked["corner"] = {edge: sorted(SQUISH_CORNER[edge][corner] for corner in checked["corner"]) for edge in edges}
+        return checked
+
     def partition_conditions(self):
-        """The partition section's filter as SQL, one condition for each of its columns that
-        has some of its values checked but not all: corner = 3, corner IN (2, 3). A column
-        with all of them checked, or none, has no condition, as a categorical column of the
-        panel with none checked has none: every row passes it, so a row of a run that kept no
-        record of the track platform passes too."""
+        """The partition section's filter as SQL, one condition for each of its lines that has
+        some of its values checked but not all (partition_checked): corner = 3, corner IN
+        (2, 3), edge = 'x'. The corners in it are the store's, worked out from the boxes.
+        Under both axes a box is a different corner of the store on each axis, and the
+        condition names each axis's: ((edge = 'x' AND corner = 3) OR (edge = 'z' AND corner
+        = 1)). Two opposite boxes are the same two corners of the store on both axes, and
+        give corner IN (1, 3) alone."""
+        def one_of(column, values):
+            values = [literal(value) for value in values]
+            return f"{column} = {values[0]}" if len(values) == 1 else f"{column} IN ({', '.join(values)})"
         found = []
-        for column, values in PARTITION_VALUES.items():
-            chosen = [literal(value) for value in values if value in self.partition[column]]
-            if len(chosen) == 1:
-                found.append(f"{column} = {chosen[0]}")
-            elif 1 < len(chosen) < len(values):
-                found.append(f"{column} IN ({', '.join(chosen)})")
+        for column, values in self.partition_checked().items():
+            if column != "corner":
+                found.append(one_of(column, values))
+            elif len({tuple(corners) for corners in values.values()}) == 1:
+                found.append(one_of(column, next(iter(values.values()))))
+            else:
+                found.append("(" + " OR ".join(f"(edge = {literal(edge)} AND {one_of(column, corners)})" for edge, corners in values.items()) + ")")
         return found
 
     def partition_folders(self):
         """The folders the partition section passes, by the names the folders give their
-        values (FOLDER_VALUE): column -> the names passed, for each column with a condition."""
-        return {column: {"true" if value is True else "false" if value is False else str(value) for value in self.partition[column]}
-                for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
+        values (FOLDER_VALUE): a list of choices, each column -> the names passed, for each
+        line with a condition (partition_checked). A file passes when its folders pass one of
+        the choices: one for each axis passed when corners are checked, since the store's
+        corners differ by axis; one otherwise."""
+        def names(values):
+            return {"true" if value is True else "false" if value is False else str(value) for value in values}
+        checked = self.partition_checked()
+        corners = checked.pop("corner", None)
+        common = {column: names(values) for column, values in checked.items() if column != "edge"}
+        if corners is None:
+            return [common | ({"edge": names(checked["edge"])} if "edge" in checked else {})]
+        return [common | {"corner": names(values), "edge": {edge}} for edge, values in corners.items()]
 
     def own_conditions(self, leave_out=(), by_set=False):
         """The filter on squish_cancels' own columns, one condition each, but those left out:
@@ -1213,15 +1258,16 @@ class Queries:
 
     def file_bounds(self, folders):
         """Each number and flag column's least and greatest values over the files in the
-        folders passed (StoreData.partition_folders: column -> the names of its folders
-        passed, every folder of a column it does not name), from the statistics in the files'
-        footers: column -> (least, greatest). Nothing when the view leaves out rows of the
-        files (retracted runs' rows or replaced rows not yet merged away), and nothing for a
-        column a row group of those files has no statistics for."""
+        folders passed (StoreData.partition_folders: choices, each column -> the names of its
+        folders passed, every folder of a column it does not name; a file passes one of
+        them), from the statistics in the files' footers: column -> (least, greatest).
+        Nothing when the view leaves out rows of the files (retracted runs' rows or replaced
+        rows not yet merged away), and nothing for a column a row group of those files has no
+        statistics for."""
         found, missing, seen = {}, set(), set()
         for path, (bounds, lacking, present) in self.file_statistics().items():
             values = dict(FOLDER_VALUE.findall(path))
-            if any(values.get(column) not in names for column, names in folders.items()):
+            if not any(all(values.get(column) in names for column, names in choice.items()) for choice in folders):
                 continue
             missing |= lacking
             seen |= present
@@ -1466,9 +1512,10 @@ class DbViewer:
 
     def partition_section(self, parent):
         """The partition section (the maintainer, 2026-12-12): the main ways the store divides
-        its squish cancels, as checkboxes that are always shown. Corner, laid out as the level
-        lies on the plot, X- and X+ over its columns and Z- and Z+ beside its rows
-        (CORNER_GRID); Axis, the squish edge along x or along z; Track platform, unassisted,
+        its squish cancels, as checkboxes that are always shown. Corner, the corner of the
+        pyramid the squish cancels are at (SQUISH_CORNER), laid out as the level lies on the
+        plot, X- and X+ over its columns and Z- and Z+ beside its rows (CORNER_GRID); Axis,
+        the squish edge along x or along z; Track platform, unassisted,
         Mario did not touch it, or assisted, he did. Any of them may be checked together. At
         every start the section has PARTITION_START checked."""
         tk = self.tk
