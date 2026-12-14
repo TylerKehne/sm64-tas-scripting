@@ -1,6 +1,6 @@
 // dllcheck: is this libsm64 DLL the one our headers describe, and what does a frame cost?
 //
-//   dllcheck <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--levels] [--keep-objects <i,j,...>]
+//   dllcheck <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--levels] [--trace [frames]] [--pyramid [frames]] [--keep-objects <i,j,...>]
 //
 // Loads the DLL, declared to be the game --version says or its file name does (sm64_jp,
 // sm64_us; JP when neither), checks that the movie's header names the same game (a movie
@@ -29,6 +29,13 @@
 // (default 30) frames ending at <frame> (the MarioTrace script): what a movie is doing
 // around a frame, and what it carries into a level.
 //
+// --pyramid [frames]: print the two tilting pyramids and Mario's floor and ceiling for the
+// `frames` (default 30) frames ending at <frame> (the PyramidTrace script), a line each:
+// each pyramid's normal, its top's two triangles and its four sides as the game made them,
+// and the order find_floor and find_ceil test them in, and Mario's place, action, platform,
+// floor and floor height, ceiling and ceiling height. scripts/sc_db_pyramid_test.py
+// compares the solutions database's pyramid macros with them.
+//
 // --keep-objects <i,j,...>: at <frame>, time a neutral-input frame and count the pages it
 // writes; then deactivate every active object but these gObjectPool indices and Mario,
 // advance one frame so the game unloads them, and measure the same again. The share of a
@@ -52,6 +59,7 @@
 #include <LevelTransitions.hpp>
 #include <LibSm64.hpp>
 #include <MarioTrace.hpp>
+#include <PyramidTrace.hpp>
 #include <VerifyLayout.hpp>
 #include <sm64/Camera.hpp>
 #include <sm64/ObjectFields.hpp>
@@ -698,7 +706,7 @@ int main(int argc, char** argv)
 {
 	if (argc < 4)
 	{
-		std::fprintf(stderr, "usage: dllcheck <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--objects] [--dirty-scan [frames]] [--dirty-replay] [--levels] [--trace [frames]] [--keep-objects <i,j,...>]\n");
+		std::fprintf(stderr, "usage: dllcheck <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--objects] [--dirty-scan [frames]] [--dirty-replay] [--levels] [--trace [frames]] [--pyramid [frames]] [--keep-objects <i,j,...>]\n");
 		return 2;
 	}
 
@@ -714,6 +722,7 @@ int main(int argc, char** argv)
 	bool dirtyReplay = false;
 	bool listLevels = false;
 	int traceFrames = 0;
+	int pyramidFrames = 0;
 	std::vector<int> keepObjects;
 	bool keepObjectsSet = false;
 	for (int i = 4; i < argc; i++)
@@ -769,6 +778,12 @@ int main(int argc, char** argv)
 			traceFrames = 30;
 			if (i + 1 < argc && std::isdigit((unsigned char)argv[i + 1][0]))
 				traceFrames = std::atoi(argv[++i]);
+		}
+		else if (arg == "--pyramid")
+		{
+			pyramidFrames = 30;
+			if (i + 1 < argc && std::isdigit((unsigned char)argv[i + 1][0]))
+				pyramidFrames = std::atoi(argv[++i]);
 		}
 		else if (arg == "--keep-objects")
 		{
@@ -855,6 +870,14 @@ int main(int argc, char** argv)
 			auto trace = TopLevelScriptBuilder<MarioTrace>::Build(m64).ImportResource(&resource).Run(first, frame);
 			std::cout << "\nMario and camera, frames " << first << ".." << frame << " (MarioTrace):\n";
 			for (const MarioTrace::Sample& sample : trace.samples)
+				std::cout << "  " << sample.Describe() << "\n";
+		}
+		if (pyramidFrames > 0)
+		{
+			int64_t first = std::max<int64_t>(0, frame - pyramidFrames + 1);
+			auto trace = TopLevelScriptBuilder<PyramidTrace>::Build(m64).ImportResource(&resource).Run(first, frame);
+			std::cout << "\nPyramids and Mario's floor and ceiling, frames " << first << ".." << frame << " (PyramidTrace; the state at frame f is what inputs 0..f-1 produced):\n";
+			for (const PyramidTrace::Sample& sample : trace.samples)
 				std::cout << "  " << sample.Describe() << "\n";
 		}
 		resource.LoadState(-1); // back to power-on: the measurements replay the movie on the resource itself

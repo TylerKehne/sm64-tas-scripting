@@ -73,7 +73,24 @@ greatest value for any other. After pushLongest it lists
 a push's distance and angle, push_distance and push_angle (the maintainer, 2026-12-08), two
 macros of the store's that give a push's values in the table of pushes from its number. A
 squish cancel passes their filter when one of its pushes is within both ranges, and the query
-filters its list of pushes for it (list_filter). Last, in its Run config group (the
+filters its list of pushes for it (list_filter). Its Pyramid on a frame offset group (the
+maintainer, 2026-12-13), open at every start, has the pyramid's normal on a frame near the
+squish, normX, normY and normZ, and three values at a point: floorHeight, the height of its
+top there, and ceilHeight and ceilNormY, the height of the side over the point and the y of
+that side's normal. sc_db.py's macros work them out from a row's own columns, bit for bit as
+the game does, on the assumption that Mario is off the pyramid on every frame
+(docs/solutions-database.md, "The pyramid on a frame"). The frame is frameOffset frames
+after the row's squishFrame, and its values are the ones at its start (the maintainer,
+2026-12-13), so at 0 they are the row's own. At 1 the pyramid is the one the squish cancel
+uses: the game moves the pyramid first in every frame. The frame offset and the point,
+pointX and pointZ, are not filters but values those filters use, each in a box of its own,
+the point's two on one row. Enter in any box of the panel applies every box, so that a
+frame offset, a point and the filters that use them go in together. The frame offset takes
+only the offsets at which some row that the rest of the filter passes has a normal, as the
+last Run found them: from the earliest departure to the first frame on which every such
+row's pyramid is flat. Before the first Run it is 1. A row has no normal before its own
+departure and no value at a point off
+the top, and passes no filter on them there. Last, in its Run config group (the
 maintainer, 2026-12-12), it lists the settings of the runs' configs, from the config column
 of the runs table. It lists those that differ between the runs with squish cancels, and
 finds them at the first Run. A setting is named by its keys in the config, sweepRun.tilt,
@@ -128,6 +145,7 @@ store, and refuses a row of a run that stores no inputs (sc_db.py, m64_without_g
 """
 import argparse
 import json
+import math
 import os
 import queue
 import re
@@ -190,6 +208,7 @@ FILTER_GROUPS = [
                              "squishAction", "squishFrame"]),
     ("Place at the squish edge", ["edgeAlong", "edgeOutside", "heightAboveLava", "edgeFacing"]),
     ("Pyramid", ["pyraNormX", "pyraNormY", "pyraNormZ", "xzSum", "probeNormX", "probeNormZ", "framesToSpare"]),
+    ("Pyramid on a frame offset", ["frameOffset", "normX", "normY", "normZ", "pointX", "pointZ", "floorHeight", "ceilHeight", "ceilNormY"]),
     ("Approach, leave and fall", ["approach", "boosted", "departureFrame", "leaveAction", "leaveSpeed", "leaveYaw", "leaveFirstPerson", "quickturn",
                                   "leaveEdgeDistance", "strainBackFrames", "nutLandings", "ceilingStop"]),
     ("Bully pushes", ["pushCount", "pushShortest", "pushLongest", *PUSH_COLUMNS, "placementsPlayed", "probeIndex", "probeDx", "probeDz",
@@ -207,6 +226,27 @@ CONFIG_GROUP = "Run config"
 # for each run (the maintainer, 2026-12-12). A setting whose values are numbers has a min and
 # a max instead, and any other a checkbox for each value (setting_form).
 CONFIG_SEARCHED = ("title", "run")
+# The pyramid on a frame (the maintainer, 2026-12-13): the pyramid's normal on a frame near the
+# squish, and at a point the height of its top and the height and the normal's y of the side
+# over the point, as sc_db.py's macros work them out (pyramid_macros), bit for bit as the game
+# does, on the assumption that Mario is off the pyramid on every frame. The panel filters them
+# as ranges. The frame offset and the point are its parameters: not filters, but values those
+# filters use, here with their values at every start. A frame offset counts frames from the
+# row's squishFrame, and its values are the ones at the frame's start: at 1 the pyramid is the
+# one the squish cancel uses. AT_POINT names the macro of each column taken at the point.
+FRAME_PARAMETERS = {"frameOffset": 1, "pointX": None, "pointZ": None}
+AT_POINT = {"floorHeight": "pyramid_floor_height", "ceilHeight": "pyramid_ceil_height", "ceilNormY": "pyramid_ceil_normal_y"}
+FRAME_COLUMNS = ("normX", "normY", "normZ", *AT_POINT)
+# The panel's Pyramid on a frame offset group is open at every start, and the point's two boxes
+# share a row (the maintainer, 2026-12-13).
+PANEL_OPENED = ("Pyramid on a frame offset",)
+PANEL_PAIRED = (("pointX", "pointZ"),)
+# How the panel's counts and ranges take the filters on the pyramid on a frame: a row passes
+# when its set of values passes them, in the table StoreData.frame_sets makes before them.
+FRAME_SETS_MATCH = ("EXISTS (SELECT 1 FROM frame_sets WHERE frame_sets.passes AND frame_sets.pyramid = squish_cancels.pyramid "
+                    "AND frame_sets.pyraNormX = squish_cancels.pyraNormX AND frame_sets.pyraNormY = squish_cancels.pyraNormY "
+                    "AND frame_sets.pyraNormZ = squish_cancels.pyraNormZ "
+                    "AND frame_sets.departure = squish_cancels.departureFrame - squish_cancels.squishFrame)")
 OWN_QUERY = ("The query box holds a query of your own, so the panel's filters are not in it, and Run does not "
              "count the panel's values. Reset puts the panel's query back.")
 
@@ -334,6 +374,17 @@ class StoreData:
     the squish cancel's run is one of the runs whose config passes them, a query on the runs
     table (conditions).
 
+    It filters on the pyramid on a frame as well (FRAME_COLUMNS; the maintainer, 2026-12-13):
+    the pyramid's normal on a frame, and at a point the height of its top and the height and
+    the normal's y of the side over the point (AT_POINT), which sc_db.py's macros work out
+    from a row's own columns (frame_sql). The frame offset and the point are
+    parameters, values those filters use, which the panel shows each in a box of its own
+    (parameters, set_parameter). The frame offset takes only the offsets at which some row
+    that the rest of the filter passes has a normal, from the earliest departure to the frame
+    by which every such row's pyramid is flat, as the last Run of the panel's query found
+    them; before any, it is 1, the pyramid the squish cancel uses, which every row has a
+    normal at.
+
     The partition section's columns (PARTITION_VALUES) are not the panel's: the section above
     it filters them, and partition holds the values checked there. Their conditions come
     first in every list of conditions, so the query, the panel's counts and ranges and a new
@@ -341,8 +392,12 @@ class StoreData:
 
     def __init__(self, columns, names):
         columns = [column for column in columns if column[0] not in PARTITION_VALUES]
+        columns += [(name, "INTEGER" if name == "frameOffset" else "FLOAT", False) for name in (*FRAME_PARAMETERS, *FRAME_COLUMNS)]
         self.partition = {column: set(values) for column, values in PARTITION_START.items()}  # the values the section has checked
-        self.columns = columns  # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the settings
+        self.parameters = dict(FRAME_PARAMETERS)  # the frame offset and the point that the filters on FRAME_COLUMNS use
+        # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the pyramid on a
+        # frame's, its parameters among them, then the settings
+        self.columns = columns
         self.types = {name: kind for name, kind, _ in columns}
         self.categorical = [name for name, _, categorical in columns if categorical]
         self.push_columns = [name for name, _, _ in columns if name in PUSH_COLUMNS]
@@ -393,30 +448,107 @@ class StoreData:
     def describe(self, column, part):
         """One column's filter as the panel's list shows it: its condition in the query, and a
         setting's by its name, not by the SQL that finds it in a config. Text it contains is
-        said so: dr-final: visualize.title contains 'd0.3'."""
+        said so: dr-final: visualize.title contains 'd0.3'. A column of the pyramid on a frame
+        is named too, with its frame offset and its point: floorHeight >= -2930, on frame
+        offset 1 at x -1900, z -500."""
         if part.get("contains"):
             return f"{column} contains {literal(part['contains'])}"
+        if column in FRAME_COLUMNS:
+            x, z = self.point()
+            at = f" at x {format_number(x)}, z {format_number(z)}" if column in AT_POINT else ""
+            return f"{self.condition(column, part, column)}, on frame offset {self.parameters['frameOffset']}{at}"
         return self.condition(column, part, column if column in self.settings else None)
 
     def set_filter(self, spec):
-        """Replace the filter; the message when a min is above its max. A text of spaces alone
-        is no filter."""
+        """Replace the filter; the message when a min is above its max, or when a column taken
+        at the point (AT_POINT) is filtered with no point. A text of spaces alone is no
+        filter."""
         spec = {column: {k: v for k, v in part.items() if v is not None and v != set() and not (isinstance(v, str) and not v.strip())}
                 for column, part in spec.items()}
         spec = {column: part for column, part in spec.items() if part}
         for column, part in spec.items():
             if "min" in part and "max" in part and part["min"] > part["max"]:
                 return f"{column}: the min is above the max"
+        at_point = [column for column in spec if column in AT_POINT]
+        if at_point and None in self.point():
+            return f"{at_point[0]}: the point comes first, in pointX and pointZ"
         self.filter = spec
         return None
 
+    def set_parameter(self, name, text):
+        """Set the frame offset or one of the point's two values from the text typed in its
+        box; the message when it is refused. The frame offset is a whole number, and one of the
+        offsets the last Run of the panel's query found a normal at (frame_offset_hint); until a
+        Run has looked, it stays 1. A value of the point is a number, or nothing for no point;
+        the point of a filter on a column taken at it cannot be taken away."""
+        if name == "frameOffset":
+            value = number(text)
+            if value is None or not math.isfinite(value) or value != int(value):
+                return f"frameOffset: '{text}' is not a whole number"
+            value = int(value)
+            low, high = self.lo.get("frameOffset"), self.hi.get("frameOffset")
+            if value != self.parameters["frameOffset"]:
+                if "frameOffset" not in self.lo:
+                    return f"frameOffset {value}: the first Run of the panel's query finds the offsets that have a normal; until then it stays 1"
+                if low is None:
+                    return f"frameOffset {value}: no row passes the rest of the filter, so no offset has a normal"
+                if not low <= value <= high:
+                    return f"frameOffset {value}: only offsets {low} to {high} have a normal, in the rows the rest of the filter passes"
+        else:
+            value = number(text) if text else None
+            if text and (value is None or not math.isfinite(value)):
+                return f"{name}: '{text}' is not a number"
+            at_point = [column for column in self.filter if column in AT_POINT]
+            if value is None and at_point:
+                return f"{name}: the filter on {at_point[0]} needs the point, so it stays; drop that filter first"
+        self.parameters[name] = value
+        return None
+
+    def point(self):
+        """The point the columns of AT_POINT are taken at, (x, z), with None for a value not
+        given."""
+        return self.parameters["pointX"], self.parameters["pointZ"]
+
+    def parameter_hint(self, name):
+        """The line under a parameter's box: the offsets there are under the frame offset's, and
+        none under the point's (the maintainer, 2026-12-13)."""
+        return self.frame_offset_hint() if name == "frameOffset" else None
+
+    def frame_offset_hint(self):
+        """The frame offsets that have a normal, as the last Run of the panel's query found
+        them, and whether the offset in force is among them."""
+        if "frameOffset" not in self.lo:
+            return "1 has the pyramid the squish cancel uses. The first Run of the panel's query finds the other offsets that have a normal."
+        low, high = self.lo["frameOffset"], self.hi["frameOffset"]
+        if low is None:
+            return "No row passes the rest of the filter, so no offset has a normal."
+        offset = self.parameters["frameOffset"]
+        outside = "" if low <= offset <= high else f" Offset {offset} is not among them."
+        return (f"{low} to {high}: from the earliest departure to the first frame on which every pyramid is flat, in the rows "
+                f"the rest of the filter passes. 1 has the pyramid the squish cancel uses.{outside}")
+
     def named(self, column):
         """A column as the query names it: a push column as its macro on a push of the list,
-        push_distance(push), a setting as its value in the runs table's config, and any other
-        by its name."""
+        push_distance(push), a setting as its value in the runs table's config, a column of
+        the pyramid on a frame as its macro on the row's columns (frame_sql), and any other by
+        its name."""
         if column in self.settings:
             return self.settings[column]
+        if column in FRAME_COLUMNS:
+            return self.frame_sql(column)
         return f"{column}(push)" if column in self.push_columns else column
+
+    def frame_sql(self, column, normal=None):
+        """A column of the pyramid on a frame as SQL, at the frame offset and the point in force:
+        normX as pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame,
+        1).x, and a column taken at the point as its macro on that normal (AT_POINT),
+        floorHeight as pyramid_floor_height(pyramid, <that normal>, -1900, -500). normal is SQL
+        for the normal in place of that macro."""
+        normal = normal or f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, {self.parameters['frameOffset']})"
+        if column in AT_POINT:
+            x, z = self.point()
+            return f"{AT_POINT[column]}(pyramid, {normal}, {literal(x)}, {literal(z)})"
+        return f"{normal}.{column[-1].lower()}"
 
     def condition(self, column, part, name=None):
         """One column's filter as SQL, the column named as the query names it unless name is
@@ -462,19 +594,24 @@ class StoreData:
         return {column: {"true" if value is True else "false" if value is False else str(value) for value in self.partition[column]}
                 for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
 
-    def own_conditions(self, leave_out=None):
-        """The filter on squish_cancels' own columns, one condition each, but the one left out:
-        the partition section's first, then the panel's."""
-        return self.partition_conditions() + [self.condition(column, part) for column, part in self.filter.items()
-                                              if column != leave_out and column not in self.push_columns and column not in self.settings]
+    def own_conditions(self, leave_out=(), by_set=False):
+        """The filter on squish_cancels' own columns, one condition each, but those left out:
+        the partition section's first, then the panel's. With by_set the filters on the
+        pyramid on a frame are one condition instead, on the table frame_sets makes
+        (FRAME_SETS_MATCH), unless one of them is left out."""
+        on_frame = by_set and not set(leave_out) & set(FRAME_COLUMNS) and any(column in FRAME_COLUMNS for column in self.filter)
+        found = self.partition_conditions() + [self.condition(column, part) for column, part in self.filter.items()
+                                               if column not in leave_out and column not in self.push_columns and column not in self.settings
+                                               and not (on_frame and column in FRAME_COLUMNS)]
+        return found + [FRAME_SETS_MATCH] if on_frame else found
 
     def push_conditions(self):
         """The filter on the push columns, one condition each, on one push of the list, push."""
         return [self.condition(column, part) for column, part in self.filter.items() if column in self.push_columns]
 
-    def squish_conditions(self, leave_out=None):
+    def squish_conditions(self, leave_out=(), by_set=False):
         """The filter on the squish cancels' own values, as conditions of a WHERE on
-        squish_cancels, but for the column left out: one for each of its own columns filtered,
+        squish_cancels, but for the columns left out: one for each of its own columns filtered,
         and one for the push columns together. That one keeps the squish cancel's pushes that
         meet every push column's condition (list_filter), and passes it when one is kept. It is
         laid out for the query box, where it follows `WHERE ` or `  AND `.
@@ -482,21 +619,22 @@ class StoreData:
         Until 2026-12-09 that condition joined the pushes to the table of pushes, `EXISTS
         (SELECT 1 FROM unnest(squish_cancels.pushes) ... JOIN bully_pushes ...)`. DuckDB runs
         that as a join on the lists themselves, and on 22 million squish cancels a count with
-        it took 33 to 41 s, where this takes 0.9 s (docs/viewers.md, "What it costs")."""
-        found = self.own_conditions(leave_out)
+        it took 33 to 41 s, where this takes 0.9 s (docs/viewers.md, "What it costs"). by_set
+        is own_conditions'."""
+        found = self.own_conditions(leave_out, by_set)
         pushes = self.push_conditions()
         if pushes:
             found.append("len(list_filter(pushes, lambda push:\n"
                          "              " + "\n              AND ".join(pushes) + ")) > 0")
         return found
 
-    def setting_conditions(self, leave_out=None):
+    def setting_conditions(self, leave_out=()):
         """The filter on the settings of the runs' configs, one condition each on the runs
-        table, but the one left out."""
-        return [self.condition(column, part) for column, part in self.filter.items() if column in self.settings and column != leave_out]
+        table, but those left out."""
+        return [self.condition(column, part) for column, part in self.filter.items() if column in self.settings and column not in leave_out]
 
-    def conditions(self, leave_out=None):
-        """The whole filter as the conditions of a WHERE on squish_cancels, but for the column
+    def conditions(self, leave_out=(), by_set=False):
+        """The whole filter as the conditions of a WHERE on squish_cancels, but for the columns
         left out: the squish cancels' own (squish_conditions), and one for the settings of the
         runs' configs together. That one passes a squish cancel whose run is one of the runs
         whose config passes every setting's condition:
@@ -515,8 +653,8 @@ class StoreData:
         as long. So did the runs found first and written into the condition as a list of
         their names, but for a count made again in the same connection, 0.018 s against
         0.03 s. Such a list would also keep a mirror's filter to the runs of the day it was
-        made (docs/viewers.md, "What it costs")."""
-        found = self.squish_conditions(leave_out)
+        made (docs/viewers.md, "What it costs"). by_set is own_conditions'."""
+        found = self.squish_conditions(leave_out, by_set)
         settings = self.setting_conditions(leave_out)
         if settings:
             found.append("run IN (SELECT run FROM runs\n"
@@ -532,11 +670,17 @@ class StoreData:
         squish_cancels, such as deterministic, is ambiguous in the WHERE, and squish_cancels.*
         keeps the result to its own columns. The runs table has one row for each run, so the
         join keeps one row for each squish cancel. Over R2 it found the same rows as the
-        condition, as fast (docs/viewers.md, "What it costs")."""
+        condition, as fast (docs/viewers.md, "What it costs").
+
+        With the point given, the result has the pyramid on a frame offset's six values as
+        columns after the store's, at the frame offset and the point in force, whether or not
+        a filter names them (the maintainer, 2026-12-13): normX, normY, normZ, floorHeight,
+        ceilHeight and ceilNormY, each as its macro (frame_sql)."""
         settings = self.setting_conditions()
         conditions = self.squish_conditions() + settings
-        head = ("SELECT squish_cancels.*\nFROM squish_cancels\nJOIN (SELECT run, config FROM runs) USING (run)" if settings
-                else "SELECT *\nFROM squish_cancels")
+        values = [] if None in self.point() else [f",\n       {self.frame_sql(column)} AS {column}" for column in FRAME_COLUMNS]
+        head = ("SELECT " + ("squish_cancels.*" if settings else "*") + "".join(values) + "\nFROM squish_cancels"
+                + ("\nJOIN (SELECT run, config FROM runs) USING (run)" if settings else ""))
         return head + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
 
     def facet_queries(self):
@@ -563,7 +707,15 @@ class StoreData:
         The settings of the runs' configs are counted by Queries.setting_facets, from what it
         is given here: the filter on the squish cancels' own values, each filtered setting's
         condition on the runs table, and the settings the panel lists, with their types, SQL
-        and forms.
+        and forms. The pyramid on a frame has two range queries of its own (frame_ranges).
+
+        Each of these queries takes the filters on the pyramid on a frame from a table that
+        a statement given with them makes first (frame_sets), not from the macros on every
+        row, as the panel's query does (by_set). Measured on 2.16 million rows in memory, a
+        query with a filter on floorHeight took 0.54 s at frame offset 1 and 1.2 s at frame
+        offset -5 with the macros, and 0.02 to 0.05 s with the table, which took 0.1 to 0.5 s
+        to make. The
+        panel's counts and ranges run five such queries (docs/viewers.md, "What it costs").
 
         Every filter is a WHERE, so DuckDB skips the row groups it cannot pass: over R2 a
         `count(*) FILTER (WHERE ...)` for each value read the filter's columns for every row
@@ -575,21 +727,71 @@ class StoreData:
         for column in self.categorical:
             if column not in self.settings:
                 values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
-                               tuple(self.conditions(leave_out=column))))
-        names = [name for name, _, _ in self.columns if name not in self.push_columns and name not in self.settings]
-        whole = self.conditions()
+                               tuple(self.conditions(leave_out=(column,), by_set=True))))
+        names = [name for name, _, _ in self.columns
+                 if name not in self.push_columns and name not in self.settings and name not in self.parameters and name not in FRAME_COLUMNS]
+        whole = self.conditions(by_set=True)
         partition = self.partition_conditions()
         alone = (self.partition_folders(), partition) if whole == partition else None  # no filter but the partition section's
         ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels" + where(whole), alone)]
         if self.push_columns:
             bounds = ", ".join(f"min({self.named(c)}), max({self.named(c)})" for c in self.push_columns)
             ranges.append((self.push_columns, f"SELECT {bounds} FROM (SELECT unnest(pushes) AS push FROM squish_cancels"
-                           + where(self.own_conditions()) + ")" + where(self.push_conditions()), None))
+                           + where(self.own_conditions(by_set=True)) + ")" + where(self.push_conditions()), None))
+        ranges += self.frame_ranges(whole)
         forms = {name: "values" if name in self.categorical else "contains" if name in self.searched else "range" for name in self.settings}
-        settings = (tuple(self.squish_conditions()),
+        settings = (tuple(self.squish_conditions(by_set=True)),
                     {column: self.condition(column, part) for column, part in self.filter.items() if column in self.settings},
                     {name: (self.types[name], sql, forms[name]) for name, sql in self.settings.items()})
-        return values, ranges, settings
+        return self.frame_sets(), values, ranges, settings
+
+    def frame_sets(self):
+        """The statement that makes the table frame_sets, from which the panel's counts and
+        ranges take the filters on the pyramid on a frame (FRAME_SETS_MATCH), or None when
+        there is no such filter. A row's values on a frame depend only on its pyramid, its
+        pyraNormX, pyraNormY and pyraNormZ, and how many frames before the squish it departed,
+        so the table has one row for each such set that the partition section passes, and
+        whether the set passes the filters. The macros work out each set once there, not each
+        row (frame_ranges).
+
+        It is a table because DuckDB would work them out for every row again in any one
+        query. A filter on a set's values in a subquery of DISTINCT sets, matched to the rows
+        by IN or EXISTS, took as long as the macros on every row: DuckDB moves such a filter
+        below the DISTINCT, onto the rows themselves, even out of a MATERIALIZED common table
+        expression (measured on 2.16 million rows). In the table it is a column, which
+        nothing can move."""
+        normal = f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, 0, departure, {self.parameters['frameOffset']})"
+        passes = [self.condition(column, part, self.frame_sql(column, normal)) for column, part in self.filter.items() if column in FRAME_COLUMNS]
+        if not passes:
+            return None
+        partition = self.partition_conditions()
+        where = f" WHERE {' AND '.join(partition)}" if partition else ""
+        return ("CREATE OR REPLACE TEMP TABLE frame_sets AS SELECT pyramid, pyraNormX, pyraNormY, pyraNormZ, departure, "
+                f"coalesce({' AND '.join(passes)}, false) AS passes FROM (SELECT DISTINCT pyramid, pyraNormX, pyraNormY, pyraNormZ, "
+                f"departureFrame - squishFrame AS departure FROM squish_cancels{where})")
+
+    def frame_ranges(self, whole):
+        """The range queries of the pyramid on a frame, as StoreData.facet_queries gives them.
+        One finds the least and greatest values of the columns worked out on the frame, over
+        the rows the whole filter passes. The other finds the frame offsets that have a normal,
+        over the rows the rest of the filter passes, the filters on those columns left out:
+        from the earliest departure, departureFrame - squishFrame, to the frame by which every
+        row's pyramid is flat, the greatest pyramid_flat_frame_offset. A row's values on a frame
+        depend only on its pyramid, its pyraNormX, pyraNormY and pyraNormZ, and how many
+        frames before the squish it departed, so the macros work out each such set once
+        (SELECT DISTINCT), not each row. On 2.16 million rows with no filter on these columns,
+        the two took 0.05 s for the 76 sets of the test store's rows copied, and 0.4 s with
+        every row's normal made different, 825,000 sets."""
+        def where(conditions):
+            return f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = "SELECT DISTINCT pyramid, pyraNormX, pyraNormY, pyraNormZ, departureFrame - squishFrame AS departure FROM squish_cancels"
+        normal = f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, 0, departure, {self.parameters['frameOffset']})"
+        at_point = ", ".join(f"{'NULL::FLOAT' if None in self.point() else self.frame_sql(column, 'n')} AS {column}" for column in AT_POINT)
+        bounds = ", ".join(f"min({c}), max({c})" for c in ("n.x", "n.y", "n.z", *AT_POINT))
+        on_frame = f"SELECT {bounds} FROM (SELECT n, {at_point} FROM (SELECT pyramid, {normal} AS n FROM ({rows}{where(whole)})))"
+        frames = ("SELECT min(departure), max(pyramid_flat_frame_offset(pyraNormX, pyraNormY, pyraNormZ)) "
+                  f"FROM ({rows}{where(self.conditions(leave_out=FRAME_COLUMNS))})")
+        return [(list(FRAME_COLUMNS), on_frame, None), (["frameOffset"], frames, None)]
 
     def take(self, found):
         """The counts and ranges a Run of the panel's query found (Queries.run). A setting of
@@ -896,8 +1098,11 @@ class Queries:
         values over every row are listed once, until the store changes (refresh); a value
         that the filter on the other columns passes no row of stays listed at 0. The columns
         counted under the same conditions are counted by one query (counts_query). The
-        settings of the runs' configs are counted by setting_facets."""
-        values, ranges, settings = facet_queries
+        settings of the runs' configs are counted by setting_facets. The table of the filters
+        on the pyramid on a frame is made first (StoreData.frame_sets), when there is one."""
+        prepare, values, ranges, settings = facet_queries
+        if prepare:
+            self.cursor.execute(prepare)
         found = {}
         counting = {}  # conditions -> the columns counted under them
         for column, listing, conditions in values:
@@ -1137,7 +1342,7 @@ class DbViewer:
         self.partition_boxes = {}  # (column, value) -> the variable of its checkbox in the partition section
         self.partition_section(left).pack(fill=tk.X, padx=6, pady=(6, 0))
         ttk.Separator(left, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=(6, 0))
-        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS)
+        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS, self.parameter_changed, PANEL_OPENED, PANEL_PAIRED)
         self.panel.frame.pack(fill=tk.BOTH, expand=True)
         right = ttk.PanedWindow(outer, orient=tk.VERTICAL)
         outer.add(right, weight=1)
@@ -1314,6 +1519,12 @@ class DbViewer:
 
     def reset(self):
         self.set_box(self.panel_query)
+
+    def parameter_changed(self, name, text):
+        """The frame offset or the point of the pyramid on a frame offset changed in the
+        panel: as after a change of the filter, whose conditions on the pyramid on a frame
+        offset it changes. The message when it is refused."""
+        return self.data.set_parameter(name, text) or self.panel_changed(self.data.filter)
 
     def panel_changed(self, spec):
         """The panel changed its filter: its query goes into the box, unless the box holds a

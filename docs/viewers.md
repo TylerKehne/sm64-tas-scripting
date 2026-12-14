@@ -289,10 +289,14 @@ The panel sits on the left of the plot and works like a shop's filters (the main
 2026-10-03). It has a section for each column, headed by the column's name, on two lines
 when the name is wider than the panel. The sections are in groups of related
 columns, each under a header that opens and closes the group on a click (the maintainer,
-2026-12-08). The database viewer's panel had 57 columns, 54 since its partition section
-took three ("The partition section"), and in one long list a column was hard to find. Every group starts closed, so the panel opens on the list of groups. A
-header counts the group's columns, and says how many of them are filtered, so a filter in
-a closed group is not hidden.
+2026-12-08). The database viewer's panel had 57 columns, and in one long list a column
+was hard to find. It has 63 now: its partition section took three ("The partition
+section"), and its Pyramid on a frame offset group brought nine ("The filter panel and
+the query it writes"). Every group starts closed, so the panel opens on the list of
+groups. The exception is a group the viewer names to start open: the database viewer's
+Pyramid on a frame offset group (the maintainer, 2026-12-13). A header counts the group's
+columns, and says how many of them are filtered, so a filter in a closed group is not
+hidden.
 
 Each viewer names its groups and their columns in order, `FILTER_GROUPS` in its own
 file. The panel shows the groups that have a column in the data, in that order. A column
@@ -305,7 +309,7 @@ of them to the panel's `group_of` before the panel shows it.
 | Viewer | Groups |
 |---|---|
 | The viewer | Search (`Shot`, `Frame`, `Sampled`, `Phase`, `Move`); Mario (his position, facing, speeds and action); Pyramid (the normal, `XzSum`, `StepsX`, `StepsZ`); Oscillation (`Oscillation`, `Crossing`); Approach, leave and fall (`Approach`, `Boosted`, `LeaveAction`, `Departed`, `SquishEdgeDist`, `CeilingStop`); Squish probe (`SquishCancel`, `Catch` and the probe's action, speed and height) |
-| The database viewer | Setup (`pyramid`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform (`trackPlatformIndex`); Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
+| The database viewer | Setup (`pyramid`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Pyramid on a frame offset (`frameOffset`, the normal on that frame, `normX` to `normZ`, the point `pointX` and `pointZ`, and at the point `floorHeight`, the height of the top, and `ceilHeight` and `ceilNormY`, the height of the side over it and the y of that side's normal); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform (`trackPlatformIndex`); Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
 
 The database viewer's `corner`, `edge` and `trackPlatformContact` are in none of its
 groups, and not in "Other columns" either: the partition section above its panel filters
@@ -321,14 +325,36 @@ What the sections show, and the list above them:
   `schema.json` yet, so for it the database viewer goes by `sc_db.py`'s own list.
   A categorical column with more than 256 values (`FACET_VALUES_CAP`) becomes a range,
   and its section says so.
-- Every other column has a **min** and a **max** box, applied with Enter. Under them it
-  shows the least and greatest value seen. Either box may be left empty.
-- A column the data names as **searched** has a box for text instead, applied with Enter:
-  a row passes when the column's text contains what is typed there, case ignored, and an
+- Every other column has a **min** and a **max** box. Under them it shows the least and
+  greatest value seen. Either box may be left empty.
+- A column the data names as **searched** has a box for text instead: a row passes when
+  the column's text contains what is typed there, case ignored, and an
   empty box passes every row. Only the database viewer has such columns: the stages'
   titles and the sweep's run names in its Run config group (the maintainer, 2026-12-12),
   which hold a value for each run, so that a checkbox for each would make a list of a
   hundred and more.
+- A column the data names as a **parameter** is not a filter. It is a value that the
+  filters on other columns are worked out with. It has one box, and a line under it that
+  says what the box takes, where the viewer gives one. Only the database viewer has such
+  columns: the frame offset and the point of its Pyramid on a frame offset group (the
+  maintainer, 2026-12-13; "The filter panel and the query it writes"). The frame offset
+  has a line under its box, and the point has none. A value the data refuses is named in
+  the panel's message,
+  and the box shows the value in force again. A parameter is not in the list of filters in
+  force, a group's header does not count it as filtered, and Clear all leaves it as it is.
+- **Enter**, in any box, applies every box of the panel as it is typed, whether it was
+  applied before or not (the maintainer, 2026-12-13). So a frame offset, a point and the
+  filters that use them go in with one Enter. The parameters given a value go first, since a
+  filter may need one. Then the filter of every min, max and text box goes in, with the
+  checkboxes as they are. The emptied parameters go last, so that a filter that needs
+  one can be dropped in the same Enter. What is refused is named in the panel's message,
+  and the rest still goes in. A bound that is not a number leaves the bound in force. A
+  refused parameter keeps its value. A filter the data refuses as a whole, such as one
+  with a min above its max, leaves the filter as it was. With nothing typed since the
+  last change, Enter does nothing. A checkbox applies itself when it is clicked. Both
+  viewers' panels work this way, since they are the same panel.
+- Columns that a viewer names as **paired** share a row, side by side, each with its name
+  over its box: the database viewer's `pointX` and `pointZ` (the maintainer, 2026-12-13).
 - A value's count is over the rows that pass the filter on **every other** column (the
   maintainer, 2026-10-13). So checking a value in one column leaves that column's own
   counts alone: each of its values still shows how many rows the rest of the filter
@@ -349,10 +375,13 @@ these: `facets()`, each column's counts or range; `facet_order(name)`, the order
 column's values; `format(name, value)`, a value as the column shows it;
 `parse_bound(name, text)`, a typed bound as a value; `describe(name, part)`, a column's
 filter as the list at the top writes it; `overflowed`, the categorical columns shown
-as ranges; and, if it has them, `searched`, the columns with a box for text. A column's
-filter has the keys `min`, `max`, `values` and `contains`, those in force. Every change is
-handed to a callback as the whole new filter. The viewer's
-`RunData` and the database viewer's `StoreData` are the two such objects.
+as ranges; and, if it has them, `searched`, the columns with a box for text, and
+`parameters`, the columns that are values, each with its value in force, with
+`parameter_hint(name)`, the line under its box. A column's filter has the keys `min`,
+`max`, `values` and `contains`, those in force. Every change is handed to a callback as the
+whole new filter, and a parameter's text to a second callback, `on_parameter(name, text)`.
+Each returns the message when it refuses the change. The viewer's `RunData` and the
+database viewer's `StoreData` are the two such objects.
 
 ### The filter's text
 
@@ -832,6 +861,50 @@ that lists no pushes, from a run that did not work them out, passes no filter on
 range of angles cannot go round from 32767 to -32768, which is the direction of -z: the
 panel refuses a min above its max. `faceYaw` and `xzYaw` have the same limit.
 
+In its Pyramid on a frame offset group, after the Pyramid group, the panel lists nine
+columns that are not in `squish_cancels` either (the maintainer, 2026-12-13). The group is
+open when the window opens. Six columns are the pyramid as it is on a frame near the
+squish: its normal on that frame, `normX`, `normY` and `normZ`, and three values at a
+point: `floorHeight`, the height of its top there, and `ceilHeight` and `ceilNormY`, the
+height of the side over the point and the y of that side's normal. The store's macros work
+them out from each row's columns, bit for bit as the game does (docs/solutions-database.md,
+"The pyramid on a frame", which has the macros, the rules they follow, what the ceiling at
+a point is and how they were checked against the game). The other three are the frame
+offset and the point, `frameOffset`, `pointX` and `pointZ`. They are parameters, the
+values the six are worked out with, not filters ("The filter panel").
+
+- The frame offset says which frame: the one that many frames after the row's
+  `squishFrame`. A frame's values are the ones at its start (the maintainer, 2026-12-13),
+  so at offset 0 they are the row's own, and the normal is the row's `pyraNormX` to
+  `pyraNormZ`. In every frame the game moves the pyramid first, before Mario and the
+  bully. So at offset 0 the pyramid does not yet have the collision data the squish
+  cancel uses. That data is at the start of the next frame, offset 1, whose normal is the
+  row's `probeNormX` and `probeNormZ`. The frame offset is 1 when the window opens, and
+  one frame offset serves all six columns.
+- The box takes only an offset at which some row has a normal. The offsets run from the
+  earliest departure among the rows the rest of the filter passes, `departureFrame -
+  squishFrame`, to the first frame that starts with every such row's pyramid flat. The
+  panel's counts find them at each Run, so until the first Run the frame offset stays 1.
+  The line under the box gives them, and an offset outside them is refused with a message
+  that names them: on the test store, `frameOffset 99: only offsets -7 to 33 have a
+  normal, in the rows the rest of the filter passes`. After a change of the filter the
+  offset in force can be outside the offsets the next Run finds. It stays in force, and
+  the line under the box says it is not among them. A row with no normal at the offset
+  passes no filter on the six columns.
+- The point is in the level's units, as `marioX` and `marioZ` are. Its two boxes share a
+  row, with no line under them (the maintainer, 2026-12-13). An empty box means no point.
+  Without a point the three columns taken at it have no "seen", and a filter on one of
+  them is refused: `floorHeight: the point comes first, in pointX and pointZ`. While one
+  of them is filtered, the point cannot be emptied, unless the same Enter drops those
+  filters.
+- With the point given, the result has the six columns after the store's, at the frame
+  offset and the point in force, whether or not a filter names them (the maintainer,
+  2026-12-13). The panel's query selects each as its macro (below). Without a point the
+  result has none of them.
+- The list of filters in force names a column of the group with its frame offset, and a
+  column taken at the point with the point as well: `floorHeight >= -2950, on frame offset
+  -3 at x -1900, z -700`.
+
 In its last group, Run config, the panel lists the settings of the runs' configs (the
 maintainer, 2026-12-12). They are in the `config` column of `runs`, each run's config as
 JSON (docs/solutions-database.md, "A run"). A config has about 180 settings, and most are
@@ -925,18 +998,41 @@ WHERE corner = 3
 ```
 
 `push_distance` and `push_angle` are macros, DuckDB's functions written as an SQL
-expression. `sc_db.py` makes them with the views (`push_macros`), and `sc_db.py sql`
-prints them. They give a push's distance and angle from its number, the values of its row
+expression. `sc_db.py` makes them with the views (`push_macros`), as it makes the
+pyramid's macros (`pyramid_macros`, below), and `sc_db.py sql` prints them all. They give a push's distance and angle from its number, the values of its row
 in the table of pushes: the distance from a list of the 26 distances, the angle from the
 number's HAU. Until 2026-12-09 the condition joined the list
 to the table: `EXISTS (SELECT 1 FROM unnest(squish_cancels.pushes) AS listed(push) JOIN
 bully_pushes USING (push) WHERE ...)`. That found the same rows, and DuckDB runs it as a
 join on the lists themselves, whose time grows faster than the rows ("What it costs").
 
+A filter on the Pyramid on a frame offset group names the pyramid's macros, at the frame
+offset and the point in force. With the point given, the query also selects the group's
+six values, each as its macro, so that the result has them as columns. So the box shows
+how each value is worked out, and its query runs as written in `sc_db.py sql`:
+
+```sql
+SELECT *,
+       pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3).x AS normX,
+       pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3).y AS normY,
+       pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3).z AS normZ,
+       pyramid_floor_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) AS floorHeight,
+       pyramid_ceil_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) AS ceilHeight,
+       pyramid_ceil_normal_y(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) AS ceilNormY
+FROM squish_cancels
+WHERE corner = 3
+  AND edge = 'x'
+  AND trackPlatformContact = false
+  AND pyramid_floor_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) >= -2950
+```
+
+A filter on `normX` names `pyramid_normal(...).x` in the same way, and one on `ceilHeight`
+or `ceilNormY` names `pyramid_ceil_height` or `pyramid_ceil_normal_y`.
+
 Nothing is queried until Run, since over R2 a query takes a second or more.
 
 The box can be edited, or a query written from scratch over the views `sc_db.py sql`
-opens, with its two macros. While it holds a query the panel did not write, the panel says so, a change in the
+opens, with its macros. While it holds a query the panel did not write, the panel says so, a change in the
 panel no longer replaces it, and Reset puts the panel's query back. A binning of the
 panel's query (below) counts as the panel's, whatever its sizes.
 
@@ -988,6 +1084,17 @@ skipping matters most there (below, "What it costs").
   until a `merge` drops those rows. Until the section (2026-12-12) the statistics served
   only with no filter at all, over every file; the section has a filter in force from the
   start, and its first Run takes as long as one with no filter did ("What it costs").
+- The filters on the Pyramid on a frame offset group are worked out once for each set of a
+  pyramid, a normal and a departure, not once for each row. A row's values on a frame
+  depend only on its `pyramid`, its `pyraNormX` to `pyraNormZ`, and how many frames
+  before the squish it departed, and many rows share those: the test store's 199 rows
+  have 76 such sets. So before the counts, a statement makes a table of the sets that the
+  partition section passes, `frame_sets`, with whether each set passes those filters.
+  Every count and range query then takes those filters from the table: a row passes when
+  its set does. The query in the box keeps the macros on every row, which read more
+  plainly and run as written anywhere else. The group's own ranges come from two queries
+  over the sets: the six columns' least and greatest under the whole filter, and the
+  frame offsets that have a normal under the rest of the filter ("What it costs").
 
 Two other ways were slower. One query with a `FILTER (WHERE ...)` clause on each of its
 aggregates was 25 times slower in DuckDB on a disk, even with every clause
@@ -1290,6 +1397,65 @@ section starts with, a first Run of the panel's query in a new session took 2.97
 3.25 s, and a second Run 1.08 to 1.22 s. The viewer before the section, with no filter,
 took 2.99 to 3.24 s and 0.96 to 1.16 s. Each was run three times, the two in turn, each
 in a process of its own, through the viewer's own `Queries`. Both found the same ranges.
+
+The Pyramid on a frame offset group (2026-12-13) was measured by scripts outside the
+repository,
+on 32 threads, with the rows in memory: 2.16 million rows made from the test store's in
+two ways. One copies its rows, which keeps the 76 sets of a pyramid, a normal and a
+departure; the other makes every row's normal different, 825,000 sets. DuckDB takes about
+0.1 s to plan a query with the height's macro, 0.16 s with each of the ceiling's, and 0.02 s
+with the normal's (docs/solutions-database.md, "The pyramid on a frame"). On the copies, a
+whole Run of the panel's query, with its counts and ranges, took 0.37 s with no filter and
+0.31 s with a filter on `marioY`. With a filter on `floorHeight` it took 1.8 s at frame
+offset 1 and 3.1 s at frame offset -5. The query of the plot works the macros out on
+every row, and a step back costs more than a step on.
+
+The ceiling's two filters were timed the same way on the copies the same day, at frame
+offset -2 and the point (-1900, -700), each Run three times. A Run took 0.44 s with no point and no
+filter, and 0.73 s with the point and no filter: with a point the group's ranges work out
+the three values at it, which takes planning more than anything. With a filter on
+`floorHeight` a Run took 2.86 s, on `ceilHeight` 4.07 s, on `ceilNormY` 3.7 s, and on all
+three 8.4 s. The query of the plot takes its filters in the order they are written, each
+on the rows the ones before it passed. Those three passed every row, every row and none,
+so all three were worked out on every row: the plot's query alone took 3.4 s, and 1.8 s
+with the filter that passed none written first. On the test store's 199 rows, where
+planning is most of the time, a Run took 0.10 s with no point, 0.31 s with the point,
+0.77 s with `floorHeight`, 1.08 s with `ceilHeight` and 1.8 s with all three. Before the
+ceiling's filters, the group's ranges at a point worked out the height alone, and a Run
+with `floorHeight` took 0.68 s there.
+
+The six columns in the result (2026-12-13) add planning, and almost nothing else. A Run
+sends the query in the box three or four times: for its columns' names, its count, its
+arrows and its table. DuckDB plans the query each time, and with the point given the
+query has the six macros in its SELECT. Timed the same way, at frame offset -2 and the
+point (-1900, -700), each Run three times: on the test store a Run took 1.39 s with the
+point and no filter, against 0.31 s before the columns, and 1.9 s with a filter on
+`floorHeight`, against 0.74 s. On the 2.16 million rows it took 1.51 s against 0.61 s,
+and 3.45 s against 2.6 s. That result is binned, and the plot's queries read none of the
+six, so DuckDB does not work them out there. A Run with no point took what it took
+before: 0.10 s and 0.38 s.
+
+The counts and ranges work the macros out once for each set, from the table `frame_sets`
+("The filter panel and the query it writes"). With a filter on `floorHeight` they took
+0.57 s, where the macros on every row took 2.37 s, at frame offset 1, and 0.68 s against
+7.65 s at frame offset -5. On the 825,000 sets they took 1.17 s against 2.72 s, and
+1.93 s against 8.39 s. A filter on the normal alone costs a little more from the table:
+0.50 s against 0.44 s at frame offset 1, and 1.07 s against 0.83 s on the 825,000 sets.
+The table takes 0.1 to 0.5 s to make, and a count from it then 0.02 to 0.05 s, where a
+count with the macros on every row took 0.54 s at frame offset 1 and 1.2 s at frame
+offset -5. With no filter on the group, its two range queries took 0.05 s on the 76 sets
+and 0.4 s on the 825,000. The query that finds the frame offsets runs at every Run, and
+reads five columns of the rows the filter passes. Over R2 a first Run with no filter but
+the partition section's fetches no columns for its ranges, so there this query fetches
+columns that a first Run did not fetch before. None of this was timed over R2 (ROADMAP
+4.7).
+
+Why a table: in one query, DuckDB moves a filter on a set's values below the `DISTINCT`
+that makes the sets, and so onto every row. That happened in every form tried: the sets
+matched to the rows by `IN`, by `EXISTS`, and from a `MATERIALIZED` common table
+expression. DuckDB's profile of such a query showed the filter worked out on all
+2,160,145 rows, and the query took as long as the macros on every row. In a table, the
+filter's result is a column, which DuckDB cannot move.
 
 ## What a redraw costs
 
@@ -1627,6 +1793,49 @@ measured against these tables.
   dropped it and left the section alone. A click left a query of the reader's own in the
   box, and Reset put the panel's back. New mirror… offered the section's condition as the
   mirror's filter.
+- **The Pyramid on a frame offset group** (2026-12-13) has no test of the viewer in CI. The
+  macros under it are tested on the game in CI (docs/solutions-database.md, "The pyramid
+  on a frame"). Scripts outside the repository checked the viewer through its own
+  `StoreData` and `Queries`. On the test store the frames ran from -8 to 32, and under a
+  filter on `approach` from -8 to 24. At frame 0 the range of `normX` was the range of
+  `probeNormX`, as the frame's normal is the probe's. A filter on `floorHeight` at Mario's
+  place found 13 rows, and each refusal above gave its message. The counts and ranges
+  from `frame_sets` were the same as from the macros on every row in 15 cases: on the test
+  store, and on 2.16 million rows with 76 sets and with 825,000 sets. The panel was built
+  in a hidden window: the group had its sections, with their boxes and lines, a refused
+  frame left the box at the frame in force, the group's header counted one filtered, the
+  list of filters in force named the frame and the point, and Clear all kept the
+  parameters. Then the viewer's own window was driven on the test store by a script: a
+  Run took 0.16 s, the frame -3, the point (-1900, -700) and `floorHeight` at -2950 or more
+  were typed in, the next Run took 0.68 s, and the frame 99 was refused. A picture of the
+  window showed the group's sections as described above.
+  After the maintainer's second request that day, the panel was checked again in a hidden
+  window on the test store. The group was open at the start and no other was, `pointX`
+  and `pointZ` were on one row with no line under them, and the frame kept its line. One
+  Enter applied the frame -3, the point and filters on `normX`, `floorHeight`,
+  `ceilHeight` and `ceilNormY`, and the query named the three macros at the point. Enter
+  with nothing new typed did nothing. One Enter with a bound that was not a number, the
+  frame 99 and a filter on `normY` named the first two and applied the third. The point
+  emptied while filters used it was refused, and emptied in the same Enter as those
+  filters went. A filter on `ceilNormY` with no point was refused. The scattershot
+  viewer's panel was checked on a small CSV: one Enter applied two range boxes and named a
+  third that was not a number, and a checkbox applied itself. Then the database viewer's
+  own window was driven by a script: a picture at the start showed the group open and the
+  point's boxes side by side, and Enter pressed in the `ceilNormY` box applied the frame,
+  the point and three filters together.
+  Until the maintainer's third request that day the box was `frame`, counted with the
+  squish cancel's pyramid at 0. Each frame in the checks above is one less than the frame
+  offset of the same frame now: the frames -8 to 32 are the offsets -7 to 33, and the
+  frame -3 is the offset -2. After that request the panel was checked again in a hidden
+  window on the test store. The group was named Pyramid on a frame offset and was open,
+  `frameOffset` was 1 at the start, and after a Run the offsets ran from -7 to 33. At
+  offset 1 the ranges of `normX` and `normZ` were those of `probeNormX` and `probeNormZ`,
+  and at offset 0 the ranges of `normX` to `normZ` were those of `pyraNormX` to
+  `pyraNormZ`. The query named `pyramid_floor_height`, the list of filters in force said
+  `floorHeight >= -2950, on frame offset -2 at x -1900, z -700`, and the offsets 99 and
+  1.5 were refused. With the point given and no filter on the group, a Run's table had the
+  six columns last; the query's form that joins the runs, for a filter on a run's setting,
+  had them too, and no `config` column. Without a point the result had none of them.
 - **A resize** was measured on both windows by a script that sets the window's size every
   16 ms (docs/performance-changelog.md, "2026-12-04: both viewers redraw once a resize has
   ended").
@@ -1729,4 +1938,7 @@ measured against these tables.
 | 2026-12-12 | Key… in the store window saves the key for the bucket of the store in its box, in the user's key file. It first reads the bucket with the key, and saves the key only if R2 takes it: a wrong value is said in the window, and nothing is saved. The boxes start empty, and a key saved before is never shown. |
 | 2026-12-12 | The database viewer has a release for a reader without a clone (ROADMAP 4.52): packed by PyInstaller, with every file it writes in the `data` folder beside it and nothing anywhere else. It has no `bitfs-turn` and no game, so it writes every row's movie itself, unchecked, and plays no push. Each reader types their own read-only key into Key…. |
 | 2026-12-13 | The release is made for Windows and Linux, and not signed: README.md says what to click past Windows' warning. There is no pack for macOS. |
+| 2026-12-13 | The database viewer's panel filters on the pyramid as it is on a frame near the squish: its normal on the frame, and the height of its top at a point, worked out to the bit as the game works them out, with no interaction with Mario on any frame. A frame goes back to a row's departure at the earliest, and later frames follow the same rule: a squish cancel succeeds only if Mario slides off the platform during the bully's push. The calculations are DuckDB macros beside the push macros, so that other software can filter the same way, and they need nothing more installed. The agent's choices, not yet reviewed: frame 0 is the squish's own frame, one frame and one point serve the whole group, each in a box of its own, and the frame's box takes only the frames from the earliest departure to the first frame on which every pyramid is flat. |
+| 2026-12-13 | After the maintainer had seen the Pyramid on a frame group: it is open at every start; Enter in any box of the panel applies every box, so that a frame, a point and the filters that use them go in together; its columns are `normX` to `normZ` and `floorHeight`, which were `frameNormX` to `frameNormZ` and `topHeight`; it filters on the ceiling at the point too, its height and its normal's y; and the point's two boxes share a row, with no line under them. The agent's choices, not yet reviewed: the names `ceilHeight` and `ceilNormY`; the ceiling at a point is the side over it, and like the floor's height it ignores the height the game's search starts from and any other ceiling there; and Enter applies every box in the scattershot viewer too, since its panel is the same. |
+| 2026-12-13 | The maintainer's third request about the group: it is named Pyramid on a frame offset, and its box `frameOffset`. A frame offset counts frames from the row's `squishFrame`, and a frame's values are the ones at its start: the game moves the pyramid first in every frame, so the collision data the squish cancel uses is at offset 1, and at offset 0 the normal is the row's `pyraNormX` to `pyraNormZ`. Until then a frame was counted with that pyramid at 0. The macros are named after the columns: `pyramid_floor_height` and `pyramid_floor_triangles`, which were `pyramid_top_height` and `pyramid_top_triangles`. With the point given, the result has the group's six values as columns, whether or not a filter names them. The agent's choices, not yet reviewed: the name `frameOffset`; the box starts at 1; `pyramid_flat_frame_offset`, which was `pyramid_flat_frame`, and `frameOffset` for the last argument of `pyramid_normal`; `pyramid_normal` and `pyramid_ceil_normal_y` keep the word normal; and the six columns come only with the point, though the normal needs none. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |

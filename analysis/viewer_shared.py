@@ -548,20 +548,30 @@ class FilterPanel:
     2026-12-08). The viewer names its groups, each with its columns in their order: groups is
     a list of (title, [column, ...]). A column no group names goes into OTHER_GROUP, last, in
     the data's order; a group with none of the data's columns is not shown. Every group starts
-    closed, and its header counts its columns and the ones filtered. A categorical column has
-    a checkbox per value with the number of rows
+    closed but those the viewer names in `opened`, and its header counts its columns and the
+    ones filtered. A categorical column has a checkbox per value with the number of rows
     holding it that the filter on every other column passes (checked values pass; none
-    checked passes every row); every other has a min and a max box, applied with Enter,
-    under the least and greatest value among the rows the whole filter passes, the column's
-    own bounds included (the maintainer, 2026-12-07). A column the data names in `searched`
-    has a box instead, applied with Enter: a row passes when its text contains what is typed
-    there (the database viewer's titles and run names, the maintainer, 2026-12-12). The
-    filters in force are listed at the top, each with a button that drops it. A column's name
-    heads its section, on more than one line when it is wider than the panel.
-    Every change hands the whole filter to on_change, which returns the message when it is
-    refused; the panel shows that and bad entries itself. group_of holds the group of each
-    column the viewer named. A viewer whose columns come later, as the database viewer's
-    settings of the runs' configs do, adds them to it before the refresh that shows them.
+    checked passes every row); every other has a min and a max box, under the least and
+    greatest value among the rows the whole filter passes, the column's own bounds included
+    (the maintainer, 2026-12-07). A column the data names in `searched` has a box instead: a
+    row passes when its text contains what is typed there (the database viewer's titles and
+    run names, the maintainer, 2026-12-12). A column the data names in `parameters` is not a
+    filter but a value that the filters of other columns use, such as the frame they are
+    worked out on (the database viewer's pyramid on a frame, the maintainer, 2026-12-13): it
+    has one box, with a hint under it when the data gives one, and the box goes back to the
+    value in force when what is typed there is refused. Enter in any box applies every box as
+    typed, whether it was applied before or not (the maintainer, 2026-12-13), so that a frame,
+    a point and the filters that use them go in together (_apply_all). A checkbox applies
+    itself when it is clicked. The columns of a tuple in `paired` share a row, side by side,
+    each with its name over its box; they are in one group. The filters in force are listed
+    at the top, each with a button that drops it; a parameter is not among them, and a
+    group's header does not count it as filtered. A column's name heads its section, on more
+    than one line when it is wider than the panel. Every change hands the whole filter to
+    on_change, and a parameter's text to on_parameter(name, text), each of which returns the
+    message when it is refused; the panel shows that and bad entries itself. group_of holds
+    the group of each column the viewer named. A viewer whose columns come later, as the
+    database viewer's settings of the runs' configs do, adds them to it before the refresh
+    that shows them.
 
     The data it shows has:
     - filter: the filter in force, column -> {"min", "max", "values", "contains"} with the
@@ -576,22 +586,29 @@ class FilterPanel:
     - describe(name, part): one column's filter as the list at the top shows it;
     - overflowed: the categorical columns shown as ranges, past FACET_VALUES_CAP values;
     - searched, if it has it: the columns with a box for text they contain, whose facets give
-      no counts."""
+      no counts;
+    - parameters, if it has them: name -> its value, None for none, for the columns that are
+      values the filters of other columns use; their facets give no counts, and
+      parameter_hint(name) gives the line under the box, or None for none."""
 
     WIDTH = 300
     OTHER_GROUP = "Other columns"
     HEAD_COLOUR = "gray88"  # a group's header, so that it stands apart from the columns in it
 
-    def __init__(self, parent, data, on_change, groups=()):
+    def __init__(self, parent, data, on_change, groups=(), on_parameter=None, opened=(), paired=()):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
         self.data = data
         self.on_change = on_change
+        self.on_parameter = on_parameter
         self.group_titles = [title for title, _ in groups] + [self.OTHER_GROUP]
         self.group_of = {column: title for title, columns in groups for column in columns}
         self.rank = {column: i for _, columns in groups for i, column in enumerate(columns)}  # a column's place in its group
         self.groups = {}  # title -> its widgets, its columns, and whether it is open; made with its first column
+        self.opened = set(opened)  # the titles of the groups open at the start
+        self.pair_of = {column: pair for pair in paired for column in pair}  # a column -> the columns that share its row
+        self.pair_rows = {}  # such columns -> the row they share, made with the first of them
         self.frame = tk.Frame(parent, width=self.WIDTH)
         self.head = tk.Frame(self.frame)
         self.head.pack(fill=tk.X, padx=6, pady=(6, 0))
@@ -650,8 +667,10 @@ class FilterPanel:
             self.placeholder = None
         added = False
         searched = getattr(data, "searched", ())
+        parameters = getattr(data, "parameters", {})
         for name, counts, lo, hi in facets:
-            kind = "values" if counts is not None else "contains" if name in searched else "range"
+            kind = ("value" if name in parameters else "values" if counts is not None else "contains" if name in searched
+                    else "range")
             section = self.sections.get(name)
             if section is None:
                 section = self.sections[name] = self._section(name)
@@ -674,6 +693,17 @@ class FilterPanel:
                 if text != section["shown"]:
                     section["contains"].set(text or "")
                     section["shown"] = text
+            elif kind == "value":
+                value = parameters[name]
+                if value != section["shown"]:
+                    section["value"].set("" if value is None else format_number(value))
+                    section["shown"] = value
+                hint = data.parameter_hint(name)
+                section["hint"].config(text=hint or "")
+                if hint:
+                    section["hint"].pack(fill=self.tk.X)
+                else:
+                    section["hint"].pack_forget()  # no empty line under the box
             else:
                 hint = f"seen {data.format(name, lo)} to {data.format(name, hi)}" if lo is not None else ""
                 if name in data.overflowed:
@@ -690,20 +720,29 @@ class FilterPanel:
             self._list_active()
 
     def _section(self, name):
-        """A column's section, in its group; _place packs it."""
+        """A column's section, in its group, and in the row it shares when `paired` names it;
+        _place packs it."""
         tk = self.tk
         group = self._group(self.group_of.get(name, self.OTHER_GROUP))
         group["columns"].append(name)
-        frame = tk.Frame(group["body"])
+        parent = group["body"]
+        pair = self.pair_of.get(name)
+        if pair is not None:
+            if pair not in self.pair_rows:
+                self.pair_rows[pair] = tk.Frame(group["body"])
+            parent = self.pair_rows[pair]
+        frame = tk.Frame(parent)
         tk.Label(frame, text=name, font=("TkDefaultFont", 9, "bold"), anchor="w", justify=tk.LEFT,
                  wraplength=self.WIDTH - 30).pack(fill=tk.X)  # a long name, such as a stage's config setting, on two lines
         body = tk.Frame(frame)
         body.pack(fill=tk.X)
-        return {"kind": None, "frame": frame, "body": body, "rows": {}, "min": None, "max": None, "shown": None, "hint": None}
+        return {"kind": None, "frame": frame, "body": body, "rows": {}, "min": None, "max": None, "value": None, "shown": None,
+                "hint": None}
 
     def _group(self, title):
         """The group's widgets, made the first time a column of it comes: a header that opens and
-        closes it on a click, and the frame its columns go in, packed only while it is open."""
+        closes it on a click, and the frame its columns go in, packed only while it is open. It
+        starts open when `opened` names it."""
         group = self.groups.get(title)
         if group is not None:
             return group
@@ -717,7 +756,10 @@ class FilterPanel:
         note.pack(side=tk.RIGHT, padx=(0, 4))
         for widget in (head, label, note):
             widget.bind("<Button-1>", lambda event, t=title: self._toggle(t))
-        group = self.groups[title] = {"frame": frame, "label": label, "note": note, "body": tk.Frame(frame), "columns": [], "open": False}
+        group = self.groups[title] = {"frame": frame, "label": label, "note": note, "body": tk.Frame(frame), "columns": [],
+                                      "open": title in self.opened}
+        if group["open"]:
+            group["body"].pack(fill=tk.X)
         return group
 
     def _toggle(self, title):
@@ -738,7 +780,8 @@ class FilterPanel:
 
     def _place(self):
         """Pack the groups in their order, and in each its columns in the order the viewer names
-        them, the data's for the columns no group names."""
+        them, the data's for the columns no group names. Columns that share a row go in it side
+        by side, and the row goes where the first of them comes."""
         data_order = {name: i for i, name in enumerate(self.sections)}
         for title in self.group_titles:
             group = self.groups.get(title)
@@ -747,18 +790,35 @@ class FilterPanel:
             group["frame"].pack_forget()
             group["frame"].pack(fill=self.tk.X, padx=6, pady=(6, 0))
             group["columns"].sort(key=lambda name: (self.rank.get(name, len(self.rank)), data_order[name]))
+            rows = set()  # the shared rows packed so far
             for name in group["columns"]:
                 frame = self.sections[name]["frame"]
                 frame.pack_forget()
-                frame.pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
+                pair = self.pair_of.get(name)
+                if pair is None:
+                    frame.pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
+                    continue
+                if pair not in rows:
+                    rows.add(pair)
+                    self.pair_rows[pair].pack_forget()
+                    self.pair_rows[pair].pack(fill=self.tk.X, padx=(10, 0), pady=(6, 0))
+                frame.pack(side=self.tk.LEFT, anchor="n", padx=(0, 12))
 
     def _build(self, section, name, kind, counts, order=None):
-        """The section's controls for its kind: a checkbox per value, the min and max boxes, or
-        the box for text the column contains."""
+        """The section's controls for its kind: a checkbox per value, the min and max boxes, the
+        box for text the column contains, or a parameter's box."""
         tk = self.tk
         for child in section["body"].winfo_children():
             child.destroy()
-        section.update(kind=kind, rows={}, min=None, max=None, contains=None, shown=None, hint=None)
+        section.update(kind=kind, rows={}, min=None, max=None, contains=None, value=None, shown=None, hint=None)
+        if kind == "value":
+            section["value"] = tk.StringVar()
+            entry = tk.Entry(section["body"], textvariable=section["value"], width=11)
+            entry.pack(anchor="w")
+            entry.bind("<Return>", lambda event: self._apply_all())
+            section["hint"] = tk.Label(section["body"], text="", fg="gray", anchor="w", justify=tk.LEFT, wraplength=self.WIDTH - 30)
+            section["hint"].pack(fill=tk.X)
+            return
         if kind == "contains":
             row = tk.Frame(section["body"])
             row.pack(fill=tk.X)
@@ -766,7 +826,7 @@ class FilterPanel:
             tk.Label(row, text="contains").pack(side=tk.LEFT, padx=(0, 2))
             entry = tk.Entry(row, textvariable=section["contains"])
             entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8))
-            entry.bind("<Return>", lambda event, n=name: self._contains_changed(n))
+            entry.bind("<Return>", lambda event: self._apply_all())
             tk.Label(section["body"], text="case ignored; empty for every row", fg="gray", anchor="w").pack(fill=tk.X)
             return
         if kind == "values":
@@ -785,7 +845,7 @@ class FilterPanel:
             tk.Label(row, text=key).pack(side=tk.LEFT, padx=(0, 2))
             entry = tk.Entry(row, textvariable=section[key], width=11)
             entry.pack(side=tk.LEFT, padx=(0, 8))
-            entry.bind("<Return>", lambda event, n=name: self._range_changed(n))
+            entry.bind("<Return>", lambda event: self._apply_all())
         section["hint"] = tk.Label(section["body"], text="", fg="gray", anchor="w")
         section["hint"].pack(fill=tk.X)
 
@@ -793,20 +853,69 @@ class FilterPanel:
         chosen = {text for text, (var, _) in self.sections[name]["rows"].items() if var.get()}  # the values as written
         self._update(name, values=chosen or None)
 
-    def _contains_changed(self, name):
-        text = self.sections[name]["contains"].get()
-        self._update(name, contains=text if text.strip() else None)
+    def _apply_all(self):
+        """Enter in any box: every box applied as typed, whether it was applied before or not
+        (the maintainer, 2026-12-13), so that a frame, a point and the filters that use them go
+        in with one Enter. A parameter given a value goes first, since a filter may need it;
+        then the filter of every range and text box, with the checkboxes' values as they are;
+        then a parameter emptied, which a filter in force may need. What is refused is said,
+        each refusal in the message, and the rest still goes in: a parameter refused keeps its
+        value, a bound that is not a number keeps the one in force, and a filter the data
+        refuses (a min above its max) leaves the filter as it was. A parameter's box then shows
+        the value in force: the one typed, or the one before when that is refused, since a
+        value the box showed and the filters did not use would mislead. With nothing typed
+        since the last change, nothing happens."""
+        parameters = getattr(self.data, "parameters", {})
+        typed = {name: section["value"].get().strip() for name, section in self.sections.items() if section["kind"] == "value"}
+        typed = {name: text for name, text in typed.items() if text != ("" if parameters[name] is None else format_number(parameters[name]))}
+        spec, messages = self._typed_filter()
+        if not typed and not messages and spec == self.data.filter:
+            return
 
-    def _range_changed(self, name):
-        bounds = {"min": None, "max": None}
-        for key in bounds:
-            text = self.sections[name][key].get().strip()
+        def said(message):
+            if message and message not in messages:
+                messages.append(message)
+        for name, text in typed.items():
             if text:
-                bounds[key] = self.data.parse_bound(name, text)
-                if bounds[key] is None:
-                    self.say(f"{name}: '{text}' is not a number")
-                    return
-        self._update(name, **bounds)
+                said(self.on_parameter(name, text))
+        if spec != self.data.filter:
+            said(self.on_change(spec))
+        for name, text in typed.items():
+            if not text:
+                said(self.on_parameter(name, text))
+        for name in typed:
+            value = parameters[name]
+            self.sections[name]["value"].set("" if value is None else format_number(value))
+            self.sections[name]["shown"] = value
+        self.say("\n".join(messages))
+        self.refresh()
+
+    def _typed_filter(self):
+        """The filter the boxes hold, and the messages for the bounds that are not numbers: the
+        range and text boxes as typed, a bound that is not a number as it is in force, and the
+        checkboxes' values as they are in force."""
+        spec = {name: dict(part) for name, part in self.data.filter.items()}
+        messages = []
+        for name, section in self.sections.items():
+            typed = {}
+            if section["kind"] == "range":
+                for key in ("min", "max"):
+                    text = section[key].get().strip()
+                    bound = self.data.parse_bound(name, text) if text else None
+                    if text and bound is None:
+                        messages.append(f"{name}: '{text}' is not a number")
+                    else:
+                        typed[key] = bound
+            elif section["kind"] == "contains":
+                text = section["contains"].get()
+                typed["contains"] = text if text.strip() else None
+            part = spec.setdefault(name, {})
+            for key, value in typed.items():
+                if value is None:
+                    part.pop(key, None)
+                else:
+                    part[key] = value
+        return {name: part for name, part in spec.items() if part}, messages
 
     def _update(self, name, **changes):
         """The column's part of the filter with these keys set (None drops one), applied."""

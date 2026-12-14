@@ -20,7 +20,10 @@
 # (with fixed-slice coverage on Windows) and a dirty-mode leak scan that must restore every
 # byte, the pipeline's dry run (the real config on Windows), on Windows the movies sc_db.py
 # writes with no game against bitfs-turn --export-row's, byte for byte
-# (scripts/sc_db_movie_test.py, ROADMAP 4.52), the Tier C exact counts and
+# (scripts/sc_db_movie_test.py, ROADMAP 4.52), on Windows the solutions database's pyramid
+# macros against the game's own pyramids, bit for bit (scripts/sc_db_pyramid_test.py, with
+# sc_db.py's packages on Python 3.12; docs/solutions-database.md, "The pyramid on a frame"),
+# the Tier C exact counts and
 # the CI-sized Tier D workload's exact counts (perf/tierd-ci*.json) against the committed
 # baselines (scripts/perf_compare.py --counts-only). The unlocked binary never leaves the
 # runner. The 24.04 jobs cannot run the Linux .so (it needs glibc 2.43), hence the 26.04
@@ -249,6 +252,23 @@ jobs:
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
         shell: bash
         run: python scripts/sc_db_movie_test.py --exe ${{ matrix.bindir }}/out/bitfs-turn.exe
+
+      # sc_db.py's packages need a Python of 3.11 or later (DuckDB 2); the steps after this one
+      # run on this Python too.
+      - name: Python 3.12 for sc_db.py's packages
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: The pyramid macros give the game's values (scripts/sc_db_pyramid_test.py)
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        shell: bash
+        env:
+          SC_DB_NO_BOOTSTRAP: "1"  # the packages are installed here; the test makes no environment of its own
+        run: |
+          python -m pip install --quiet --disable-pip-version-check -r scripts/sc_db_requirements.txt
+          python scripts/sc_db_pyramid_test.py --dllcheck ${{ matrix.bindir }}/out/dllcheck.exe
 
       - name: Tier C exact counts against the committed baseline
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''

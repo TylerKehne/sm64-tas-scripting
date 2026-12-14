@@ -31,7 +31,11 @@ names it, goes by that. Once the run is in the store with its inputs, publish re
 run's solutions file: the store has all of it, and no second copy of that size is kept.
 Given a run that is in the store already, it removes that run's file and then refuses the
 run. sql prints the
-statements that open the store in DuckDB, or runs a query after them. m64 makes a row's
+statements that open the store in DuckDB, or runs a query after them. They make the macros
+a query can use: a push's distance and angle from its number (push_macros), and the
+pyramid's normal on a frame near the squish, the height of its top at a point and the
+height and the normal's y of its ceiling there, bit for bit as the game works them out
+(pyramid_macros). m64 makes a row's
 movie: from a run that stores its inputs it joins the row's inputs from the run's tree and
 has bitfs-turn play them on the game, compare the state with the row's and write the movie
 (--export-row). From a run that does not, it makes the run again with the run's official
@@ -361,6 +365,237 @@ def push_macros():
     return [f"CREATE OR REPLACE MACRO push_distance(push) AS (CAST([{texts}] AS FLOAT[]))[push // {ANGLES_PER_STEP} + 1];",
             f"CREATE OR REPLACE MACRO push_angle(push) AS CAST({hau} * 16 - CASE WHEN {hau} >= {ANGLES_PER_STEP // 2} THEN 65536 ELSE 0 END"
             " AS SMALLINT);"]
+
+
+# The pyramid on a frame near the squish (the maintainer, 2026-12-13): its normal, the height
+# of its top at a point, and the height and the normal's y of its ceiling there, worked out as
+# the game works them out, bit for bit, on the assumption that Mario is off the pyramid on
+# every frame. Each part of the normal then steps 0.01 toward flat, (0, 1, 0), on each frame. A
+# frame is named by its offset from the row's squishFrame, and its values are the ones at the
+# frame's start (the maintainer, 2026-12-13), so at 0 they are the row's own: the normal is
+# the row's pyraNormX, pyraNormY and pyraNormZ. At 1 the pyramid is the one the squish cancel
+# uses: the game moves the pyramid first in every frame, before Mario and the bully, so the
+# collision data a frame uses is there at the start of the next frame. A row has a normal from
+# its departure on, and none before (docs/solutions-database.md, "The pyramid on a frame").
+PYRAMID_HOMES = {84: (-1945, -3225, -715), 83: (-2866, -3225, -715)}  # the two pyramids' slots and homes (BitFsObjects.hpp)
+# The pyramid's collision model, as the game's collision data has it
+# (bitfs_seg7_collision_inverted_pyramid). Its five corners around its home: the top's four,
+# A (+x -z), D (-x -z), B (-x +z) and C (+x +z), and its tip, O, at the home itself, which it
+# tilts about. The top's two triangles, ADB and ABC, face up and are floors. Its four sides,
+# BDO (-x), OCB (+z), AOD (-z) and OAC (+x), face down and are ceilings. Each list is in the
+# order the game loads them. The floor search tests floors from the highest first corner down,
+# and the ceiling search tests ceilings from the lowest first corner up; both take those with
+# the same first corner in the order loaded (add_surface_to_cell). Both top triangles start at
+# A, so the floor search tests them as loaded. Which side the ceiling search tests first
+# depends on the tilt. The order matters only on a line that two triangles share: from A to B
+# on the top, and from O to a corner of the top between two sides. scripts/sc_db_pyramid_test.py
+# reads both orders from the game.
+PYRAMID_CORNERS = [(307, 307, -306), (-306, 307, -306), (-306, 307, 307), (307, 307, 307), (0, 0, 0)]
+PYRAMID_FLOOR_TRIANGLES = [(0, 1, 2), (0, 2, 3)]
+PYRAMID_SIDE_TRIANGLES = [(2, 1, 4), (4, 3, 2), (0, 4, 1), (4, 0, 3)]
+PYRAMID_MOST_STEPS = 201  # steps that take any part of a normal from -1 to 1 or back, and one more
+AXES = ("x", "y", "z")
+
+
+def pyramid_macros():
+    """The DuckDB macros for the pyramid on a frame near the squish, made with the views in every
+    session, as push_macros are:
+
+    - pyramid_step(v, goal): one frame of one part of the normal, the game's
+      approach_by_increment(goal, v, 0.01f): v moved 0.01 toward goal, or to goal from nearer.
+    - pyramid_step_back(w, goal): the frame before: the one value that pyramid_step takes to w.
+      NULL where no value does, or more than one: at the goal itself, which every value within
+      0.01 of it steps to, and on the few 32-bit floats that no float steps to.
+    - pyramid_steps(v, goal, frames): that many frames on, or back for a negative number.
+    - pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, frameOffset):
+      the normal at the start of the frame frameOffset frames after squishFrame, a STRUCT(x, y,
+      z) of FLOATs, from a row's columns: at 0 the row's pyraNormX, pyraNormY and pyraNormZ, at
+      1 the pyramid the squish cancel uses. NULL below departureFrame - squishFrame, the offset
+      of the first frame that starts with Mario off the pyramid, and where a step back has no
+      one value.
+    - pyramid_flat_frame_offset(pyraNormX, pyraNormY, pyraNormZ): the offset of the first frame
+      that starts with the normal flat.
+    - pyramid_floor_height(pyramid, normal, x, z): the height of the top at the point, as the
+      game's find_floor works it out. The top's corners go through the matrix the game makes
+      from the normal (mtxf_align_terrain_normal), each corner's place is cut to whole units,
+      and the top's two triangles are made from those (read_surface_data). The point is cut
+      to whole units too, as find_floor cuts it, and the first triangle that holds it gives
+      the height. NULL where neither does. find_floor's other two tests are left out: it
+      takes a floor only up to 78 units above the height it searches from, and it takes
+      the lava, the static floor, where that is higher than the top.
+    - pyramid_ceil_height(pyramid, normal, x, z): the height of the pyramid's ceiling at the
+      point, as the game's find_ceil works it out: the side under the top that holds the
+      point, made as the top's triangles are. A side counts as a ceiling as the game counts
+      one, with its normal's y under -0.01. Where two sides hold the point, the one the
+      ceiling search tests first gives the height. NULL where no side holds it, which is
+      where the top is not over the point. find_ceil's other tests are left out: it takes
+      no ceiling more than 78 units below the height it searches from, and it takes the
+      lowest of all the ceilings over the point, the level's and its objects' among them.
+    - pyramid_ceil_normal_y(pyramid, normal, x, z): the y of that ceiling's normal, the
+      side's that gives pyramid_ceil_height; NULL where it is.
+    - pyramid_floor_triangles(pyramid, normal): the top's two triangles as the game stores them:
+      each corner's x1 to z3, the normal nx, ny and nz, and the originOffset.
+    - pyramid_ceil_triangles(pyramid, normal): the four sides, as pyramid_floor_triangles gives
+      the top's, each with its index, its place in the order the game loads them, in the
+      order the ceiling search tests them in.
+
+    pyramid is the pyramid's slot, the column of that name. The normal is any STRUCT with x, y
+    and z, such as pyramid_normal's. x and z are any numbers, such as constants. Every value
+    goes through the game's 32-bit floats and integers, operation by operation in the game's
+    order, so the result is the game's to the bit: scripts/sc_db_pyramid_test.py compares
+    them with the game's own pyramid frame by frame.
+
+    DuckDB has no let: a value is named by a list of one element mapped with a lambda
+    (let). Each such level doubles the time DuckDB takes to plan a query that uses the macro,
+    so pyramid_floor_height has six, and works out the small values inline instead: with the
+    twenty-odd levels its first form had, a query of ten rows took 47 s, all of it planning.
+    It takes 50 ms to plan now, and filters a million rows in about 0.5 s on 32 threads
+    (docs/viewers.md, "What it costs"). The ceiling's macros have the same six levels: the
+    side the ceiling search takes is the least of the sides that hold the point, by their
+    first corner's height and then their index (list_min), which needs no lambda."""
+    def f32(text):
+        return f"CAST({text} AS FLOAT)"
+
+    def let(value, name, body):
+        return f"list_transform([{value}], lambda {name}:\n  {body})[1]"
+
+    def unit(v):
+        """vec3f_normalize of a triple of expressions: each part times 1.0f / sqrtf(x*x + y*y + z*z)"""
+        inverse = f"({f32(1)} / {f32(f'sqrt(({v[0]} * {v[0]} + {v[1]} * {v[1]}) + {v[2]} * {v[2]})')})"
+        return "{" + ", ".join(f"'{a}': {c} * {inverse}" for a, c in zip(AXES, v)) + "}"
+
+    def cross(a, b):
+        """vec3f_cross of two triples of expressions"""
+        return (f"({a[1]} * {b[2]} - {b[1]} * {a[2]})", f"({a[2]} * {b[0]} - {b[2]} * {a[0]})",
+                f"({a[0]} * {b[1]} - {b[0]} * {a[1]})")
+
+    def s16(v):
+        """(s16) of a float as the game's x64 code makes it: cut to a 32-bit integer, whose low 16 bits are kept"""
+        whole = (f"CASE WHEN isnan({v}) OR {v} >= 2147483648 OR {v} < -2147483648 THEN -2147483648 "
+                 f"ELSE CAST(trunc({v}) AS BIGINT) END")
+        return f"((({whole}) + 32768) & 65535) - 32768"
+
+    inc = f32("0.01")
+    step = (f"CREATE OR REPLACE MACRO pyramid_step(v, goal) AS CASE WHEN v <= goal THEN "
+            f"(CASE WHEN goal - v < {inc} THEN goal ELSE v + {inc} END) "
+            f"WHEN goal - v > -{inc} THEN goal ELSE v - {inc} END;")
+    # The value a step comes from is within two floats of w less the step: the values it could
+    # be are tried, and kept when exactly one of them steps to w.
+    down, up = f32("'-infinity'"), f32("'infinity'")
+    tried = ["pyr_s", f"nextafter(pyr_s, {down})", f"nextafter(pyr_s, {up})",
+             f"nextafter(nextafter(pyr_s, {down}), {down})", f"nextafter(nextafter(pyr_s, {up}), {up})"]
+    steps_to_w = [f"pyramid_step({c}, goal) = w" for c in tried]
+    found = " + ".join(f"CAST({s} AS INTEGER)" for s in steps_to_w)
+    which = "CASE " + " ".join(f"WHEN {s} THEN {c}" for s, c in zip(steps_to_w, tried)) + " END"
+    step_back = ("CREATE OR REPLACE MACRO pyramid_step_back(w, goal) AS CASE WHEN w <> goal THEN "
+                 + let(f"CASE WHEN w < goal THEN w - {inc} ELSE w + {inc} END", "pyr_s", f"CASE WHEN {found} = 1 THEN {which} END")
+                 + " END;")
+    steps = ("CREATE OR REPLACE MACRO pyramid_steps(v, goal, frames) AS CASE WHEN frames >= 0 "
+             f"THEN list_reduce(range(frames), lambda pyr_v, pyr_i: pyramid_step(pyr_v, {f32('goal')}), {f32('v')}) "
+             f"ELSE list_reduce(range(-frames), lambda pyr_v, pyr_i: pyramid_step_back(pyr_v, {f32('goal')}), {f32('v')}) END;")
+    normal = ("CREATE OR REPLACE MACRO pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, frameOffset) AS "
+              "CASE WHEN frameOffset >= departureFrame - squishFrame THEN "
+              + let("{'x': pyramid_steps(pyraNormX, 0, frameOffset), 'y': pyramid_steps(pyraNormY, 1, frameOffset), "
+                    "'z': pyramid_steps(pyraNormZ, 0, frameOffset)}", "pyr_n",
+                    "CASE WHEN pyr_n.x IS NOT NULL AND pyr_n.y IS NOT NULL AND pyr_n.z IS NOT NULL THEN pyr_n END")
+              + " END;")
+    # The steps a part takes to its goal, counted by stepping it until it is there.
+    counted = {a: (f"list_reduce(range({PYRAMID_MOST_STEPS}), lambda pyr_s, pyr_i: CASE WHEN pyr_s.v = {f32(goal)} THEN pyr_s "
+                   f"ELSE {{'v': pyramid_step(pyr_s.v, {f32(goal)}), 'n': pyr_s.n + 1}} END, {{'v': {f32(column)}, 'n': 0}})")
+               for a, column, goal in (("x", "pyraNormX", 0), ("y", "pyraNormY", 1), ("z", "pyraNormZ", 0))}
+    flat = ("CREATE OR REPLACE MACRO pyramid_flat_frame_offset(pyraNormX, pyraNormY, pyraNormZ) AS "
+            + let("{" + ", ".join(f"'{a}': {counted[a]}" for a in AXES) + "}", "pyr_c",
+                  "CASE WHEN pyr_c.x.v = 0 AND pyr_c.y.v = 1 AND pyr_c.z.v = 0 THEN greatest(pyr_c.x.n, pyr_c.y.n, pyr_c.z.n) END")
+            + ";")
+
+    # A set of the pyramid's triangles on the frame, one level for each step of the game's:
+    # create_transform_from_normals (mtxf_align_terrain_normal, yaw 0), whose rows are left, up
+    # and forward, made in that order; the corners the triangles use through it
+    # (transform_object_vertices); the triangles' cross products and unit normals
+    # (read_surface_data). The point, cut as find_floor and find_ceil cut it, goes in with the
+    # corners. The triangles are t0, t1 and on, in the order of the list they come from.
+    n = tuple(f"CAST(pyr_a.n.{a} AS FLOAT)" for a in AXES)
+    u, l, f = (tuple(f"{name}.{a}" for a in AXES) for name in ("pyr_u", "pyr_l", "pyr_f"))
+    home = {"x": f32(" ".join(["CASE pyr_a.p"] + [f"WHEN {p} THEN {h[0]}" for p, h in PYRAMID_HOMES.items()] + ["END"])),
+            "y": f32(PYRAMID_HOMES[84][1]), "z": f32(PYRAMID_HOMES[84][2])}
+
+    def corner(k):
+        return tuple(f"pyr_w.{a}{k}" for a in AXES)
+
+    def made(triangles, body):
+        used = sorted({k for t in triangles for k in t})
+        corners = [f"'{a}{k}': CAST(trunc((({f32(vx)} * {l[i]} + {f32(vy)} * {u[i]}) + {f32(vz)} * {f[i]}) + {home[a]}) AS INTEGER)"
+                   for k in used for vx, vy, vz in [PYRAMID_CORNERS[k]] for i, a in enumerate(AXES)]
+        corners += [f"'px': {s16('pyr_a.x')}", f"'pz': {s16('pyr_a.z')}"]
+        products, normals = [], []
+        for i, t in enumerate(triangles):
+            (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) = (corner(k) for k in t)
+            products += [f"'t{i}x': {f32(f'({y2} - {y1}) * ({z3} - {z2}) - ({z2} - {z1}) * ({y3} - {y2})')}",
+                         f"'t{i}y': {f32(f'({z2} - {z1}) * ({x3} - {x2}) - ({x2} - {x1}) * ({z3} - {z2})')}",
+                         f"'t{i}z': {f32(f'({x2} - {x1}) * ({y3} - {y2}) - ({y2} - {y1}) * ({x3} - {x2})')}"]
+            c = tuple(f"pyr_c.t{i}{a}" for a in AXES)
+            size = f"CAST(1::DOUBLE / CAST({f32(f'sqrt(({c[0]} * {c[0]} + {c[1]} * {c[1]}) + {c[2]} * {c[2]})')} AS DOUBLE) AS FLOAT)"
+            normals += [f"'t{i}{a}': {ci} * {size}" for a, ci in zip(AXES, c)]
+        levels = [(unit(n), "pyr_u"), (unit(cross(u, (f32(0), f32(0), f32(1)))), "pyr_l"), (unit(cross(l, u)), "pyr_f"),
+                  ("{" + ", ".join(corners) + "}", "pyr_w"), ("{" + ", ".join(products) + "}", "pyr_c"),
+                  ("{" + ", ".join(normals) + "}", "pyr_t")]
+        for value, name in reversed(levels):
+            body = let(value, name, body)
+        return body
+
+    def offset(i, t):
+        x1, y1, z1 = corner(t[0])
+        return f"-((pyr_t.t{i}x * {f32(x1)} + pyr_t.t{i}y * {f32(y1)}) + pyr_t.t{i}z * {f32(z1)})"
+
+    def holds(t, side):
+        """The point is over the triangle by find_floor's tests (side ">=") or find_ceil's ("<=")."""
+        (x1, _, z1), (x2, _, z2), (x3, _, z3) = (corner(k) for k in t)
+        x, z = "pyr_w.px", "pyr_w.pz"
+        return (f"({z1} - {z}) * ({x2} - {x1}) - ({x1} - {x}) * ({z2} - {z1}) {side} 0 AND "
+                f"({z2} - {z}) * ({x3} - {x2}) - ({x2} - {x}) * ({z3} - {z2}) {side} 0 AND "
+                f"({z3} - {z}) * ({x1} - {x3}) - ({x3} - {x}) * ({z1} - {z3}) {side} 0")
+
+    def height_of(i, t):
+        return f"-(({f32('pyr_w.px')} * pyr_t.t{i}x + pyr_t.t{i}z * {f32('pyr_w.pz')}) + {offset(i, t)}) / pyr_t.t{i}y"
+
+    def listed(i, t):
+        fields = [f"'{a}{j + 1}': pyr_w.{a}{k}" for j, k in enumerate(t) for a in AXES]
+        fields += [f"'n{a}': pyr_t.t{i}{a}" for a in AXES] + [f"'originOffset': {offset(i, t)}"]
+        return fields
+
+    known = f"pyr_a.p IN ({', '.join(str(p) for p in PYRAMID_HOMES)}) AND pyr_a.n IS NOT NULL"
+    at_point = "{'p': pyramid, 'n': normal, 'x': CAST(x AS FLOAT), 'z': CAST(z AS FLOAT)}"
+    no_point = f"{{'p': pyramid, 'n': normal, 'x': {f32(0)}, 'z': {f32(0)}}}"
+
+    def macro(head, args, triangles, body):
+        return f"CREATE OR REPLACE MACRO {head} AS " + let(args, "pyr_a", f"CASE WHEN {known} THEN {made(triangles, body)} END") + ";"
+
+    tops = PYRAMID_FLOOR_TRIANGLES
+    first = ("CASE " + " ".join(f"WHEN {holds(t, '>=')} AND pyr_t.t{i}y <> 0 THEN {height_of(i, t)}" for i, t in enumerate(tops))
+             + " END")
+    height = macro("pyramid_floor_height(pyramid, normal, x, z)", at_point, tops, first)
+    triangles = macro("pyramid_floor_triangles(pyramid, normal)", no_point, tops,
+                      "[" + ", ".join("{" + ", ".join(listed(i, t)) + "}" for i, t in enumerate(tops)) + "]")
+    # The ceiling search's side: of the sides that are ceilings and hold the point, the one with
+    # the lowest first corner, and of those the first loaded. A side is a ceiling, as
+    # add_surface_to_cell sorts it, while its normal's y, in 64 bits, is under -0.01.
+    sides = PYRAMID_SIDE_TRIANGLES
+    ceiling = ("list_min([" + ", ".join(
+        f"CASE WHEN CAST(pyr_t.t{i}y AS DOUBLE) < CAST(-0.01 AS DOUBLE) AND {holds(t, '<=')} "
+        f"THEN {{'k': pyr_w.y{t[0]}, 'i': {i}, 'h': {height_of(i, t)}, 'ny': pyr_t.t{i}y}} END" for i, t in enumerate(sides)) + "])")
+    ceil_height = macro("pyramid_ceil_height(pyramid, normal, x, z)", at_point, sides, f"{ceiling}.h")
+    ceil_normal_y = macro("pyramid_ceil_normal_y(pyramid, normal, x, z)", at_point, sides, f"{ceiling}.ny")
+    ordered = ("list_transform(list_sort([" + ", ".join(
+        f"{{'k': pyr_w.y{t[0]}, 'i': {i}, 't': {{'index': {i}, {', '.join(listed(i, t))}}}}}" for i, t in enumerate(sides))
+        + "]), lambda pyr_s: pyr_s.t)")
+    ceil_triangles = macro("pyramid_ceil_triangles(pyramid, normal)", no_point, sides, ordered)
+    return [step, step_back, steps, normal, flat, height, ceil_height, ceil_normal_y, triangles, ceil_triangles]
+
+
+def query_macros():
+    """Every macro a query on the store can use: the pushes' (push_macros) and the pyramid's
+    (pyramid_macros)."""
+    return push_macros() + pyramid_macros()
 
 
 def bully_pushes_rows():
@@ -1096,8 +1331,8 @@ class Store:
 
     def open_statements(self, printable=False, missing=None, manifest=None, schema=None):
         """What opens the store in DuckDB: the key and the settings for R2 (printable puts
-        placeholders where the key goes), a view over each table's live files, and the two
-        macros on the pushes (push_macros). The views
+        placeholders where the key goes), a view over each table's live files, and the
+        macros on the pushes and on the pyramid (query_macros). The views
         leave out the rows of the retracted runs, and the runs view marks those runs. The
         squish cancels' view also leaves out the rows the manifest lists as replaced
         (replacedRows; publish). The views are made from the store's manifest and schema as
@@ -1127,7 +1362,7 @@ class Store:
                 files("squish_cancels"), names, kept_rows(retracted, manifest["replacedRows"]), missing.get("squish_cancels", ())) + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {table_files('inputs', files('inputs'), missing.get('inputs', ()))}{keep};",
             f"CREATE OR REPLACE VIEW bully_pushes AS SELECT * FROM {table_files('bully_pushes', files('bully_pushes'), missing.get('bully_pushes', ()))};",
-            *push_macros(),
+            *query_macros(),
         ]
         return "\n".join(statements)
 
@@ -2712,7 +2947,7 @@ def check_filter(where):
     import duckdb
     connection = duckdb_connect()
     try:
-        connection.execute("\n".join(push_macros()))
+        connection.execute("\n".join(query_macros()))
         connection.execute(f"CREATE VIEW runs AS {runs_view([])}")
         connection.execute(f"DESCRIBE SELECT * FROM ({squish_cancels_view([], {})}) WHERE ({where})")
     except duckdb.Error as error:
@@ -2792,7 +3027,7 @@ def sync_mirror(source, target):
         connection.execute(f"SET memory_limit = '{MIRROR_MEMORY}'; SET threads = {MIRROR_THREADS}; SET enable_external_file_cache = false; "
                            f"SET temp_directory = {sql_text((work / 'spill').as_posix())};")
         connection.execute("\n".join(source.duckdb_settings()))
-        connection.execute("\n".join(push_macros()))
+        connection.execute("\n".join(query_macros()))
 
         # The runs table and the table of pushes, whole: they are small, and a merge may have
         # combined their files since.
