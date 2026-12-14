@@ -59,7 +59,9 @@ on with its queries while a mirror is made, and waits for a Sync of the mirror i
 The window has, on the left, the partition section over the filter panel (viewer_shared.py,
 the viewer's); then the plot, the query box under it and a table of the result's rows. The
 partition section (the maintainer, 2026-12-12) has checkboxes for the main ways the store
-divides its squish cancels, each a level of its folders: Corner, the corner of the pyramid
+divides its squish cancels, each a level of its folders: Platform, the pyramid the squish
+cancels are on (the maintainer, 2026-12-14), X- (slot 83, home x -2866) or X+ (slot 84,
+home x -1945); Corner, the corner of the pyramid
 the squish cancels are at (the maintainer, 2026-12-13), laid out as the level lies on the
 plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge along x
 or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he did).
@@ -68,11 +70,11 @@ squish cancels' corner, and which neighbour depends on the axis, so the section 
 from the two lines. Any of them may be checked together. A row passes a line when its value
 is checked there; a line with all its boxes checked, or none, passes every row, a row with no
 record of the track platform among them. The section is always shown, and at every start it
-has the box X- Z+, along x and unassisted checked (the store's corner 3 along x): the work in
-hand. Its conditions come first in
+has X+, the box X- Z+, along x and unassisted checked (the pyramid at slot 84, the store's
+corner 3 along x): the work in hand. Its conditions come first in
 the query, the panel's counts and ranges are made under them, and New mirror... takes them;
 Clear all leaves them. The panel lists the other columns of squish_cancels: checkboxes with
-counts for a column schema.json marks categorical, and for the pyramid; a least and a
+counts for a column schema.json marks categorical; a least and a
 greatest value for any other. After pushLongest it lists
 a push's distance and angle, push_distance and push_angle (the maintainer, 2026-12-08), two
 macros of the store's that give a push's values in the table of pushes from its number. A
@@ -200,10 +202,11 @@ HEX_COLUMNS = set(sc_db.ACTION_COLUMNS)  # Mario's actions, shown in hex as the 
 PUSH_COLUMNS = {"push_distance": "distance", "push_angle": "angle"}
 # The partition section, above the filter panel (the maintainer, 2026-12-12): the main ways the
 # store divides its squish cancels, each a level of its folders, as checkboxes that are always
-# shown. Its columns, each with its values in the order the section lists them. The corner
-# line's values are not the column's: they are the corner the squish cancels are at
-# (SQUISH_CORNER).
-PARTITION_VALUES = {"corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (False, True)}
+# shown. Its columns, each with its values in the order the section lists them. The pyramid's
+# values are its object slots: 83 is the pyramid at home x -2866, the box X-, and 84 the one at
+# -1945, the box X+ (BitFsObjects.hpp; the maintainer, 2026-12-14). The corner line's values
+# are not the column's: they are the corner the squish cancels are at (SQUISH_CORNER).
+PARTITION_VALUES = {"pyramid": (83, 84), "corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (False, True)}
 # The corner the squish cancels are at, from the store's corner and edge. The store's corner is
 # the corner the oscillations ran in. The final run goes from there to the neighbouring corner
 # that is on the squish edge, and the squish is at that corner. For an edge along x the two
@@ -214,20 +217,19 @@ PARTITION_VALUES = {"corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (
 # the store's.
 SQUISH_CORNER = {"x": {1: 2, 2: 1, 3: 4, 4: 3}, "z": {1: 4, 4: 1, 2: 3, 3: 2}}
 # What the section has checked at every start: the work in hand (the maintainer, 2026-12-12),
-# the store's corner 3 along x, whose squish cancels are at corner 4, and squish cancels whose
-# Mario did not touch the track platform.
-PARTITION_START = {"corner": {4}, "edge": {"x"}, sc_db.CONTACT: {False}}
+# the pyramid at slot 84, the store's corner 3 along x, whose squish cancels are at corner 4,
+# and squish cancels whose Mario did not touch the track platform.
+PARTITION_START = {"pyramid": {84}, "corner": {4}, "edge": {"x"}, sc_db.CONTACT: {False}}
 # The corners as the section lays them out, as the plot shows the level: -x on the left and -z
 # at the top. Corner 3 is -x -z, 2 is +x -z, 4 is -x +z and 1 is +x +z.
 CORNER_GRID = (("Z-", (3, 2)), ("Z+", (4, 1)))
-# A file's folder values in its path (sc_db's setup_folder and contact_folder): corner=3, edge=x,
-# trackPlatformContact=false.
-FOLDER_VALUE = re.compile(r"[\\/](corner|edge|trackPlatformContact)=([^\\/]+)(?=[\\/])")
+# A file's folder values in its path (sc_db's setup_folder and contact_folder): pyramid=84,
+# corner=3, edge=x, trackPlatformContact=false.
+FOLDER_VALUE = re.compile(r"[\\/](pyramid|corner|edge|trackPlatformContact)=([^\\/]+)(?=[\\/])")
 # The filter panel's groups and their columns in order (the maintainer, 2026-12-08). A column
 # named in none, one added to sc_db.py since, goes into the panel's last group, "Other columns".
 # The partition section's columns are in none: the panel does not list them.
 FILTER_GROUPS = [
-    ("Setup", ["pyramid"]),
     ("Mario at the squish", ["marioX", "marioY", "marioZ", "faceYaw", "fSpd", "xzYaw", "xzSpeed", "xSpeed", "zSpeed", "ySpeed",
                              "squishAction", "squishFrame"]),
     ("Place at the squish edge", ["edgeAlong", "edgeOutside", "heightAboveLava", "edgeFacing"]),
@@ -626,8 +628,8 @@ class StoreData:
 
     def partition_conditions(self):
         """The partition section's filter as SQL, one condition for each of its lines that has
-        some of its values checked but not all (partition_checked): corner = 3, corner IN
-        (2, 3), edge = 'x'. The corners in it are the store's, worked out from the boxes.
+        some of its values checked but not all (partition_checked): pyramid = 84, corner = 3,
+        corner IN (2, 3), edge = 'x'. The corners in it are the store's, worked out from the boxes.
         Under both axes a box is a different corner of the store on each axis, and the
         condition names each axis's: ((edge = 'x' AND corner = 3) OR (edge = 'z' AND corner
         = 1)). Two opposite boxes are the same two corners of the store on both axes, and
@@ -1258,8 +1260,9 @@ class Queries:
         the files in the folders it passes (folders, conditions: StoreData.partition_folders
         and partition_conditions) for the number and flag columns: then none of those is read
         whole over the network. The rest are read by a query of their own under the section's
-        conditions: the text columns, whose statistics may hold text cut short, and the
-        pyramid's, which comes from the folders' names (sc_db's FOLDER_COLUMNS)."""
+        conditions: the text columns, whose statistics may hold text cut short, and a column
+        that comes from the folders' names (sc_db's FOLDER_COLUMNS), which the files do not
+        hold. The panel lists none of those now: the partition section has them all."""
         known = self.file_bounds(folders)
         rest = [column for column in group if column not in known]
         if len(rest) == len(group):
@@ -1528,7 +1531,8 @@ class DbViewer:
 
     def partition_section(self, parent):
         """The partition section (the maintainer, 2026-12-12): the main ways the store divides
-        its squish cancels, as checkboxes that are always shown. Corner, the corner of the
+        its squish cancels, as checkboxes that are always shown. Platform, the pyramid the
+        squish cancels are on, X- or X+ (the maintainer, 2026-12-14); Corner, the corner of the
         pyramid the squish cancels are at (SQUISH_CORNER), laid out as the level lies on the
         plot, X- and X+ over its columns and Z- and Z+ beside its rows (CORNER_GRID); Axis,
         the squish edge along x or along z; Track platform, unassisted,
@@ -1543,23 +1547,27 @@ class DbViewer:
             self.partition_boxes[(column, value)] = var
             return tk.Checkbutton(master, text=text, variable=var, command=lambda: self.partition_changed(column))
 
+        def line(row, title, column, texts, pady=0):
+            """A line of boxes side by side, each with its value's text beside it."""
+            tk.Label(frame, text=title, font=bold).grid(row=row, column=0, sticky="w", padx=(0, 10), pady=pady)
+            boxes = tk.Frame(frame)
+            boxes.grid(row=row, column=1, sticky="w", pady=pady)
+            for value, text in zip(PARTITION_VALUES[column], texts):
+                box(boxes, column, value, text).pack(side=tk.LEFT)
+
         tk.Label(frame, text="Partitions", font=("TkDefaultFont", 10, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
-        tk.Label(frame, text="Corner", font=bold).grid(row=1, column=0, sticky="w", padx=(0, 10))
+        line(1, "Platform", "pyramid", ("X-", "X+"), pady=(0, 6))  # apart from the corners' X- and X+, which are not the pyramids
+        tk.Label(frame, text="Corner", font=bold).grid(row=2, column=0, sticky="w", padx=(0, 10))
         corners = tk.Frame(frame)
-        corners.grid(row=1, column=1, sticky="w")
+        corners.grid(row=2, column=1, sticky="w")
         for column, x in enumerate(("X-", "X+")):
             tk.Label(corners, text=x).grid(row=0, column=column)
         for row, (z, pair) in enumerate(CORNER_GRID, start=1):
             for column, corner in enumerate(pair):
                 box(corners, "corner", corner).grid(row=row, column=column)
             tk.Label(corners, text=z).grid(row=row, column=2, padx=(2, 0))
-        lines = (("Axis", "edge", ("along x", "along z")), ("Track platform", sc_db.CONTACT, ("unassisted", "assisted")))
-        for row, (title, column, texts) in enumerate(lines, start=2):
-            tk.Label(frame, text=title, font=bold).grid(row=row, column=0, sticky="w", padx=(0, 10))
-            boxes = tk.Frame(frame)
-            boxes.grid(row=row, column=1, sticky="w")
-            for value, text in zip(PARTITION_VALUES[column], texts):
-                box(boxes, column, value, text).pack(side=tk.LEFT)
+        line(3, "Axis", "edge", ("along x", "along z"))
+        line(4, "Track platform", sc_db.CONTACT, ("unassisted", "assisted"))
         return frame
 
     def partition_changed(self, column):
