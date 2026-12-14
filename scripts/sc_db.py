@@ -1119,7 +1119,7 @@ class Store:
         keep = f" WHERE run NOT IN ({listed})" if retracted else ""
         statements = [f"-- The solutions database at {self.location} (docs/solutions-database.md, \"Filtering\")."]
         if printable and isinstance(self, R2Store):
-            statements.append("-- Your key goes in place of the three <...>: the values of your environment variables of those names.")
+            statements.append("-- Your key goes in place of the three <...>: the values of those names for this bucket in your key file.")
         statements += self.duckdb_settings(printable)
         statements += [
             f"CREATE OR REPLACE VIEW runs AS {runs_view(files('runs'), retracted, missing.get('runs', ()))};",
