@@ -135,7 +135,11 @@ plot stand the base query's rows (of a binning in the box, the query it bins), t
 result's bins and the bins' size. With Equal scale ticked, as it is at start, a unit is as
 long across the plot as up it. A resize redraws the plot once, when it has ended.
 
-The table shows the first 1,000 rows of the result. Movies are made for the rows selected in
+The table shows the first 1,000 rows of the result. A right click on a cell copies the cell,
+or the rows selected, with or without the column names. Ctrl+C copies the rows selected, or
+the cell a double click highlighted, in amber within its selected row. A copy has the values
+as the table shows them, each text whole, separated by tabs, a line for each row, so that a
+spreadsheet puts each value in a cell of its own. Movies are made for the rows selected in
 the table, or for the first rows of the result (of a binned result, the first rows of the
 query it bins), by `sc_db.py m64`. In a clone each is played in the game and checked, so
 they need bitfs-turn and the game's DLL, and the first movie of a run that stores no inputs
@@ -169,6 +173,7 @@ from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, ArrowSource, F
 import viewer_update  # noqa: E402  (the release's update: its top imports the standard library only)
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
+MARKED_CELL = "#ffd27f"  # the cell a double click highlights: amber, apart from the rows selected, which are the system's blue on Windows
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
 FACING_COLUMNS = ("marioZ", "marioX", "faceYaw", "fSpd")  # an arrow's place, down and across (took_plot), its direction and its speed under Facing: Mario's facing and forward speed
 VELOCITY_COLUMNS = ("marioZ", "marioX", "xzYaw", "xzSpeed")  # under Velocity: his velocity over the ground, as the viewer draws a run's
@@ -273,9 +278,10 @@ def find_columns(names, wanted):
     return found, [column for column, name in zip(wanted, found) if name is None]
 
 
-def cell(value, action=False):
+def cell(value, action=False, whole=False):
     """A value as the table shows it: a 32-bit float with the 9 digits that tell it from its
-    neighbours, and Mario's action in hex, as `sc_db.py sql` prints them."""
+    neighbours, and Mario's action in hex, as `sc_db.py sql` prints them. A text over 80
+    characters is cut short, unless whole: a copy has the whole text."""
     if value is None:
         return "NULL"
     if isinstance(value, bool):
@@ -287,7 +293,7 @@ def cell(value, action=False):
     if isinstance(value, (bytes, bytearray, memoryview)):
         return f"<{len(value)} bytes>"
     text = str(value)
-    return text if len(text) <= 80 else text[:77] + "..."
+    return text if whole or len(text) <= 80 else text[:77] + "..."
 
 
 def plural(count, noun):
@@ -1414,15 +1420,31 @@ class DbViewer:
         self.stop_button.pack(side=tk.LEFT, padx=(8, 0))
         grid = tk.Frame(table)
         grid.pack(fill=tk.BOTH, expand=True)
+        self.marked = None  # the cell a double click highlighted: its row's id and its column's place
         self.tree = ttk.Treeview(grid, show="headings", selectmode="extended")
         across = ttk.Scrollbar(grid, orient=tk.HORIZONTAL, command=self.tree.xview)
         down = ttk.Scrollbar(grid, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(xscrollcommand=across.set, yscrollcommand=down.set)
+        # The scrollbars follow the table, and so does the highlighted cell.
+        self.tree.configure(xscrollcommand=lambda *view: (across.set(*view), self.place_mark()),
+                            yscrollcommand=lambda *view: (down.set(*view), self.place_mark()))
         self.tree.grid(row=0, column=0, sticky="nsew")
         down.grid(row=0, column=1, sticky="ns")
         across.grid(row=1, column=0, sticky="ew")
         grid.rowconfigure(0, weight=1)
         grid.columnconfigure(0, weight=1)
+        self.copy_menu = tk.Menu(self.root, tearoff=0)  # a right click on a cell of the table
+        self.tree.bind("<Button-3>", self.table_menu)
+        self.tree.bind("<<Copy>>", lambda event: self.copy_table())  # Ctrl+C
+        # A double click highlights a cell. The highlight is a label over the cell, since the
+        # table colours only whole rows; a click or a turn of the wheel on it goes to the table.
+        self.mark = tk.Label(self.tree, bg=MARKED_CELL, fg="black", anchor="e", padx=4, borderwidth=0)
+        for sequence in ("<ButtonPress-1>", "<ButtonPress-3>", "<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.mark.bind(sequence, lambda event, sequence=sequence: self.forward(event, sequence))
+        self.tree.bind("<Double-ButtonPress-1>", self.mark_cell)
+        self.tree.bind("<ButtonPress-1>", self.cell_pressed)
+        self.tree.bind("<<TreeviewSelect>>", self.selection_changed)
+        self.tree.bind("<Configure>", lambda event: self.place_mark())
+        self.tree.bind("<B1-Motion>", lambda event: self.tree.after_idle(self.place_mark))  # a column made wider or narrower
 
         for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # Windows and macOS, then X11
             self.root.bind_all(wheel, self.wheel)
@@ -1697,6 +1719,7 @@ class DbViewer:
 
     def show_table(self, names, rows, label, bins):
         from tkinter import font
+        self.unmark()
         self.tree.delete(*self.tree.get_children())
         ids = [str(i) for i in range(len(names))]  # a column's id is its place: a query's names may repeat
         self.tree.configure(columns=ids)
@@ -1745,6 +1768,124 @@ class DbViewer:
         names, rows, label, bins = self.result_table
         self.show_table(names, rows, label, bins)
         self.back_button.config(state=self.tk.DISABLED)
+
+    def table_menu(self, event):
+        """A right click on a cell of the table: a menu that copies the cell, or the rows
+        selected, with or without the column names. A row that is not selected becomes the
+        only row selected first, so that the menu acts on the row clicked. Like any click on
+        a cell, it ends the highlight, so Ctrl+C copies the rows selected, as the menu says."""
+        row, column = self.tree.identify_row(event.y), self.tree.identify_column(event.x)
+        if not row or not column:
+            return  # the headings, or below the last row
+        self.unmark()
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+        self.tree.focus(row)
+        self.tree.focus_set()  # so that Ctrl+C copies the rows selected
+        i = int(column[1:]) - 1  # the table shows every column of its rows, in their order
+        name, value = self.table[0][i], self.table[1][int(row)][i]
+        menu = self.copy_menu
+        menu.delete(0, self.tk.END)
+        menu.add_command(label=f"Copy {name}", command=lambda: self.copy_cell(name, value))
+        menu.add_command(label="Copy the selected rows", accelerator="Ctrl+C", command=lambda: self.copy_rows(False))
+        menu.add_command(label="Copy the selected rows with the column names", command=lambda: self.copy_rows(True))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def copy_cell(self, name, value):
+        action = sc_db.is_action(name)
+        self.copy(cell(value, action, whole=True))
+        self.say(f"Copied {name}: {cell(value, action)}")
+
+    def copy_rows(self, with_names):
+        """The rows selected in the table, to paste elsewhere: their values as the table shows
+        them, each text whole, separated by tabs, a line for each row, so that a spreadsheet
+        puts each value in a cell of its own; with_names, the column names on the first line."""
+        names, rows = self.table
+        chosen = sorted(int(item) for item in self.tree.selection())
+        if not chosen:
+            self.say("Select rows in the table first.", error=True)
+            return
+        actions = [sc_db.is_action(name) for name in names]
+        lines = ["\t".join(names)] if with_names else []
+        lines += ["\t".join(cell(value, action, whole=True) for value, action in zip(rows[j], actions)) for j in chosen]
+        self.copy("\n".join(lines))
+        self.say(f"Copied {plural(len(chosen), 'row')} of the table" + (", with the column names." if with_names else "."))
+
+    def copy(self, text):
+        """The text onto the clipboard. Tk on Windows writes its copy there only when a program
+        asks the clipboard for it, and a copy that no program asked for is gone once the viewer
+        closes (Tk 8.6.15). The viewer asks for it at once itself, which makes Tk write it, so
+        that it can be pasted after the viewer has closed."""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        if os.name == "nt":
+            import ctypes
+            user32 = ctypes.windll.user32
+            if user32.OpenClipboard(None):
+                user32.GetClipboardData(13)  # CF_UNICODETEXT
+                user32.CloseClipboard()
+
+    def copy_table(self):
+        """Ctrl+C: the highlighted cell, else the rows selected."""
+        if self.marked is None:
+            self.copy_rows(False)
+            return
+        row, i = self.marked
+        self.copy_cell(self.table[0][i], self.table[1][int(row)][i])
+
+    def mark_cell(self, event):
+        """A double click on a cell highlights it, in another colour than the rows selected,
+        and Ctrl+C then copies it. Its first click selected the row, so "Of the selected rows"
+        has it. The table's own bindings run after this one: Tk takes the second click of a
+        double click with Ctrl or Shift for another Ctrl or Shift click, which can take the
+        row out of the selection, and selection_changed then ends the highlight."""
+        row, column = self.tree.identify_row(event.y), self.tree.identify_column(event.x)
+        if not row or self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        i = int(column[1:]) - 1
+        self.marked = (row, i)
+        self.mark.config(text=self.tree.set(row, str(i)))
+        self.place_mark()
+
+    def place_mark(self):
+        """The highlight over its cell, wherever the table is scrolled to; hidden while the
+        cell is out of view."""
+        if self.marked is None:
+            return
+        row, i = self.marked
+        box = self.tree.bbox(row, str(i))
+        if box:
+            x, y, width, height = box
+            self.mark.place(x=x, y=y, width=width, height=height)
+        else:
+            self.mark.place_forget()
+
+    def unmark(self):
+        self.marked = None
+        self.mark.place_forget()
+
+    def cell_pressed(self, event):
+        """A click on a cell ends the highlight: the click selects rows, which Ctrl+C then
+        copies. A double click makes its highlight after this, on its second click."""
+        if self.tree.identify_region(event.x, event.y) == "cell":
+            self.unmark()
+
+    def selection_changed(self, event):
+        """The highlight ends when its row is no longer selected, as after a key that moves the
+        selection."""
+        if self.marked is not None and self.marked[0] not in self.tree.selection():
+            self.unmark()
+
+    def forward(self, event, sequence):
+        """A click or a turn of the wheel on the highlight, for the table under it."""
+        options = {"x": event.x + self.mark.winfo_x(), "y": event.y + self.mark.winfo_y(), "rootx": event.x_root,
+                   "rooty": event.y_root, "state": event.state, "time": event.time}
+        if sequence == "<MouseWheel>":
+            options["delta"] = event.delta
+        self.tree.event_generate(sequence, **options)
 
     # --- movies
 

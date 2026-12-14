@@ -1220,6 +1220,35 @@ The table shows the result's first 1,000 rows (`TABLE_ROWS`); of a binned result
 1,000 fullest bins. A bin's rows are shown 1,000 at the most too. A float is shown with
 the 9 digits that tell a 32-bit float from its neighbours, as `sc_db.py sql` prints it.
 
+The table's values can be copied, to paste elsewhere (the maintainer, 2026-12-13). A right
+click on a cell opens a menu with three entries. The first copies that cell alone, and is
+named after its column: `Copy marioX` on a cell of `marioX`. The second copies the rows
+selected, and the third the rows selected with the column names on the first line. Ctrl+C
+copies the rows selected, without the names, unless a cell is highlighted (below). A right
+click on a row that is not selected makes it the only row selected, so the menu acts on
+the row clicked; on a selected row it keeps the selection. A copy has each value as the
+table shows it, with one difference: a text that the table cuts short is copied whole,
+such as a long list of pushes. The values of a row are separated by tabs, with a line for
+each row, in the table's order, so a spreadsheet puts each value in a cell of its own. No
+column of the store holds a tab or a line break, so each value stays in its own cell. The
+status line says what was copied.
+
+A double click on a cell highlights it in amber, and Ctrl+C then copies that cell, not the
+rows (the maintainer, 2026-12-14). Its row keeps the colour of the rows selected, so "Of the
+selected rows" still makes its movie. The table colours only whole rows, so the highlight is
+a label laid over the cell. It follows the cell when the table is scrolled or a column is
+made wider or narrower. A click or a turn of the wheel on it goes to the table under it. The
+highlight ends at a click on a cell, left or right, at a new table, and when its row is no
+longer selected; Ctrl+C then copies the rows selected again. Tk takes the second click of a
+double click with Ctrl held for another Ctrl click, which takes a row in or out of the
+selection. So a Ctrl+double click on a row that was not selected leaves the row out of the
+selection, and highlights nothing.
+
+On Windows a copy stays on the clipboard after the viewer is closed. Tk on Windows writes
+its copy to the clipboard only when a program asks for it, and a copy that no program asked
+for was gone once the program that copied had closed (Tk 8.6.15). The viewer asks for each
+copy at once itself, which makes Tk write it.
+
 ### Movies
 
 "Of the selected rows" makes a movie for each row selected in the table. Make makes one
@@ -1887,6 +1916,42 @@ measured against these tables.
   under the box then said so, and the message said where. Opened from a window standing in
   for the viewer, the store window took the clicks and keys again once the key window had
   closed, after Cancel and after a save.
+- **Copying from the table** (2026-12-13) has no test in CI: nothing there opens a window.
+  A script outside the repository drove the database viewer's window on the test store,
+  `tasfw-tests/data/sc_db_store`, with a query of its 199 rows. Each copied value was read
+  back and compared with DuckDB's: every float32 to the bit, Mario's actions from their
+  hex, and NULL, the booleans and the texts as they are. A list of pushes that the table
+  cut at 80 characters was copied whole, all 316 characters. Three rows selected out of
+  order were copied in the table's order. A right click on each of the 60 columns, scrolled
+  into view, named that column in the menu and copied its value. A right click on a row
+  that was not selected made it the only row selected; one on a selected row kept the
+  selection; one on a heading opened nothing. Ctrl+C with no row selected copied nothing
+  and said so. Another program read the copy from Windows' clipboard, with Windows' line
+  breaks. The real menu was opened by a right click, and two of its entries were chosen
+  with keys that the script sent. Linux was not checked. There the program that copied
+  keeps the copy itself, so a copy can be lost when the viewer closes, unless the desktop
+  keeps copies.
+- **The highlighted cell, and a copy after the viewer closes** (2026-12-14), have no test
+  in CI either. Another script outside the repository checked them on the same store,
+  with the clicks sent through Tk at the times a mouse gives them, not made with the
+  mouse. A double click highlighted the cell: the label lay exactly over the cell's box
+  and showed its text in amber, and the row was selected. Ctrl+C then copied the cell.
+  The highlight followed the cell when the table was scrolled down and back, across and
+  back, and when a column before it was made 60 pixels wider, by the program and by a
+  drag on its heading's separator. It ended at a new table, at a click on another cell of its row, at a click
+  on itself, which selected its row, and at a change of the selection that left its row
+  out. It stayed when rows were added to the selection. A double click on it highlighted
+  it again, a right click on it opened the menu for its column, and the wheel on it
+  scrolled the table, down and, with Shift, across. A Shift+double click extended the
+  selection and highlighted the cell. A Ctrl+double click on a selected row kept it
+  selected and highlighted, and one on a row not selected left it out and highlighted
+  nothing. A double click on a heading highlighted nothing. A picture of the table showed
+  the amber cell in its blue row. Then each kind of copy was read by another program after
+  the viewer had closed: three rows, a cell highlighted by a double click, and a cell
+  copied from the menu. Before the viewer asked for its copies at once, a small Tk program
+  that copied and closed left nothing to read: at once, after Tk's update, and after 1.5 s
+  of its event loop. The same reader did read text that Windows' own `clip` command had
+  copied, so the reader was not at fault.
 - **The update** (2026-12-14) is checked in CI. `analysis/release/update_test.py` works
   on small folders, with made-up releases served from the machine: the look for a newer
   release, the download and its check, the swap that keeps the reader's files and the
@@ -1941,4 +2006,6 @@ measured against these tables.
 | 2026-12-13 | The database viewer's panel filters on the pyramid as it is on a frame near the squish: its normal on the frame, and the height of its top at a point, worked out to the bit as the game works them out, with no interaction with Mario on any frame. A frame goes back to a row's departure at the earliest, and later frames follow the same rule: a squish cancel succeeds only if Mario slides off the platform during the bully's push. The calculations are DuckDB macros beside the push macros, so that other software can filter the same way, and they need nothing more installed. The agent's choices, not yet reviewed: frame 0 is the squish's own frame, one frame and one point serve the whole group, each in a box of its own, and the frame's box takes only the frames from the earliest departure to the first frame on which every pyramid is flat. |
 | 2026-12-13 | After the maintainer had seen the Pyramid on a frame group: it is open at every start; Enter in any box of the panel applies every box, so that a frame, a point and the filters that use them go in together; its columns are `normX` to `normZ` and `floorHeight`, which were `frameNormX` to `frameNormZ` and `topHeight`; it filters on the ceiling at the point too, its height and its normal's y; and the point's two boxes share a row, with no line under them. The agent's choices, not yet reviewed: the names `ceilHeight` and `ceilNormY`; the ceiling at a point is the side over it, and like the floor's height it ignores the height the game's search starts from and any other ceiling there; and Enter applies every box in the scattershot viewer too, since its panel is the same. |
 | 2026-12-13 | The maintainer's third request about the group: it is named Pyramid on a frame offset, and its box `frameOffset`. A frame offset counts frames from the row's `squishFrame`, and a frame's values are the ones at its start: the game moves the pyramid first in every frame, so the collision data the squish cancel uses is at offset 1, and at offset 0 the normal is the row's `pyraNormX` to `pyraNormZ`. Until then a frame was counted with that pyramid at 0. The macros are named after the columns: `pyramid_floor_height` and `pyramid_floor_triangles`, which were `pyramid_top_height` and `pyramid_top_triangles`. With the point given, the result has the group's six values as columns, whether or not a filter names them. The agent's choices, not yet reviewed: the name `frameOffset`; the box starts at 1; `pyramid_flat_frame_offset`, which was `pyramid_flat_frame`, and `frameOffset` for the last argument of `pyramid_normal`; `pyramid_normal` and `pyramid_ceil_normal_y` keep the word normal; and the six columns come only with the point, though the normal needs none. |
+| 2026-12-13 | The database viewer's table can be copied, to paste elsewhere. The agent's choices, not yet reviewed: a right click on a cell offers the cell, the rows selected, and the rows selected with the column names; Ctrl+C copies the rows selected, without the names; a copy has the values as the table shows them, separated by tabs, a line for each row, except that a text the table cuts short is copied whole. |
+| 2026-12-14 | A double click on a cell of the database viewer's table highlights it, in another colour than the rows selected, and Ctrl+C then copies it. Its row stays selected, for the movies. The agent's choices, not yet reviewed: amber; the highlight ends at a click on a cell, left or right, at a new table, and when its row is no longer selected, so that Ctrl+C copies the rows again; and a copy is written to the clipboard at once on Windows, so that it stays after the viewer has closed. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |

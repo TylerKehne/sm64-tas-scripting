@@ -706,8 +706,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
       round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
       a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
-      a whole setup; the agent's choices in the partition section and in the Pyramid on a
-      frame group, and that group's cost, over R2 and in the plot's query, which
+      a whole setup; the agent's choices in the partition section, in copying from the
+      viewer's table and in the Pyramid on a frame group, and that group's cost, over R2 and in the plot's query, which
       works its filters out on every row; a plain message from the
       commands, as the key window gives, for a wrong `accountId` in the key file; and
       Linux, where none of it has run. The file

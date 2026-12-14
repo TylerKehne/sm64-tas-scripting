@@ -2346,6 +2346,17 @@ toolbar's zoom or pan is on, a click picks nothing.
 The table shows the result's first 1,000 rows: of a binned result, its 1,000 fullest bins.
 A bin's rows are shown 1,000 at the most too.
 
+To paste the table's values elsewhere, right-click a cell. The menu copies that cell, or
+the rows selected, with or without the column names. Ctrl+C copies the rows selected,
+without the names. The values are copied as the table shows them, except that a long text
+the table cuts short is copied whole. A row's values are separated by tabs, a line for each
+row, so a spreadsheet puts each value in a cell of its own.
+
+To copy one cell with Ctrl+C, double-click it. It turns amber, and its row stays selected
+for the movies. A click on a cell ends the highlight, and Ctrl+C then copies the rows
+selected again. On Windows a copy stays on the clipboard after the database viewer is
+closed.
+
 The bar under the table makes movies. "Of the selected rows" makes one for each row
 selected in the table. A bin has no movie, so for the rows of a bin, click its arrow and
 select among the rows it lists. The Make button makes one for each of the result's first
