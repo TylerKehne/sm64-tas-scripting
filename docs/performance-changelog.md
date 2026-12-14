@@ -4,6 +4,88 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-13: the database viewer's result has the pyramid on a frame offset (ROADMAP 4.7)
+
+Not a framework change. With the point given, the query the panel writes selects the six
+values of its Pyramid on a frame offset group as columns of the result, each as its
+macro, whether or not a filter names them (`Queries.query` in `analysis/db_viewer.py`).
+A Run sends the query in the box three or four times, for its columns' names, its count,
+its arrows and its table, and DuckDB plans the six macros each time. It works them out
+only where a query reads them: a binned result's queries do not. Measured by a script
+outside the repository on the test store and on 2.16 million rows made from it, in
+memory, on 32 threads, at frame offset -2 and the point (-1900, -700), the mean of three
+Runs:
+
+| A whole Run | 199 rows, before | after | 2.16 million rows, before | after |
+|---|---|---|---|---|
+| no point, no filter | 0.10 s | 0.10 s | 0.39 s | 0.38 s |
+| the point, no filter | 0.31 s | 1.39 s | 0.61 s | 1.51 s |
+| the point, a filter on `floorHeight` | 0.74 s | 1.90 s | 2.60 s | 3.45 s |
+
+On the 2.16 million rows the result is binned. Its table shows bins, which have no such
+columns, so no query of that Run works the six out, and the time added is planning
+alone. On the 199 rows the table works them out for each row, which adds next to nothing
+to the planning. ROADMAP 4.7 has the cost among the group's open items.
+
+## 2026-12-13: the database viewer filters on the pyramid on a frame (ROADMAP 4.7)
+
+Not a framework change. `scripts/sc_db.py` makes ten more macros with the views in every
+session (`pyramid_macros`), and the database viewer filters on them in its Pyramid on a
+frame offset group: `StoreData` and `Queries` in `analysis/db_viewer.py`, and a box for a value
+in `FilterPanel` (`analysis/viewer_shared.py`; docs/viewers.md, "The filter panel and the
+query it writes"). Making the macros is part of opening a session, and was not timed
+apart. DuckDB takes about 0.1 s to plan a query that names the top's height, 0.16 s for
+one that names the ceiling's height or its normal's y, and about 0.02 s for one that
+names the normal. A query that names none of them costs what it did.
+
+Every Run now also finds the frames that have a normal, with one query over the distinct
+sets of a pyramid, a normal and a departure among the rows the rest of the filter passes.
+It was measured by scripts outside the repository on 2.16 million rows made from the test
+store's, in memory, on 32 threads: 0.05 s with the test store's rows copied, which keeps
+their 76 sets, and 0.4 s with every row's normal made different, 825,000 sets. The query
+reads five columns of those rows: `pyraNormX`, `pyraNormY`, `pyraNormZ`, `squishFrame`
+and `departureFrame`. Over R2, a first Run with no filter but the partition section's
+takes its ranges from the files' footers and does not fetch those columns for them. This
+query fetches them. That was not timed (ROADMAP 4.7).
+
+With a filter on the group, the panel's counts and ranges take that filter from a table of
+the sets, made once at the Run, and not from the macros on every row. On the same rows:
+
+| Counts and ranges with a filter on `floorHeight` | The macros on every row | From the table |
+|---|---|---|
+| frame offset 1, 76 sets | 2.37 s | 0.57 s |
+| frame offset -5, 76 sets | 7.65 s | 0.68 s |
+| frame offset 1, 825,000 sets | 2.72 s | 1.17 s |
+| frame offset -5, 825,000 sets | 8.39 s | 1.93 s |
+
+A filter on the normal alone costs a little more from the table: 0.50 s against 0.44 s at
+frame offset 1, and 1.07 s against 0.83 s with the 825,000 sets. Both forms gave the same
+counts and ranges in all 15 cases compared. A whole Run with the 76 sets took 0.37 s with
+no filter, 1.8 s with a filter on `floorHeight` at frame offset 1 and 3.1 s at frame
+offset -5, since the query of the plot works the macros out on every row. (These were
+measured as frames counted with the squish cancel's pyramid at 0, the numbering used
+earlier that day, and are written here as the offsets they are now.)
+
+The ceiling's two filters came later the same day, with the group's columns renamed. With a
+point given, the group's ranges now work out the ceiling's height and its normal's y as
+well as the top's height, so every Run with a point plans two more macros. Measured the
+same way at frame offset -2 and the point (-1900, -700), each Run three times:
+
+| A whole Run | 199 rows | 2.16 million rows, 76 sets |
+|---|---|---|
+| no point, no filter | 0.10 s | 0.44 s |
+| the point, no filter | 0.31 s | 0.73 s |
+| the point, a filter on `floorHeight` | 0.77 s | 2.86 s |
+| the point, a filter on `ceilHeight` | 1.08 s | 4.07 s |
+| the point, a filter on `ceilNormY` | 0.87 s | 3.7 s |
+| the point, all three | 1.8 s | 8.4 s |
+
+Before the ceiling's filters, a Run with a filter on the top's height took 0.68 s on the
+199 rows. The three filters of the last row passed every row, every row and none, so the
+plot's query worked all three out on every row: alone it took 3.4 s, and 1.8 s with the
+filter that passed none written first, since DuckDB works a filter out only on the rows
+the ones before it passed.
+
 ## 2026-12-12: a movie written over an existing file gets its own count of inputs and length (ROADMAP 4.7)
 
 A bug fix in `tasfw-core`, in `M64::save` alone (`tasfw-core/src/core/M64.cpp`). Written

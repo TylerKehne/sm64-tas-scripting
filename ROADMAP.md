@@ -691,11 +691,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       answers differ kept as two, and the viewer's partition section, which filters by
       corner, squish edge and track platform from the start, and the key for R2 in a file
       of the user's, no longer in environment variables, with Key… in the viewer's store
-      window to save it there once R2 takes it. Since 2026-12-09,
-      by the maintainer's workflow, a mirror holds the squish cancels that pass a filter and is
-      brought up to date only when asked, from the viewer or with `sc_db.py mirror`,
-      reading only the store's files with runs it has not checked; a publish goes to the
-      store alone; and each Run of the viewer reads the store as it is.
+      window to save it there once R2 takes it. Since 2026-12-13 the store has macros
+      for the pyramid on a frame near the squish, which the viewer filters on. Since
+      2026-12-09, by the maintainer's workflow, a mirror holds the squish cancels that pass
+      a filter and is brought up to date only when asked, from the viewer or with
+      `sc_db.py mirror`, reading only the store's files with runs it has not checked; a
+      publish goes to the store alone; and each Run of the viewer reads the store as it is.
       *Open:* the check of a reader's key, which comes last; a publish to R2 since that
       move; the rest of the week's test of
       R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
@@ -705,7 +706,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
       round from 32767 to -32768, which the panel cannot filter; the panel's ranges under
       a wide filter, the maintainer's to decide; the duplicate check read from a mirror of
-      a whole setup; the agent's choices in the partition section; a plain message from the
+      a whole setup; the agent's choices in the partition section, in copying from the
+      viewer's table and in the Pyramid on a frame group, and that group's cost, over R2 and in the plot's query, which
+      works its filters out on every row; a plain message from the
       commands, as the key window gives, for a wrong `accountId` in the key file; and
       Linux, where none of it has run. The file
       has the rest under the "Open:" of each part.
@@ -1015,9 +1018,11 @@ goals are (status as stated by the maintainer, 2026-09-08):
       were assessed, none built; whether to refuse a departure that has no fall, and to
       allow for two hover frames in the falls' rule, each the maintainer's; a solution
       says whether its fall dived (`squishAction`), but not on which frame; why one run
-      finds four times what another finds; and a frame of tilt to spare, which only the
-      hand-over gives (4.6). The file lists the rest under "Open" and its two "Still
-      open" lists.
+      finds four times what another finds; the air model's floor search, which tests the
+      top's two triangles in the other order from the game's, a difference only on the
+      line the two triangles share; and a frame of tilt to spare, which only the hand-over
+      gives (4.6).
+      The file lists the rest under "Open" and its two "Still open" lists.
       [Detail](docs/roadmap/4.27-squish-cancel-coverage.md).
 - [ ] **4.28 The track platform started.** Taken up 2026-11-24 on the maintainer's word: the
       pipeline's movie crossed the BitFS track platform without starting it, and the setup
@@ -1469,16 +1474,22 @@ goals are (status as stated by the maintainer, 2026-09-08):
       plays no push; a run that stored no inputs needs a clone. The store keeps each
       run's source movie. PyInstaller packs it, and it writes nothing outside its own
       folder. Each reader types their own read-only key into Key…. Every merge to master
-      makes a release, for Windows and Linux, not signed; no pack for macOS. Built: the movie
+      makes a release, for Windows and Linux, not signed; no pack for macOS. It is
+      published only when its packs changed (2026-12-14). Built: the movie
       writer with its test in CI on the game, the source movies in the store and the
       refusal of a newer store layout (2026-12-12); the release, its check, its workflow
-      and README.md (2026-12-13), checked on Windows. Left: the workflow's first run,
-      with the first Linux pack, that pack started on a Linux desktop, and a reader's key,
-      not made yet, opened in the release.
+      and README.md (2026-12-13), released for both systems the same day as
+      `db-viewer-e94f349…`; the update (2026-12-14): a look for a newer release at each
+      start, Update in the store window, which keeps the `data` folder, Move to the new
+      layout for a mirror, and pinned packages, checked on Windows and by the workflow,
+      started by hand, on both systems. Left: a Linux pack started on a Linux desktop, a
+      reader's key, not made yet, opened in the release, and an update between two real
+      releases.
       *Done when:* a release on GitHub starts with nothing installed on Windows and
       Linux, opens the store on R2 with a reader's key and a mirror without one, writes
       movies of rows and leaves nothing outside its folder; it refuses a store layout
-      newer than its own; a test in CI on the game finds its movies the same, byte for
+      newer than its own; it updates itself to a newer release and keeps its `data`
+      folder; a test in CI on the game finds its movies the same, byte for
       byte, as `--export-row`'s; and README.md says how to get and start it.
       [Detail](docs/roadmap/4.52-db-viewer-release.md).
 

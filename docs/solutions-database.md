@@ -1141,6 +1141,8 @@ no folders inside it, and their files had the column `trackPlatformContact`: the
 layout. The folder for each answer is the second. `manifest.json` says which layout a
 store is in, as its `store`: 2 for the second, 1 or nothing for the first. The current
 `sc_db.py` refuses a store or a mirror in the first layout and says to run `migrate`.
+In the database viewer's release it names the store window's Move to the new layout
+instead, which runs `migrate` on a mirror (ROADMAP 4.52, "The update").
 Every command, `migrate` among them, refuses a layout newer than the one it reads. It
 would not know that layout's folders, and a command that writes the manifest would put
 the older number back. It says that a newer `sc_db.py` reads the store, or a newer
@@ -1273,7 +1275,8 @@ files of the reader's. A machine's mirrors are listed in its settings file, whic
 database viewer reads, and a delete takes a mirror off the list. A mirror made before
 2026-12-09 has no `mirrorRuns`: a sync refuses it, and says to delete it and make it again.
 A mirror in the first layout is refused too, and `sc_db.py migrate --store <its folder>`
-moves it to the second ("The two layouts" under "The store"). A sync of a store that is
+moves it to the second ("The two layouts" under "The store"), as Move to the new layout
+does in the database viewer's store window. A sync of a store that is
 still in the first layout is refused the same way.
 
 **Measured** (2026-12-09). On a store in a folder of 45 runs, the 41 of R2 and four made
@@ -1873,7 +1876,9 @@ No kind of filter is assumed. The tables are `squish_cancels`, `bully_pushes`, `
 distance from a point, the angle between two facings), a join (squish cancels with their
 pushes, or with their runs' seeds and configs), a grouping, a filter on the result of
 another. The files are plain Parquet, so any other tool that reads Parquet can be used
-in DuckDB's place.
+in DuckDB's place. Two sets of macros come with the views: a push's distance and angle from
+its number ("The table of pushes, and a squish cancel's pushes"), and the pyramid on a frame
+near the squish ("The pyramid on a frame").
 
 What a filter costs follows from one rule: it reads the columns it names, for every row
 it cannot skip. Two things let it skip.
@@ -1925,6 +1930,155 @@ store is larger than the readers' disks, and not before. For a store of terabyte
 the maintainer's answer is a mirror on an SSD for a reader who wants the speed, and R2
 for one without (2026-12-05).
 
+### The pyramid on a frame
+
+The maintainer's request (2026-12-13): filters on the pyramid as it is on a frame near the
+squish, the frame chosen by the reader, on its normal and on the height of its top at a
+point. They are worked out from a row's columns. With them come DuckDB functions for the
+calculations, so that other software can filter the same way. Two of the maintainer's
+rules bind them: the results are the game's to the bit, and they need nothing installed
+that `sc_db.py` does not need already. They were asked for to see where the top is when
+the bully moves after its push, on the squish's own frame, and so to find the squish
+cancels whose bully can step up onto it. Later that day the maintainer asked for two more
+filters at the point, on the pyramid's ceiling there: its height, and the y of its normal.
+Then the maintainer asked for three changes: a frame named by its offset from the row's
+`squishFrame`, with the values at the frame's start; the macros named after the database
+viewer's columns; and the viewer's result to have the six values as columns whenever its
+point is given.
+
+The maintainer's decisions, the same day:
+
+- Mario does not count. The functions assume he is off the pyramid on every frame, so each
+  part of the normal steps 0.01 toward flat, (0, 1, 0), on every frame.
+- A frame is named by its offset from the row's `squishFrame`, and its values are the ones
+  at its start (the maintainer, later that day). So offset 0 has the values the row holds:
+  its normal is `pyraNormX`, `pyraNormY` and `pyraNormZ`. In every frame the game moves
+  the pyramid first, before Mario and the bully, so the collision data a frame uses is
+  there at the start of the next frame. Offset 1 therefore has the pyramid the squish
+  cancel uses, and its normal is the row's `probeNormX` and `probeNormZ`, to the bit.
+  Until then a frame was counted with that pyramid at 0, which was the agent's choice.
+- The earliest offset is the row's departure, `departureFrame - squishFrame`: the first
+  frame at which the pyramid was not Mario's platform. Before it the pyramid tilted toward
+  Mario, so a row has no normal there (NULL), and passes no filter on one. In the test
+  store's rows it is -7 to -5.
+- Later frames follow the same rule: the normal steps toward flat until it is flat, and
+  stays so. A squish cancel succeeds only if Mario slides off the platform during the
+  bully's push on the squish's frame (the maintainer, the same day), so the push itself
+  leaves him off the pyramid.
+- The functions are DuckDB macros, made with the views as the push macros are (`push_macros`).
+  The database viewer, its release and `sc_db.py sql` have them, and `sc_db.py sql` with no
+  query prints them, for any other DuckDB. They are named after the viewer's columns (the
+  maintainer, later that day): the floor's two were `pyramid_top_height` and
+  `pyramid_top_triangles` until then.
+
+The point is in the level's units, as `marioX` and `marioZ` are. The height is the one the
+game's floor search (`find_floor`) finds on the top at that point. A point the top is not
+over has no height (NULL). Two of the floor search's tests are left out: it looks for a
+floor only up to 78 units above the height it searches from, and it takes the lava, the
+level's own floor, where that is higher than the top.
+
+The ceiling at a point is the pyramid's side over the point, the one the game's ceiling
+search (`find_ceil`) takes there: its height at the point, and the y of its normal. The four
+sides face down, so the game counts each as a ceiling while its normal's y is under -0.01.
+A point the top is not over has no side over it either (NULL). Two of the ceiling search's
+tests are left out, as the floor search's are: it takes a ceiling only where it is no more
+than 78 units below the height it searches from, and it can take another ceiling over the
+point instead, the level's own or another object's.
+
+The macros (`pyramid_macros` in `sc_db.py`):
+
+| macro | what it gives |
+|---|---|
+| `pyramid_step(v, goal)` | one frame of one part of the normal: the game's `approach_by_increment(goal, v, 0.01f)` |
+| `pyramid_step_back(w, goal)` | the frame before: the one value that steps to `w`; NULL where no value does, or more than one, as at the goal itself |
+| `pyramid_steps(v, goal, frames)` | that many frames on, or back for a negative number |
+| `pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, frameOffset)` | the normal at the start of the frame `frameOffset` frames after `squishFrame`, a `STRUCT(x, y, z)` of `FLOAT`s; NULL before the departure |
+| `pyramid_flat_frame_offset(pyraNormX, pyraNormY, pyraNormZ)` | the offset of the first frame that starts with the normal flat |
+| `pyramid_floor_height(pyramid, normal, x, z)` | the height of the top at the point; NULL where the top is not over it |
+| `pyramid_ceil_height(pyramid, normal, x, z)` | the height of the side over the point, the one the ceiling search takes; NULL where no side is over it |
+| `pyramid_ceil_normal_y(pyramid, normal, x, z)` | the y of that side's normal; NULL where `pyramid_ceil_height` is |
+| `pyramid_floor_triangles(pyramid, normal)` | the top's two triangles as the game stores them: the corners, the normal and the `originOffset` |
+| `pyramid_ceil_triangles(pyramid, normal)` | the four sides as the game stores them, each with its `index` in the order the game loads them, in the order the ceiling search tests them |
+
+`pyramid` is the pyramid's slot, 84 or 83, the column of that name. The normal is any
+struct with `x`, `y` and `z`, such as `pyramid_normal`'s, and the point any two numbers.
+This query takes the height of the top where the probe put the bully for the first push
+that cancels the squish, on the pyramid the squish cancel uses:
+
+```sql
+SELECT run, ordinal,
+       pyramid_floor_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, 1),
+                            marioX + probeDx, marioZ + probeDz) AS floorAtBully
+FROM squish_cancels
+WHERE corner = 3 AND edge = 'x'
+LIMIT 10;
+```
+
+How they stay the game's: every value goes through 32-bit floats and integers, one
+operation at a time, in the game's order. That is the matrix the game makes from the
+normal (`mtxf_align_terrain_normal`), the top's corners through it, cut to whole units
+(`transform_object_vertices`), the triangles' normals and offsets (`read_surface_data`,
+which takes one reciprocal in 64 bits), and the floor search's whole-number tests on the
+point, which it cuts to whole units too (`find_floor`). DuckDB keeps `FLOAT` arithmetic in
+`FLOAT`. Its square root gives a 64-bit result, and that rounded to 32 bits is the 32-bit
+square root exactly. A cut to 16 bits is the game's: to a 32-bit integer first, then its
+low 16 bits. The top's corners are in the order of the game's collision data, A, D, B and
+C, and its two triangles in the order the game loads them and so searches them, ADB then
+ABC. That order matters only for a point on the line from A to B, which both triangles
+contain. The four sides are made the same way, from the top's corners and the tip, O. The
+game loads them BDO, OCB, AOD and OAC, and its ceiling search tests them from the lowest
+first corner up, those with the same first corner in the order loaded, so which side it
+tests first depends on the tilt. A point is over a floor when each of three tests on it is
+0 or more, and under a ceiling when each is 0 or less. The order of the sides matters only
+on a line from the tip to a corner of the top, which two sides share.
+
+`scripts/sc_db_pyramid_test.py` checks them against the game. `dllcheck --pyramid` prints,
+frame by frame, Mario with his floor and his ceiling, and each pyramid's normal, its top's
+triangles and its sides as the game holds them, with the order the game tests them in (the
+`PyramidTrace` script). The test compares every frame's top with `pyramid_floor_triangles`,
+and its sides, in that order, with `pyramid_ceil_triangles`. On every frame on which
+Mario's floor is a pyramid's top, it compares his floor's height with `pyramid_floor_height`
+at his place. On every frame on which his ceiling is a pyramid's side, it compares his
+ceiling's height with `pyramid_ceil_height`, and the side's normal's y with
+`pyramid_ceil_normal_y`, at his place as the frame starts. The game looks for his ceiling
+once a frame, before his action moves him, and keeps it for the rest of the frame: a
+squished Mario under a steep side moves 10 units a frame away from it, and the ceiling he
+then holds is the one over where he started. A frame that starts with him on a platform
+is left out, since the platform moves him before the game looks. On 2026-12-13 none was
+left out. And for each of the test store's 199 squish
+cancels, it plays the row's movie and compares the game's normal with `pyramid_normal` from
+the departure on: the normal at the start of frame f with the offset `f - squishFrame`, as
+`dllcheck --pyramid` prints a frame's values at its start. A frame is compared only where
+the pyramid was not Mario's platform on any
+frame between it and the squish. Where it was, the game's pyramid tilted toward him, and by
+the first decision the macros' never does. On 2026-12-13 every value was the game's: 13,068
+pyramids, their tops and their sides, on the last 600 frames of three movies and around the
+squish cancels; Mario's floor height on 8,567 frames, and his ceiling on 3,661; and the
+normal on 1,358 frames from the departures to the rows' `squishFrame`, and on 4,977 after
+it. It left out 9 frames up to `squishFrame`: three squish cancels have two hovers each in
+their fall, and in each the frames from the departure to the last hover were left out. It
+left out 3,182 frames after `squishFrame`. The movies have no bully, so
+nothing pushes Mario in them and the squish is not cancelled. After the squish their Mario
+is often back on the pyramid. In a squish cancel, the bully's push slides him off the
+platform. CI runs the test on Windows when it has the game.
+
+What they cost: DuckDB has no way to name a value inside an expression, so the macros
+name one with a list of one element and a lambda. Each such level doubles the time DuckDB
+takes to plan a query, and `pyramid_floor_height` has six. Its first form had over twenty,
+and a query of ten rows took 47 s, all of it planning; one takes 0.1 s to plan now. On
+2.16 million rows in memory, on 32 threads, a filter on the height took 0.54 s at frame
+offset 1 and 1.2 s at frame offset -5, since a step back costs more than a step on. The
+ceiling's two macros have the same six levels and more in each, four sides where the top
+has two: each takes 0.16 s to plan. At frame offset -2, on the same rows, a filter on the
+top's height took 0.89 s, on
+the ceiling's height 1.33 s and on its normal's y 1.35 s. DuckDB works out a filter only on
+the rows the filters before it in the query passed, so three of them together took 3.4 s
+where the first two passed every row and 1.8 s where the first passed none. The database
+viewer's counts work the macros out once for each set of a pyramid, a normal and a
+departure, not for each row (docs/viewers.md, "What it costs"). Its result has the six
+values as columns when its point is given, and DuckDB then plans the six macros each time
+a Run sends the query: about a second more for a Run.
+
 ### The database viewer
 
 The maintainer's decisions (2026-12-03): an app of its own, sharing code with the viewer
@@ -1971,9 +2125,12 @@ spec of this app and of the viewer, and of the code they share.
   cancels divide by first, the levels of the store's folders: the corner, the axis the
   squish edge runs along, and whether Mario touched the track platform ("A folder for
   each answer on the track platform"). It is always shown, with a checkbox for each value,
-  the corners laid out as the plot shows the level. Any boxes may be checked together. At
-  every start the work in hand is checked: corner 3, along x, and unassisted, where Mario
-  did not touch the platform. Its conditions come first in the panel's query, so DuckDB
+  the corners laid out as the plot shows the level. A corner box is the corner the squish
+  cancels are at (the maintainer, 2026-12-13). The store's corner is the one the
+  oscillations ran in, and the section works it out from the box and the axis. Any boxes
+  may be checked together. At every start the work in hand is checked: the box X-, Z+, along x,
+  and unassisted, where Mario did not touch the platform. That is the store's corner 3
+  along x. Its conditions come first in the panel's query, so DuckDB
   reads only the folders it passes, and the panel's counts, its ranges and New mirror…
   take them (docs/viewers.md, "The partition section").
 - The filter panel lists the other columns of `squish_cancels`. A column that `schema.json`
@@ -1985,6 +2142,10 @@ spec of this app and of the viewer, and of the code they share.
   list of pushes to that table, as "The bully's angle: a table of every distance and
   angle" planned, and keeps a squish cancel when one of its pushes is within both ranges
   (docs/viewers.md, "The filter panel and the query it writes").
+- The panel also filters on the pyramid on a frame (the maintainer, 2026-12-13; "The
+  pyramid on a frame"): its normal on the frame, and the height of its top at a point.
+  The frame and the point are values in boxes of their own, not filters. The frame takes
+  only the frames on which some row that the rest of the filter passes has a normal.
 - The panel writes the query into the box: a `WHERE` with a condition for each filter.
   The query can be edited, or written from scratch, and Run sends it. While the box holds
   a query the panel did not write, the panel says so, until it is reset.
@@ -3291,6 +3452,16 @@ of a sweep's run.
   the same defaults for every store, a mirror of other corners among them, and none kept
   for the next start; no counts beside the section's boxes; and `pyramid` left in the
   panel (ROADMAP 4.7).
+- The corner boxes changed on 2026-12-13. The maintainer found the box checked at start
+  in the wrong place: it was X-, Z-, and the plot drew its squish cancels at X-, Z+. The
+  boxes had been the store's `corner`, the corner the oscillations ran in. They are now
+  the corner the squish cancels are at, and the section works out the store's corner from
+  the box and the axis (docs/viewers.md, "The partition section"). Under both axes a box
+  is a different corner of the store on each axis, so its condition names both: `((edge =
+  'x' AND corner = 3) OR (edge = 'z' AND corner = 1))`. The section starts with the box
+  X-, Z+ checked, which writes the same query as before. It was checked by scripts
+  outside the repository (docs/viewers.md, "How the viewers are checked"); the whole
+  window was not started.
 
 **The key in a file of the user's** (2026-12-12):
 
@@ -3365,3 +3536,78 @@ of a sweep's run.
   `sql` read the store on R2 with it as before: 124 runs, 2,157,106 squish cancels.
 - Not run: Linux and macOS. The mode a save gives the file there was simulated on Windows:
   set to 0600 while the file is still empty.
+
+**The pyramid on a frame** (2026-12-13)
+
+- The maintainer's request that day: filters on the pyramid's normal on a frame near the
+  squish, the frame chosen and limited to the frames that make sense, and on the height
+  of its top at a point; DuckDB functions for both, for other software. The answers are
+  to be the game's to the bit, and nothing more is to be installed for them. The
+  decisions are in "The pyramid on a frame".
+- Built: the macros (`pyramid_macros`, made with `push_macros` by `query_macros` in
+  every session), the database viewer's Pyramid on a frame group (docs/viewers.md, "The
+  filter panel and the query it writes"), the `PyramidTrace` script with `dllcheck
+  --pyramid` (docs/libsm64.md), and `scripts/sc_db_pyramid_test.py`, which CI runs on
+  Windows with the game.
+- Checked: the test on the game ("The pyramid on a frame"). Before it, scripts outside the
+  repository checked the macros against a model of the game's arithmetic in numpy's 32-bit
+  floats: 5,250 chains of steps, the triangles and the flat frame of 20,001 normals,
+  440,000 heights, and the normals at frames -9 to 40, every value alike. The game then
+  showed one thing the model had wrong, the order of the top's triangles, which came from
+  the air model in `BitfsScEndingMetrics.cpp` (ROADMAP 4.27 has the note). The viewer's
+  queries were checked by scripts on the test store and on 2.16 million rows made from
+  it. Its panel was checked in a window that was not shown, and then in the viewer's own
+  window on the test store, driven by a script: the frame, the point and a height filter
+  typed in, a Run, and a frame out of range refused (docs/viewers.md, "How the viewers
+  are checked").
+- The maintainer's second request that day, after seeing the group: the group open at
+  every start; Enter in any box applying every box, so that a frame, a point and the
+  filters that use them go in together; `frameNormX`, `frameNormY` and `frameNormZ` named
+  `normX`, `normY` and `normZ`, and `topHeight` named `floorHeight`; filters on the
+  ceiling's height and its normal's y at the point; no line of help under the point's two
+  boxes, and the two side by side.
+- Built for it: `pyramid_ceil_height`, `pyramid_ceil_normal_y` and
+  `pyramid_ceil_triangles`; the filter panel's groups open at the start, its columns side
+  by side and its Enter (docs/viewers.md, "The filter panel and the query it writes"); the
+  sides and Mario's ceiling in `dllcheck --pyramid`, and their checks in the test.
+- The agent's choices in it, not yet reviewed: the names `ceilHeight` and `ceilNormY`,
+  after the game's `ceilHeight` and the store's `pyraNormY`; the ceiling at a point taken
+  as the side over it, which, like the floor's height, ignores the height the game's
+  search starts from and any other ceiling there; and Enter applying every box in the
+  scattershot viewer as well, since its panel is the same. The macro
+  `pyramid_top_height` kept its name, which the third request changed.
+- Checked: the test on the game again, with the sides and Mario's ceiling ("The pyramid
+  on a frame"). The panel in a window that was not shown, on the test store: the group
+  open at the start, the point's boxes on one row with no line under them, one Enter
+  applying the frame, the point and four filters, a bound that was not a number and a
+  frame out of range each named while the rest went in, the point emptied with its
+  filters in one Enter, and the point refused while a filter used it. Then in the
+  viewer's own window, driven by a script, with Enter pressed in a box.
+- The maintainer's third request that day: the group named Pyramid on a frame offset and
+  its box `frameOffset`; a frame named by its values at its start, so that the pyramid
+  the squish cancel uses is at offset 1; the macros named after the columns, as
+  `pyramid_floor_height` for `floorHeight`; and the six values in the result whenever
+  the point is given, with or without a filter on them. The frames in the bullets above
+  are counted as they were then, with that pyramid at 0: each is one less than its
+  offset now.
+- Built for it: the macros renamed (`pyramid_floor_height`, `pyramid_floor_triangles`,
+  `pyramid_flat_frame_offset`, and `frameOffset` for the last argument of
+  `pyramid_normal`); the offsets counted from `squishFrame`, the earliest at
+  `departureFrame - squishFrame`; the group and its box renamed in the panel; and the
+  six columns selected by the panel's query when the point is given (docs/viewers.md,
+  "The filter panel and the query it writes").
+- The agent's choices in it, not yet reviewed: the name `frameOffset`, written as the
+  other columns are; the box starting at 1, on the pyramid the old box started on;
+  `pyramid_flat_frame_offset`; the word normal kept in `pyramid_normal` and
+  `pyramid_ceil_normal_y`; and the six columns only with the point, though the normal
+  needs none.
+- Checked: the test on the game again, with the new names and offsets, every value the
+  game's on the same frames as before. The panel in a window that was not shown, on the
+  test store: the group's name, its box at 1, the offsets -7 to 33 after a Run, the
+  ranges of `normX` to `normZ` at offset 0 those of `pyraNormX` to `pyraNormZ` and at
+  offset 1 those of `probeNormX` and `probeNormZ`, and the six columns last in the table
+  with the point given, also in the query's form that joins the runs. And the time of a
+  Run with them (docs/viewers.md, "What it costs"). The test first ran in CI on
+  2026-12-14, in pull request #137, and passed in both Windows jobs, whose `dllcheck` was
+  built with MSVC and with clang-cl.
+- Not run: the store on R2, and Linux.

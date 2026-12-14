@@ -22,17 +22,31 @@ store, from movies/. The release:
 5. reads the store on R2 with a key of made-up values. R2 refuses the key, or cannot be
    reached, and either answer shows that the release asked R2 through boto3. This step
    needs the network;
-6. opens its window on the mirror, then closes it.
+6. opens its window on the mirror, then closes it. Its own folder must be unchanged but for
+   data/, where its settings must be;
+7. says which release it is and asks GitHub for the latest release's version file, through
+   the certificates it packs (db_viewer update --check). This step needs the network too;
+8. updates itself (analysis/viewer_update.py). The check makes the release look older: another
+   fingerprint and commit in its version.json, and a file of its own listed there that the
+   pack does not have. It adds a file of the reader's that no version.json lists. Then it
+   serves the pack as the latest release, from a web server of its own on this machine, and
+   runs db_viewer update. The release downloads the pack, checks it and starts the new
+   program, which puts the pack's files in place and starts the viewer. The check closes the
+   viewer's store window, and then requires the pack's files in place, the old release's own
+   file gone, the reader's file and the data folder as they were, and data/update/ removed;
+9. opens its window on the mirror again, as updated.
 
 All the while, the temporary folder, the home folder, the user's settings folders and the
 folder the release starts in are empty folders of the check's own. At the end they must
 still be empty: the release writes nothing outside its own folder (the maintainer,
-2026-12-12). Its own folder must be unchanged but for data/, where its settings must be.
+2026-12-12).
 
 The three movies' SHA-256s come from a clone: sc_db.py m64 on the fixture store, which ran
 bitfs-turn --export-row, which played each row on the game and wrote its movie only when the
 game reached the row's state (2026-12-13)."""
+import functools
 import hashlib
+import http.server
 import json
 import os
 import shutil
@@ -41,6 +55,7 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -112,14 +127,19 @@ class Release:
     def sc_db(self, *arguments, fails=False, environment=None):
         """One of sc_db.py's commands, as the release runs them for the viewer: db_viewer sc-db
         <command>. It must succeed, or with fails, fail. Its output, both streams."""
+        return self.command("sc-db", *arguments, fails=fails, environment=environment)
+
+    def command(self, *arguments, fails=False, environment=None):
+        """db_viewer <arguments>, as a command line runs it. It must succeed, or with fails,
+        fail. Its output, both streams."""
         shown = " ".join(str(a) for a in arguments)
-        done = subprocess.run([str(self.program), "sc-db"] + [str(a) for a in arguments], env=environment or self.environment,
+        done = subprocess.run([str(self.program)] + [str(a) for a in arguments], env=environment or self.environment,
                               cwd=self.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=600)
         output = (done.stdout + done.stderr).strip()
-        print(f"$ db_viewer sc-db {shown}  (exit {done.returncode})\n{textwrap.indent(output, '    ')}", flush=True)
+        print(f"$ db_viewer {shown}  (exit {done.returncode})\n{textwrap.indent(output, '    ')}", flush=True)
         if (done.returncode != 0) != fails:
-            fail(f"db_viewer sc-db {shown} {'succeeded' if fails else 'failed'}")
+            fail(f"db_viewer {shown} {'succeeded' if fails else 'failed'}")
         return output
 
     def open_window(self, store):
@@ -200,6 +220,132 @@ def close_window(window):
     ctypes.windll.user32.PostMessageW(window, 0x0010, 0, 0)  # WM_CLOSE
 
 
+def titled(title):
+    """The windows on the screen whose title is `title`, of any process, as (window, process)
+    pairs: the viewer an update starts is no child of the check's. On Linux the process is
+    not known from the window, since Tk does not say which process a window is: None."""
+    if not WINDOWS:
+        found = subprocess.run(["xdotool", "search", "--name", TITLE], capture_output=True, text=True)
+        names = [(window, subprocess.run(["xdotool", "getwindowname", window], capture_output=True, text=True).stdout.strip())
+                 for window in found.stdout.split()]
+        return [(window, None) for window, name in names if name == title]
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    pairs = []
+
+    def each(window, _):
+        buffer = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(window) + 1)
+        user32.GetWindowTextW(window, buffer, len(buffer))
+        if buffer.value == title and user32.IsWindowVisible(window):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+            pairs.append((window, owner.value))
+        return True
+
+    user32.EnumWindows(callback(each), 0)
+    return pairs
+
+
+def running_program(process):
+    """The program a Linux process runs, from /proc, or None for a process whose program
+    Linux does not show to this user, such as one of root's, or that has ended."""
+    try:
+        return os.readlink(f"/proc/{process}/exe")
+    except OSError:
+        return None
+
+
+def files_by_hash(folder, inside_data):
+    """The SHA-256 of each file of the release's folder: of its own files, those outside data/,
+    or of the reader's in data/, the settings and the mirrors."""
+    found = {}
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        name = path.relative_to(folder).as_posix()
+        if name.startswith("data/") != inside_data:
+            continue
+        if inside_data and not (name == "data/sc_db.json" or name.startswith("data/mirrors/")):
+            continue
+        found[name] = sha256(path)
+    return found
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *arguments):
+        pass
+
+
+def update(release, folder, pack, work):
+    """8. The release updates itself, as Update in its store window does, from the pack served
+    as the latest release (see the steps above)."""
+    sys.path.insert(0, str(ROOT / "analysis"))
+    import viewer_update  # for running(), as the release itself asks
+    version = json.loads((folder / "version.json").read_text(encoding="utf-8"))
+    own = files_by_hash(folder, inside_data=False)
+    data = files_by_hash(folder, inside_data=True)
+    left = "_internal/left-by-the-old-release.txt"
+    (folder / left).write_text("a file of the older release's own\n", encoding="utf-8")
+    older = dict(version, commit="0" * 40, fingerprint="0" * 64, files=version["files"] + [left])
+    (folder / "version.json").write_text(json.dumps(older), encoding="utf-8")
+    notes = folder / "notes of the reader.txt"
+    notes.write_text("the reader's own\n", encoding="utf-8")
+
+    web = work / "web"
+    tag = "db-viewer-check"
+    (web / "releases" / "download" / tag).mkdir(parents=True)
+    shutil.copyfile(pack, web / "releases" / "download" / tag / pack.name)
+    (web / "releases" / "latest" / "download").mkdir(parents=True)
+    latest = {"commit": version["commit"], "tag": tag, "made": version["made"],
+              "packs": {version["system"]: {"name": pack.name, "sha256": sha256(pack), "bytes": pack.stat().st_size,
+                                            "fingerprint": version["fingerprint"], "layout": version["layout"]}}}
+    (web / "releases" / "latest" / "download" / "db-viewer-version.json").write_text(json.dumps(latest), encoding="utf-8")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(web)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        environment = dict(release.environment, DB_VIEWER_RELEASES=f"http://127.0.0.1:{server.server_port}/releases")
+        if "A newer release is out" not in release.command("update", environment=environment):
+            fail("db_viewer update did not find the newer release")
+        store_window = f"{TITLE}: the store"
+        deadline = time.monotonic() + 180
+        while not titled(store_window):
+            if time.monotonic() > deadline:
+                fail(f"no store window of the updated viewer within 180 s; the updating window: {titled(TITLE + ': updating')}")
+            time.sleep(1)
+        window, process = titled(store_window)[0]
+        print("the updated viewer's store window opened", flush=True)
+        if WINDOWS:
+            close_window(window)
+            processes = [process]
+        else:
+            # The viewer's process, by its program: the check's screen has no window manager to
+            # close the window, and Tk does not say which process a window is.
+            program = str(release.program.resolve())
+            processes = [int(entry.name) for entry in Path("/proc").iterdir() if entry.name.isdigit()
+                         and running_program(entry.name) == program]
+            if not processes:
+                fail(f"no process runs {program}, though its store window is open")
+            for process in processes:
+                os.kill(process, 15)  # SIGTERM
+        for process in processes:
+            if not viewer_update.wait_for_end(process, 60):
+                fail("the updated viewer did not end within 60 s of its window being closed")
+    finally:
+        server.shutdown()
+        del sys.path[0]
+    expected = dict(own, **{notes.relative_to(folder).as_posix(): sha256(notes)})
+    found = files_by_hash(folder, inside_data=False)
+    if found != expected:
+        wrong = sorted(set(found) ^ set(expected) | {name for name in found.keys() & expected.keys() if found[name] != expected[name]})
+        fail("after the update the release's own files are not the pack's, with the reader's file:\n  " + "\n  ".join(wrong))
+    if files_by_hash(folder, inside_data=True) != data:
+        fail("the update changed the settings or the mirror in the data folder")
+    if (folder / "data" / "update").exists():
+        fail("the updated viewer did not remove data/update/ when it started")
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit(__doc__.split("\n\n")[1])
@@ -261,11 +407,6 @@ def main():
 
         # 6. The window.
         release.open_window(mirror)
-
-        written = sorted(str(path.relative_to(user)) for name in [n.lower() for n in USER_FOLDERS] + ["cwd"]
-                         for path in (user / name).rglob("*"))
-        if written:
-            fail("the release wrote outside its own folder:\n  " + "\n  ".join(written))
         after = listing(folder)
         changed = sorted(set(before) ^ set(after) | {name for name in before.keys() & after.keys() if before[name] != after[name]})
         if changed:
@@ -273,8 +414,24 @@ def main():
         settings = json.loads((folder / "data" / "sc_db.json").read_text(encoding="utf-8"))
         if str(mirror.resolve()) not in settings.get("mirrors", []):
             fail(f"the release's settings in data/ do not list the mirror: {settings}")
+
+        # 7. The latest release on GitHub, read through the certificates the release packs.
+        output = release.command("update", "--check")
+        if not any(text in output for text in ("A newer release is out", "This is the latest release", "has no version file")):
+            fail("db_viewer update --check did not read the latest release on GitHub")
+
+        # 8. The update.
+        update(release, folder, pack, work)
+
+        # 9. The window again, as updated.
+        release.open_window(mirror)
+
+        written = sorted(str(path.relative_to(user)) for name in [n.lower() for n in USER_FOLDERS] + ["cwd"]
+                         for path in (user / name).rglob("*"))
+        if written:
+            fail("the release wrote outside its own folder:\n  " + "\n  ".join(written))
         data = sorted(str(path.relative_to(folder / "data")) for path in (folder / "data").iterdir())
-        print(f"passed: the release wrote only into its data folder, which holds {', '.join(data)}")
+        print(f"passed: the release updated itself, and wrote only into its data folder, which holds {', '.join(data)}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -5,7 +5,9 @@
 # DWARF table), checks the copied decomp files against their pinned upstream revision on
 # one Linux job (scripts/decomp_diff.py, docs/decomp.md) and the action-name header generated
 # from them (scripts/action_names.py --check), checks on that job that the documentation
-# review hook fires when it should (.claude/hooks/doc-review-test.py), and runs every Tier A
+# review hook fires when it should (.claude/hooks/doc-review-test.py), checks on one Windows
+# and one Linux job that the database viewer's release updates itself, on small folders with
+# no pack (analysis/release/update_test.py, ROADMAP 4.52), and runs every Tier A
 # benchmark briefly to prove the perf binary executes. Benchmark timings from CI runners are not
 # gated; the gate is the local
 # perf.ps1 comparison against a committed baseline.
@@ -18,7 +20,10 @@
 # (with fixed-slice coverage on Windows) and a dirty-mode leak scan that must restore every
 # byte, the pipeline's dry run (the real config on Windows), on Windows the movies sc_db.py
 # writes with no game against bitfs-turn --export-row's, byte for byte
-# (scripts/sc_db_movie_test.py, ROADMAP 4.52), the Tier C exact counts and
+# (scripts/sc_db_movie_test.py, ROADMAP 4.52), on Windows the solutions database's pyramid
+# macros against the game's own pyramids, bit for bit (scripts/sc_db_pyramid_test.py, with
+# sc_db.py's packages on Python 3.12; docs/solutions-database.md, "The pyramid on a frame"),
+# the Tier C exact counts and
 # the CI-sized Tier D workload's exact counts (perf/tierd-ci*.json) against the committed
 # baselines (scripts/perf_compare.py --counts-only). The unlocked binary never leaves the
 # runner. The 24.04 jobs cannot run the Linux .so (it needs glibc 2.43), hence the 26.04
@@ -183,6 +188,14 @@ jobs:
           TASFW_VISUALIZER_HEADLESS=1 $py analysis/visualizer.py ci.visualizer.json
           test -s ci.visualizer.summary.json && test -s ci.visualizer.png
 
+      - name: The database viewer's release updates itself (analysis/release/update_test.py, ROADMAP 4.52)
+        if: matrix.name == 'windows-msvc' || matrix.name == 'ubuntu-24.04-gcc'
+        shell: bash
+        run: |
+          py=python3
+          if [ "$RUNNER_OS" = "Windows" ]; then py=python; fi
+          $py analysis/release/update_test.py
+
       - name: Decomp pin (the copied sm64 headers against n64decomp/sm64 at their pinned commits)
         if: matrix.name == 'ubuntu-24.04-gcc'
         shell: bash
@@ -239,6 +252,23 @@ jobs:
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
         shell: bash
         run: python scripts/sc_db_movie_test.py --exe ${{ matrix.bindir }}/out/bitfs-turn.exe
+
+      # sc_db.py's packages need a Python of 3.11 or later (DuckDB 2); the steps after this one
+      # run on this Python too.
+      - name: Python 3.12 for sc_db.py's packages
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: The pyramid macros give the game's values (scripts/sc_db_pyramid_test.py)
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        shell: bash
+        env:
+          SC_DB_NO_BOOTSTRAP: "1"  # the packages are installed here; the test makes no environment of its own
+        run: |
+          python -m pip install --quiet --disable-pip-version-check -r scripts/sc_db_requirements.txt
+          python scripts/sc_db_pyramid_test.py --dllcheck ${{ matrix.bindir }}/out/dllcheck.exe
 
       - name: Tier C exact counts against the committed baseline
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''

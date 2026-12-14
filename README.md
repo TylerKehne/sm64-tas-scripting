@@ -1475,8 +1475,8 @@ Approach, leave and fall, Squish probe, and Other columns for any column none of
 names. A click on a group's header opens or closes it. Every group starts closed, and its
 header counts its columns and the ones filtered (docs/viewers.md, "The filter panel").
 Every column
-is a range, a min and a max box, either one empty for an open bound, applied with Enter,
-under the least and greatest value seen, except the columns the run names as categorical
+is a range, a min and a max box, either one empty for an open bound, under the least and
+greatest value seen, except the columns the run names as categorical
 (the `visualize` block's `categorical`, written into the parameters file with the rest; a
 column written as text must be one of them, since the viewer reads a text only there, and
 it shows every value as the CSV writes it, hex included). `Sampled` is such a column in
@@ -1484,7 +1484,10 @@ every tab without being named (the maintainer, 2026-10-13): 1 for a row the samp
 chose, 0 for a row the search forced. The ending forces a row for every departure, catch
 and squish cancel, and for the dive recover's slide, rollout and landing stop. These
 columns have a checkbox per value with the number of rows
-holding it: checked values pass, and none checked passes every row. A count follows the
+holding it: checked values pass, and none checked passes every row. Enter in any box
+applies every box as it is typed, so boxes typed in one after another go in together; a
+checkbox applies itself when it is clicked. The maintainer asked for that in the database
+viewer on 2026-12-13, and the two viewers have the same panel. A count follows the
 filter on every other column, as a shop's facets do (the maintainer, 2026-10-13). With
 `Phase == SWING` checked, every other column counts only the SWING rows. Phase's own
 values keep their counts, so each still shows how many of its rows the rest of the filter
@@ -1898,13 +1901,22 @@ other run's rows (above). A reader goes by the manifest, so no reader sees a run
 its files are there.
 
 `sql` prints the statements that open the store in DuckDB: a view over each table,
-`squish_cancels`, `runs`, `inputs` and `bully_pushes`, and two macros. `bully_pushes` is
+`squish_cancels`, `runs`, `inputs` and `bully_pushes`, and the macros. `bully_pushes` is
 the table of every push the probe can make, by its number: a row's `pushes` lists the
-numbers of those that cancel its squish. The macros give a push's distance and angle from
+numbers of those that cancel its squish. Two macros give a push's distance and angle from
 its number, the values of its row in that table: `push_distance(push)` and
 `push_angle(push)`. A filter on a row's pushes is fastest written with them, as in
 `len(list_filter(pushes, lambda push: push_distance(push) >= 100)) > 0`
 (docs/solutions-database.md, "The table of pushes, and a squish cancel's pushes"). The
+others give the pyramid as it is on a frame near the squish, worked out as the game works
+it out, to the bit, with no interaction with Mario on any frame:
+`pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, frameOffset)`,
+its normal at the start of the frame `frameOffset` frames after `squishFrame`, 1 being the
+pyramid the squish cancel uses, `pyramid_floor_height(pyramid, normal, x, z)`, the height
+of its top at a point, and
+`pyramid_ceil_height` and `pyramid_ceil_normal_y`, with the same arguments, the height of
+the side over the point and the y of that side's normal (docs/solutions-database.md, "The
+pyramid on a frame", has them all, with an example). The
 `squish_cancels` view adds `approachName`,
 `leaveActionName` and `squishActionName`, the names behind the numbers in `approach`,
 `leaveAction` and `squishAction`, and `pyramid`, `corner`, `edge` and
@@ -2172,31 +2184,37 @@ for each value:
 ```text
 Partitions
                  X-   X+
-Corner           [x]  [ ]  Z-
-                 [ ]  [ ]  Z+
+Corner           [ ]  [ ]  Z-
+                 [x]  [ ]  Z+
 Axis             [x] along x   [ ] along z
 Track platform   [x] unassisted   [ ] assisted
 ```
 
-Corner has the four corners laid out as the plot shows the level, -x on the left and -z at
-the top, so the box at the top left is corner 3. Axis is the axis the squish edge runs
-along: along x is uscx, along z is uscz. Track platform says whether Mario touched the
-track platform: unassisted where he did not, assisted where he did. Any boxes may be
-checked together. A line with some of its boxes checked passes the rows whose value is
-checked. A line with all of its boxes checked, or none, passes every row. So a row of a
-run that kept no record of the track platform passes only while both of the Track platform
-boxes are checked, or neither is. At every start corner 3, along
-x and unassisted are checked, the work in hand, whatever the store. The section's
-conditions come first in the panel's query, as in `WHERE corner = 3 AND edge = 'x' AND
-trackPlatformContact = false`, and DuckDB then reads only those folders. The panel's counts
+Corner is the corner of the pyramid the squish cancels are at, with the four corners laid
+out as the plot shows the level, -x on the left and -z at the top. So the box you check
+is where the plot shows the squish cancels. The store's `corner` is another corner: the
+one the oscillations ran in, a neighbour of the squish's. The section works it out from
+the box and the axis: the box at the bottom left, X- and Z+, is the store's corner 3 along
+x, and the box at the top right, X+ and Z-, is the store's corner 3 along z. Axis is the
+axis the squish edge runs along: along x is uscx, along z is uscz. Track platform says
+whether Mario touched the track platform: unassisted where he did not, assisted where he
+did. Any boxes may be checked together. A line with some of its boxes checked passes the
+rows whose value is checked. A line with all of its boxes checked, or none, passes every
+row. So a row of a run that kept no record of the track platform passes only while both
+of the Track platform boxes are checked, or neither is. At every start the box X- and Z+,
+along x and unassisted are checked, whatever the store: the store's corner 3 along x, the
+work in hand. The section's conditions come first in the panel's query, as in `WHERE
+corner = 3 AND edge = 'x' AND trackPlatformContact = false`, and DuckDB then reads only
+those folders. The panel's counts
 and ranges are made under them, and New mirror… takes them. The list of filters at the
 top of the panel does not show them, since the section does, and Clear all leaves them as
 they are. docs/viewers.md, "The partition section", has the rest.
 
 The panel works as the viewer's ("The viewer" above). It has a section for each column of
 `squish_cancels` but eight, in groups that open and close as the viewer's do: Setup, Mario
-at the squish, Place at the squish edge, Pyramid, Approach, leave and fall, Bully pushes,
-Track platform and Run, then a last group, Run config, for the runs' settings (below).
+at the squish, Place at the squish edge, Pyramid, Pyramid on a frame offset (below),
+Approach, leave and fall, Bully pushes, Track platform and Run, then a last group, Run
+config, for the runs' settings (below).
 Three of the eight are the partition section's: `corner`, `edge` and `trackPlatformContact`.
 Two are `pushes`, the list of bully pushes that cancel the
 squish, and `inputsTail`, the row's last frames of input as bytes: neither a range nor a
@@ -2224,6 +2242,33 @@ BETWEEN ...)) > 0`. Their least and greatest are those of the pushes that pass, 
 rows that pass. A squish cancel of a run that did not work out its pushes lists none, and
 passes no filter on them.
 
+The Pyramid on a frame offset group filters on the pyramid as it is on a frame near the
+squish (the maintainer, 2026-12-13). It is open at the start. Its columns are the normal
+on that frame, `normX`, `normY` and `normZ`, and three values at a point: `floorHeight`,
+the height of the top there, and `ceilHeight` and `ceilNormY`, the height of the side over
+the point and the y of that side's normal. They are worked out as the game works them out,
+to the bit, with no interaction with Mario on any frame. The box `frameOffset` says which
+frame: the one that many frames after the row's `squishFrame`. A frame's values are the
+ones at its start, so at offset 0 they are the row's own. In every frame the game moves
+the pyramid first, before Mario and the bully, so at offset 0 the pyramid does not yet
+have the collision data the squish cancel uses. That data is at the start of the next
+frame, offset 1, where the box starts. Each Run finds the offsets at which some row has a
+normal, from the earliest departure among the rows to the frame by which every pyramid is
+flat, and the box takes only those. The boxes `pointX` and `pointZ`, side by side, are
+the point in the level's units, and a filter on a value at the point is refused until both
+are given. Type the frame offset, the point and the filters,
+and press Enter in any box: one Enter applies them all. The frame offset and the point are
+values, not filters: the list of filters at the top names them only with a filter of the
+group, as in `floorHeight >= -2950, on frame offset -3 at x -1900, z -700`, and Clear all
+leaves them as they are. A filter on the group names the store's macros at the frame
+offset and the point, as in `pyramid_floor_height(pyramid, pyramid_normal(pyraNormX,
+pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) >= -2950`. With the
+point given, the result has the six values as columns after the store's, whether or not
+a filter names them (the maintainer, the same day). Each filter at the point is worked out
+on every row the filters before it pass, so on two million rows a Run takes seconds
+(docs/viewers.md, "What it costs"). docs/viewers.md, "The filter panel and the query it
+writes", has the rest.
+
 The Run config group filters on the settings of the config each squish cancel's run was
 made with, the `config` column of `runs` (the maintainer, 2026-12-12). It lists the
 settings whose value differs between the runs, 26 of 178 on the store on R2 on
@@ -2242,7 +2287,7 @@ has to be one. docs/viewers.md, "The filter panel and the query it writes", has 
 
 The query box can be edited, or a query written in it from scratch: any DuckDB query over
 the views that `sc_db.py sql` opens (`squish_cancels`, `runs`, `inputs` and
-`bully_pushes`), with its two macros. Run, or
+`bully_pushes`), with its macros. Run, or
 Ctrl+Enter, sends it. While the box holds a query the panel did not write, the panel says
 so, and Run does not count the panel's values. A binning of the panel's query
 (below) counts as the panel's, whatever its sizes. Reset puts the panel's query back.
@@ -2306,6 +2351,17 @@ toolbar's zoom or pan is on, a click picks nothing.
 The table shows the result's first 1,000 rows: of a binned result, its 1,000 fullest bins.
 A bin's rows are shown 1,000 at the most too.
 
+To paste the table's values elsewhere, right-click a cell. The menu copies that cell, or
+the rows selected, with or without the column names. Ctrl+C copies the rows selected,
+without the names. The values are copied as the table shows them, except that a long text
+the table cuts short is copied whole. A row's values are separated by tabs, a line for each
+row, so a spreadsheet puts each value in a cell of its own.
+
+To copy one cell with Ctrl+C, double-click it. It turns amber, and its row stays selected
+for the movies. A click on a cell ends the highlight, and Ctrl+C then copies the rows
+selected again. On Windows a copy stays on the clipboard after the database viewer is
+closed.
+
 The bar under the table makes movies. "Of the selected rows" makes one for each row
 selected in the table. A bin has no movie, so for the rows of a bin, click its arrow and
 select among the rows it lists. The Make button makes one for each of the result's first
@@ -2328,9 +2384,9 @@ its movies without the game ("The database viewer as a download").
 
 The database viewer also comes ready to run, for a reader who has no clone of the
 repository (ROADMAP 4.52). It is the same program, packed with its own Python and the
-packages it needs, so nothing has to be installed. Every merge to master makes a release
-of it on GitHub, `db-viewer-<commit>`, with a pack for Windows and a pack for Linux, each
-with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
+packages it needs, so nothing has to be installed. A merge to master that changes the
+viewer makes a release of it on GitHub, `db-viewer-<commit>`, with a pack for Windows and
+a pack for Linux, each with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
 2026-12-13). These links always download the newest packs:
 
 - Windows, 64-bit Windows 10 or 11:
@@ -2338,6 +2394,25 @@ with its SHA-256 in `<pack>.sha256`. There is no pack for macOS (the maintainer,
 - Linux, 64-bit on Intel or AMD processors, with the C library of Ubuntu 22.04 or a newer
   one (glibc 2.35 or later):
   https://github.com/TylerKehne/sm64-tas-scripting/releases/latest/download/db-viewer-linux.tar.gz
+
+The small file beside each pack, `<pack>.sha256`, is a text file of one line, not a
+pack. It holds the pack's SHA-256, a fingerprint of the pack's bytes, which changes if
+even one byte does, and the pack's name. A pack you
+downloaded is the one the workflow made and checked when its SHA-256 is the same as the
+one in the file. GitHub shows the same number beside the pack on the release's page. The
+viewer does not need the file. To see a pack's SHA-256 on Windows, run this in the
+folder that holds it:
+
+```
+certutil -hashfile db-viewer-windows.zip SHA256
+```
+
+On Linux, run this in the folder that holds both files. It compares the pack's SHA-256
+with the one in the file:
+
+```
+sha256sum -c db-viewer-linux.tar.gz.sha256
+```
 
 **Starting it.** Unpack the pack into a folder you can write to, such as your Documents or
 Downloads folder. It holds one folder, `db-viewer`. Start `db_viewer.exe` in it on
@@ -2347,14 +2422,43 @@ Program Files, it says so and stops, since it keeps the files it writes beside i
 
 The program is not signed (the maintainer, 2026-12-13), so the first time it starts
 Windows warns that it protected your PC. Click "More info", then "Run anyway". Windows
-does not ask again for that copy.
+does not ask again for that copy. Windows 11 can also have Smart App Control turned on
+(Windows Security, App & browser control). It blocks an unsigned program that it does
+not know, with no button to run it anyway, so there the release runs only once Smart App
+Control is turned off.
 
 **What it writes.** Every file it writes goes into the `data` folder beside the program,
 and it writes nothing anywhere else (the maintainer, 2026-12-12): its settings, the key
 file, the mirrors that New mirror… makes unless you name another folder, matplotlib's font
 cache and its temporary files. The movies go into the folder you choose for them. To
-remove it, delete its folder. To update it, unpack a newer pack over the old one: the pack
-has no `data` folder, so your settings, your key and your mirrors stay.
+remove it, delete its folder.
+
+**Updating it.** The line at the bottom of the store window says which release this is.
+Each time the viewer starts, it asks GitHub for one small file, the latest release's
+version file, and the line then says whether a newer release is out. When one is, an
+Update button appears beside the line. Update downloads the newer pack into `data/update`,
+checks its SHA-256 and unpacks it there. Then the viewer closes, a small window says what
+is being done while the new release takes the old one's place, and the viewer starts
+again. The `data` folder stays as it was, with your settings, your key and your mirrors,
+and so do files of your own in the release's folder. The old release's files are removed.
+If one of them cannot be replaced, for instance because another window of the viewer is
+still open, the old release is put back as it was, and the small window says why. While
+it runs, an update needs room on the disk for two more copies of the release: about 430
+MB on Windows and 540 MB on Linux, which the viewer frees as it starts again. `db_viewer update` does the
+same from a command line, and `db_viewer update --check` only says whether a newer release
+is out. Only a release from GitHub looks for a newer one: a pack you make yourself does
+not, since an update would replace it.
+
+A newer release may read the store in a newer layout of its folders. It then refuses a
+mirror that an older release made, and the store window's Move to the new layout button
+moves the mirror into the new layout.
+
+The first release, `db-viewer-e94f349…`, has no Update button, and is updated by hand,
+once. Close the viewer and delete everything in its `db-viewer` folder except `data`.
+Then unpack the new pack into the folder that holds `db-viewer`, so that the new files go
+into that same `db-viewer` folder: on Windows, choose that folder in Extract All, in place
+of the new folder it offers. Keep the `data` folder where it is: the settings name the
+mirrors by their place on the disk. From then on the release updates itself.
 
 **The store on R2.** The store window starts with the store on R2, which needs a key.
 Ask the maintainer for a read-only key of your own (the maintainer, 2026-12-12). Then
@@ -2378,26 +2482,49 @@ from it, and it plays no bully push: both need the game, so a clone of the repos
 Its window does everything the database viewer's does, and it runs `sc_db.py`'s commands
 for it as programs of its own, `db_viewer sc-db <command>`.
 
-**How it is made.** `.github/workflows/db-viewer-release.yml` makes the release on every
-push to master. One job for each system packs it on a runner of that system:
-`analysis/release/build.py` runs PyInstaller in its one-folder mode, and packs DuckDB's
-extension for `r2://` beside the program. Then the job checks the pack
+**How it is made.** `.github/workflows/db-viewer-release.yml` packs and checks the
+release on every push to master. One job for each system packs it on a runner of that
+system: `analysis/release/build.py` runs PyInstaller in its one-folder mode, with the
+packages `analysis/release/requirements.txt` pins, and packs DuckDB's extension for
+`r2://` beside the program. Then the job checks the pack
 (`analysis/release/smoke_test.py`). The pack, unpacked, opens a small store,
 `tasfw-tests/data/sc_db_store`, makes a mirror of it and makes three of its rows' movies,
 which must be the files `bitfs-turn --export-row` wrote for them and checked on the game.
-It refuses a push, asks R2 with a key of made-up values, and opens its window. All the
-while the temporary folder, the home folder and the user's settings folders are empty
-folders of the check's own, and they must still be empty at the end. Once both packs have
-passed, the last job publishes the release and marks it as the repository's latest. The
-official build's releases are not marked so, which keeps the links above on the viewer.
-Started by hand, the workflow packs and checks, and publishes nothing. To make a pack on
-your own machine, in a Python of 3.11 or later:
+It refuses a push, asks R2 with a key of made-up values, and opens its window. It asks
+GitHub for the latest release's version file. Then the check makes it look older and
+updates it, from the pack itself served as the latest release on the runner, and opens
+the updated viewer's window. All the while the temporary folder, the home folder and the
+user's settings folders are empty folders of the check's own, and they must still be
+empty at the end.
+
+Once both packs have passed, the last job compares them with the latest release's packs,
+and publishes a release only when they differ (the maintainer, 2026-12-14). A pack made
+from the same files is the same, byte for byte: the same viewer, packages, Python and
+PyInstaller, and on Linux the same system libraries, which PyInstaller packs for Python
+and Tk. So a merge that changes none of them, such as one to the C++ alone, makes no
+release, and no reader is offered an update that changes nothing. The packages are pinned
+for that: with version ranges, the new versions of boto3 and botocore alone, 20 of each in
+the 30 days to 2026-12-14, would change almost every pack. A newer Python 3.12 on the
+runners, or newer libraries on the Linux one, changes the packs too, and makes a release
+that brings them to the readers. The comparison leaves out one kind of file, the packages'
+install records: pip's lists of the files it installed. On Windows a record changes with
+every installation: it holds the SHA-256s of the small programs pip writes for a
+package's commands, and pip writes the time into those programs. The viewer never reads a
+record. Only the run of master's newest commit publishes, so two runs that end out of
+order never make an older commit the latest. The release is marked as the repository's
+latest. The official build's releases are not marked so, which keeps the links above on
+the viewer. Started by hand, the workflow packs and checks, and publishes nothing. To make
+a pack on your own machine, use a new virtual environment of Python 3.11 or later (the
+workflow's is 3.12): PyInstaller packs any other package it finds there that the viewer's
+code can import.
 
 ```
-python -m pip install -r scripts/sc_db_requirements.txt pyinstaller==6.22.3
+python -m pip install --no-deps -r analysis/release/requirements.txt
 python analysis/release/build.py
 python analysis/release/smoke_test.py build/db-viewer-release/db-viewer-windows.zip
 ```
 
 On Linux the pack is `db-viewer-linux.tar.gz`, and the check needs `xvfb-run -a` before
-`python` and xdotool, to find the window.
+`python` and xdotool, to find the window. The update has a quicker test of its own, on
+small folders and with no pack, which CI runs on every pull request:
+`python analysis/release/update_test.py`.

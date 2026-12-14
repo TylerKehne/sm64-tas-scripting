@@ -232,7 +232,7 @@ on the deliberate first-write faults unless told not to; use `full` there.
 ## Checking a DLL: `dllcheck`
 
 ```
-build\Release\out\dllcheck.exe <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--objects] [--dirty-scan [frames]] [--dirty-replay] [--levels] [--trace [frames]] [--keep-objects <i,j,...>]
+build\Release\out\dllcheck.exe <libsm64.dll> <movie.m64> <frame> [--version jp|us] [--save-mode full|fixed|dirty] [--leak-scan [frames]] [--objects] [--dirty-scan [frames]] [--dirty-replay] [--levels] [--trace [frames]] [--pyramid [frames]] [--keep-objects <i,j,...>]
 ```
 
 Runs the `VerifyLayout` script (`tasfw-scripts/inc/VerifyLayout.hpp`) to `<frame>` (pick
@@ -315,6 +315,17 @@ zero when the pool is not exported); the camera's mode and yaw, `gCameraMovement
 R-button camera selection, the 8-directions camera's base yaw and C-button offset; health,
 coins, lives, `MarioState::flags` and `gRandomSeed16`. What a movie is doing around a frame,
 and, when two movies that enter a level alike part inside it, why ("A movie for the US game").
+
+`--pyramid [frames]` prints the two tilting pyramids and Mario's floor and ceiling for the
+`frames` (default 30) frames ending at `<frame>` (the `PyramidTrace` script,
+`tasfw-scripts/inc/PyramidTrace.hpp`), a line for each frame. For each pyramid it prints
+its normal, its top's two triangles as the game made them on that frame (their corners,
+normal and `originOffset`) and the order the game's floor search tests them in, and its
+four sides, which the game counts as ceilings, with the order its ceiling search tests
+them in. For Mario it prints his place, action, platform, floor and the floor's height,
+and his ceiling and its height: the pyramid's side it is, where it is one.
+`scripts/sc_db_pyramid_test.py` reads these lines to check the solutions database's
+pyramid macros against the game (docs/solutions-database.md, "The pyramid on a frame").
 
 `--leak-scan` answers the other question about a save mode: not "are the symbols we know
 about inside the slices" but "does a load restore everything that changed". It saves a state
@@ -655,6 +666,16 @@ count; 4 on Linux), then run everything about the game that is exact:
   fails unless the two files are the same, byte for byte. The rows come from runs made
   on wafel v0.8.1, and CI plays them on the bitfs-sbb build, so the step also shows that
   the two builds play a published row alike;
+- the pyramid test on Windows, `scripts/sc_db_pyramid_test.py`, on Python 3.12 with
+  `sc_db.py`'s packages: the solutions database's pyramid macros against the game, through
+  `dllcheck --pyramid`. Each pyramid's top on every frame traced has to be the game's two
+  triangles, bit for bit and in the game's order, and its four sides the game's, in the
+  order the game tests them for a ceiling. Mario's floor height on the top has to be the
+  height the macros give at his place. Under a side, his ceiling's height and its
+  normal's y have to be the values the macros give where he was as the frame started.
+  Each of the test store's 199 squish cancels, played from its movie, has to have the
+  normal the macros give on every frame from its departure on, as long as Mario stays
+  off the pyramid (docs/solutions-database.md, "The pyramid on a frame");
 - Tier C with `perf_compare.py --counts-only` against the committed baseline, three
   repetitions like the suite's; the Framework benchmarks warm the resource with one
   unmeasured run first, so a cold first repetition cannot read the symbol table

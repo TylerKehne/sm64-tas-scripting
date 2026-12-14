@@ -25,7 +25,10 @@ commands itself, as db_viewer sc-db <command>, since it has no Python to start. 
 it writes goes into the data folder beside its program: the settings, the key file, the
 mirrors New mirror... makes unless told another folder, matplotlib's font cache and the
 temporary files (release_start; analysis/release/runtime_hook.py). It has no bitfs-turn
-and no game, so it writes a row's movie itself, unchecked, and plays no push.
+and no game, so it writes a row's movie itself, unchecked, and plays no push. Its store
+window says which release it is and whether a newer one is out, and Update puts the newer
+one in its place, keeping the data folder (analysis/viewer_update.py); db_viewer update
+does the same from a command line.
 
 The store line at the top names the store, and for a mirror the store it copies, its filter
 and when it was last brought up to date. Change... opens the store window: this machine's
@@ -56,13 +59,17 @@ on with its queries while a mirror is made, and waits for a Sync of the mirror i
 The window has, on the left, the partition section over the filter panel (viewer_shared.py,
 the viewer's); then the plot, the query box under it and a table of the result's rows. The
 partition section (the maintainer, 2026-12-12) has checkboxes for the main ways the store
-divides its squish cancels, each a level of its folders: Corner, laid out as the level lies
-on the plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge
-along x or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he
-did). Any of them may be checked together. A row passes a line when its value is checked
-there; a line with all its boxes checked, or none, passes every row, a row with no record
-of the track platform among them. The section is always shown, and at every start it has
-corner 3, along x and unassisted checked: the work in hand. Its conditions come first in
+divides its squish cancels, each a level of its folders: Corner, the corner of the pyramid
+the squish cancels are at (the maintainer, 2026-12-13), laid out as the level lies on the
+plot, X- and X+ over two columns and Z- and Z+ beside two rows; Axis, the squish edge along x
+or along z; and Track platform, unassisted (Mario did not touch it) or assisted (he did).
+The store's corner is another: the corner the oscillations ran in. It is a neighbour of the
+squish cancels' corner, and which neighbour depends on the axis, so the section works it out
+from the two lines. Any of them may be checked together. A row passes a line when its value
+is checked there; a line with all its boxes checked, or none, passes every row, a row with no
+record of the track platform among them. The section is always shown, and at every start it
+has the box X- Z+, along x and unassisted checked (the store's corner 3 along x): the work in
+hand. Its conditions come first in
 the query, the panel's counts and ranges are made under them, and New mirror... takes them;
 Clear all leaves them. The panel lists the other columns of squish_cancels: checkboxes with
 counts for a column schema.json marks categorical, and for the pyramid; a least and a
@@ -70,7 +77,24 @@ greatest value for any other. After pushLongest it lists
 a push's distance and angle, push_distance and push_angle (the maintainer, 2026-12-08), two
 macros of the store's that give a push's values in the table of pushes from its number. A
 squish cancel passes their filter when one of its pushes is within both ranges, and the query
-filters its list of pushes for it (list_filter). Last, in its Run config group (the
+filters its list of pushes for it (list_filter). Its Pyramid on a frame offset group (the
+maintainer, 2026-12-13), open at every start, has the pyramid's normal on a frame near the
+squish, normX, normY and normZ, and three values at a point: floorHeight, the height of its
+top there, and ceilHeight and ceilNormY, the height of the side over the point and the y of
+that side's normal. sc_db.py's macros work them out from a row's own columns, bit for bit as
+the game does, on the assumption that Mario is off the pyramid on every frame
+(docs/solutions-database.md, "The pyramid on a frame"). The frame is frameOffset frames
+after the row's squishFrame, and its values are the ones at its start (the maintainer,
+2026-12-13), so at 0 they are the row's own. At 1 the pyramid is the one the squish cancel
+uses: the game moves the pyramid first in every frame. The frame offset and the point,
+pointX and pointZ, are not filters but values those filters use, each in a box of its own,
+the point's two on one row. Enter in any box of the panel applies every box, so that a
+frame offset, a point and the filters that use them go in together. The frame offset takes
+only the offsets at which some row that the rest of the filter passes has a normal, as the
+last Run found them: from the earliest departure to the first frame on which every such
+row's pyramid is flat. Before the first Run it is 1. A row has no normal before its own
+departure and no value at a point off
+the top, and passes no filter on them there. Last, in its Run config group (the
 maintainer, 2026-12-12), it lists the settings of the runs' configs, from the config column
 of the runs table. It lists those that differ between the runs with squish cancels, and
 finds them at the first Run. A setting is named by its keys in the config, sweepRun.tilt,
@@ -115,7 +139,11 @@ plot stand the base query's rows (of a binning in the box, the query it bins), t
 result's bins and the bins' size. With Equal scale ticked, as it is at start, a unit is as
 long across the plot as up it. A resize redraws the plot once, when it has ended.
 
-The table shows the first 1,000 rows of the result. Movies are made for the rows selected in
+The table shows the first 1,000 rows of the result. A right click on a cell copies the cell,
+or the rows selected, with or without the column names. Ctrl+C copies the rows selected, or
+the cell a double click highlighted, in amber within its selected row. A copy has the values
+as the table shows them, each text whole, separated by tabs, a line for each row, so that a
+spreadsheet puts each value in a cell of its own. Movies are made for the rows selected in
 the table, or for the first rows of the result (of a binned result, the first rows of the
 query it bins), by `sc_db.py m64`. In a clone each is played in the game and checked, so
 they need bitfs-turn and the game's DLL, and the first movie of a run that stores no inputs
@@ -125,6 +153,7 @@ store, and refuses a row of a run that stores no inputs (sc_db.py, m64_without_g
 """
 import argparse
 import json
+import math
 import os
 import queue
 import re
@@ -145,8 +174,10 @@ MIRRORS = (sc_db.DATA if sc_db.FROZEN else HERE) / "mirrors"  # where New mirror
 
 from viewer_shared import (FACET_VALUES_CAP, ArrowLength, Arrows, ArrowSource, FilterPanel, format_number, number,  # noqa: E402
                            redraw_when_resized, set_equal_scale)
+import viewer_update  # noqa: E402  (the release's update: its top imports the standard library only)
 
 TABLE_ROWS = 1000  # the table shows this many rows of a result
+MARKED_CELL = "#ffd27f"  # the cell a double click highlights: amber, apart from the rows selected, which are the system's blue on Windows
 MAX_ARROWS = 200_000  # the plot draws this many arrows at the most, the viewer's maxSegments; a result with more rows is binned
 FACING_COLUMNS = ("marioZ", "marioX", "faceYaw", "fSpd")  # an arrow's place, down and across (took_plot), its direction and its speed under Facing: Mario's facing and forward speed
 VELOCITY_COLUMNS = ("marioZ", "marioX", "xzYaw", "xzSpeed")  # under Velocity: his velocity over the ground, as the viewer draws a run's
@@ -165,12 +196,23 @@ HEX_COLUMNS = set(sc_db.ACTION_COLUMNS)  # Mario's actions, shown in hex as the 
 PUSH_COLUMNS = {"push_distance": "distance", "push_angle": "angle"}
 # The partition section, above the filter panel (the maintainer, 2026-12-12): the main ways the
 # store divides its squish cancels, each a level of its folders, as checkboxes that are always
-# shown. Its columns, each with its values in the order the section lists them.
+# shown. Its columns, each with its values in the order the section lists them. The corner
+# line's values are not the column's: they are the corner the squish cancels are at
+# (SQUISH_CORNER).
 PARTITION_VALUES = {"corner": (1, 2, 3, 4), "edge": ("x", "z"), sc_db.CONTACT: (False, True)}
+# The corner the squish cancels are at, from the store's corner and edge. The store's corner is
+# the corner the oscillations ran in. The final run goes from there to the neighbouring corner
+# that is on the squish edge, and the squish is at that corner. For an edge along x the two
+# corners differ in z, for an edge along z in x (the ending's targetQuadrant, Stages.cpp). So
+# the setup 84/3/x has its squish cancels at corner 4, -x +z. The section's corner boxes are
+# that corner (the maintainer, 2026-12-13): the box the reader checks is where the plot shows
+# the squish cancels. Each table works both ways: given the squish cancels' corner, it gives
+# the store's.
+SQUISH_CORNER = {"x": {1: 2, 2: 1, 3: 4, 4: 3}, "z": {1: 4, 4: 1, 2: 3, 3: 2}}
 # What the section has checked at every start: the work in hand (the maintainer, 2026-12-12),
-# corner 3, the squish edge along x, and squish cancels whose Mario did not touch the track
-# platform.
-PARTITION_START = {"corner": {3}, "edge": {"x"}, sc_db.CONTACT: {False}}
+# the store's corner 3 along x, whose squish cancels are at corner 4, and squish cancels whose
+# Mario did not touch the track platform.
+PARTITION_START = {"corner": {4}, "edge": {"x"}, sc_db.CONTACT: {False}}
 # The corners as the section lays them out, as the plot shows the level: -x on the left and -z
 # at the top. Corner 3 is -x -z, 2 is +x -z, 4 is -x +z and 1 is +x +z.
 CORNER_GRID = (("Z-", (3, 2)), ("Z+", (4, 1)))
@@ -186,6 +228,7 @@ FILTER_GROUPS = [
                              "squishAction", "squishFrame"]),
     ("Place at the squish edge", ["edgeAlong", "edgeOutside", "heightAboveLava", "edgeFacing"]),
     ("Pyramid", ["pyraNormX", "pyraNormY", "pyraNormZ", "xzSum", "probeNormX", "probeNormZ", "framesToSpare"]),
+    ("Pyramid on a frame offset", ["frameOffset", "normX", "normY", "normZ", "pointX", "pointZ", "floorHeight", "ceilHeight", "ceilNormY"]),
     ("Approach, leave and fall", ["approach", "boosted", "departureFrame", "leaveAction", "leaveSpeed", "leaveYaw", "leaveFirstPerson", "quickturn",
                                   "leaveEdgeDistance", "strainBackFrames", "nutLandings", "ceilingStop"]),
     ("Bully pushes", ["pushCount", "pushShortest", "pushLongest", *PUSH_COLUMNS, "placementsPlayed", "probeIndex", "probeDx", "probeDz",
@@ -203,6 +246,27 @@ CONFIG_GROUP = "Run config"
 # for each run (the maintainer, 2026-12-12). A setting whose values are numbers has a min and
 # a max instead, and any other a checkbox for each value (setting_form).
 CONFIG_SEARCHED = ("title", "run")
+# The pyramid on a frame (the maintainer, 2026-12-13): the pyramid's normal on a frame near the
+# squish, and at a point the height of its top and the height and the normal's y of the side
+# over the point, as sc_db.py's macros work them out (pyramid_macros), bit for bit as the game
+# does, on the assumption that Mario is off the pyramid on every frame. The panel filters them
+# as ranges. The frame offset and the point are its parameters: not filters, but values those
+# filters use, here with their values at every start. A frame offset counts frames from the
+# row's squishFrame, and its values are the ones at the frame's start: at 1 the pyramid is the
+# one the squish cancel uses. AT_POINT names the macro of each column taken at the point.
+FRAME_PARAMETERS = {"frameOffset": 1, "pointX": None, "pointZ": None}
+AT_POINT = {"floorHeight": "pyramid_floor_height", "ceilHeight": "pyramid_ceil_height", "ceilNormY": "pyramid_ceil_normal_y"}
+FRAME_COLUMNS = ("normX", "normY", "normZ", *AT_POINT)
+# The panel's Pyramid on a frame offset group is open at every start, and the point's two boxes
+# share a row (the maintainer, 2026-12-13).
+PANEL_OPENED = ("Pyramid on a frame offset",)
+PANEL_PAIRED = (("pointX", "pointZ"),)
+# How the panel's counts and ranges take the filters on the pyramid on a frame: a row passes
+# when its set of values passes them, in the table StoreData.frame_sets makes before them.
+FRAME_SETS_MATCH = ("EXISTS (SELECT 1 FROM frame_sets WHERE frame_sets.passes AND frame_sets.pyramid = squish_cancels.pyramid "
+                    "AND frame_sets.pyraNormX = squish_cancels.pyraNormX AND frame_sets.pyraNormY = squish_cancels.pyraNormY "
+                    "AND frame_sets.pyraNormZ = squish_cancels.pyraNormZ "
+                    "AND frame_sets.departure = squish_cancels.departureFrame - squish_cancels.squishFrame)")
 OWN_QUERY = ("The query box holds a query of your own, so the panel's filters are not in it, and Run does not "
              "count the panel's values. Reset puts the panel's query back.")
 
@@ -229,9 +293,10 @@ def find_columns(names, wanted):
     return found, [column for column, name in zip(wanted, found) if name is None]
 
 
-def cell(value, action=False):
+def cell(value, action=False, whole=False):
     """A value as the table shows it: a 32-bit float with the 9 digits that tell it from its
-    neighbours, and Mario's action in hex, as `sc_db.py sql` prints them."""
+    neighbours, and Mario's action in hex, as `sc_db.py sql` prints them. A text over 80
+    characters is cut short, unless whole: a copy has the whole text."""
     if value is None:
         return "NULL"
     if isinstance(value, bool):
@@ -243,7 +308,7 @@ def cell(value, action=False):
     if isinstance(value, (bytes, bytearray, memoryview)):
         return f"<{len(value)} bytes>"
     text = str(value)
-    return text if len(text) <= 80 else text[:77] + "..."
+    return text if whole or len(text) <= 80 else text[:77] + "..."
 
 
 def plural(count, noun):
@@ -330,6 +395,17 @@ class StoreData:
     the squish cancel's run is one of the runs whose config passes them, a query on the runs
     table (conditions).
 
+    It filters on the pyramid on a frame as well (FRAME_COLUMNS; the maintainer, 2026-12-13):
+    the pyramid's normal on a frame, and at a point the height of its top and the height and
+    the normal's y of the side over the point (AT_POINT), which sc_db.py's macros work out
+    from a row's own columns (frame_sql). The frame offset and the point are
+    parameters, values those filters use, which the panel shows each in a box of its own
+    (parameters, set_parameter). The frame offset takes only the offsets at which some row
+    that the rest of the filter passes has a normal, from the earliest departure to the frame
+    by which every such row's pyramid is flat, as the last Run of the panel's query found
+    them; before any, it is 1, the pyramid the squish cancel uses, which every row has a
+    normal at.
+
     The partition section's columns (PARTITION_VALUES) are not the panel's: the section above
     it filters them, and partition holds the values checked there. Their conditions come
     first in every list of conditions, so the query, the panel's counts and ranges and a new
@@ -337,8 +413,12 @@ class StoreData:
 
     def __init__(self, columns, names):
         columns = [column for column in columns if column[0] not in PARTITION_VALUES]
+        columns += [(name, "INTEGER" if name == "frameOffset" else "FLOAT", False) for name in (*FRAME_PARAMETERS, *FRAME_COLUMNS)]
         self.partition = {column: set(values) for column, values in PARTITION_START.items()}  # the values the section has checked
-        self.columns = columns  # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the settings
+        self.parameters = dict(FRAME_PARAMETERS)  # the frame offset and the point that the filters on FRAME_COLUMNS use
+        # (name, DuckDB type, categorical) for each column a filter can name, in the view's order, then the pyramid on a
+        # frame's, its parameters among them, then the settings
+        self.columns = columns
         self.types = {name: kind for name, kind, _ in columns}
         self.categorical = [name for name, _, categorical in columns if categorical]
         self.push_columns = [name for name, _, _ in columns if name in PUSH_COLUMNS]
@@ -389,30 +469,107 @@ class StoreData:
     def describe(self, column, part):
         """One column's filter as the panel's list shows it: its condition in the query, and a
         setting's by its name, not by the SQL that finds it in a config. Text it contains is
-        said so: dr-final: visualize.title contains 'd0.3'."""
+        said so: dr-final: visualize.title contains 'd0.3'. A column of the pyramid on a frame
+        is named too, with its frame offset and its point: floorHeight >= -2930, on frame
+        offset 1 at x -1900, z -500."""
         if part.get("contains"):
             return f"{column} contains {literal(part['contains'])}"
+        if column in FRAME_COLUMNS:
+            x, z = self.point()
+            at = f" at x {format_number(x)}, z {format_number(z)}" if column in AT_POINT else ""
+            return f"{self.condition(column, part, column)}, on frame offset {self.parameters['frameOffset']}{at}"
         return self.condition(column, part, column if column in self.settings else None)
 
     def set_filter(self, spec):
-        """Replace the filter; the message when a min is above its max. A text of spaces alone
-        is no filter."""
+        """Replace the filter; the message when a min is above its max, or when a column taken
+        at the point (AT_POINT) is filtered with no point. A text of spaces alone is no
+        filter."""
         spec = {column: {k: v for k, v in part.items() if v is not None and v != set() and not (isinstance(v, str) and not v.strip())}
                 for column, part in spec.items()}
         spec = {column: part for column, part in spec.items() if part}
         for column, part in spec.items():
             if "min" in part and "max" in part and part["min"] > part["max"]:
                 return f"{column}: the min is above the max"
+        at_point = [column for column in spec if column in AT_POINT]
+        if at_point and None in self.point():
+            return f"{at_point[0]}: the point comes first, in pointX and pointZ"
         self.filter = spec
         return None
 
+    def set_parameter(self, name, text):
+        """Set the frame offset or one of the point's two values from the text typed in its
+        box; the message when it is refused. The frame offset is a whole number, and one of the
+        offsets the last Run of the panel's query found a normal at (frame_offset_hint); until a
+        Run has looked, it stays 1. A value of the point is a number, or nothing for no point;
+        the point of a filter on a column taken at it cannot be taken away."""
+        if name == "frameOffset":
+            value = number(text)
+            if value is None or not math.isfinite(value) or value != int(value):
+                return f"frameOffset: '{text}' is not a whole number"
+            value = int(value)
+            low, high = self.lo.get("frameOffset"), self.hi.get("frameOffset")
+            if value != self.parameters["frameOffset"]:
+                if "frameOffset" not in self.lo:
+                    return f"frameOffset {value}: the first Run of the panel's query finds the offsets that have a normal; until then it stays 1"
+                if low is None:
+                    return f"frameOffset {value}: no row passes the rest of the filter, so no offset has a normal"
+                if not low <= value <= high:
+                    return f"frameOffset {value}: only offsets {low} to {high} have a normal, in the rows the rest of the filter passes"
+        else:
+            value = number(text) if text else None
+            if text and (value is None or not math.isfinite(value)):
+                return f"{name}: '{text}' is not a number"
+            at_point = [column for column in self.filter if column in AT_POINT]
+            if value is None and at_point:
+                return f"{name}: the filter on {at_point[0]} needs the point, so it stays; drop that filter first"
+        self.parameters[name] = value
+        return None
+
+    def point(self):
+        """The point the columns of AT_POINT are taken at, (x, z), with None for a value not
+        given."""
+        return self.parameters["pointX"], self.parameters["pointZ"]
+
+    def parameter_hint(self, name):
+        """The line under a parameter's box: the offsets there are under the frame offset's, and
+        none under the point's (the maintainer, 2026-12-13)."""
+        return self.frame_offset_hint() if name == "frameOffset" else None
+
+    def frame_offset_hint(self):
+        """The frame offsets that have a normal, as the last Run of the panel's query found
+        them, and whether the offset in force is among them."""
+        if "frameOffset" not in self.lo:
+            return "1 has the pyramid the squish cancel uses. The first Run of the panel's query finds the other offsets that have a normal."
+        low, high = self.lo["frameOffset"], self.hi["frameOffset"]
+        if low is None:
+            return "No row passes the rest of the filter, so no offset has a normal."
+        offset = self.parameters["frameOffset"]
+        outside = "" if low <= offset <= high else f" Offset {offset} is not among them."
+        return (f"{low} to {high}: from the earliest departure to the first frame on which every pyramid is flat, in the rows "
+                f"the rest of the filter passes. 1 has the pyramid the squish cancel uses.{outside}")
+
     def named(self, column):
         """A column as the query names it: a push column as its macro on a push of the list,
-        push_distance(push), a setting as its value in the runs table's config, and any other
-        by its name."""
+        push_distance(push), a setting as its value in the runs table's config, a column of
+        the pyramid on a frame as its macro on the row's columns (frame_sql), and any other by
+        its name."""
         if column in self.settings:
             return self.settings[column]
+        if column in FRAME_COLUMNS:
+            return self.frame_sql(column)
         return f"{column}(push)" if column in self.push_columns else column
+
+    def frame_sql(self, column, normal=None):
+        """A column of the pyramid on a frame as SQL, at the frame offset and the point in force:
+        normX as pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame,
+        1).x, and a column taken at the point as its macro on that normal (AT_POINT),
+        floorHeight as pyramid_floor_height(pyramid, <that normal>, -1900, -500). normal is SQL
+        for the normal in place of that macro."""
+        normal = normal or f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, {self.parameters['frameOffset']})"
+        if column in AT_POINT:
+            x, z = self.point()
+            return f"{AT_POINT[column]}(pyramid, {normal}, {literal(x)}, {literal(z)})"
+        return f"{normal}.{column[-1].lower()}"
 
     def condition(self, column, part, name=None):
         """One column's filter as SQL, the column named as the query names it unless name is
@@ -437,40 +594,75 @@ class StoreData:
             terms.append(f"contains(lower({name}), {literal(part['contains'].lower())})")  # case ignored
         return " AND ".join(terms)
 
+    def partition_checked(self):
+        """The partition section's lines that have some of their values checked but not all:
+        column -> the values checked. A line with all of them checked, or none, passes every
+        row, as a categorical column of the panel with none checked does, so a row of a run
+        that kept no record of the track platform passes too. With corners checked, "corner"
+        holds the store's corners instead, worked out from the boxes for each axis passed:
+        edge -> the store's corners. An axis line that passes both axes gets an entry for
+        each, since a box is a different corner of the store on each axis (SQUISH_CORNER)."""
+        checked = {column: [value for value in values if value in self.partition[column]]
+                   for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
+        if "corner" in checked:
+            edges = checked.get("edge", PARTITION_VALUES["edge"])
+            checked["corner"] = {edge: sorted(SQUISH_CORNER[edge][corner] for corner in checked["corner"]) for edge in edges}
+        return checked
+
     def partition_conditions(self):
-        """The partition section's filter as SQL, one condition for each of its columns that
-        has some of its values checked but not all: corner = 3, corner IN (2, 3). A column
-        with all of them checked, or none, has no condition, as a categorical column of the
-        panel with none checked has none: every row passes it, so a row of a run that kept no
-        record of the track platform passes too."""
+        """The partition section's filter as SQL, one condition for each of its lines that has
+        some of its values checked but not all (partition_checked): corner = 3, corner IN
+        (2, 3), edge = 'x'. The corners in it are the store's, worked out from the boxes.
+        Under both axes a box is a different corner of the store on each axis, and the
+        condition names each axis's: ((edge = 'x' AND corner = 3) OR (edge = 'z' AND corner
+        = 1)). Two opposite boxes are the same two corners of the store on both axes, and
+        give corner IN (1, 3) alone."""
+        def one_of(column, values):
+            values = [literal(value) for value in values]
+            return f"{column} = {values[0]}" if len(values) == 1 else f"{column} IN ({', '.join(values)})"
         found = []
-        for column, values in PARTITION_VALUES.items():
-            chosen = [literal(value) for value in values if value in self.partition[column]]
-            if len(chosen) == 1:
-                found.append(f"{column} = {chosen[0]}")
-            elif 1 < len(chosen) < len(values):
-                found.append(f"{column} IN ({', '.join(chosen)})")
+        for column, values in self.partition_checked().items():
+            if column != "corner":
+                found.append(one_of(column, values))
+            elif len({tuple(corners) for corners in values.values()}) == 1:
+                found.append(one_of(column, next(iter(values.values()))))
+            else:
+                found.append("(" + " OR ".join(f"(edge = {literal(edge)} AND {one_of(column, corners)})" for edge, corners in values.items()) + ")")
         return found
 
     def partition_folders(self):
         """The folders the partition section passes, by the names the folders give their
-        values (FOLDER_VALUE): column -> the names passed, for each column with a condition."""
-        return {column: {"true" if value is True else "false" if value is False else str(value) for value in self.partition[column]}
-                for column, values in PARTITION_VALUES.items() if 0 < len(self.partition[column]) < len(values)}
+        values (FOLDER_VALUE): a list of choices, each column -> the names passed, for each
+        line with a condition (partition_checked). A file passes when its folders pass one of
+        the choices: one for each axis passed when corners are checked, since the store's
+        corners differ by axis; one otherwise."""
+        def names(values):
+            return {"true" if value is True else "false" if value is False else str(value) for value in values}
+        checked = self.partition_checked()
+        corners = checked.pop("corner", None)
+        common = {column: names(values) for column, values in checked.items() if column != "edge"}
+        if corners is None:
+            return [common | ({"edge": names(checked["edge"])} if "edge" in checked else {})]
+        return [common | {"corner": names(values), "edge": {edge}} for edge, values in corners.items()]
 
-    def own_conditions(self, leave_out=None):
-        """The filter on squish_cancels' own columns, one condition each, but the one left out:
-        the partition section's first, then the panel's."""
-        return self.partition_conditions() + [self.condition(column, part) for column, part in self.filter.items()
-                                              if column != leave_out and column not in self.push_columns and column not in self.settings]
+    def own_conditions(self, leave_out=(), by_set=False):
+        """The filter on squish_cancels' own columns, one condition each, but those left out:
+        the partition section's first, then the panel's. With by_set the filters on the
+        pyramid on a frame are one condition instead, on the table frame_sets makes
+        (FRAME_SETS_MATCH), unless one of them is left out."""
+        on_frame = by_set and not set(leave_out) & set(FRAME_COLUMNS) and any(column in FRAME_COLUMNS for column in self.filter)
+        found = self.partition_conditions() + [self.condition(column, part) for column, part in self.filter.items()
+                                               if column not in leave_out and column not in self.push_columns and column not in self.settings
+                                               and not (on_frame and column in FRAME_COLUMNS)]
+        return found + [FRAME_SETS_MATCH] if on_frame else found
 
     def push_conditions(self):
         """The filter on the push columns, one condition each, on one push of the list, push."""
         return [self.condition(column, part) for column, part in self.filter.items() if column in self.push_columns]
 
-    def squish_conditions(self, leave_out=None):
+    def squish_conditions(self, leave_out=(), by_set=False):
         """The filter on the squish cancels' own values, as conditions of a WHERE on
-        squish_cancels, but for the column left out: one for each of its own columns filtered,
+        squish_cancels, but for the columns left out: one for each of its own columns filtered,
         and one for the push columns together. That one keeps the squish cancel's pushes that
         meet every push column's condition (list_filter), and passes it when one is kept. It is
         laid out for the query box, where it follows `WHERE ` or `  AND `.
@@ -478,21 +670,22 @@ class StoreData:
         Until 2026-12-09 that condition joined the pushes to the table of pushes, `EXISTS
         (SELECT 1 FROM unnest(squish_cancels.pushes) ... JOIN bully_pushes ...)`. DuckDB runs
         that as a join on the lists themselves, and on 22 million squish cancels a count with
-        it took 33 to 41 s, where this takes 0.9 s (docs/viewers.md, "What it costs")."""
-        found = self.own_conditions(leave_out)
+        it took 33 to 41 s, where this takes 0.9 s (docs/viewers.md, "What it costs"). by_set
+        is own_conditions'."""
+        found = self.own_conditions(leave_out, by_set)
         pushes = self.push_conditions()
         if pushes:
             found.append("len(list_filter(pushes, lambda push:\n"
                          "              " + "\n              AND ".join(pushes) + ")) > 0")
         return found
 
-    def setting_conditions(self, leave_out=None):
+    def setting_conditions(self, leave_out=()):
         """The filter on the settings of the runs' configs, one condition each on the runs
-        table, but the one left out."""
-        return [self.condition(column, part) for column, part in self.filter.items() if column in self.settings and column != leave_out]
+        table, but those left out."""
+        return [self.condition(column, part) for column, part in self.filter.items() if column in self.settings and column not in leave_out]
 
-    def conditions(self, leave_out=None):
-        """The whole filter as the conditions of a WHERE on squish_cancels, but for the column
+    def conditions(self, leave_out=(), by_set=False):
+        """The whole filter as the conditions of a WHERE on squish_cancels, but for the columns
         left out: the squish cancels' own (squish_conditions), and one for the settings of the
         runs' configs together. That one passes a squish cancel whose run is one of the runs
         whose config passes every setting's condition:
@@ -511,8 +704,8 @@ class StoreData:
         as long. So did the runs found first and written into the condition as a list of
         their names, but for a count made again in the same connection, 0.018 s against
         0.03 s. Such a list would also keep a mirror's filter to the runs of the day it was
-        made (docs/viewers.md, "What it costs")."""
-        found = self.squish_conditions(leave_out)
+        made (docs/viewers.md, "What it costs"). by_set is own_conditions'."""
+        found = self.squish_conditions(leave_out, by_set)
         settings = self.setting_conditions(leave_out)
         if settings:
             found.append("run IN (SELECT run FROM runs\n"
@@ -528,11 +721,17 @@ class StoreData:
         squish_cancels, such as deterministic, is ambiguous in the WHERE, and squish_cancels.*
         keeps the result to its own columns. The runs table has one row for each run, so the
         join keeps one row for each squish cancel. Over R2 it found the same rows as the
-        condition, as fast (docs/viewers.md, "What it costs")."""
+        condition, as fast (docs/viewers.md, "What it costs").
+
+        With the point given, the result has the pyramid on a frame offset's six values as
+        columns after the store's, at the frame offset and the point in force, whether or not
+        a filter names them (the maintainer, 2026-12-13): normX, normY, normZ, floorHeight,
+        ceilHeight and ceilNormY, each as its macro (frame_sql)."""
         settings = self.setting_conditions()
         conditions = self.squish_conditions() + settings
-        head = ("SELECT squish_cancels.*\nFROM squish_cancels\nJOIN (SELECT run, config FROM runs) USING (run)" if settings
-                else "SELECT *\nFROM squish_cancels")
+        values = [] if None in self.point() else [f",\n       {self.frame_sql(column)} AS {column}" for column in FRAME_COLUMNS]
+        head = ("SELECT " + ("squish_cancels.*" if settings else "*") + "".join(values) + "\nFROM squish_cancels"
+                + ("\nJOIN (SELECT run, config FROM runs) USING (run)" if settings else ""))
         return head + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
 
     def facet_queries(self):
@@ -559,7 +758,15 @@ class StoreData:
         The settings of the runs' configs are counted by Queries.setting_facets, from what it
         is given here: the filter on the squish cancels' own values, each filtered setting's
         condition on the runs table, and the settings the panel lists, with their types, SQL
-        and forms.
+        and forms. The pyramid on a frame has two range queries of its own (frame_ranges).
+
+        Each of these queries takes the filters on the pyramid on a frame from a table that
+        a statement given with them makes first (frame_sets), not from the macros on every
+        row, as the panel's query does (by_set). Measured on 2.16 million rows in memory, a
+        query with a filter on floorHeight took 0.54 s at frame offset 1 and 1.2 s at frame
+        offset -5 with the macros, and 0.02 to 0.05 s with the table, which took 0.1 to 0.5 s
+        to make. The
+        panel's counts and ranges run five such queries (docs/viewers.md, "What it costs").
 
         Every filter is a WHERE, so DuckDB skips the row groups it cannot pass: over R2 a
         `count(*) FILTER (WHERE ...)` for each value read the filter's columns for every row
@@ -571,21 +778,71 @@ class StoreData:
         for column in self.categorical:
             if column not in self.settings:
                 values.append((column, f"SELECT {column}, count(*) FROM squish_cancels GROUP BY {column} LIMIT {FACET_VALUES_CAP + 1}",
-                               tuple(self.conditions(leave_out=column))))
-        names = [name for name, _, _ in self.columns if name not in self.push_columns and name not in self.settings]
-        whole = self.conditions()
+                               tuple(self.conditions(leave_out=(column,), by_set=True))))
+        names = [name for name, _, _ in self.columns
+                 if name not in self.push_columns and name not in self.settings and name not in self.parameters and name not in FRAME_COLUMNS]
+        whole = self.conditions(by_set=True)
         partition = self.partition_conditions()
         alone = (self.partition_folders(), partition) if whole == partition else None  # no filter but the partition section's
         ranges = [(names, "SELECT " + ", ".join(f"min({c}), max({c})" for c in names) + " FROM squish_cancels" + where(whole), alone)]
         if self.push_columns:
             bounds = ", ".join(f"min({self.named(c)}), max({self.named(c)})" for c in self.push_columns)
             ranges.append((self.push_columns, f"SELECT {bounds} FROM (SELECT unnest(pushes) AS push FROM squish_cancels"
-                           + where(self.own_conditions()) + ")" + where(self.push_conditions()), None))
+                           + where(self.own_conditions(by_set=True)) + ")" + where(self.push_conditions()), None))
+        ranges += self.frame_ranges(whole)
         forms = {name: "values" if name in self.categorical else "contains" if name in self.searched else "range" for name in self.settings}
-        settings = (tuple(self.squish_conditions()),
+        settings = (tuple(self.squish_conditions(by_set=True)),
                     {column: self.condition(column, part) for column, part in self.filter.items() if column in self.settings},
                     {name: (self.types[name], sql, forms[name]) for name, sql in self.settings.items()})
-        return values, ranges, settings
+        return self.frame_sets(), values, ranges, settings
+
+    def frame_sets(self):
+        """The statement that makes the table frame_sets, from which the panel's counts and
+        ranges take the filters on the pyramid on a frame (FRAME_SETS_MATCH), or None when
+        there is no such filter. A row's values on a frame depend only on its pyramid, its
+        pyraNormX, pyraNormY and pyraNormZ, and how many frames before the squish it departed,
+        so the table has one row for each such set that the partition section passes, and
+        whether the set passes the filters. The macros work out each set once there, not each
+        row (frame_ranges).
+
+        It is a table because DuckDB would work them out for every row again in any one
+        query. A filter on a set's values in a subquery of DISTINCT sets, matched to the rows
+        by IN or EXISTS, took as long as the macros on every row: DuckDB moves such a filter
+        below the DISTINCT, onto the rows themselves, even out of a MATERIALIZED common table
+        expression (measured on 2.16 million rows). In the table it is a column, which
+        nothing can move."""
+        normal = f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, 0, departure, {self.parameters['frameOffset']})"
+        passes = [self.condition(column, part, self.frame_sql(column, normal)) for column, part in self.filter.items() if column in FRAME_COLUMNS]
+        if not passes:
+            return None
+        partition = self.partition_conditions()
+        where = f" WHERE {' AND '.join(partition)}" if partition else ""
+        return ("CREATE OR REPLACE TEMP TABLE frame_sets AS SELECT pyramid, pyraNormX, pyraNormY, pyraNormZ, departure, "
+                f"coalesce({' AND '.join(passes)}, false) AS passes FROM (SELECT DISTINCT pyramid, pyraNormX, pyraNormY, pyraNormZ, "
+                f"departureFrame - squishFrame AS departure FROM squish_cancels{where})")
+
+    def frame_ranges(self, whole):
+        """The range queries of the pyramid on a frame, as StoreData.facet_queries gives them.
+        One finds the least and greatest values of the columns worked out on the frame, over
+        the rows the whole filter passes. The other finds the frame offsets that have a normal,
+        over the rows the rest of the filter passes, the filters on those columns left out:
+        from the earliest departure, departureFrame - squishFrame, to the frame by which every
+        row's pyramid is flat, the greatest pyramid_flat_frame_offset. A row's values on a frame
+        depend only on its pyramid, its pyraNormX, pyraNormY and pyraNormZ, and how many
+        frames before the squish it departed, so the macros work out each such set once
+        (SELECT DISTINCT), not each row. On 2.16 million rows with no filter on these columns,
+        the two took 0.05 s for the 76 sets of the test store's rows copied, and 0.4 s with
+        every row's normal made different, 825,000 sets."""
+        def where(conditions):
+            return f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = "SELECT DISTINCT pyramid, pyraNormX, pyraNormY, pyraNormZ, departureFrame - squishFrame AS departure FROM squish_cancels"
+        normal = f"pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, 0, departure, {self.parameters['frameOffset']})"
+        at_point = ", ".join(f"{'NULL::FLOAT' if None in self.point() else self.frame_sql(column, 'n')} AS {column}" for column in AT_POINT)
+        bounds = ", ".join(f"min({c}), max({c})" for c in ("n.x", "n.y", "n.z", *AT_POINT))
+        on_frame = f"SELECT {bounds} FROM (SELECT n, {at_point} FROM (SELECT pyramid, {normal} AS n FROM ({rows}{where(whole)})))"
+        frames = ("SELECT min(departure), max(pyramid_flat_frame_offset(pyraNormX, pyraNormY, pyraNormZ)) "
+                  f"FROM ({rows}{where(self.conditions(leave_out=FRAME_COLUMNS))})")
+        return [(list(FRAME_COLUMNS), on_frame, None), (["frameOffset"], frames, None)]
 
     def take(self, found):
         """The counts and ranges a Run of the panel's query found (Queries.run). A setting of
@@ -892,8 +1149,11 @@ class Queries:
         values over every row are listed once, until the store changes (refresh); a value
         that the filter on the other columns passes no row of stays listed at 0. The columns
         counted under the same conditions are counted by one query (counts_query). The
-        settings of the runs' configs are counted by setting_facets."""
-        values, ranges, settings = facet_queries
+        settings of the runs' configs are counted by setting_facets. The table of the filters
+        on the pyramid on a frame is made first (StoreData.frame_sets), when there is one."""
+        prepare, values, ranges, settings = facet_queries
+        if prepare:
+            self.cursor.execute(prepare)
         found = {}
         counting = {}  # conditions -> the columns counted under them
         for column, listing, conditions in values:
@@ -998,15 +1258,16 @@ class Queries:
 
     def file_bounds(self, folders):
         """Each number and flag column's least and greatest values over the files in the
-        folders passed (StoreData.partition_folders: column -> the names of its folders
-        passed, every folder of a column it does not name), from the statistics in the files'
-        footers: column -> (least, greatest). Nothing when the view leaves out rows of the
-        files (retracted runs' rows or replaced rows not yet merged away), and nothing for a
-        column a row group of those files has no statistics for."""
+        folders passed (StoreData.partition_folders: choices, each column -> the names of its
+        folders passed, every folder of a column it does not name; a file passes one of
+        them), from the statistics in the files' footers: column -> (least, greatest).
+        Nothing when the view leaves out rows of the files (retracted runs' rows or replaced
+        rows not yet merged away), and nothing for a column a row group of those files has no
+        statistics for."""
         found, missing, seen = {}, set(), set()
         for path, (bounds, lacking, present) in self.file_statistics().items():
             values = dict(FOLDER_VALUE.findall(path))
-            if any(values.get(column) not in names for column, names in folders.items()):
+            if not any(all(values.get(column) in names for column, names in choice.items()) for choice in folders):
                 continue
             missing |= lacking
             seen |= present
@@ -1101,6 +1362,7 @@ class DbViewer:
         self.stopping = False
         self.folder = None
         self.next_store = None  # what the store window opened, for the window that follows this one, and its note
+        self.update = None  # the new release's folder, when the store window's Update fetched one: main puts it in place
         self.sync_command = None  # the Sync running, an ScDbCommand
         self.sync_lines = []  # what it has printed
         self.mirror_dialog = None  # the New mirror... window, while it is open
@@ -1132,7 +1394,7 @@ class DbViewer:
         self.partition_boxes = {}  # (column, value) -> the variable of its checkbox in the partition section
         self.partition_section(left).pack(fill=tk.X, padx=6, pady=(6, 0))
         ttk.Separator(left, orient=tk.HORIZONTAL).pack(fill=tk.X, padx=6, pady=(6, 0))
-        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS)
+        self.panel = FilterPanel(left, self.data, self.panel_changed, FILTER_GROUPS, self.parameter_changed, PANEL_OPENED, PANEL_PAIRED)
         self.panel.frame.pack(fill=tk.BOTH, expand=True)
         right = ttk.PanedWindow(outer, orient=tk.VERTICAL)
         outer.add(right, weight=1)
@@ -1204,15 +1466,31 @@ class DbViewer:
         self.stop_button.pack(side=tk.LEFT, padx=(8, 0))
         grid = tk.Frame(table)
         grid.pack(fill=tk.BOTH, expand=True)
+        self.marked = None  # the cell a double click highlighted: its row's id and its column's place
         self.tree = ttk.Treeview(grid, show="headings", selectmode="extended")
         across = ttk.Scrollbar(grid, orient=tk.HORIZONTAL, command=self.tree.xview)
         down = ttk.Scrollbar(grid, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(xscrollcommand=across.set, yscrollcommand=down.set)
+        # The scrollbars follow the table, and so does the highlighted cell.
+        self.tree.configure(xscrollcommand=lambda *view: (across.set(*view), self.place_mark()),
+                            yscrollcommand=lambda *view: (down.set(*view), self.place_mark()))
         self.tree.grid(row=0, column=0, sticky="nsew")
         down.grid(row=0, column=1, sticky="ns")
         across.grid(row=1, column=0, sticky="ew")
         grid.rowconfigure(0, weight=1)
         grid.columnconfigure(0, weight=1)
+        self.copy_menu = tk.Menu(self.root, tearoff=0)  # a right click on a cell of the table
+        self.tree.bind("<Button-3>", self.table_menu)
+        self.tree.bind("<<Copy>>", lambda event: self.copy_table())  # Ctrl+C
+        # A double click highlights a cell. The highlight is a label over the cell, since the
+        # table colours only whole rows; a click or a turn of the wheel on it goes to the table.
+        self.mark = tk.Label(self.tree, bg=MARKED_CELL, fg="black", anchor="e", padx=4, borderwidth=0)
+        for sequence in ("<ButtonPress-1>", "<ButtonPress-3>", "<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.mark.bind(sequence, lambda event, sequence=sequence: self.forward(event, sequence))
+        self.tree.bind("<Double-ButtonPress-1>", self.mark_cell)
+        self.tree.bind("<ButtonPress-1>", self.cell_pressed)
+        self.tree.bind("<<TreeviewSelect>>", self.selection_changed)
+        self.tree.bind("<Configure>", lambda event: self.place_mark())
+        self.tree.bind("<B1-Motion>", lambda event: self.tree.after_idle(self.place_mark))  # a column made wider or narrower
 
         for wheel in ("<MouseWheel>", "<Button-4>", "<Button-5>"):  # Windows and macOS, then X11
             self.root.bind_all(wheel, self.wheel)
@@ -1234,9 +1512,10 @@ class DbViewer:
 
     def partition_section(self, parent):
         """The partition section (the maintainer, 2026-12-12): the main ways the store divides
-        its squish cancels, as checkboxes that are always shown. Corner, laid out as the level
-        lies on the plot, X- and X+ over its columns and Z- and Z+ beside its rows
-        (CORNER_GRID); Axis, the squish edge along x or along z; Track platform, unassisted,
+        its squish cancels, as checkboxes that are always shown. Corner, the corner of the
+        pyramid the squish cancels are at (SQUISH_CORNER), laid out as the level lies on the
+        plot, X- and X+ over its columns and Z- and Z+ beside its rows (CORNER_GRID); Axis,
+        the squish edge along x or along z; Track platform, unassisted,
         Mario did not touch it, or assisted, he did. Any of them may be checked together. At
         every start the section has PARTITION_START checked."""
         tk = self.tk
@@ -1309,6 +1588,12 @@ class DbViewer:
 
     def reset(self):
         self.set_box(self.panel_query)
+
+    def parameter_changed(self, name, text):
+        """The frame offset or the point of the pyramid on a frame offset changed in the
+        panel: as after a change of the filter, whose conditions on the pyramid on a frame
+        offset it changes. The message when it is refused."""
+        return self.data.set_parameter(name, text) or self.panel_changed(self.data.filter)
 
     def panel_changed(self, spec):
         """The panel changed its filter: its query goes into the box, unless the box holds a
@@ -1481,6 +1766,7 @@ class DbViewer:
 
     def show_table(self, names, rows, label, bins):
         from tkinter import font
+        self.unmark()
         self.tree.delete(*self.tree.get_children())
         ids = [str(i) for i in range(len(names))]  # a column's id is its place: a query's names may repeat
         self.tree.configure(columns=ids)
@@ -1529,6 +1815,124 @@ class DbViewer:
         names, rows, label, bins = self.result_table
         self.show_table(names, rows, label, bins)
         self.back_button.config(state=self.tk.DISABLED)
+
+    def table_menu(self, event):
+        """A right click on a cell of the table: a menu that copies the cell, or the rows
+        selected, with or without the column names. A row that is not selected becomes the
+        only row selected first, so that the menu acts on the row clicked. Like any click on
+        a cell, it ends the highlight, so Ctrl+C copies the rows selected, as the menu says."""
+        row, column = self.tree.identify_row(event.y), self.tree.identify_column(event.x)
+        if not row or not column:
+            return  # the headings, or below the last row
+        self.unmark()
+        if row not in self.tree.selection():
+            self.tree.selection_set(row)
+        self.tree.focus(row)
+        self.tree.focus_set()  # so that Ctrl+C copies the rows selected
+        i = int(column[1:]) - 1  # the table shows every column of its rows, in their order
+        name, value = self.table[0][i], self.table[1][int(row)][i]
+        menu = self.copy_menu
+        menu.delete(0, self.tk.END)
+        menu.add_command(label=f"Copy {name}", command=lambda: self.copy_cell(name, value))
+        menu.add_command(label="Copy the selected rows", accelerator="Ctrl+C", command=lambda: self.copy_rows(False))
+        menu.add_command(label="Copy the selected rows with the column names", command=lambda: self.copy_rows(True))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def copy_cell(self, name, value):
+        action = sc_db.is_action(name)
+        self.copy(cell(value, action, whole=True))
+        self.say(f"Copied {name}: {cell(value, action)}")
+
+    def copy_rows(self, with_names):
+        """The rows selected in the table, to paste elsewhere: their values as the table shows
+        them, each text whole, separated by tabs, a line for each row, so that a spreadsheet
+        puts each value in a cell of its own; with_names, the column names on the first line."""
+        names, rows = self.table
+        chosen = sorted(int(item) for item in self.tree.selection())
+        if not chosen:
+            self.say("Select rows in the table first.", error=True)
+            return
+        actions = [sc_db.is_action(name) for name in names]
+        lines = ["\t".join(names)] if with_names else []
+        lines += ["\t".join(cell(value, action, whole=True) for value, action in zip(rows[j], actions)) for j in chosen]
+        self.copy("\n".join(lines))
+        self.say(f"Copied {plural(len(chosen), 'row')} of the table" + (", with the column names." if with_names else "."))
+
+    def copy(self, text):
+        """The text onto the clipboard. Tk on Windows writes its copy there only when a program
+        asks the clipboard for it, and a copy that no program asked for is gone once the viewer
+        closes (Tk 8.6.15). The viewer asks for it at once itself, which makes Tk write it, so
+        that it can be pasted after the viewer has closed."""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        if os.name == "nt":
+            import ctypes
+            user32 = ctypes.windll.user32
+            if user32.OpenClipboard(None):
+                user32.GetClipboardData(13)  # CF_UNICODETEXT
+                user32.CloseClipboard()
+
+    def copy_table(self):
+        """Ctrl+C: the highlighted cell, else the rows selected."""
+        if self.marked is None:
+            self.copy_rows(False)
+            return
+        row, i = self.marked
+        self.copy_cell(self.table[0][i], self.table[1][int(row)][i])
+
+    def mark_cell(self, event):
+        """A double click on a cell highlights it, in another colour than the rows selected,
+        and Ctrl+C then copies it. Its first click selected the row, so "Of the selected rows"
+        has it. The table's own bindings run after this one: Tk takes the second click of a
+        double click with Ctrl or Shift for another Ctrl or Shift click, which can take the
+        row out of the selection, and selection_changed then ends the highlight."""
+        row, column = self.tree.identify_row(event.y), self.tree.identify_column(event.x)
+        if not row or self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        i = int(column[1:]) - 1
+        self.marked = (row, i)
+        self.mark.config(text=self.tree.set(row, str(i)))
+        self.place_mark()
+
+    def place_mark(self):
+        """The highlight over its cell, wherever the table is scrolled to; hidden while the
+        cell is out of view."""
+        if self.marked is None:
+            return
+        row, i = self.marked
+        box = self.tree.bbox(row, str(i))
+        if box:
+            x, y, width, height = box
+            self.mark.place(x=x, y=y, width=width, height=height)
+        else:
+            self.mark.place_forget()
+
+    def unmark(self):
+        self.marked = None
+        self.mark.place_forget()
+
+    def cell_pressed(self, event):
+        """A click on a cell ends the highlight: the click selects rows, which Ctrl+C then
+        copies. A double click makes its highlight after this, on its second click."""
+        if self.tree.identify_region(event.x, event.y) == "cell":
+            self.unmark()
+
+    def selection_changed(self, event):
+        """The highlight ends when its row is no longer selected, as after a key that moves the
+        selection."""
+        if self.marked is not None and self.marked[0] not in self.tree.selection():
+            self.unmark()
+
+    def forward(self, event, sequence):
+        """A click or a turn of the wheel on the highlight, for the table under it."""
+        options = {"x": event.x + self.mark.winfo_x(), "y": event.y + self.mark.winfo_y(), "rootx": event.x_root,
+                   "rooty": event.y_root, "state": event.state, "time": event.time}
+        if sequence == "<MouseWheel>":
+            options["delta"] = event.delta
+        self.tree.event_generate(sequence, **options)
 
     # --- movies
 
@@ -1655,9 +2059,10 @@ class DbViewer:
     def change_store(self, location=None):
         """Change...: the store window, and on the store it opens a new window of the viewer in
         this one's place. With a location, the mirror New mirror... made, the store window
-        opens it at once and stays only when it cannot be opened. Not while a query runs,
-        movies are made, or a mirror is made or brought up to date, which would be left
-        running unseen."""
+        opens it at once and stays only when it cannot be opened. When the store window's
+        Update has fetched a newer release, the viewer ends instead, and main puts the new
+        release in place. Not while a query runs, movies are made, or a mirror is made or
+        brought up to date, which would be left running unseen."""
         if self.exporting:
             self.say("Movies are being made: Stop ends them, and then the store can be changed.", error=True)
             return
@@ -1673,9 +2078,12 @@ class DbViewer:
             return
         chosen = StoreDialog(self.root, location or self.store.location, open_now=location is not None, keep=True,
                              current=self.store.location)
-        if chosen.opened is None:
+        if chosen.update is not None:  # the release's Update: the viewer ends, and main puts the new release in place
+            self.update = chosen.update
+        elif chosen.opened is not None:
+            self.next_store = (chosen.opened, chosen.note)
+        else:
             return
-        self.next_store = (chosen.opened, chosen.note)
         self.queries.stop()
         for job in self.root.tk.splitlist(self.root.tk.call("after", "info")):  # the timers, which would fire in the next window
             self.root.after_cancel(job)
@@ -1790,10 +2198,39 @@ STORE_HELP = ("The store the viewer reads: a folder, a mirror made by New mirror
               "this box at the viewer's next start.")
 
 
+class LatestRelease:
+    """The release's look for a newer release (viewer_update.latest), made once a start, on a
+    thread of its own, so that the store window answers meanwhile; every store window of the
+    start reads its answer. take() is None until it has come, then ("found", the latest
+    release's version file or None) or ("failed", why)."""
+
+    def __init__(self):
+        self.thread = None
+        self.answer = None
+
+    def start(self):
+        if self.thread is None:
+            self.thread = threading.Thread(target=self._look, daemon=True)
+            self.thread.start()
+
+    def _look(self):
+        try:
+            self.answer = ("found", viewer_update.latest())
+        except viewer_update.UpdateError as error:
+            self.answer = ("failed", str(error))
+
+    def take(self):
+        return self.answer
+
+
+LATEST_RELEASE = LatestRelease()
+
+
 class StoreDialog:
     """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
     whose box takes a location typed in too, what the store in the box is under it, Folder...
-    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), and Key... for a
+    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), Move to the new
+    layout for a mirror in an older layout of the store (ROADMAP 4.52), and Key... for a
     store on R2, which saves the key for its bucket in the key file (KeyDialog; the
     maintainer, 2026-12-12). Open opens the
     store on a thread of its own, so that the window answers meanwhile, and says why when the
@@ -1804,16 +2241,25 @@ class StoreDialog:
     that store at once, for --store and for a mirror just made, and the window then stays
     only when that fails; keep keeps that store for the next start too, as for the mirror.
     current is the store the viewer has open, which Delete mirror refuses. opened is what
-    open_viewed gave, or None when the window was closed."""
+    open_viewed gave, or None when the window was closed.
 
-    def __init__(self, master, location, open_now=False, keep=False, current=None):
+    In the release, a line at the bottom says which release this is and, for a release the
+    release workflow made, whether a newer one is out; then Update downloads it, and the
+    window closes with update the new release's folder, which the viewer puts in place as it
+    ends (viewer_update; ROADMAP 4.52). updated_from is the release this one was updated from,
+    which the line names at the first start after the update."""
+
+    def __init__(self, master, location, open_now=False, keep=False, current=None, updated_from=None):
         import tkinter as tk
         from tkinter import ttk
         self.tk = tk
         self.opened = None
+        self.update = None  # the new release's folder, once Update has fetched it
         self.note = None  # what the viewer says first: that the choice could not be kept
         self.closed = False
         self.opening = False
+        self.updating = False
+        self.command = None  # the ScDbCommand that moves a mirror to the new layout, while it runs
         self.modal = master is not None  # the viewer takes no clicks or keys while it is open, nor while the key window is
         self.current = current
         self.found = queue.Queue()
@@ -1839,9 +2285,24 @@ class StoreDialog:
         buttons.pack(fill=tk.X, pady=(10, 0))
         self.delete_button = tk.Button(buttons, text="Delete mirror", command=self.delete, state=tk.DISABLED)
         self.delete_button.pack(side=tk.LEFT)
+        self.migrate_button = tk.Button(buttons, text="Move to the new layout", command=self.migrate, state=tk.DISABLED)
+        self.migrate_button.pack(side=tk.LEFT, padx=(6, 0))
         tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
         self.open_button = tk.Button(buttons, text="Open", width=10, command=self.open)
         self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
+        self.this = viewer_update.this_version(ROOT) if sc_db.FROZEN else None
+        self.newer = None  # the latest release's version file and its pack for this system, when it is not this release
+        self.updated_from = updated_from
+        if sc_db.FROZEN:
+            release = tk.Frame(frame)
+            release.pack(fill=tk.X, pady=(12, 0))
+            self.update_button = tk.Button(release, text="Update", width=10, command=self.start_update)
+            self.release_line = tk.Label(release, text="", justify=tk.LEFT, anchor="w", wraplength=540, fg="gray25")
+            self.release_line.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            if viewer_update.looks_for_updates(self.this):
+                LATEST_RELEASE.start()
+                self.window.after(50, self.poll_release)
+            self.show_release()
         self.window.bind("<Return>", lambda event: self.open())
         self.window.bind("<Escape>", lambda event: self.close())
         self.location.trace_add("write", lambda *changed: self.describe())
@@ -1890,7 +2351,7 @@ class StoreDialog:
         self.start(location, chosen=True)
 
     def start(self, location, chosen):
-        if self.opening:
+        if self.opening or self.updating or self.command is not None:
             return
         self.opening = True
         self.open_button.config(state=self.tk.DISABLED)
@@ -1924,7 +2385,8 @@ class StoreDialog:
         """What the store in the box is, under it. For a folder it is read from the folder's
         manifest: a mirror, of what and by which filter, or a store of its own. For a store on
         R2 it is whether the key file has a key for the bucket (key_state); nothing is read
-        from R2. Delete mirror is offered for a mirror, Key... for a store on R2."""
+        from R2. Delete mirror is offered for a mirror, Move to the new layout for a mirror in
+        an older layout than the viewer reads, Key... for a store on R2."""
         location = self.location.get().strip()
         bucket = r2_bucket(location)
         manifest = folder_manifest(location)
@@ -1937,6 +2399,7 @@ class StoreDialog:
             text = f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder."
         self.about.config(text=text)
         self.delete_button.config(state=self.tk.NORMAL if about else self.tk.DISABLED)
+        self.migrate_button.config(state=self.tk.NORMAL if older_mirror(manifest) else self.tk.DISABLED)
         self.key_button.config(state=self.tk.NORMAL if bucket else self.tk.DISABLED)
 
     def change_key(self):
@@ -1991,12 +2454,155 @@ class StoreDialog:
         self.show(f"Deleted the mirror at {target.location}: {count:,} files, {size:,} bytes"
                   + ("; the folder stays, since it holds files that are not the mirror's." if stays else "."))
 
+    def migrate(self):
+        """Move to the new layout: moves the mirror in the box to the layout of the store this
+        viewer reads, after asking, by `sc_db.py migrate`, in a process of its own (ScDbCommand),
+        its output on the message line as it comes. A new release that reads a newer layout
+        offers it for the mirrors an older release made. A migration that is stopped leaves the
+        mirror in one layout, the old or the new: migrate writes the manifest that names the
+        layout after the new files (sc_db.py, migrate)."""
+        from tkinter import messagebox
+        location = self.location.get().strip()
+        if self.command is not None or self.updating:
+            return
+        if not older_mirror(folder_manifest(location)):
+            self.show("The box names no mirror in an older layout.", error=True)
+            return
+        if self.current and same_folder(location, self.current):
+            self.show("The viewer has this mirror open. Open another store first.", error=True)
+            return
+        if not messagebox.askyesno("Move the mirror?", f"Move the mirror at {location} to the layout this viewer reads? Each file of "
+                                   "its squish cancels is written again in that layout, and its old files are deleted.",
+                                   parent=self.window):
+            return
+        self.command_lines = []
+        self.command = ScDbCommand(["migrate", "--store", location, "--yes"])
+        for button in (self.open_button, self.migrate_button, self.delete_button):
+            button.config(state=self.tk.DISABLED)
+        self.show(f"Moving the mirror at {location}...")
+        self.window.after(100, self.poll_migrate, location)
+
+    def poll_migrate(self, location):
+        if self.closed:
+            return
+        lines, code = self.command.take()
+        self.command_lines += lines
+        if lines:
+            self.show(lines[-1])
+        if code is None:
+            self.window.after(100, self.poll_migrate, location)
+            return
+        self.command = None
+        self.open_button.config(state=self.tk.NORMAL)
+        self.describe()
+        if code == 0:
+            self.show(f"The mirror at {location} is in the layout this viewer reads: Open opens it.")
+        else:
+            self.show(ScDbCommand.why(self.command_lines) or f"The mirror at {location} was not moved.", error=True)
+
+    def show_release(self):
+        """The line at the bottom of the release's store window: which release this is, and what
+        the look for a newer one found, with Update beside it when a newer one is out."""
+        text = viewer_update.describe(self.this)
+        if self.updated_from:
+            text = f"Updated from {self.updated_from[:7]}. {text}"
+        answer = LATEST_RELEASE.take()
+        self.newer = None
+        if not viewer_update.looks_for_updates(self.this):
+            text += ", so it does not look for a newer release."
+        elif answer is None:
+            text += ". Looking for a newer release..."
+        elif answer[0] == "failed":
+            text += f". It could not look for a newer release: {answer[1]}."
+        else:
+            pack = viewer_update.newer_pack(self.this, answer[1])
+            if pack is None:
+                text += ", the latest." if answer[1] is not None else "."
+            else:
+                self.newer = (answer[1], pack)
+                text += (f". A newer release is out: {str(answer[1].get('commit'))[:7]}, of {str(answer[1].get('made'))[:10]}. "
+                         "Update puts it in this one's place, and keeps the data folder.")
+        self.release_line.config(text=text)
+        if self.newer is not None and not self.update_button.winfo_manager():
+            self.update_button.pack(side=self.tk.RIGHT, padx=(6, 0), before=self.release_line)
+
+    def poll_release(self):
+        if self.closed:
+            return
+        if LATEST_RELEASE.take() is None:
+            self.window.after(100, self.poll_release)
+            return
+        self.show_release()
+
+    def start_update(self):
+        """Update: downloads the newer release into the data folder, after asking, on a thread of
+        its own, with how far it has come on the message line (viewer_update.fetch). Then the
+        window closes, and the viewer puts the new release in place as it ends (main). Cancel, or
+        closing the window, stops the download."""
+        from tkinter import messagebox
+        if self.newer is None or self.updating or self.opening or self.command is not None:
+            return
+        found, pack = self.newer
+        if not messagebox.askyesno("Update the viewer?", f"Download the release {str(found.get('commit'))[:7]}, "
+                                   f"{pack.get('bytes', 0) / 1e6:.0f} MB, and put it in the place of this one, in {ROOT}? The viewer "
+                                   "closes while that is done, and then starts again. The data folder stays as it is: the "
+                                   "settings, the key and the mirrors.", parent=self.window):
+            return
+        self.updating = True
+        for button in (self.open_button, self.update_button, self.migrate_button, self.delete_button):
+            button.config(state=self.tk.DISABLED)
+        self.show("Downloading the new release...")
+        progress = queue.Queue()
+
+        def work():
+            try:
+                staged = viewer_update.fetch(ROOT, found, lambda done, total: progress.put((done, total)), lambda: self.closed)
+                progress.put(("done", staged))
+            except viewer_update.UpdateError as error:
+                progress.put(("failed", str(error)))
+
+        threading.Thread(target=work, daemon=True).start()
+        self.window.after(100, self.poll_update, progress)
+
+    def poll_update(self, progress):
+        if self.closed:
+            return
+        while not progress.empty():
+            first, second = progress.get()
+            if first == "done":
+                self.update = second
+                self.close()
+                return
+            if first == "failed":
+                self.updating = False
+                self.open_button.config(state=self.tk.NORMAL)
+                self.update_button.config(state=self.tk.NORMAL)
+                self.describe()
+                self.show(f"The update stopped: {second}. This release is as it was.", error=True)
+                return
+            if first is None:
+                self.show("Unpacking the new release...")
+            elif second:
+                self.show(f"Downloading the new release: {first / 1e6:.0f} of {second / 1e6:.0f} MB")
+        self.window.after(100, self.poll_update, progress)
+
     def show(self, text, error=False):
         self.message.config(text=text, fg="firebrick" if error else "black")
 
     def close(self):
         self.closed = True
+        if self.command is not None:
+            self.command.stop()  # a mirror whose migration is stopped is left in one layout, the old or the new
+            self.command = None
         self.window.destroy()
+
+
+def older_mirror(manifest):
+    """Whether a folder's manifest is a mirror in an older layout than this viewer reads, which
+    migrate moves: not one made before 2026-12-09, which a filter cannot bring up to date and
+    which has to be made again."""
+    return (manifest is not None and bool(manifest.get("mirrorOf")) and "mirrorRuns" in manifest
+            and manifest.get("store", 1) < sc_db.LAYOUT)
 
 
 # ------------------------------------------------------------------------------ the key window
@@ -2375,8 +2981,8 @@ def describe_mirror(manifest):
         return (f"a mirror of {source} made by an sc_db.py from before 2026-12-09, which Sync cannot bring up to date: delete it "
                 "in the store window (Change...) and make it again with New mirror...")
     if manifest.get("store", 1) < sc_db.LAYOUT:
-        return (f"a mirror of {source} in the first layout of the squish cancels' folders, which the viewer does not read. "
-                "sc_db.py migrate --store <the mirror's folder> moves it to the new layout")
+        return (f"a mirror of {source} in an older layout of the squish cancels' folders, which the viewer does not read: Move to "
+                "the new layout, in the store window, moves it")
     if manifest.get("store", 1) > sc_db.LAYOUT:
         return (f"a mirror of {source} in a newer layout than this viewer reads (layout {manifest['store']}, where this viewer reads "
                 f"layout {sc_db.LAYOUT}), which a newer " + ("release of the viewer reads" if sc_db.FROZEN else "viewer reads: git pull"))
@@ -2475,16 +3081,22 @@ def main():
                                         f"names, else {sc_db.DEFAULT_STORE}")
     parser.add_argument("--exe", help="bitfs-turn, for the movies (default: build/Release/out's)")
     parser.add_argument("--config", help="bitfs-turn's config, for its game DLL (default: the one beside the executable)")
+    parser.add_argument("--updated-from", help=argparse.SUPPRESS)  # the release's own, from the update that started it (viewer_update)
     args = parser.parse_args()
     exe = Path(args.exe).resolve() if args.exe else None
     config = Path(args.config).resolve() if args.config else None
     location = args.store or sc_db.read_settings().get("viewerStore") or os.environ.get("SC_DB_STORE") or sc_db.DEFAULT_STORE
-    first = StoreDialog(None, location, open_now=bool(args.store))
-    opened, note = first.opened, first.note
+    first = StoreDialog(None, location, open_now=bool(args.store), updated_from=args.updated_from)
+    opened, note, update = first.opened, first.note, first.update
     while opened is not None:
         viewer = DbViewer(*opened, exe, config, note=note)
         viewer.run_window()
         opened, note = viewer.next_store or (None, None)
+        update = viewer.update
+    if update is not None:
+        # The release's Update has the new release in the data folder: its program puts it in
+        # this one's place once this process has ended (viewer_update).
+        viewer_update.start_install(ROOT, update, (viewer_update.this_version(ROOT) or {}).get("commit"))
 
 
 def release_start():
@@ -2503,16 +3115,28 @@ def release_start():
                          f"cannot write there ({error.strerror}). Move the release's folder to one you can write to, such as your "
                          "Documents or Downloads folder.")
     os.environ["MPLCONFIGDIR"] = str(sc_db.DATA / "matplotlib")
+    viewer_update.clean(ROOT)  # what an update left in data/update/
 
 
 if __name__ == "__main__":
-    if sc_db.FROZEN and sys.argv[1:2] == ["sc-db"]:
-        # An sc_db.py command, which the release's program runs for the viewer (sc_db_command).
-        # The viewer reads its output from a pipe, in UTF-8 and line by line as it comes.
+    if sc_db.FROZEN and sys.argv[1:2] == ["update-install"]:
+        # The new release's program, started by an Update from data/update/: it puts the new
+        # release in place once the viewer has ended, and starts it (viewer_update).
+        viewer_update.install_main(sys.argv[2:])
+        sys.exit()
+    if sys.argv[1:2] == ["update"] and not sc_db.FROZEN:
+        raise SystemExit("db_viewer update is the release's: in a clone, git pull brings the viewer up to date")
+    if sc_db.FROZEN and sys.argv[1:2] in (["sc-db"], ["update"]):
+        # An sc_db.py command, which the release's program runs for the viewer (sc_db_command),
+        # or db_viewer update. The viewer reads a command's output from a pipe, in UTF-8 and
+        # line by line as it comes.
         for stream in (sys.stdout, sys.stderr):
             if stream is not None:
                 stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-        sc_db.main(sys.argv[2:])
+        if sys.argv[1] == "sc-db":
+            sc_db.main(sys.argv[2:])
+        else:
+            viewer_update.command_line(ROOT, sys.argv[2:])
         sys.exit()
     if sys.stdout is None or sys.stderr is None:  # started by pythonw, as the launcher starts it, or as the release: no console
         sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")

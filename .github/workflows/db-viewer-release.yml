@@ -3,13 +3,23 @@
 # clone of the repository.
 #
 # On every push to master, one job for each system packs the release on a runner of that
-# system (analysis/release/build.py) and checks the pack (analysis/release/smoke_test.py):
-# the pack, unpacked, makes a mirror of a small store and movies of its rows, opens its
-# window, and writes nothing outside its own folder. Once both have passed, the last job
-# publishes one GitHub release named for the commit, db-viewer-<commit>, with both packs and
-# their SHA-256s. It is marked as the repository's latest release, and the official build's
-# releases are not, so releases/latest/download/<pack> always downloads the newest pack. A
-# commit's release is made once and never replaced.
+# system (analysis/release/build.py), with the packages analysis/release/requirements.txt
+# pins, and checks the pack (analysis/release/smoke_test.py): the pack, unpacked, makes a
+# mirror of a small store and movies of its rows, opens its window, updates itself, and writes
+# nothing outside its own folder. Once both have passed, the last job publishes one GitHub
+# release named for the commit, db-viewer-<commit>, with both packs, their SHA-256s and the
+# release's version file, db-viewer-version.json, which the viewer reads to look for a newer
+# release (analysis/viewer_update.py). It is marked as the repository's latest release, and
+# the official build's releases are not, so releases/latest/download/<file> always downloads
+# the newest. A commit's release is made once and never replaced.
+#
+# A release is published only when its packs differ from the latest release's (the
+# maintainer, 2026-12-14): a pack is the same, byte for byte, from the same files, packages,
+# Python and PyInstaller, so a commit that changes none of them, such as one to the C++ alone,
+# leaves the packs' fingerprints as they were, and publishes nothing
+# (analysis/release/release_version.py). Only the run of master's newest commit publishes: a
+# newer push's run compares its packs with the latest release, and has every change of the
+# runs before it, so two runs that end out of order never make an older commit the latest.
 #
 # Started by hand (Actions, "database viewer release", "Run workflow"), it packs and checks,
 # and publishes nothing: the packs are the run's artifacts.
@@ -53,11 +63,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xdotool libtk8.6
-      - name: sc_db.py's packages and PyInstaller
+      - name: The release's packages and PyInstaller, each at its pinned version
         shell: bash
         run: |
-          python -m pip install --quiet -r scripts/sc_db_requirements.txt pyinstaller==6.22.3
+          python -m pip install --quiet --no-deps -r analysis/release/requirements.txt
+          python -m pip check
           python -c "import tkinter; tkinter.Tcl(); print('Tk', tkinter.TkVersion)"
+      - name: The update, on small folders (analysis/release/update_test.py)
+        shell: bash
+        run: python analysis/release/update_test.py
       - name: Pack
         shell: bash
         run: python analysis/release/build.py
@@ -75,6 +89,7 @@ jobs:
           path: |
             build/db-viewer-release/${{ matrix.pack }}
             build/db-viewer-release/${{ matrix.pack }}.sha256
+            build/db-viewer-release/${{ matrix.pack }}.version.json
           if-no-files-found: error
   publish:
     name: release
@@ -85,30 +100,56 @@ jobs:
     permissions:
       contents: write # the release and its tag
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: analysis/release
       - uses: actions/download-artifact@v4
         with:
           path: packs
           merge-multiple: true
-      - name: Release the packs
+      - name: Release the packs, if they changed
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "master is at $head now, so its run publishes, with this commit's changes"
+            exit 0
+          fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "$TAG is made already, and is kept"
             exit 0
           fi
           cd packs
           sha256sum -c ./*.sha256
+          # The latest release's version file; a release from before 2026-12-14 has none.
+          curl -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/db-viewer-version.json" -o previous.json || rm -f previous.json
+          python3 ../analysis/release/release_version.py . previous.json db-viewer-version.json > verdict.txt
+          cat verdict.txt
+          if [ "$(head -n 1 verdict.txt)" = "unchanged" ]; then
+            echo "The packs are the latest release's, file for file: no release is made"
+            exit 0
+          fi
           windows=$(cut -d' ' -f1 db-viewer-windows.zip.sha256)
           linux=$(cut -d' ' -f1 db-viewer-linux.tar.gz.sha256)
+          changes=$(tail -n +2 verdict.txt | sed 's/^/- /')
+          if [ -f previous.json ]; then
+            before=$(python3 -c "import json; print(json.load(open('previous.json'))['commit'])")
+            changes="$changes
+          - The commits since: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$before...$GITHUB_SHA"
+          fi
           cat > notes.md <<EOF
           The database viewer at commit $GITHUB_SHA, packed to run without a clone of the repository: README.md, "The database viewer as a download", says how to start it and open the store. Made by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID.
           - db-viewer-windows.zip, for 64-bit Windows 10 and 11. SHA-256: \`$windows\`.
           - db-viewer-linux.tar.gz, for 64-bit Linux on Intel or AMD processors, with the C library of Ubuntu 22.04 or a newer one (glibc 2.35 or later). SHA-256: \`$linux\`.
           - Unpack it into a folder you can write to, and start db_viewer in its db-viewer folder. Every file it writes goes into the data folder beside the program, and it writes nothing anywhere else.
+          - A release that has an Update button in its store window updates itself, and keeps its data folder. An older one is updated by hand once: README.md says how.
           - It writes a row's movie without the game, which it does not have, so no game has checked its movies. A clone of the repository checks each movie on the game.
           - This release is never replaced.
+
+          What changed:
+          $changes
           EOF
-          gh release create "$TAG" db-viewer-windows.zip db-viewer-windows.zip.sha256 db-viewer-linux.tar.gz db-viewer-linux.tar.gz.sha256 \
+          gh release create "$TAG" db-viewer-windows.zip db-viewer-windows.zip.sha256 db-viewer-linux.tar.gz db-viewer-linux.tar.gz.sha256 db-viewer-version.json \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "database viewer ${GITHUB_SHA:0:7}" --notes-file notes.md
