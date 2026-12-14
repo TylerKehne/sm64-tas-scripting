@@ -2339,6 +2339,25 @@ a pack for Linux, each with its SHA-256 in `<pack>.sha256`. There is no pack for
   one (glibc 2.35 or later):
   https://github.com/TylerKehne/sm64-tas-scripting/releases/latest/download/db-viewer-linux.tar.gz
 
+The small file beside each pack, `<pack>.sha256`, is a text file of one line, not a
+pack. It holds the pack's SHA-256, a fingerprint of the pack's bytes, which changes if
+even one byte does, and the pack's name. A pack you
+downloaded is the one the workflow made and checked when its SHA-256 is the same as the
+one in the file. GitHub shows the same number beside the pack on the release's page. The
+viewer does not need the file. To see a pack's SHA-256 on Windows, run this in the
+folder that holds it:
+
+```
+certutil -hashfile db-viewer-windows.zip SHA256
+```
+
+On Linux, run this in the folder that holds both files. It compares the pack's SHA-256
+with the one in the file:
+
+```
+sha256sum -c db-viewer-linux.tar.gz.sha256
+```
+
 **Starting it.** Unpack the pack into a folder you can write to, such as your Documents or
 Downloads folder. It holds one folder, `db-viewer`. Start `db_viewer.exe` in it on
 Windows, or `./db_viewer` on Linux, where it opens its window through X11, which Linux
@@ -2347,7 +2366,10 @@ Program Files, it says so and stops, since it keeps the files it writes beside i
 
 The program is not signed (the maintainer, 2026-12-13), so the first time it starts
 Windows warns that it protected your PC. Click "More info", then "Run anyway". Windows
-does not ask again for that copy.
+does not ask again for that copy. Windows 11 can also have Smart App Control turned on
+(Windows Security, App & browser control). It blocks an unsigned program that it does
+not know, with no button to run it anyway, so there the release runs only once Smart App
+Control is turned off.
 
 **What it writes.** Every file it writes goes into the `data` folder beside the program,
 and it writes nothing anywhere else (the maintainer, 2026-12-12): its settings, the key

@@ -1666,8 +1666,8 @@ measured against these tables.
   maintainer's key, its window opened on R2, and a movie made from R2, the same file as
   the clone's, which the game checked; and the message when the release cannot make its
   `data` folder, after which nothing was left in the user's folders. The Linux pack is
-  checked only in CI, and the workflow has not run yet, so no Linux pack has been made
-  or checked (ROADMAP 4.52).
+  checked only in CI. It passed in the workflow's first run, on 2026-12-13, and nobody
+  has started it on a Linux desktop yet (ROADMAP 4.52).
 - **The key window** (2026-12-12) has no test in CI. Scripts outside the repository
   checked it with made-up keys in scratch key files: the save, the line under the store
   window's box, and the check's answer to each kind of refusal from a stand-in for R2.
