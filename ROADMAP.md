@@ -689,7 +689,7 @@ goals are (status as stated by the maintainer, 2026-09-08):
       for each answer on the track platform inside each setup's, with `sc_db.py migrate`,
       which moved the store on R2 into those folders on 2026-12-12, and copies whose
       answers differ kept as two, and the viewer's partition section, which filters by
-      corner, squish edge and track platform from the start, and the key for R2 in a file
+      pyramid, corner, squish edge and track platform from the start, and the key for R2 in a file
       of the user's, no longer in environment variables, with Key… in the viewer's store
       window to save it there once R2 takes it. Since 2026-12-13 the store has macros
       for the pyramid on a frame near the squish, which the viewer filters on. Since

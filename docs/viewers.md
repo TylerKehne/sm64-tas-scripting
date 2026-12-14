@@ -290,7 +290,7 @@ The panel sits on the left of the plot and works like a shop's filters (the main
 when the name is wider than the panel. The sections are in groups of related
 columns, each under a header that opens and closes the group on a click (the maintainer,
 2026-12-08). The database viewer's panel had 57 columns, and in one long list a column
-was hard to find. It has 63 now: its partition section took three ("The partition
+was hard to find. It has 62 now: its partition section took four ("The partition
 section"), and its Pyramid on a frame offset group brought nine ("The filter panel and
 the query it writes"). Every group starts closed, so the panel opens on the list of
 groups. The exception is a group the viewer names to start open: the database viewer's
@@ -309,10 +309,10 @@ of them to the panel's `group_of` before the panel shows it.
 | Viewer | Groups |
 |---|---|
 | The viewer | Search (`Shot`, `Frame`, `Sampled`, `Phase`, `Move`); Mario (his position, facing, speeds and action); Pyramid (the normal, `XzSum`, `StepsX`, `StepsZ`); Oscillation (`Oscillation`, `Crossing`); Approach, leave and fall (`Approach`, `Boosted`, `LeaveAction`, `Departed`, `SquishEdgeDist`, `CeilingStop`); Squish probe (`SquishCancel`, `Catch` and the probe's action, speed and height) |
-| The database viewer | Setup (`pyramid`); Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Pyramid on a frame offset (`frameOffset`, the normal on that frame, `normX` to `normZ`, the point `pointX` and `pointZ`, and at the point `floorHeight`, the height of the top, and `ceilHeight` and `ceilNormY`, the height of the side over it and the y of that side's normal); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform (`trackPlatformIndex`); Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
+| The database viewer | Mario at the squish (his position, facing, speeds, `squishAction`, `squishFrame`); Place at the squish edge (`edgeAlong`, `edgeOutside`, `heightAboveLava`, `edgeFacing`); Pyramid (the normal before and on the squish's frame, `xzSum`, `framesToSpare`); Pyramid on a frame offset (`frameOffset`, the normal on that frame, `normX` to `normZ`, the point `pointX` and `pointZ`, and at the point `floorHeight`, the height of the top, and `ceilHeight` and `ceilNormY`, the height of the side over it and the y of that side's normal); Approach, leave and fall (`approach` to `leaveEdgeDistance`, then `strainBackFrames`, `nutLandings`, `ceilingStop`); Bully pushes (the push counts and lengths, the two push columns, `placementsPlayed`, and `probeIndex` to `probeHeight`: where the probe put the bully for the first push that cancels the squish, and Mario after it); Track platform (`trackPlatformIndex`); Run (`run`, `ordinal`, how it was checked and made, and where its inputs are); Run config (the settings of the runs' configs that differ between the runs, from the first Run on) |
 
-The database viewer's `corner`, `edge` and `trackPlatformContact` are in none of its
-groups, and not in "Other columns" either: the partition section above its panel filters
+The database viewer's `pyramid`, `corner`, `edge` and `trackPlatformContact` are in none
+of its groups, and not in "Other columns" either: the partition section above its panel filters
 them, and the viewer does not give them to the panel ("The partition section").
 
 What the sections show, and the list above them:
@@ -783,15 +783,17 @@ mirror being made.
 
 ### The partition section
 
-The squish cancels divide first by three things: the oscillation corner, the axis the
-squish edge runs along, and whether Mario touched the track platform (the maintainer,
-2026-12-12; docs/solutions-database.md, "A folder for each answer on the track platform").
-A reader usually works on one combination of the three, or a few. So above the filter
-panel the database viewer has a section for them alone, always shown and never closed,
-with a checkbox for each value (the maintainer's sketch, the same day):
+The squish cancels divide first by four things: the pyramid, the oscillation corner, the
+axis the squish edge runs along, and whether Mario touched the track platform (the
+maintainer, 2026-12-12, and the pyramid 2026-12-14; docs/solutions-database.md, "A folder
+for each answer on the track platform"). A reader usually works on one combination of the
+four, or a few. So above the filter panel the database viewer has a section for them
+alone, always shown and never closed, with a checkbox for each value (the maintainer's
+sketch, 2026-12-12, with the Platform line added above it):
 
 ```text
 Partitions
+Platform         [ ] X-   [x] X+
                  X-   X+
 Corner           [ ]  [ ]  Z-
                  [x]  [ ]  Z+
@@ -799,6 +801,12 @@ Axis             [x] along x   [ ] along z
 Track platform   [x] unassisted   [ ] assisted
 ```
 
+- **Platform**: the pyramid the squish cancels are on, the store's `pyramid`, which is the
+  pyramid's object slot (the maintainer, 2026-12-14). Of the level's two tilting pyramids,
+  X- is the one further toward -x, slot 83 with its home at x -2866, and X+ the other,
+  slot 84 at x -1945, the pyramid of the committed setup (`BitFsObjects.hpp`). The
+  line is a little apart from the corner boxes under it, whose X- and X+ are the corners
+  of a pyramid, not the pyramids.
 - **Corner**: the corner of the pyramid the squish cancels are at (the maintainer,
   2026-12-13), with the four corners laid out as the plot shows the level, -x on the left
   and -z at the top. So the box a reader checks is where the plot shows the squish
@@ -824,8 +832,9 @@ column of the panel with none checked does. So a row of a run that kept no recor
 track platform, `trackPlatformContact` NULL, passes only while both of that line's boxes
 are checked, or neither is.
 
-At every start the section has the box X-, Z+, along x and unassisted checked: the
-store's corner 3 along x, the work in hand (the maintainer, 2026-12-12). It starts so for
+At every start the section has X+, the box X-, Z+, along x and unassisted checked: the
+pyramid at slot 84, the store's corner 3 along x, the work in hand (the maintainer,
+2026-12-12). It starts so for
 every store, a mirror of other corners among them, and nothing keeps a change for the next
 start, as with the Arrows buttons.
 
@@ -835,7 +844,8 @@ of its boxes checked but not all. As it starts:
 ```sql
 SELECT *
 FROM squish_cancels
-WHERE corner = 3
+WHERE pyramid = 84
+  AND corner = 3
   AND edge = 'x'
   AND trackPlatformContact = false
 ```
@@ -845,8 +855,9 @@ The corners in the query are the store's. The boxes X-, Z+ and X+, Z+ under alon
 the store on each axis, so the query names the store's corner for each axis: the box X-,
 Z+ alone gives `((edge = 'x' AND corner = 3) OR (edge = 'z' AND corner = 1))`. Two
 opposite boxes stand for the same two corners of the store on both axes, so X-, Z+ and
-X+, Z- give `corner IN (1, 3)` alone. Each of the three is a level of the store's
-folders, so DuckDB reads only the folders the section passes. The panel's counts and
+X+, Z- give `corner IN (1, 3)` alone. Both Platform boxes give no condition on the
+pyramid, as any line with all its boxes checked does. Each of the four is a level of the
+store's folders, so DuckDB reads only the folders the section passes. The panel's counts and
 ranges are made under these conditions, and New mirror… takes them: a mirror made with the
 section as it starts holds that corner, axis and answer alone. A click in the section
 writes the panel's query into the box, as a change in the panel does, and leaves a query
@@ -855,14 +866,14 @@ filters, since the section shows them itself, and Clear all leaves them as they 
 
 ### The filter panel and the query it writes
 
-The panel lists the columns of `squish_cancels` but eight. Three are the partition
-section's, `corner`, `edge` and `trackPlatformContact` (above). The others are the `pushes` list and
+The panel lists the columns of `squish_cancels` but nine. Four are the partition
+section's, `pyramid`, `corner`, `edge` and `trackPlatformContact` (above). The others are the `pushes` list and
 `inputsTail`'s bytes, which neither a range nor a checkbox can filter, and `approachName`,
 `leaveActionName` and `squishActionName`. Those three names stand beside the numbers
 instead: `1 (DIVE_RECOVER)`, and Mario's action in hex as the stages' CSVs write it,
 `0x04000440 (ACT_WALKING)`. The table of rows shows the actions in hex as well, by their
 columns' names, `leaveAction` and `squishAction` (`ACTION_COLUMNS` in `sc_db.py`). The
-columns `schema.json` marks categorical, and `pyramid`, have checkboxes; every other column
+columns `schema.json` marks categorical have checkboxes; every other column
 has a min and a max, which take text in a text column such as `run`.
 
 In its Bully pushes group, after `pushLongest`, the panel lists two columns that are not in `squish_cancels`: the
@@ -1009,7 +1020,8 @@ push condition (`list_filter`), and passes the squish cancel when it keeps one:
 ```sql
 SELECT *
 FROM squish_cancels
-WHERE corner = 3
+WHERE pyramid = 84
+  AND corner = 3
   AND edge = 'x'
   AND trackPlatformContact = false
   AND len(list_filter(pushes, lambda push:
@@ -1040,7 +1052,8 @@ SELECT *,
        pyramid_ceil_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) AS ceilHeight,
        pyramid_ceil_normal_y(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) AS ceilNormY
 FROM squish_cancels
-WHERE corner = 3
+WHERE pyramid = 84
+  AND corner = 3
   AND edge = 'x'
   AND trackPlatformContact = false
   AND pyramid_floor_height(pyramid, pyramid_normal(pyraNormX, pyraNormY, pyraNormZ, squishFrame, departureFrame, -3), -1900, -700) >= -2950
@@ -1107,8 +1120,7 @@ skipping matters most there (below, "What it costs").
   the first Run, is read from the statistics in the footers of the files in the folders
   the section passes, for the number and flag columns. DuckDB has those footers already,
   so nothing more is fetched. A text column such as `run` is read by a query under the
-  section's conditions, since a file's statistics may hold text cut short. So is
-  `pyramid`, which comes from the folders' names, not from the files. While rows of a
+  section's conditions, since a file's statistics may hold text cut short. While rows of a
   retracted run, or rows that a copy with values in more columns replaced, are still in
   the files, the statistics would count them, so the query reads every column instead,
   until a `merge` drops those rows. Until the section (2026-12-12) the statistics served
@@ -1456,6 +1468,10 @@ section starts with, a first Run of the panel's query in a new session took 2.97
 3.25 s, and a second Run 1.08 to 1.22 s. The viewer before the section, with no filter,
 took 2.99 to 3.24 s and 0.96 to 1.16 s. Each was run three times, the two in turn, each
 in a process of its own, through the viewer's own `Queries`. Both found the same ranges.
+The Platform line (2026-12-14) adds one more condition of the same kind, on the first
+level of the folders. Its cost over R2 was not measured. Every file of the store on R2 is
+in the folder of the pyramid the line starts with, so a first Run reads the same files as
+before.
 
 The Pyramid on a frame offset group (2026-12-13) was measured by scripts outside the
 repository,
@@ -1865,6 +1881,17 @@ measured against these tables.
   same day for the Pyramid on a frame offset group (below): the box X-, Z+ was ticked at start,
   and the plot drew the test store's 199 squish cancels at the pyramid's -x, +z corner, as
   the box says.
+  The Platform line (2026-12-14) was checked by a script outside the repository, on a copy
+  of the test store whose one file of squish cancels was copied into a folder of the
+  pyramid at slot 83 as well, so that each pyramid had the same 199 rows. The panel did
+  not list `pyramid`. The section started with X+ checked, and its query with
+  `pyramid = 84`, and found 199 rows; X- alone gave `pyramid = 83` and 199 rows; both
+  boxes, or neither, gave no condition on the pyramid and 398 rows. The ranges were read
+  from the statistics of the right files: the one file of the pyramid checked, or both
+  files with both boxes checked. In
+  the window, started on that store, X+ was ticked at start and Reset was grey. A click on
+  X- took `pyramid` out of the query in the box and turned Reset on, and Reset put X+
+  alone back. A Run with X+ alone and one with X- alone each drew 199 rows.
 - **The Pyramid on a frame offset group** (2026-12-13) has no test of the viewer in CI. The
   macros under it are tested on the game in CI (docs/solutions-database.md, "The pyramid
   on a frame"). Scripts outside the repository checked the viewer through its own
@@ -2066,4 +2093,5 @@ measured against these tables.
 | 2026-12-13 | The database viewer's table can be copied, to paste elsewhere. The agent's choices, not yet reviewed: a right click on a cell offers the cell, the rows selected, and the rows selected with the column names; Ctrl+C copies the rows selected, without the names; a copy has the values as the table shows them, separated by tabs, a line for each row, except that a text the table cuts short is copied whole. |
 | 2026-12-14 | A double click on a cell of the database viewer's table highlights it, in another colour than the rows selected, and Ctrl+C then copies it. Its row stays selected, for the movies. The agent's choices, not yet reviewed: amber; the highlight ends at a click on a cell, left or right, at a new table, and when its row is no longer selected, so that Ctrl+C copies the rows again; and a copy is written to the clipboard at once on Windows, so that it stays after the viewer has closed. |
 | 2026-12-14 | The database viewer's Reset puts back everything as it is at start: no filter, the partition boxes checked as at start, frame offset 1 and no point, and the query those write. It is on whenever any of those differs from the start. A second button in the filter panel, Apply, puts the panel's query back over a query of the reader's own, and is grey until the reader edits the query by hand. Until then Reset did what Apply does, and was grey after any change in the panel. |
+| 2026-12-14 | The partition section has a Platform line above the corners, for the pyramid the squish cancels are on: X- for the pyramid at slot 83, X+ for the one at slot 84. It starts with X+ checked, the work in hand. The panel no longer lists `pyramid`, so its Setup group is gone. The agent's choices, not yet reviewed: the line's place, first, as the store's folders have the pyramid first; X+ checked at start; and the gap between it and the corners' X- and X+. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |

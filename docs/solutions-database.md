@@ -2121,16 +2121,17 @@ spec of this app and of the viewer, and of the code they share.
   search hands a run to the viewer, stay in the viewer.
 - The window has the partition section over the filter panel on the left, the plot, a
   box with the query under the plot, and a table of the result's rows.
-- The partition section (the maintainer, 2026-12-12) has the three things the squish
-  cancels divide by first, the levels of the store's folders: the corner, the axis the
-  squish edge runs along, and whether Mario touched the track platform ("A folder for
-  each answer on the track platform"). It is always shown, with a checkbox for each value,
-  the corners laid out as the plot shows the level. A corner box is the corner the squish
+- The partition section (the maintainer, 2026-12-12) has the four things the squish
+  cancels divide by first, the levels of the store's folders: the pyramid (since
+  2026-12-14), the corner, the axis the squish edge runs along, and whether Mario touched
+  the track platform ("A folder for each answer on the track platform"). It is always
+  shown, with a checkbox for each value, the pyramids as X- and X+ and the corners laid
+  out as the plot shows the level. A corner box is the corner the squish
   cancels are at (the maintainer, 2026-12-13). The store's corner is the one the
   oscillations ran in, and the section works it out from the box and the axis. Any boxes
-  may be checked together. At every start the work in hand is checked: the box X-, Z+, along x,
-  and unassisted, where Mario did not touch the platform. That is the store's corner 3
-  along x. Its conditions come first in the panel's query, so DuckDB
+  may be checked together. At every start the work in hand is checked: X+, the box X-, Z+,
+  along x, and unassisted, where Mario did not touch the platform. That is the pyramid at
+  slot 84 and the store's corner 3 along x. Its conditions come first in the panel's query, so DuckDB
   reads only the folders it passes, and the panel's counts, its ranges and New mirror…
   take them (docs/viewers.md, "The partition section").
 - The filter panel lists the other columns of `squish_cancels`. A column that `schema.json`
@@ -3425,7 +3426,8 @@ of a sweep's run.
 - Built in `analysis/db_viewer.py`: the section, titled Partitions, over the filter panel
   (docs/viewers.md, "The partition section"). The corners are laid out as the plot shows
   the level, X- and X+ over the columns and Z- and Z+ beside the rows. The panel no longer
-  lists `corner`, `edge` and `trackPlatformContact`, and its Setup group keeps `pyramid`.
+  lists `corner`, `edge` and `trackPlatformContact`. Its Setup group kept `pyramid` until
+  the Platform line of 2026-12-14 (below).
   At every start corner 3, along x and unassisted are checked. A line with some of its
   boxes checked, but not all, writes a condition: `corner = 3` for one box, `corner IN (1,
   3)` for two. The conditions come first in the panel's query, and the panel's counts, its
@@ -3451,8 +3453,9 @@ of a sweep's run.
   shows only while both Track platform boxes are checked, or neither is; the section's
   filters left out of the list of filters and of Clear all, since the section shows them;
   the same defaults for every store, a mirror of other corners among them, and none kept
-  for the next start; no counts beside the section's boxes; and `pyramid` left in the
-  panel (ROADMAP 4.7).
+  for the next start; and no counts beside the section's boxes (ROADMAP 4.7). The
+  section had no line for the pyramid at first, and `pyramid` stayed in the panel; the
+  maintainer asked for the line on 2026-12-14 (below).
 - The corner boxes changed on 2026-12-13. The maintainer found the box checked at start
   in the wrong place: it was X-, Z-, and the plot drew its squish cancels at X-, Z+. The
   boxes had been the store's `corner`, the corner the oscillations ran in. They are now
@@ -3463,6 +3466,16 @@ of a sweep's run.
   X-, Z+ checked, which writes the same query as before. It was checked by scripts
   outside the repository (docs/viewers.md, "How the viewers are checked"); the whole
   window was not started.
+- The Platform line came on 2026-12-14, at the maintainer's request for "a partition
+  filter for the platform (X- and X+)": the pyramid the squish cancels are on, the
+  store's `pyramid`, the first level of its folders. X- is the pyramid at slot 83, home x
+  -2866, and X+ the one at slot 84, home x -1945. The line is first in the section, and
+  X+ is checked at start, so the query begins `WHERE pyramid = 84`. The panel no longer
+  lists `pyramid`, and its Setup group, which held only that column, is gone. Checked by a
+  script outside the repository, on a copy of the test store with its squish cancels in
+  a folder of each pyramid (docs/viewers.md, "How the viewers are checked"). The agent's
+  choices, not yet reviewed: the line's place, X+ checked at start, and a gap between the
+  line and the corners' own X- and X+.
 
 **The key in a file of the user's** (2026-12-12):
 
