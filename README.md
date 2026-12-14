@@ -2428,13 +2428,17 @@ release, and no reader is offered an update that changes nothing. The packages a
 for that: with version ranges, the new versions of boto3 and botocore alone, 20 of each in
 the 30 days to 2026-12-14, would change almost every pack. A newer Python 3.12 on the
 runners, or newer libraries on the Linux one, changes the packs too, and makes a release
-that brings them to the readers. Only the run of master's newest commit publishes, so two
-runs that end out of order never make an older commit the latest. The release is marked
-as the repository's latest. The official build's releases are not marked so, which keeps
-the links above on the viewer. Started by hand, the workflow packs and checks, and
-publishes nothing. To make a pack on your own machine, use a new virtual environment of
-Python 3.11 or later (the workflow's is 3.12): PyInstaller packs any other package it
-finds there that the viewer's code can import.
+that brings them to the readers. The comparison leaves out one kind of file, the packages'
+install records: pip's lists of the files it installed. On Windows a record changes with
+every installation: it holds the SHA-256s of the small programs pip writes for a
+package's commands, and pip writes the time into those programs. The viewer never reads a
+record. Only the run of master's newest commit publishes, so two runs that end out of
+order never make an older commit the latest. The release is marked as the repository's
+latest. The official build's releases are not marked so, which keeps the links above on
+the viewer. Started by hand, the workflow packs and checks, and publishes nothing. To make
+a pack on your own machine, use a new virtual environment of Python 3.11 or later (the
+workflow's is 3.12): PyInstaller packs any other package it finds there that the viewer's
+code can import.
 
 ```
 python -m pip install --no-deps -r analysis/release/requirements.txt

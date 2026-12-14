@@ -30,19 +30,27 @@ both in the files PyInstaller makes: the order of the files in _internal/base_li
 which follows Python's random hashing, and on Windows the time stamped into the program. So
 this script packs with PYTHONHASHSEED and SOURCE_DATE_EPOCH set to 0, which PyInstaller
 honors, and starts itself again with them when they are not set, since Python reads
-PYTHONHASHSEED only as it starts. Two packs made so on 2026-12-14 had all 3,307 files the
-same; without them, two files differed. A runner with a newer Python 3.12, or on Linux newer
-system libraries, packs other files, and the workflow then releases them.
+PYTHONHASHSEED only as it starts. Two packs made so on 2026-12-14, from one installation of
+the packages, had all 3,307 files the same; without them, two files differed. A runner with a
+newer Python 3.12, or on Linux newer system libraries, packs other files, and the workflow
+then releases them.
 
 version.json holds the pack's fingerprint: a SHA-256 of every file of the pack's folder, by
-its path, version.json aside. Two packs with the same fingerprint have the same files. The
-release workflow publishes a pack only when its fingerprint differs from the latest release's,
-and the viewer offers an update when the latest release's differs from its own
-(analysis/viewer_update.py). version.json also has the commit, whether the release workflow
-made the pack on a push to master ("official"), when it was made, the layout of the store this
-release reads, and the list of the pack's files, which an update removes before it puts the
-next release's in their place. The same values but the list are beside the pack in
-<pack>.version.json, with the pack's SHA-256 and size, for the workflow.
+its path, except version.json and the packages' install records. An install record is the
+file RECORD in a package's .dist-info folder: pip's list of the files it installed, each with
+its SHA-256. On Windows pip also writes a small program for each command a package has, such
+as numpy's Scripts/f2py.exe, and each of those programs holds the time pip wrote it. So
+numpy's record changes with every installation: it was the one file that differed between
+the Windows packs of two runs of the workflow on 2026-12-14. The pack has none of those
+programs, and the viewer never reads a record. Two packs with the same fingerprint have the
+same files, but for the records. The release workflow publishes a pack only when its
+fingerprint differs from the latest release's, and the viewer offers an update when the
+latest release's differs from its own (analysis/viewer_update.py). version.json also has
+the commit, whether the release workflow made the pack on a push to master ("official"),
+when it was made, the layout of the store this release reads, and the list of the pack's
+files, which an update removes before it puts the next release's in their place. The same
+values but the list are beside the pack in <pack>.version.json, with the pack's SHA-256 and
+size, for the workflow.
 
 PyInstaller packs in its one-folder mode: its one-file mode unpacks the program into the
 system's temporary folder every time it starts. The release leaves out pyarrow, which only
@@ -60,7 +68,7 @@ import subprocess
 import sys
 import tarfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -106,6 +114,13 @@ def official():
             and os.environ.get("GITHUB_REF") == "refs/heads/master")
 
 
+def install_record(name):
+    """Whether a file of the pack, named by its path in the pack's folder, is a package's
+    install record, which the fingerprint leaves out (see above)."""
+    path = PurePosixPath(name)
+    return path.name == "RECORD" and path.parent.name.endswith(".dist-info")
+
+
 def write_version(made):
     """version.json in the folder PyInstaller made, and what it says."""
     sys.path.insert(0, str(ROOT / "scripts"))
@@ -113,7 +128,8 @@ def write_version(made):
     files = sorted(path.relative_to(made).as_posix() for path in made.rglob("*") if path.is_file())
     digest = hashlib.sha256()
     for name in files:
-        digest.update(f"{name}\t{hashlib.sha256((made / name).read_bytes()).hexdigest()}\n".encode("utf-8"))
+        if not install_record(name):
+            digest.update(f"{name}\t{hashlib.sha256((made / name).read_bytes()).hexdigest()}\n".encode("utf-8"))
     version = {
         "commit": commit(),
         "official": official(),

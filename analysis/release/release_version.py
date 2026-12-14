@@ -15,8 +15,9 @@ which the viewer reads to look for a newer release (analysis/viewer_update.py):
      "packs": {"windows": {"name", "sha256", "bytes", "fingerprint", "layout"}, "linux": {...}}}
 
 The first line printed is "changed" or "unchanged". The packs are unchanged when the previous
-file has a pack for each system with the same fingerprint: the same files, byte for byte, so the
-workflow publishes no release (the maintainer, 2026-12-14). The lines after it say which packs
+file has a pack for each system with the same fingerprint: the same files, byte for byte, but
+for the packages' install records, which the fingerprint leaves out (build.py says why). The
+workflow then publishes no release (the maintainer, 2026-12-14). The lines after it say which packs
 changed, for the release's notes."""
 import json
 import sys

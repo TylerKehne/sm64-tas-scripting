@@ -1532,9 +1532,12 @@ the same procedure by hand at the end of every change.
   commands of `sc_db.py` only read it. No environment variable holds the key (the
   maintainer, 2026-12-12; README.md, "The solutions database").
 - **Fingerprint (of a pack)**: a SHA-256 of the files in a pack of the database viewer's
-  release, taken over each file's path and SHA-256, `version.json` aside. It is in that
-  file, which `analysis/release/build.py` writes into the pack. Two packs with the same
-  files have the same fingerprint, even where the archives differ, as a zip's times do.
+  release, taken over each file's path and SHA-256, except `version.json` and the
+  packages' install records (`RECORD` in a `.dist-info` folder: pip's list of the files
+  it installed, which on Windows changes with every installation, and which the viewer
+  never reads). It is in `version.json`, which `analysis/release/build.py` writes into
+  the pack. Two packs with the same files have the same fingerprint, even where the
+  archives differ, as a zip's times do.
   The release workflow publishes a release only when a pack's fingerprint differs from
   the latest release's (the maintainer, 2026-12-14), and the release offers an update
   only when the latest release's pack for its system has another fingerprint than its

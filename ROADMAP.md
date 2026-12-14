@@ -1473,13 +1473,13 @@ goals are (status as stated by the maintainer, 2026-09-08):
       published only when its packs changed (2026-12-14). Built: the movie
       writer with its test in CI on the game, the source movies in the store and the
       refusal of a newer store layout (2026-12-12); the release, its check, its workflow
-      and README.md (2026-12-13), checked on Windows; the update (2026-12-14): a look for
-      a newer release at each start, Update in the store window, which keeps the `data`
-      folder, Move to the new layout for a mirror, and pinned packages, checked on
-      Windows. Left: the workflow's first run,
-      with the first Linux pack, that pack started on a Linux desktop, and a reader's key,
-      not made yet, opened in the release; the update's first runs in CI, on Linux among
-      them, and an update between two real releases.
+      and README.md (2026-12-13), released for both systems the same day as
+      `db-viewer-e94f349…`; the update (2026-12-14): a look for a newer release at each
+      start, Update in the store window, which keeps the `data` folder, Move to the new
+      layout for a mirror, and pinned packages, checked on Windows and by the workflow,
+      started by hand, on both systems. Left: a Linux pack started on a Linux desktop, a
+      reader's key, not made yet, opened in the release, and an update between two real
+      releases.
       *Done when:* a release on GitHub starts with nothing installed on Windows and
       Linux, opens the store on R2 with a reader's key and a mirror without one, writes
       movies of rows and leaves nothing outside its folder; it refuses a store layout
