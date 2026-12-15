@@ -1867,7 +1867,8 @@ other (docs/viewers.md, "The filter panel and the query it writes"). It finds a 
 run's config:
 `(list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = 'dr-final')[1]->>'$.args.normalSpecs.startXzSum')::DOUBLE`.
 Its query joins each squish cancel to its run's config, `JOIN (SELECT run, config FROM
-runs) USING (run)`, and has those conditions in its `WHERE`. A mirror can be made by such
+runs) USING (run)`, and has those conditions in its `WHERE`. It also selects each filtered
+setting as a column, named as the panel names it. A mirror can be made by such
 a filter too ("Mirrors"): New mirror… writes it as a condition, `run IN (SELECT run FROM
 runs WHERE ...)`.
 
@@ -3119,7 +3120,9 @@ of a sweep's run.
   it keeps under `configs/`: without the comments, `//` and `/* */`, and without the keys
   that start with `_`, the stages' `_comment` text, which `bitfs-turn` ignores too. It
   is written as JSON with no spaces or line breaks, with Parquet's JSON type, so DuckDB
-  reads it as JSON. The committed config goes from 53,505 characters to 4,058. The file
+  reads it as JSON. The committed config went from 53,505 characters to 4,058 that day.
+  Since 2026-12-15 its comments are a short line each and it has no `_comment` key, and
+  it goes from 16,784 characters to 4,064. The file
   under `configs/` is unchanged, comments and all.
 - The runs published before the column get it from `merge` (`with_configs` in
   `sc_db.py`): when `merge` rewrites a run's row, it fills in the config from the run's
@@ -3321,6 +3324,12 @@ of a sweep's run.
   them, so the box joins only its `run` and `config`. A mirror's filter has to be a
   condition, so New mirror… keeps the condition. Over R2 the box's join found the same
   rows as the condition under five filters, as fast.
+- A filtered setting is a column of the result (2026-12-15). The maintainer asked whether
+  it could be. The query selects each filtered setting after the store's columns, under
+  its name in the panel, so the table shows the value each squish cancel's run was made
+  with. A mirror's filter is the same condition as before. It was checked on a copy of
+  the test store with a second run added, not on R2 (docs/viewers.md, "The filter panel
+  and the query it writes" and "How the viewers are checked").
 - A mirror takes that filter (the maintainer, 2026-12-12). Until then `sc_db.py mirror`
   refused a filter that named `runs`: it checked and applied the filter with the squish
   cancels' view alone, so New mirror… refused the panel's filter on the settings. Asked

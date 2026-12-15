@@ -56,16 +56,33 @@ shafts are 0.4 points wide at every zoom.
 A head never hides how long its arrow is (the maintainer, 2026-12-08): it is a third as
 long as its arrow on the screen. At the most it is 6 points long and 4.5 points across its
 base, and a shorter head has the same shape. So a long arrow ends in a head of the usual
-size, and a short arrow in a small one. The shortest a head can be is 1 point long at the
-view the window sets, fitted to the arrows or a run's fixed view. From there that shortest
-length grows and shrinks with the plot as it is zoomed: it is 4 points zoomed in 4 times,
-and half a point zoomed out 2 times. So a state with no speed, which has no arrow to
-measure against, still has a head that shows its direction, and the head grows as the plot
-is zoomed in, as an arrow does. A short arrow's head grows the same way, since its arrow
-does, until it is 6 points long. Zoomed in far, every head is 6 points long, and the
-arrows move apart. At the arrow length 0 there are no arrows to measure against, and every
-head is 6 points long at every zoom. A change of the window's size is not a zoom: the
-shortest length stays what it was. The third, the 6 points and the 1 point are the agent's
+size, and a short arrow in a small one.
+
+No head is too small to see (the maintainer, 2026-12-15): the shortest a head can be is 3
+points long, at every zoom. An arrow shorter than that on the screen has no shaft, so its
+head is all that is drawn of the state. That is a state with no speed, and a slow one. A
+3-point head shows where the state is and which way it points. It has about as much ink
+as the dot that marked every state until 2026-12-08. So a slower state is never drawn
+smaller than a faster one, and no state is missing from the plot. An arrow under 9 points
+long has a 3-point head, which is then more than a third of it.
+
+Zoomed in more than 3 times, the shortest head is 1 point times the zoom: 4 points zoomed
+in 4 times. So it grows with the plot as the plot is zoomed in, as an arrow does (the
+maintainer, 2026-12-08). A short arrow's head grows as well, since its arrow does, until
+it is 6 points long. Zoomed in far, every head is 6 points long, and the arrows move
+apart. A change of the window's size is not a zoom: the shortest length stays what it was.
+At the arrow length 0 there are no arrows to measure against, and every head is 6 points
+long at every zoom.
+
+Until 2026-12-15 the shortest head was 1 point times the zoom at every zoom: 1 point at
+the view the window sets, and half a point zoomed out 2 times. A head 1 point long is
+less than one pixel of ink. The maintainer reported that states with no speed did not
+show on the plot unless the arrow length was 0. Slow states did not show either, and
+they are many: in the setup the database viewer starts on, 24 in 100 of the store's
+2,742,972 squish cancels have a forward speed over 0 and under 1, and 0.8 in 100 have
+none (2026-12-15). At that view such an arrow is under 2 pixels long.
+
+The third, the 6 points, the 3 points and the 1 point times the zoom are the agent's
 choices, not yet reviewed (ROADMAP 4.4).
 
 Until 2026-12-08 an arrow went on one unit past his position and ended in a dot there.
@@ -159,8 +176,9 @@ inside a faded head. A shaft along an axis is not moved to the nearest pixel, as
 matplotlib would move it, so it stays on its head's middle line.
 
 Each head's length on the screen is worked out at every draw too: a third of its arrow's
-length on the screen (`HEAD_SHARE`), at least `HEAD_LEAST`, 1 point, times the **zoom**,
-and at most `HEAD_LENGTH`, 6 points (`ArrowPart.place`). The head's transform scales the
+length on the screen (`HEAD_SHARE`), and at most `HEAD_LENGTH`, 6 points
+(`ArrowPart.place`). At the least it is `HEAD_SEEN`, 3 points, or `HEAD_LEAST`, 1 point,
+times the **zoom**, whichever is more. The head's transform scales the
 triangle to that length, and the shaft's begins the shaft at that head's base. The two
 parts work the length out alike from the same arrows, so a shaft always ends at its own
 head's base. At the arrow length 0 the heads are given no arrows' lengths, and every head
@@ -971,10 +989,13 @@ How a setting is filtered depends on its values (the maintainer, 2026-12-12):
 A squish cancel passes the filter on the settings when its run's config passes it. With a
 setting filtered, the query joins each squish cancel to its run's config, and the
 settings' conditions are in its `WHERE` with the others (the maintainer, 2026-12-12: a
-join reads more easily):
+join reads more easily). Each filtered setting is a column of the result as well (the
+maintainer, 2026-12-15):
 
 ```sql
-SELECT squish_cancels.*
+SELECT squish_cancels.*,
+       (config->>'$.sweepRun.tilt')::DOUBLE AS "sweepRun.tilt",
+       list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = 'dr-final')[1]->>'$.visualize.title' AS "dr-final: visualize.title"
 FROM squish_cancels
 JOIN (SELECT run, config FROM runs) USING (run)
 WHERE fSpd BETWEEN 2 AND 4
@@ -984,10 +1005,34 @@ WHERE fSpd BETWEEN 2 AND 4
 
 Only the runs' `run` and `config` are joined. Besides `run`, the runs table has six
 columns with the same names as columns of `squish_cancels`, such as `deterministic`.
-Joined whole, it would make a filter on those names ambiguous ("What it costs"). `squish_cancels.*` keeps
-the result to the squish cancels' own 60 columns. The runs table has one row for each run,
-so the join keeps one row for each squish cancel. With no setting filtered, the query is
-`SELECT * FROM squish_cancels` and its `WHERE`, as before.
+Joined whole, it would make a filter on those names ambiguous ("What it costs").
+`squish_cancels.*` keeps the whole config out of the result. The result has the squish
+cancels' own 60 columns, then a column for each setting filtered. The runs table has one
+row for each run, so the join keeps one row for each squish cancel. With no setting
+filtered, the query is `SELECT * FROM squish_cancels` and its `WHERE`, as before.
+
+A filtered setting's column holds the value the squish cancel's run was made with (the
+maintainer, 2026-12-15). A filter can pass several values of a setting, as a min does.
+Without the column the result would not say which of them a row came from.
+
+- The columns come after the store's, and after the six of the pyramid on a frame offset
+  when the point is given. They are in the order their conditions have in the `WHERE`.
+- A column's name is the setting's name in the panel. The name has dots, and a stage's
+  has a colon and a space, so SQL writes it in double quotes:
+  `"dr-final: args.normalSpecs.minXzSum"`. A query of the reader's own names the column
+  the same way, quotes included.
+- Its value is the one the filter compares: a number, `true` or `false`, or text.
+- A setting with no filter is not a column. The panel lists dozens of settings, and the
+  table would be hard to read with all of them.
+- In a binned result each row is a bin. A bin has five columns: the four the plot draws
+  by, and `n`, how many rows are in it. So the settings' columns are not there. A click on
+  an arrow lists its bin's rows, and those have them.
+- The store has no column with a setting's name. If it ever has one, the store's column
+  keeps the name: the plot and the table read the query as a subquery, and there DuckDB
+  names the second column of a name `<name>_1`.
+
+The columns' names and place, and the rule that only a filtered setting is a column, are
+the agent's choices, not yet reviewed.
 
 `->>` reads a setting as text, and the cast makes it a number. A stage's setting first
 finds the stage by its name in the list (`list_filter`), then reads its keys. The text in
@@ -1615,6 +1660,23 @@ is 6 points long, as before. Working out each head's length takes about 3 ms mor
 every draw of 200,000 arrows than placing heads of one size: 19 to 21 ms in all for the
 two collections, the shafts and the heads. The times above include it.
 
+Since 2026-12-15 no head is shorter than 3 points ("The arrows"), so the "now" times above
+are those of the rule before it, whose shortest head was 1 point times the zoom. Zoomed in
+3 times or more the two rules draw the same picture. At the view the window sets and
+zoomed out, the heads of short arrows are larger now, and a redraw takes longer. Measured
+on 200,000 of the store's squish cancels, with the code before and the code now launched
+in turn, twice (the fastest of 5 redraws each):
+
+| The zoom, at the arrow length 0.5 | The database viewer (3.11.2, one colour): before, now | The viewer (3.9.4, a colour each): before, now |
+|---|---|---|
+| No zoom: the view the window sets | 624 ms, 660 ms; 1,260 ms, 1,350 ms | 765 ms, 828 ms; 858 ms, 852 ms |
+| 4 times out | 489 ms, 564 ms; 489 ms, 566 ms | 340 ms, 333 ms; 377 ms, 518 ms |
+
+So at the view the window sets a redraw takes 6 to 8% longer in three pairs of the four,
+and zoomed out 4 times about 15% longer on 3.11.2. The pairs differ from each other by
+more than that: other programs were running. Placing the arrows takes what it took: 19.0
+to 20.2 ms now and 19.9 to 20.5 ms before.
+
 For a few hours of 2026-12-08 a head was 6 points long at the view the window sets, times
 the zoom. Measured the same way that day and again in the session above, a redraw then
 took what it took with 6-point heads at the view the window sets, 0.14 to 0.3 s more
@@ -1647,7 +1709,9 @@ measured against these tables.
   sample (under Velocity the tab names the two columns the sample lacks and draws nothing,
   and Facing again gives the bins it gave before), a CSV of three rows that the step
   writes, with the velocity's columns (under Velocity the two states with no velocity,
-  at one place and facing two ways, are two arrows with the facings' directions), and
+  at one place and facing two ways, are two arrows with the facings' directions), three
+  arrows drawn with the shared code (the head of a state with no speed, and of one at a
+  speed of 0.01, is 3 points long at the arrow lengths 0.5 and 1), and
   the headless follow with its summary. The images are checked to
   exist, not compared.
 - **The Autoscale box** has no test in CI: nothing there opens a window. It was checked by
@@ -1692,7 +1756,8 @@ measured against these tables.
   speed and some with a negative one. Every head's length was compared with the rule
   worked out apart from the viewers' code, from the plot's transform: a third of its
   arrow's length on the screen, from 1 point times the zoom to 6 points, and 6 points at
-  the arrow length 0. Over all the steps below, 2,670 heads were at the shortest length,
+  the arrow length 0. That was the rule of that day; since 2026-12-15 no head is shorter
+  than 3 points, and "The shortest head" below has that rule's check. Over all the steps below, 2,670 heads were at the shortest length,
   2,378 a third of their arrow and 7,029 at the longest. The rule held at a fit, zoomed in
   4 and 12 times, after a pan, zoomed out to half the fit's scale, after a resize, at the
   arrow lengths 1, 0 and 0.5, after a new fit, with x alone zoomed in 4 times, in a
@@ -1850,6 +1915,27 @@ measured against these tables.
   columns, none twice. With no setting filtered, the query was the one written before. The
   window ran the joined query: 267,436 rows, binned, with the counts of the drive before
   the change.
+  The filtered settings' columns (2026-12-15) were checked by two scripts outside the
+  repository, on a copy of the test store with a second run added. The second run had the
+  first run's 199 rows moved 1,000 units in x, and a config that differs in six settings.
+  One script went through the viewer's own `StoreData` and `Queries`. With no setting
+  filtered, the query and its 60 columns were the ones written before. With a min on
+  `dr-final`'s `minXzSum`, the result had the 60 columns and then the setting's. Each row
+  had its own run's value, 0.63 or 0.71, and a min of 0.7 passed the second run's 199 rows
+  alone. Four settings were then filtered at once, a range, a box for text, checkboxes and
+  a setting outside the stages, with `fSpd >= 0` and the point given. The result had the
+  60 columns, the six of the pyramid on a frame offset, and the four settings in the
+  order of their conditions, with the second run's values on each of its 186 rows. The
+  conditions a mirror gets named no column and passed the same 186 rows. With the plot's
+  cap lowered to 50, the result was binned, the binning was read as a binning of the
+  panel's query, and a bin's rows had the settings' columns. So did an arrow's rows,
+  unbinned. The movies' rows were read from the query. A setting's column renamed to
+  `marioX` was `marioX_1` in a subquery, and `marioX` still read the store's column. The
+  other script drove the window, hidden. A filter set as the panel sets it wrote the
+  column into the box, and the box's query counted as the panel's own. After a Run, the
+  table's last heading was the setting's name, each run's rows showed their own value,
+  and the panel's "seen" for the setting was 0.63 to 0.71. Reset put the start query
+  back. All 43 checks passed. Not checked: the store on R2.
 - **The partition section** (2026-12-12) has no test in CI. It was checked by scripts
   outside the repository on a copy of the store on R2, with runs added in four other
   setups and with all three answers on the track platform: 2,157,123 squish cancels in 11
@@ -1960,6 +2046,29 @@ measured against these tables.
   the head's base, and a negative speed's from the tip, ahead of the head. Every shaft
   began where its arrow begins. A click inside each head and on the middle of each shaft
   picked its own arrow. On the code before, 66 of the script's checks failed.
+- **The shortest head** (2026-12-15) has a check in CI: the viewer's step draws a state
+  with no speed and one at a speed of 0.01, at the arrow lengths 0.5 and 1, and each head
+  must be 3 points long. The fault was found by measuring how much ink a state leaves in a
+  picture drawn headless, at 100 dots per inch and 4.2 pixels a unit, the scale the
+  database viewer starts at. Before, a state at a speed of 0 to 0.5 left 0.7 pixels of
+  ink, at 1 it left 1.0, at 2 it left 2.0 and at 4 it left 5.4. Now a state at a speed of
+  0 to 2 leaves 6.5 pixels, at 3 it leaves 7.4 and at 4 it leaves 8.5. From a speed of 8
+  up a state leaves what it left, 16.0 pixels at 8. Zoomed out 2 times a state at 0 to 0.5
+  left 0.2 pixels before and leaves 6.5 now. A script outside the repository then checked
+  every head against the rule, worked out apart from the viewers' code, on matplotlib
+  3.9.4 and 3.11.2: 400 arrows at random, 60 of them with no speed, 30 with a negative one
+  and 30 far shorter than a head. It drew them with Equal scale ticked and unticked, in
+  one colour and in a colour each, at 100 and 200 dots per inch, at the lengths 0.5, 1 and
+  0, fitted, zoomed in 4 and 12 times, zoomed out to half the fit's scale, and redrawn
+  there with Autoscale unticked; then 400 states that all have no speed. Every head had
+  the rule's length, and none was under 3 points long. Every tip was on its position. A
+  longer arrow never had a shorter head than a shorter arrow, and was never drawn shorter.
+  The shaft of an arrow shorter than its head had no length. In a grid of 60 arrows 40
+  units apart, every other one with no speed, a click in the middle of each such head
+  picked its own arrow at the zooms 0.5, 1 and 3 and the lengths 0.5, 1 and 0. All 1,680
+  checks passed; on the code before, 366 failed. Pictures of 3,000 of the store's squish
+  cancels zoomed in 3, 4 and 12 times were the same before and after, byte for byte.
+  Neither window was opened.
 - **The release** (2026-12-13) is checked in CI before it is published
   (`analysis/release/smoke_test.py`, run by `.github/workflows/db-viewer-release.yml` on
   each pack). The pack, unpacked, opens the small store `tasfw-tests/data/sc_db_store`,
@@ -2074,7 +2183,7 @@ measured against these tables.
 | 2026-12-08 | An arrow ends in an arrowhead in place of the dot: its direction is clear, and the very tip is exactly at Mario's position. |
 | 2026-12-08 | Under Velocity a Mario with no velocity, whom the game gives the direction 0, has his head point the way he faces. Each viewer bins such a state by his facing as well. |
 | 2026-12-08 | The filter panel's columns are in groups that open and close, in both viewers. |
-| 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). |
+| 2026-12-08 | The arrowheads grow and shrink with the plot as it is zoomed, and never hide the arrows' lengths, at the view the window sets or zoomed in: heads 6 points long at that view, times the zoom, were much too big. A head is now a third of its arrow on the screen, 1 point times the zoom at the shortest and 6 points at the longest, and 6 points at the arrow length 0. Those numbers are the agent's, not yet reviewed (ROADMAP 4.4). The shortest head was changed on 2026-12-15, below. |
 | 2026-12-09 | A query on R2 reads the store as it is: the database viewer makes its views again at a Run when the store has changed. A reader works on mirrors of filters, made and brought up to date from the app, never by themselves; a machine can have several, and one can be deleted. A publish goes to R2 alone. |
 | 2026-12-09 | Both plots show the level from above: -x on the left, +x on the right, -z at the top and +z at the bottom. Until then z ran across the plot and x up it. It is a change of the viewers alone (2026-12-10): a run's parameters keep `MarioZ` as `x` and `MarioX` as `y`, and the viewer draws `y` across and `x` down. |
 | 2026-12-12 | An arrowhead always points along its arrow's direction: under Facing, the way Mario faces. A negative speed's shaft comes out of the head's tip, forward, so it is not mistaken for a positive speed the other way. Until then its head pointed back to him. |
@@ -2095,3 +2204,5 @@ measured against these tables.
 | 2026-12-14 | The database viewer's Reset puts back everything as it is at start: no filter, the partition boxes checked as at start, frame offset 1 and no point, and the query those write. It is on whenever any of those differs from the start. A second button in the filter panel, Apply, puts the panel's query back over a query of the reader's own, and is grey until the reader edits the query by hand. Until then Reset did what Apply does, and was grey after any change in the panel. |
 | 2026-12-14 | The partition section has a Platform line above the corners, for the pyramid the squish cancels are on: X- for the pyramid at slot 83, X+ for the one at slot 84. It starts with X+ checked, the work in hand. The panel no longer lists `pyramid`, so its Setup group is gone. The agent's choices, not yet reviewed: the line's place, first, as the store's folders have the pyramid first; X+ checked at start; and the gap between it and the corners' X- and X+. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |
+| 2026-12-15 | No state is too small to see. The maintainer reported that a state with no speed showed only at the arrow length 0, and called a fix for a speed of exactly 0 alone silly: a slow state was as hard to see. The shortest head was 1 point long at the view the window sets, less than one pixel of ink. Now no head is shorter than 3 points, at any zoom; zoomed in more than 3 times the shortest head is 1 point times the zoom, as before. The 3 points are the agent's choice, not yet reviewed (ROADMAP 4.4). |
+| 2026-12-15 | The maintainer asked whether a filtered setting of the Run config can be a column of the result. It is one now: with a setting filtered, the database viewer's query selects the setting after the store's columns, so the table shows the value each squish cancel's run was made with. The agent's choices, not yet reviewed: the column has the setting's name in the panel, in double quotes; it comes last; and a setting with no filter is not a column. |

@@ -147,8 +147,9 @@ def redraw_when_resized(canvas):
 
 HEAD_LENGTH = 6.0  # points from an arrowhead's tip to its base, where the shaft ends: the longest a head is
 HEAD_WIDTH = 4.5  # points across the base of a head that long; a shorter head has the same shape
-HEAD_SHARE = 1 / 3  # a head is this share of its arrow's length on the screen, from HEAD_LEAST to HEAD_LENGTH
-HEAD_LEAST = 1.0  # points: the shortest a head is, at the view the window set; times the zoom from there
+HEAD_SHARE = 1 / 3  # a head is this share of its arrow's length on the screen, from the shortest head to HEAD_LENGTH
+HEAD_SEEN = 3.0  # points: no head is shorter, at any zoom; a shorter one is too small to see (about the ink of the dot the heads replaced)
+HEAD_LEAST = 1.0  # points times the zoom: the shortest head once that is more than HEAD_SEEN, zoomed in over 3 times
 SHAFT_WIDTH = 0.4  # points
 
 
@@ -218,9 +219,10 @@ def arrow_part_type():
         def zoomed(self):
             """How many times the plot is zoomed in since the view the window set last
             (Arrows.view_set): 1 at that view, 2 once a length on the screen is twice as long,
-            0.5 once it is half as long. The shortest head is HEAD_LEAST points long times
-            this factor, so that it grows and shrinks with the plot as it is zoomed, as its
-            arrow does (place; the maintainer, 2026-12-08). With Equal scale unticked an axis
+            0.5 once it is half as long. Zoomed in over 3 times, the shortest head is
+            HEAD_LEAST points long times this factor, so that it grows with the plot as it is
+            zoomed in, as its arrow does (place; the maintainer, 2026-12-08). At a lesser
+            zoom it is HEAD_SEEN points long, so that it can be seen. With Equal scale unticked an axis
             can be zoomed by itself, and the factor is the mean of the two axes' factors (the
             square root of their product): a head keeps its shape. A change of the room the
             plot has in the window (a resize, the subplot's settings, a move to a screen with
@@ -248,9 +250,15 @@ def arrow_part_type():
             A head is a third of its arrow's length on the screen (HEAD_SHARE), so that it
             never hides how long its arrow is, and HEAD_LENGTH points at the most, so that
             the head of a long arrow is no bigger than an arrowhead usually is, however far
-            the plot is zoomed in. The shortest head is HEAD_LEAST points times the zoom: the
-            head of an arrow of no length, a Mario who does not move, still shows the way he
-            faces, and grows as the plot is zoomed in, as an arrow does. (The maintainer,
+            the plot is zoomed in. No head is shorter than HEAD_SEEN points, at any zoom: the
+            head of an arrow too short to see, a Mario who moves slowly or not at all, is
+            all that is drawn of him, and it has to be large enough to show where he is and
+            which way he faces. (The maintainer, 2026-12-15. Until then the shortest head was
+            HEAD_LEAST points times the zoom, 1 point at the view the window sets: less than
+            a pixel of ink. A quarter of the store's squish cancels have a forward speed
+            under 1, and they could not be seen.) Zoomed in over 3 times the shortest head is
+            HEAD_LEAST points times the zoom, as it has been since 2026-12-08, so it grows as
+            the plot is zoomed in, as an arrow does. (The maintainer,
             2026-12-08. For a few hours that day the heads were 6 points times the zoom, and
             hid the arrows' lengths at the view the window sets, more so zoomed in.) At an
             arrow length of 0 there is no arrow to measure a head against, and every head is
@@ -269,7 +277,8 @@ def arrow_part_type():
                 head = np.full(len(tips), most)
             else:
                 reach = length * unit  # each arrow's length on the screen, in pixels
-                head = np.minimum(np.maximum(reach * HEAD_SHARE, HEAD_LEAST * points * zoom), most)  # from the tip to the head's base
+                least = max(HEAD_SEEN, HEAD_LEAST * zoom) * points  # never too small to see
+                head = np.minimum(np.maximum(reach * HEAD_SHARE, least), most)  # from the tip to the head's base
             t = self._transforms
             if self.head:
                 size = head / HEAD_LENGTH  # pixels per point of the head's shape
@@ -317,8 +326,9 @@ class Arrows:
     script's arrows, and these until earlier that day, went on one unit past him, with the
     dot there). A head is a triangle a third as long as its arrow on the screen, so that it
     never hides the arrow's length: 6 points long and 4.5 wide at the most, however far the
-    plot is zoomed in, and 1 point long at the least at the view the window sets, times the
-    zoom from there (the maintainer, 2026-12-08; ArrowPart.place). How far behind his position an arrow begins is the arrow length times the
+    plot is zoomed in, and 3 points long at the least, so that a Mario who moves slowly or
+    not at all can be seen (the maintainer, 2026-12-15; until then 1 point at the view the
+    window sets), or 1 point times the zoom where that is more (the maintainer, 2026-12-08; ArrowPart.place). How far behind his position an arrow begins is the arrow length times the
     speed (ArrowLength, the maintainer, 2026-12-08): half the speed at the 0.5 every window
     starts with, where the R script's arrows began; the whole speed at 1, so that the arrow
     is as long as the speed (under Velocity, the distance he moves in a frame); at 0 no
@@ -416,8 +426,8 @@ class Arrows:
 
     def view_set(self):
         """The window has set the plot's view: fitted it to the arrows, or set a run's fixed
-        view. At the plot's next draw the zoom is 1 again: the shortest head is HEAD_LEAST
-        points long, and from there it grows and shrinks with the plot as it is zoomed
+        view. At the plot's next draw the zoom is 1 again: the shortest head is HEAD_SEEN
+        points long, and it grows with the plot once the plot is zoomed in over 3 times
         (ArrowPart.zoomed)."""
         self.zoom["scale"] = None
 

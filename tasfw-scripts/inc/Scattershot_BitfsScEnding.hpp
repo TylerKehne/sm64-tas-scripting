@@ -143,14 +143,16 @@ public:
     // the top keeps the pyramid Mario's platform, so it tilts toward him throughout. Above
     // that the pyramid tilts back toward flat, a step a frame on both axes, and the squish
     // cancel's side face needs that tilt. A rollout is flown in the band wherever a flight
-    // keeps it. True: a dive is taken only where the air model finds such a rollout, one
-    // that keeps the band on every frame and lands in reach. That takes a fast dive up a
-    // steep top: from hand-overs at a tilt of 0.665 no dive can, from the fourth example's
-    // at 0.705 some do (ROADMAP 4.11). False, the default: a dive is taken wherever a
-    // rollout lands in reach (the maintainer, 2026-11-23: the dive recover's squish
-    // cancels are a kind of their own, and the search is to cover every kind of squish
-    // cancel, not to make the most of one).
-    bool landingBand = false;
+    // keeps it. This is the share of dive recovers that must keep the band, from 0 to 1 (the
+    // maintainer, 2026-12-15; a true or false from 2026-11-23 until then). Such a dive is
+    // taken only where the air model finds a rollout that keeps the band on every frame and
+    // lands in reach. That takes a fast dive up a steep top: from hand-overs at a tilt of
+    // 0.665 no dive can, from the fourth example's at 0.705 some do (ROADMAP 4.11). Every
+    // other dive is taken wherever a rollout lands in reach. At 1 every dive must keep the
+    // band, as with true. At 0, the default, none must, as with false (the maintainer,
+    // 2026-11-23: the dive recover's squish cancels are a kind of their own, and the search
+    // is to cover every kind of squish cancel, not to make the most of one).
+    double landingBand = 0;
 };
 
 class BitfsScEndingMetrics : public Script<Sm64Resource>
@@ -1502,8 +1504,9 @@ private:
     // showed none of it). Dive: the turn toward the aim, drawn across the catch's window,
     // its stick kept within the game's turnaround threshold of the facing, then the dive
     // straight ahead on the first frame from which the model lands a rollout in reach
-    // (RecoverReachable; with landingBand set, one that keeps the pyramid his platform on
-    // every frame, within 4 of the top), and the pause buffer; false, the frames reverted,
+    // (RecoverReachable; for the landingBand share of the dives, which the move draws, a
+    // rollout that keeps the pyramid his platform on every frame, within 4 of the top), and
+    // the pause buffer; false, the frames reverted,
     // when the speed falls under the dive's 29 or the edge comes too near before any frame
     // has such a rollout.
     // Rollout: the rollout's press and its first frame. Landing: the rest of its flight,

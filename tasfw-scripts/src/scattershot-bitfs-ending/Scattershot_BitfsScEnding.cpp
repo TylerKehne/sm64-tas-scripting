@@ -1529,6 +1529,11 @@ bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
             // The second dive recover's aim is further up the squish edge (Recover): by this
             // share of the frames the tilt still has.
             const float wait = second ? float(GetTempRng() % 101) / 100.0f : 0.0f;
+            // Whether this dive must keep the band: drawn, true for the landingBand share of
+            // the dives. At 0 and at 1 nothing is drawn, so a run at 0 makes the search it
+            // made with the setting false, and a run at 1 the one it made with it true.
+            const bool band = _args.landingBand >= 1.0
+                || (_args.landingBand > 0.0 && double(GetTempRng() % 1000) < _args.landingBand * 1000.0);
 
             // The dive from where Mario is, in the model. It goes the way he faces (the stick
             // full: a dive needs over 48 of raw magnitude), and the model plays it and the
@@ -1536,9 +1541,10 @@ bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
             // lands in reach is not taken (the maintainer, 2026-10-21; before it a gate on the
             // floor's rise under the dive, 16 a frame along the facing at the dive's speed,
             // stood in for this: the 8,000-shot corner runs' dives up the low edge rose 13 and
-            // ended 20 to 36 over the floor with the edge 10 to 25 away). With landingBand
-            // set, a dive is not taken either unless one of them keeps the pyramid Mario's
-            // platform on every frame, the dive's own included (the maintainer, 2026-11-22).
+            // ended 20 to 36 over the floor with the edge 10 to 25 away). A dive that must
+            // keep the band (landingBand) is not taken either unless one of them keeps the
+            // pyramid Mario's platform on every frame, the dive's own included (the
+            // maintainer, 2026-11-22).
             // A rollout above the band flattens the tilt a step a frame, and the falls from
             // its landings were over half of a run's rows for a handful of catches (ROADMAP
             // 4.11).
@@ -1586,11 +1592,11 @@ bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
                 {
                     const auto face = BitfsScEndingMetrics::Face::Of(pyramid);
                     const float framesToEdge = std::max(edgeDistance, 0.0f) / std::max(marioState->forwardVel, WalkOffSpeed);
-                    AimPoint(ExpectedCatchFace(marioState->pos[0], marioState->pos[2], face, AimFrames(face, framesToEdge, wait), _args.landingBand ? 0.0f : RecoverFlightFrames),
+                    AimPoint(ExpectedCatchFace(marioState->pos[0], marioState->pos[2], face, AimFrames(face, framesToEdge, wait), band ? 0.0f : RecoverFlightFrames),
                         Pushes(marioState), aimX, aimZ, aimFraction);
                 }
                 else
-                    AimPoint(ExpectedCatchFace(marioState, pyramid, boost || _args.landingBand ? 0.0f : RecoverFlightFrames), Pushes(marioState), aimX, aimZ, aimFraction);
+                    AimPoint(ExpectedCatchFace(marioState, pyramid, boost || band ? 0.0f : RecoverFlightFrames), Pushes(marioState), aimX, aimZ, aimFraction);
                 const int16_t aimYaw = atan2s(aimZ - marioState->pos[2], aimX - marioState->pos[0]);
                 // Within a turn step of the aim: the game ends a turn on the stick's own yaw from
                 // there, and the frame saved is half a unit of speed.
@@ -1603,7 +1609,7 @@ bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
                 {
                     // The second dive recover asks no turn: on the first frame from which a
                     // rollout lands in reach. Its dive may be on the landing's own frame.
-                    if ((walking || landedFrame()) && diveLands(_args.landingBand))
+                    if ((walking || landedFrame()) && diveLands(band))
                     {
                         dives = true;
                         break;
@@ -1614,7 +1620,7 @@ bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
                 }
                 else if (!boost)
                 {
-                    if (turned && walking && edgeDistance <= DrDiveFrom && diveLands(_args.landingBand))
+                    if (turned && walking && edgeDistance <= DrDiveFrom && diveLands(band))
                     {
                         dives = true;
                         break;

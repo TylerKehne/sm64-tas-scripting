@@ -122,8 +122,8 @@ script, which has to read the run's phase once Mario runs again after one; and t
 a landing stop, the air model against the game on the dive recover's frames and on the
 frames of a fall, sticks that take Mario in under the pyramid's face among them, the
 southwest example through the
-stage's rules, the band asked of every dive (`landingBand` on, where the committed
-config has it off), from that example's last crossing, the rule that a landing after the departure ends
+stage's rules, the band asked of every dive (`landingBand` at 1, where the committed
+config has 0), from that example's last crossing, the rule that a landing after the departure ends
 the lineage unless it is on a NUT spot, from that example's leave, the slow leave and
 the hover after it, from that example's landing stop, with the air model played beside
 the game on those falls' frames, the slide to the edge, a dive
@@ -725,8 +725,15 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   The argument names of each type are checked in `Stages.cpp`; an unknown one is an error.
   Comments are allowed anywhere in the file (`//` to the end of the line, or `/* */`;
   the loader ignores them, and the build's copy keeps them), and a key starting with `_`
-  is ignored too: the committed config carries a `_comment` per stage and a `//` comment
-  on each parameter saying briefly what it controls.
+  is ignored too. The committed config's comments are short (the maintainer,
+  2026-12-15): each is one line, on its setting's line, and says what the setting is and
+  the values it takes. The limit is 100 characters, the number chosen when the comments
+  were cut down that day. A stage's comment is on the line that opens the stage. The
+  committed config has no `_comment` key since that day. The measurements and the
+  reasons are not in the config. This section has them for the fixer and the
+  oscillation stages. The comments on `BitfsScEndingArgs`
+  (`tasfw-scripts/inc/Scattershot_BitfsScEnding.hpp`) have them for the ending's
+  settings and moves. The roadmap items a comment names have the rest.
 - The `dr-oscillations` stage names the setup it works toward (ROADMAP 4.6): `platform`,
   the tilting pyramid's object slot (84, the one the movie's dive lands on, or 83;
   `BitFsObjects.hpp`, verified at start-up), `quadrant`, the corner as the signs of the
@@ -1464,7 +1471,8 @@ begin, as a share of his speed. Every arrow ends in an arrowhead whose tip is ex
 his position, and the head shows which way the arrow points (the maintainer, 2026-12-08; until
 then it went on one unit past it and ended in a dot). A head is a third as long as its
 arrow, so it never hides the arrow's length, and 6 points long at the most at every zoom.
-A state with no speed still has a small head, which grows as the plot is zoomed in. A
+No head is shorter than 3 points, so a state that moves slowly or not at all can still be
+seen: it has no shaft, only that head. A
 negative speed, a Mario moving backward under Facing, begins the arrow ahead of him: the
 head still points the way he faces, and the shaft comes out of its tip (the maintainer,
 2026-12-12). The length is 0.5 at
@@ -2289,7 +2297,11 @@ ignored. Any other setting, such as the sweep's name, has a checkbox for each va
 the number of squish cancels whose run had it. With a setting filtered, the query joins
 each squish cancel to its run's config, `JOIN (SELECT run, config FROM runs) USING (run)`,
 and has the settings' conditions in its `WHERE`:
-`(config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68`. New mirror… gets the same
+`(config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68`. Each filtered setting is
+then also a column of the result, after the store's columns, so the table shows the value
+each squish cancel's run was made with (the maintainer, 2026-12-15). The column has the
+setting's name in the panel; a query of your own writes that name in double quotes,
+`"sweepRun.tilt"`. New mirror… gets the same
 filter as a condition, `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter
 has to be one. docs/viewers.md, "The filter panel and the query it writes", has the rest.
 
@@ -2327,8 +2339,8 @@ With Autoscale ticked, a Run fits the plot to its result; without it, a Run keep
 With Equal scale ticked, as it is at every start, a unit is as long across the plot as up
 it; unticked, each axis stretches to fill the plot. A zoom or a pan only magnifies or
 moves the plot: it queries nothing. A head is a third as long as its arrow, so it never
-hides the arrow's length, and 6 points long at the most at every zoom; a row with no speed
-still has a small head, which grows as the plot is zoomed in. A resize of the window or of a pane redraws the plot
+hides the arrow's length, and 6 points long at the most at every zoom. No head is shorter
+than 3 points, so a row with a low speed or none can still be seen. A resize of the window or of a pane redraws the plot
 once, when it has ended. A query of your own is drawn when its result has those four
 columns; otherwise the plot names the ones it lacks.
 
