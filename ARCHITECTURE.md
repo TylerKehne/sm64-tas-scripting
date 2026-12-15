@@ -556,9 +556,10 @@ Stage types, in the order the committed config uses them:
    once Mario runs again after either, ROADMAP 4.39): the final run along the edge into the target
    corner, the approach (a dive recover whose rollout is steered in the air by a model of
    the game's own arithmetic to a landing within a zone inside the squish edge, within 4
-   units of the top all the way wherever a flight can be (`landingBand`, when on, refuses
-   a dive where none can; it is off in the committed config, so that the dive recover is
-   tried wherever it lands), a dive held on its slide until the slide, which runs up the
+   units of the top all the way wherever a flight can be (`landingBand` is the share of
+   dive recovers, from 0 to 1, that are refused where none can; it is 0 in the committed
+   config, so that the dive recover is tried wherever it lands), a dive held on its slide
+   until the slide, which runs up the
    slope and slows by itself, carries Mario off the squish edge, or a brake to a stop;
    a config can also turn on the boost, a dive recover taken early for its speed, whose
    landing a stick turns into a run at that speed, followed by a brake, by a crouch

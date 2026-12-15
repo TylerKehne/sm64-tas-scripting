@@ -16,7 +16,7 @@
 			"scattershot": { "maxShots": 5000, "maxSolutions": 100000 },
 			"args": {
 				"targetQuadrant": 4, "platform": 84, "edgeSide": 0, "maxLeaveSpeed": 12, "bully": 27, "bullySpeed": 100, "probeFrames": 1,
-				"probeWindow": 10, "squishMinSpeed": 50, "squishMinClearance": 100, "pauseBuffer": true, "landingTargeted": 0.5, "landingBand": false,
+				"probeWindow": 10, "squishMinSpeed": 50, "squishMinClearance": 100, "pauseBuffer": true, "landingTargeted": 0.5, "landingBand": 0,
 				"moves": { "dive": 0.1, "brake": 1, "walkOff": 1, "parallel": 1, "quickturn": 1, "cUp": 1, "wait": 1, "strainBack": 1, "nutStop": 1,
 					"nutLand": 1, "punchCancel": 1, "airDive": 1, "fallToCatch": 0.22, "leaveSlow": 1, "diveSlide": 1, "boost": 0, "crouchSlide": 1,
 					"secondDive": 2, "runOff": 1 }

@@ -122,8 +122,8 @@ script, which has to read the run's phase once Mario runs again after one; and t
 a landing stop, the air model against the game on the dive recover's frames and on the
 frames of a fall, sticks that take Mario in under the pyramid's face among them, the
 southwest example through the
-stage's rules, the band asked of every dive (`landingBand` on, where the committed
-config has it off), from that example's last crossing, the rule that a landing after the departure ends
+stage's rules, the band asked of every dive (`landingBand` at 1, where the committed
+config has 0), from that example's last crossing, the rule that a landing after the departure ends
 the lineage unless it is on a NUT spot, from that example's leave, the slow leave and
 the hover after it, from that example's landing stop, with the air model played beside
 the game on those falls' frames, the slide to the edge, a dive

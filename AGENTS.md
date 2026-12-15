@@ -711,7 +711,7 @@ the same procedure by hand at the end of every change.
   weight at 1. At 4 a run finds fewer: less than half the squish cancels at a tilt of
   0.7132, and a fifth fewer lineages at 0.6682. The dive recovers that keep the band
   do not come from the move. They come from a hand-over that is fast and high above
-  the lava, and far more often with `landingBand` on (ROADMAP 4.53).
+  the lava, and far more often with `landingBand` at 1 (ROADMAP 4.53).
 - The boost finds no squish cancel on the committed setup and is off in the committed
   config (`moves.boost` 0). That is known, not a broken move. Turned on, a run of
   250,000 shots has about a third as many lineages: 31, 41 and 46 against 91, 86 and
@@ -1553,14 +1553,18 @@ the same procedure by hand at the end of every change.
   dive recover's rollout that flies out of it over the platform is still the approach by
   the metric script's reading (see Departure). A flight above it flattens the run's axis,
   which the squish cancel's side face needs steep, so the ending flies a rollout in the
-  band wherever a flight keeps it. The ending's `landingBand` setting, when on, refuses a
-  dive where no flight does (the maintainer, 2026-11-22). It is off in the committed
+  band wherever a flight keeps it. The ending's `landingBand` setting is the share of
+  dive recovers, from 0 to 1, that must keep the band (the maintainer, 2026-12-15; true
+  or false before that). Such a dive is refused where no flight keeps the band (the
+  maintainer, 2026-11-22). Every other dive is taken wherever its rollout lands in
+  reach. At 1 every dive must keep the band, at 0 none, and at 0.5 one in two. It is 0
+  in the committed
   config (the maintainer, 2026-11-23): from hand-overs at a tilt of 0.665 no rollout keeps
   the band, and the dive recover's squish cancels are wanted all the same. At a tilt of
   0.6982 some rollouts do keep it: a dive at 30 of speed, headed nearly straight up the
   slope, from a hand-over that is fast and high above the lava. Such a dive recover is
   squished with up to 0.415 of tilt along the squish edge, where all the others but
-  one have 0.365 at most. Of ten runs with the setting on at that tilt, six found
+  one have 0.365 at most. Of ten runs with the setting at 1 at that tilt, six found
   them, each from one hand-over of the run's 20 or 100, and none found the usual dive
   recovers (ROADMAP 4.53).
 - **Aim**: the point on the squish edge the run and the dive recover head for, where the

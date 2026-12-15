@@ -773,7 +773,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       spot. The first squish cancels came on 2026-10-11, by the brake. The dive recover is
       three moves (`Dive`, `Rollout`, `Landing`). On 2026-11-23, with `LEAVE_SLOW` and the
       hover in `FALL_TO_CATCH` built and `landingBand` off in the committed config, it
-      reached a squish cancel from 9 to 17 lineages a run. The other moves, each weighted in
+      reached a squish cancel from 9 to 17 lineages a run. Since 2026-12-15 `landingBand`
+      is the share of dive recovers that must keep the band, 0 to 1, and 0 in the
+      committed config. The other moves, each weighted in
       the config's `moves`, are `LEAVE_ALONG`, `STRAIN_BACK`, `WAIT_FOR_TILT`,
       `PUNCH_CANCEL`, `AIR_DIVE`, `NUT_STOP`, `NUT_LAND` and `CUP_DECEL`, the C-up move.
       Since 2026-12-09 that move gives Mario first person (a solution's `leaveFirstPerson`).
@@ -1508,7 +1510,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       off after a long climb, by small steps. No run found a second fall of four frames.
       The dive recovers that keep the band came back with `landingBand` on, with the
       move or without. At a weight of 4 a run finds fewer.
-      *Open:* the maintainer's: runs with `landingBand` on. No run with the move is
+      *Open:* the maintainer's: runs with `landingBand` over 0 (since 2026-12-15 it is
+      the share of dives that must keep the band; "on" above is 1). No run with the move is
       published. The move's numbers are not tuned. One `--test` case searches without
       the move (4.54). Not followed up: the 15 hand-overs of the row's run with the most
       tilt across the squish edge, run alone, find several times what all 100 find. Not

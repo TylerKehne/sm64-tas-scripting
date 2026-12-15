@@ -2719,7 +2719,7 @@ namespace
 
 	// The search from the example's last crossing with the stage's own moves, the run and the
 	// dive recover alone, then the flight of every landing it made.
-	std::vector<RecoverFlown> RunRecoverLandings(LibSm64& resource, bool landingBand, int maxShots)
+	std::vector<RecoverFlown> RunRecoverLandings(LibSm64& resource, double landingBand, int maxShots)
 	{
 		BitfsScEndingArgs args = SouthwestArgs();
 		args.weightBrake = 0;
@@ -2747,12 +2747,12 @@ namespace
 // The band asked of every dive (ROADMAP 4.11, 2026-11-22; the stage's default asks it of none). A
 // rollout within 4 units of the top keeps the pyramid Mario's platform, so it tilts toward
 // him; above that it tilts back toward flat, and the squish cancel needs that tilt. With
-// `landingBand` set the stage's model must find, before the dive is written, a held stick
+// `landingBand` at 1 the stage's model must find, before the dive is written, a held stick
 // whose flight keeps the band on every frame and lands in reach. The stage's search from the
-// fourth example's last crossing, run with the setting off and on, and every landing's
-// flight then read from the game: with it off some landings come from a flight with a frame
-// above the band; with it on none does, and the search still lands. One thread, deterministic.
-// 400 shots: the search with the setting on lands few dive recovers, and how many it lands in
+// fourth example's last crossing, run with the setting at 0 and at 1, and every landing's
+// flight then read from the game: at 0 some landings come from a flight with a frame
+// above the band; at 1 none does, and the search still lands. One thread, deterministic.
+// 400 shots: the search with the setting at 1 lands few dive recovers, and how many it lands in
 // a hundred shots changes with any change to the stage (7, 3 and 0 in turn over the changes of
 // 2026-11-29, ROADMAP 4.30, where 200, 400 and 800 shots gave 2, 7 and 8).
 TEST_CASE("sc-ending: with the band asked of every dive, no dive recover's flight leaves it")
@@ -2763,8 +2763,8 @@ TEST_CASE("sc-ending: with the band asked of every dive, no dive recover's fligh
 	OneResource(pipeline, resources);
 
 	const int shots = 400;
-	const std::vector<RecoverFlown> free = RunRecoverLandings(resources[0], false, shots);
-	const std::vector<RecoverFlown> band = RunRecoverLandings(resources[0], true, shots);
+	const std::vector<RecoverFlown> free = RunRecoverLandings(resources[0], 0.0, shots);
+	const std::vector<RecoverFlown> band = RunRecoverLandings(resources[0], 1.0, shots);
 	REQUIRE(!free.empty());
 	REQUIRE(!band.empty());
 

@@ -1179,7 +1179,12 @@ namespace
 		args.landingTargeted = ArgNumber(a, "landingTargeted", context.input, args.landingTargeted, where);
 		if (args.landingTargeted < 0.0 || args.landingTargeted > 1.0)
 			ConfigError("\"landingTargeted\" in " + where + " must be between 0 and 1, the share of dive recovers steered to a drawn landing spot");
-		args.landingBand = ArgBool(a, "landingBand", args.landingBand, where);
+		// A true or false until 2026-12-15: a config from before that day is told what to write.
+		if (a.contains("landingBand") && a.at("landingBand").is_boolean())
+			ConfigError("\"landingBand\" in " + where + " is a number from 0 to 1 now, the share of dive recovers that must keep the band: write 0 for false, 1 for true");
+		args.landingBand = ArgNumber(a, "landingBand", context.input, args.landingBand, where);
+		if (args.landingBand < 0.0 || args.landingBand > 1.0)
+			ConfigError("\"landingBand\" in " + where + " must be between 0 and 1, the share of dive recovers that must keep the band");
 		if (a.contains("moves"))
 		{
 			const json& moves = RequireObject(a, "moves", where);
