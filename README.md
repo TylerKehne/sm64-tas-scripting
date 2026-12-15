@@ -1471,7 +1471,8 @@ begin, as a share of his speed. Every arrow ends in an arrowhead whose tip is ex
 his position, and the head shows which way the arrow points (the maintainer, 2026-12-08; until
 then it went on one unit past it and ended in a dot). A head is a third as long as its
 arrow, so it never hides the arrow's length, and 6 points long at the most at every zoom.
-A state with no speed still has a small head, which grows as the plot is zoomed in. A
+No head is shorter than 3 points, so a state that moves slowly or not at all can still be
+seen: it has no shaft, only that head. A
 negative speed, a Mario moving backward under Facing, begins the arrow ahead of him: the
 head still points the way he faces, and the shaft comes out of its tip (the maintainer,
 2026-12-12). The length is 0.5 at
@@ -2334,8 +2335,8 @@ With Autoscale ticked, a Run fits the plot to its result; without it, a Run keep
 With Equal scale ticked, as it is at every start, a unit is as long across the plot as up
 it; unticked, each axis stretches to fill the plot. A zoom or a pan only magnifies or
 moves the plot: it queries nothing. A head is a third as long as its arrow, so it never
-hides the arrow's length, and 6 points long at the most at every zoom; a row with no speed
-still has a small head, which grows as the plot is zoomed in. A resize of the window or of a pane redraws the plot
+hides the arrow's length, and 6 points long at the most at every zoom. No head is shorter
+than 3 points, so a row with a low speed or none can still be seen. A resize of the window or of a pane redraws the plot
 once, when it has ended. A query of your own is drawn when its result has those four
 columns; otherwise the plot names the ones it lacks.
 

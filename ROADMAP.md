@@ -610,7 +610,8 @@ Goal: finish the thing the framework was built for.
       or his velocity over the ground; and the panel's columns in groups that open and
       close. Since 2026-12-09 both plots show the level from above, x across and z down.
       Since 2026-12-12 a head always points along its arrow's direction, and a negative
-      speed's shaft comes out of the head's tip. CI renders a sample headless with `--once`. docs/viewers.md is the
+      speed's shaft comes out of the head's tip. Since 2026-12-15 no head is too small to
+      see, so a state that moves slowly or not at all shows on the plot. CI renders a sample headless with `--once`. docs/viewers.md is the
       spec, and README.md ("The viewer") lists the columns each stage writes.
       [Detail](docs/roadmap/4.4-analysis-viewer.md).
 

@@ -4,6 +4,29 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-15: no arrowhead is too small to see (ROADMAP 4.4, 4.7)
+
+Not a framework change; the two viewers only, in `ArrowPart.place`
+(`analysis/viewer_shared.py`). No head is shorter than 3 points, where the shortest was 1
+point times the zoom (docs/viewers.md, "The arrows"). Zoomed in 3 times or more the two
+rules draw the same picture. At the view the window sets and zoomed out, the heads of
+short arrows are larger, and larger heads take longer to fill. Measured on 200,000 of the
+store's squish cancels, the plot's cap, 64 in 100 of them at a forward speed of 4 or
+less. The code before and the code now were launched in turn, twice, on matplotlib 3.11.2
+in one colour, as the database viewer draws, and on 3.9.4 with a colour for each arrow,
+as the viewer does (the fastest of 5 redraws each):
+
+- At the view the window sets: 660 against 624 ms and 1,350 against 1,260 ms on 3.11.2;
+  828 against 765 ms and 852 against 858 ms on 3.9.4. That is 6 to 8% longer in three
+  pairs of the four.
+- Zoomed out 4 times: 564 against 489 ms and 566 against 489 ms on 3.11.2, about 15%
+  longer; 333 against 340 ms and 518 against 377 ms on 3.9.4.
+
+The pairs differ from each other by more than the change: other programs were running.
+Placing the shafts and the heads takes what it took: 19.0 to 20.2 ms against 19.9 to
+20.5 ms before, for 200,000 arrows (the fastest of 40, four pairs). Tier D, which times
+the viewer as it follows two runs, was not run.
+
 ## 2026-12-14: the ending's snake move, at a weight of 1 in the committed config (ROADMAP 4.53)
 
 Not a framework change. The ending has a new move, `SNAKE` (`moves.snake`): on the final
