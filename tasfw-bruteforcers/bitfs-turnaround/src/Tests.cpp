@@ -2357,6 +2357,13 @@ TEST_CASE("export-pushes: a push that takes Mario against the track platform mak
 	stage.startFrame = SouthwestCrossing;
 	stage.args.erase("initialFrame"); // as in the export-solution case
 	stage.args["targetQuadrant"] = 4;
+	// This case's three searches are made without the snake move, whatever the config's
+	// weight for it (ROADMAP 4.53). The last check below needs a squish cancel that touches
+	// the wall under the search's own push and not on Mario's own frames, among the ten its
+	// search finds first, and which ten those are follows from the moves' weights. With the
+	// snake at 1, as the committed config has it since 2026-12-14, all ten of the third run's
+	// touched the wall on Mario's own frames, and the check found none.
+	stage.args["moves"]["snake"] = 0;
 	stage.scattershot["deterministic"] = true;
 	stage.scattershot["seed"] = 6;
 	stage.scattershot["maxShots"] = ExportShots;
@@ -3615,6 +3622,235 @@ TEST_CASE("sc-ending: the searched run off leaves at over 16 and is caught after
 		"the metric script's falls on %d departures differed from a search made again on %d",
 		cancels.size(), shots, double(slowestLeave), double(fastestLeave), moving, double(fastestSquish), stopped, sooner, modelFrames, modelDiffer, stickFrames, stickDiffer,
 		fallNextFrames, fallNextDiffer);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// The ending's search on the fourth example with its moves chosen for it from the last
+	// crossing on, and a state of that path as its solution. SnakeOnce plays the snake, and
+	// the state the move ends on is the solution. DownhillRun plays the run's own frame, the
+	// minimum downhill angle, and the state a number of frames after the crossing is the
+	// solution. SnakeThenRun plays the snake and then that frame, to the same number.
+	class SnakeOnce : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		void SelectMovementOptions() override { AddMovementOption(CustomMoves::SNAKE); }
+		bool IsSolution() override { return int64_t(GetCurrentFrame()) > SouthwestCrossing; }
+	};
+
+	class DownhillRun : public ReplayedEnding
+	{
+	public:
+		DownhillRun(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args, int64_t replayBefore, int frames)
+			: ReplayedEnding(scattershot, args, replayBefore), _frames(frames) {}
+
+		void SelectMovementOptions() override { AddMovementOption(CustomMoves::RUN_DOWNHILL_MIN); }
+		bool IsSolution() override { return int64_t(GetCurrentFrame()) == SouthwestCrossing + _frames; }
+
+	private:
+		int _frames;
+	};
+
+	class SnakeThenRun : public ReplayedEnding
+	{
+	public:
+		SnakeThenRun(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args, int64_t replayBefore, int frames)
+			: ReplayedEnding(scattershot, args, replayBefore), _frames(frames) {}
+
+		void SelectMovementOptions() override
+		{
+			AddMovementOption(int64_t(GetCurrentFrame()) == SouthwestCrossing ? CustomMoves::SNAKE : CustomMoves::RUN_DOWNHILL_MIN);
+		}
+		bool IsSolution() override { return int64_t(GetCurrentFrame()) >= SouthwestCrossing + _frames; }
+
+	private:
+		int _frames;
+	};
+
+	// Paths from the fourth example's last crossing, replayed frame by frame. After each
+	// frame: Mario's height above the lava, his speed, whether he walks, and whether the
+	// game slowed the walk for the slope, which it does where his facing is in the uphill
+	// half of the floor the frame began on (apply_slope_accel). And for each path, whether
+	// one more frame of its last stick is a lava boost: he has reached the lava.
+	class RunTrace : public TopLevelScript<Sm64Resource>
+	{
+	public:
+		struct Frame
+		{
+			float height = 0;
+			float speed = 0;
+			bool walking = false;
+			bool climbed = false;
+		};
+		class CustomScriptStatus
+		{
+		public:
+			float startHeight = 0;
+			float startSpeed = 0;
+			std::vector<std::vector<Frame>> paths; // one per diff
+			std::vector<bool> lavaNext;            // one per diff
+		};
+		CustomScriptStatus CustomStatus = CustomScriptStatus();
+
+		RunTrace(const std::vector<M64Diff>& diffs) : _diffs(diffs) {}
+
+		bool validation() override { return true; }
+		bool execution() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			LongLoad(SouthwestCrossing);
+			CustomStatus.startHeight = marioState->pos[1] - BitfsScEndingMetrics::LavaHeight;
+			CustomStatus.startSpeed = marioState->forwardVel;
+			for (const M64Diff& diff : _diffs)
+			{
+				std::vector<Frame> path;
+				bool lavaNext = false;
+				ExecuteAdhoc([&]()
+					{
+						Inputs last;
+						for (const auto& [frame, inputs] : diff.frames)
+						{
+							AdvanceFrameWrite(inputs);
+							const int floorDYaw = int16_t(marioState->floorAngle - marioState->faceAngle[1]);
+							path.push_back(Frame { marioState->pos[1] - BitfsScEndingMetrics::LavaHeight, marioState->forwardVel,
+								marioState->action == ACT_WALKING || marioState->action == ACT_FINISH_TURNING_AROUND,
+								floorDYaw <= -0x4000 || floorDYaw >= 0x4000 });
+							last = inputs;
+						}
+						AdvanceFrameWrite(last);
+						lavaNext = marioState->action == ACT_LAVA_BOOST;
+						return true;
+					});
+				CustomStatus.paths.push_back(path);
+				CustomStatus.lavaNext.push_back(lavaNext);
+			}
+			return true;
+		}
+		bool assertion() override { return true; }
+
+	private:
+		std::vector<M64Diff> _diffs;
+	};
+}
+
+// The snake (ROADMAP 4.53, 2026-12-14; the maintainer's word): a climb before the downhill
+// run, and the turn back onto it, as one move. The run to the squish edge is downhill along
+// the low edge and has to stay above the lava, so how long it can go on depends on how high
+// it begins. From the fourth example's last crossing Mario is 12.5 above the lava at 29.5 of
+// speed. The run's own frame, the minimum downhill angle, has eight frames from there:
+// after them it is 3.3 above the lava at 37.5, and on one more frame of the same stick the
+// lava burns him. The snake's frames are walks. On each frame of the climb the game slows
+// the walk for the slope, by 0.3 to 0.5, and the move ends on its first frame that faces
+// downhill again, which gains 1.3 to 1.4. A snake of eight frames ends 45 above the lava at
+// 27.8: 42 units higher than the plain run after as many frames, and 10 of speed slower.
+// That height is the room the snake is for. Sixteen frames after the crossing, a run that
+// began with a snake and went on at the minimum downhill angle is still 32 to 58 above the
+// lava. One thread, deterministic.
+TEST_CASE("sc-ending: the snake climbs, turns back onto the downhill run and leaves Mario higher above the lava")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+	M64 m64(SouthwestMovie(pipeline));
+	REQUIRE(m64.load());
+
+	const BitfsScEndingArgs args = SouthwestArgs();
+	const int plainFrames = 8;
+	const int longFrames = 16;
+	auto plain = RunSouthwestAs<DownhillRun>(resources[0], args, SouthwestCrossing, 1, 1, plainFrames);
+	REQUIRE(plain.size() == 1);
+	auto snakes = RunSouthwestAs<SnakeOnce>(resources[0], args, SouthwestCrossing, 3, 100000);
+	REQUIRE(!snakes.empty());
+	auto runs = RunSouthwestAs<SnakeThenRun>(resources[0], args, SouthwestCrossing, 3, 100000, longFrames);
+	REQUIRE(!runs.empty());
+
+	std::vector<M64Diff> diffs;
+	diffs.push_back(plain[0].m64Diff);
+	for (const auto& snake : snakes)
+		diffs.push_back(snake.m64Diff);
+	for (const auto& run : runs)
+		diffs.push_back(run.m64Diff);
+	auto trace = TopLevelScriptBuilder<RunTrace>::Build(m64).ImportResource(&resources[0]).Run(diffs);
+	REQUIRE(trace.paths.size() == diffs.size());
+
+	// The plain run: every frame a walk that faces downhill and gains speed, and no room
+	// for another.
+	const auto& plainPath = trace.paths[0];
+	REQUIRE(plainPath.size() == size_t(plainFrames));
+	{
+		float last = trace.startSpeed;
+		for (const auto& frame : plainPath)
+		{
+			CHECK(frame.walking);
+			CHECK(!frame.climbed);
+			CHECK(frame.speed > last);
+			last = frame.speed;
+		}
+	}
+	CHECK(trace.lavaNext[0]);
+
+	// The snakes. A frame that faces up the slope is slower than the frame before it, and a
+	// frame that faces down it is faster. Every snake has a frame of the first kind and ends
+	// on one of the second. After as many frames, the plain run is lower and faster.
+	size_t shortest = snakes.empty() ? 0 : 1000, longest = 0;
+	size_t gainFrames = 0;
+	float gain = 0.0f, gainHeight = 0.0f, gainSpeed = 0.0f;
+	for (size_t i = 0; i < snakes.size(); i++)
+	{
+		const auto& path = trace.paths[1 + i];
+		REQUIRE(path.size() >= 2);
+		shortest = std::min(shortest, path.size());
+		longest = std::max(longest, path.size());
+		int climbs = 0;
+		float last = trace.startSpeed;
+		for (const auto& frame : path)
+		{
+			CHECK(frame.walking);
+			CHECK(frame.climbed == (frame.speed < last));
+			climbs += frame.climbed ? 1 : 0;
+			last = frame.speed;
+		}
+		CHECK(climbs >= 1);
+		CHECK(!path.back().climbed);
+		if (path.size() > plainPath.size())
+			continue;
+		const auto& beside = plainPath[path.size() - 1];
+		CHECK(path.back().height > beside.height);
+		CHECK(path.back().speed < beside.speed);
+		if (path.back().height - beside.height > gain)
+		{
+			gain = path.back().height - beside.height;
+			gainFrames = path.size();
+			gainHeight = path.back().height;
+			gainSpeed = path.back().speed;
+		}
+	}
+	CHECK(gain > 20.0f);
+
+	// The room: a run that began with a snake is still on the top, above where the plain
+	// run ended, twice as many frames after the crossing.
+	float lowest = 1000.0f, highest = 0.0f;
+	for (size_t i = 0; i < runs.size(); i++)
+	{
+		const auto& path = trace.paths[1 + snakes.size() + i];
+		REQUIRE(path.size() >= size_t(longFrames));
+		for (const auto& frame : path)
+			CHECK(frame.walking);
+		CHECK(!path.back().climbed);
+		CHECK(path.back().height > plainPath.back().height);
+		lowest = std::min(lowest, path.back().height);
+		highest = std::max(highest, path.back().height);
+	}
+
+	char line[400];
+	std::snprintf(line, sizeof(line), "from %.1f above the lava at %.2f: the plain run is %.1f above it at %.2f after %d frames; %zu snakes of %zu to %zu frames, one of %zu ending %.1f above the lava at %.2f, %.1f higher than the plain run after as many; %zu runs that began with a snake are %.1f to %.1f above the lava after %d frames",
+		double(trace.startHeight), double(trace.startSpeed), double(plainPath.back().height), double(plainPath.back().speed), plainFrames,
+		snakes.size(), shortest, longest, gainFrames, double(gainHeight), double(gainSpeed), double(gain),
+		runs.size(), double(lowest), double(highest), longFrames);
 	MESSAGE(line);
 }
 

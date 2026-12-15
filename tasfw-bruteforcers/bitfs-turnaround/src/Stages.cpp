@@ -1184,7 +1184,7 @@ namespace
 		{
 			const json& moves = RequireObject(a, "moves", where);
 			const std::string movesWhere = where + ".moves";
-			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "fallToCatch", "leaveSlow", "diveSlide", "boost", "crouchSlide", "secondDive", "runOff" }, movesWhere);
+			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "fallToCatch", "leaveSlow", "diveSlide", "boost", "crouchSlide", "secondDive", "runOff", "snake" }, movesWhere);
 			args.weightDive = ArgNumber(moves, "dive", context.input, args.weightDive, movesWhere);
 			args.weightBrake = ArgNumber(moves, "brake", context.input, args.weightBrake, movesWhere);
 			args.weightWalkOff = ArgNumber(moves, "walkOff", context.input, args.weightWalkOff, movesWhere);
@@ -1204,6 +1204,7 @@ namespace
 			args.weightCrouchSlide = ArgNumber(moves, "crouchSlide", context.input, args.weightCrouchSlide, movesWhere);
 			args.weightSecondDive = ArgNumber(moves, "secondDive", context.input, args.weightSecondDive, movesWhere);
 			args.weightRunOff = ArgNumber(moves, "runOff", context.input, args.weightRunOff, movesWhere);
+			args.weightSnake = ArgNumber(moves, "snake", context.input, args.weightSnake, movesWhere);
 		}
 		if (args.probeFrames < 1 || args.probeWindow < 0)
 			ConfigError("\"probeFrames\" in " + where + " must be at least 1 and \"probeWindow\" at least 0");

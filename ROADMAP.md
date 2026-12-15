@@ -1493,6 +1493,52 @@ goals are (status as stated by the maintainer, 2026-09-08):
       byte, as `--export-row`'s; and README.md says how to get and start it.
       [Detail](docs/roadmap/4.52-db-viewer-release.md).
 
+- [ ] **4.53 The snake in the final run.** Raised 2026-12-14 by the maintainer. A snake
+      is a final run that first climbs the slope for some frames and then has the room to
+      run downhill for longer (the glossary). In the database it is the cause of the two
+      groups of squish cancels that lie beyond all the others: the one fall of four
+      frames, and 43 dive recover lineages whose rollout keeps the band. By the
+      maintainer's rule a cause of a new area is worth building (AGENTS.md, "What this
+      project is"), so the ending has a move for it since that day: `SNAKE`, a climb of
+      one to six frames and the turn back onto the downhill run, behind `moves.snake`,
+      with a case in `bitfs-turn --test`. Measured in 48 local runs. At a weight of 1 a
+      run takes no longer and finds about as many lineages, and the committed config has
+      that weight (the maintainer, 2026-12-14, after the runs). At the tilt 0.6982 the
+      runs with the move reach one kind of squish cancel just beyond the database, a run
+      off after a long climb, by small steps. No run found a second fall of four frames.
+      The dive recovers that keep the band came back with `landingBand` on, with the
+      move or without. At a weight of 4 a run finds fewer.
+      *Open:* the maintainer's: runs with `landingBand` on. No run with the move is
+      published. The move's numbers are not tuned. One `--test` case searches without
+      the move (4.54). Not followed up: the 15 hand-overs of the row's run with the most
+      tilt across the squish edge, run alone, find several times what all 100 find. Not
+      measured: which oscillation settings give hand-overs with the frames to spare that
+      both groups came from.
+      *Done when:* a published run with the move on has been judged against the
+      database by the test for new areas.
+      [Detail](docs/roadmap/4.53-snake-in-the-final-run.md).
+
+- [ ] **4.54 A test case that depends on which squish cancels its search finds
+      first.** Found 2026-12-14. The `bitfs-turn --test` case "export-pushes: a push
+      that takes Mario against the track platform makes the squish cancel one that
+      touched it" searches three times with the committed config's ending stage. Its
+      last check needs a squish cancel that touches the wall under the search's own
+      push, and not on Mario's own frames, among the ten its third search finds first.
+      Which ten those are follows from the stage's settings. With `moves.snake` at 1 all
+      ten had touched the wall on Mario's own frames, and the check failed with nothing
+      broken. So the case writes `moves.snake` 0 into its stage since that day, and
+      finds what it found before. It can fail the same way when another setting of the
+      committed ending changes (AGENTS.md, "Known problems"). On 2026-12-09 the case was
+      changed for a like reason: a fixed number of shots had made it pass or fail by the
+      seed's luck.
+      *Left:* a check that does not depend on which squish cancels a search finds first.
+      One way, not tried: play a squish cancel of the first run again from its own
+      inputs with the wall in place, under the stage's metric script, so that the push
+      tested is the search's own.
+      *Done when:* the case passes with the committed config's weights as they are, the
+      snake's among them, and writes no weight into its stage.
+      [Detail](docs/roadmap/4.28-track-platform.md), "The push".
+
 ## Phase 5: toward a game- and console-agnostic framework
 
 Not scheduled. Listed so decisions in earlier phases do not paint us into a corner.

@@ -110,6 +110,13 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
                 {CustomMoves::RUN_DOWNHILL, state.boosted ? 0 : 2},
                 {CustomMoves::TURN_UPHILL, running && speed > 16.0f && approaching ? 1 : 0},
                 {CustomMoves::RUN_TO_EDGE, running && speed >= 27.0f && approaching ? 4 : 0},
+                // The snake: a climb before the downhill run, and the turn back onto it.
+                // It is offered anywhere on the run and at any speed. The turn to the edge
+                // above is offered from 27 of speed, and half the hand-overs at the highest
+                // tilts are slower. From those a climb of several frames came about only by
+                // chance, out of the one-frame moves (ROADMAP 4.53). A boosted run does not
+                // draw it, as it does not draw the minimum downhill angle the move ends on.
+                {CustomMoves::SNAKE, running && !state.boosted ? _args.weightSnake : 0},
                 {CustomMoves::DIVE, !state.boosted && running && diveSpeed && diveReaches ? 6 * _args.weightDive : 0},
                 // After a boost the dive recover to the edge is the second one, a move of
                 // its own: no turn is asked of it, and it aims further up the edge.
@@ -290,6 +297,8 @@ bool Scattershot_BitfsScEnding::ApplyMovement()
             return TurnUphill_1f();
         if (CheckMovementOptions(CustomMoves::RUN_TO_EDGE))
             return RunToEdge();
+        if (CheckMovementOptions(CustomMoves::SNAKE))
+            return Snake();
         if (CheckMovementOptions(CustomMoves::DIVE))
             return Dive();
         if (CheckMovementOptions(CustomMoves::SECOND_DIVE))
@@ -971,6 +980,7 @@ const char* Scattershot_BitfsScEnding::AppliedMove()
     {
         { CustomMoves::NO_SCRIPT, "NO_SCRIPT" }, { CustomMoves::RUN_RANDOM, "RUN_RANDOM" }, { CustomMoves::RUN_DOWNHILL_MIN, "RUN_DOWNHILL_MIN" },
         { CustomMoves::RUN_DOWNHILL, "RUN_DOWNHILL" }, { CustomMoves::TURN_UPHILL, "TURN_UPHILL" }, { CustomMoves::RUN_TO_EDGE, "RUN_TO_EDGE" },
+        { CustomMoves::SNAKE, "SNAKE" },
         { CustomMoves::DIVE, "DIVE" }, { CustomMoves::ROLLOUT, "ROLLOUT" }, { CustomMoves::LANDING, "LANDING" },
         { CustomMoves::SECOND_DIVE, "SECOND_DIVE" }, { CustomMoves::BOOST_DIVE, "BOOST_DIVE" }, { CustomMoves::DIVE_SLIDE, "DIVE_SLIDE" },
         { CustomMoves::SLIDE, "SLIDE" }, { CustomMoves::CROUCH_SLIDE, "CROUCH_SLIDE" }, { CustomMoves::HOLD_BACK, "HOLD_BACK" },
@@ -1414,6 +1424,66 @@ bool Scattershot_BitfsScEnding::RunToEdge()
             return false;
     }
     return true;
+}
+
+bool Scattershot_BitfsScEnding::Snake()
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    if (marioState->action != ACT_FINISH_TURNING_AROUND && marioState->action != ACT_WALKING)
+        return false;
+
+    // The climb's heading: the minimum downhill angle on the target corner's side, turned
+    // away from the downhill by a drawn angle, from one frame's turn to a quarter turn, which
+    // is straight up the slope. Both are the slope's as the move begins. The pyramid goes on
+    // tilting under the climb, and its downhill turns about 270 a frame the same way, so a
+    // climb at a small angle runs level again after a few frames.
+    auto status = Test<GetMinimumDownhillWalkingAngle>(_roughTargetAngle, marioState->faceAngle[1]);
+    if (!status.asserted)
+        return false;
+    const int uphillSide = status.angleFacing > status.floorAngle ? 1 : -1;
+    const int16_t climbYaw = int16_t(status.angleFacing + uphillSide * (2048 + int(GetTempRng() % 14337)));
+    const int frames = 1 + int(GetTempRng() % 6);
+
+    // The climb: the stick held at that heading, the facing turning 2048 a frame toward it.
+    // The stick is kept within a quarter turn of the facing, since the game takes one at 100
+    // degrees from it for a turnaround. The hold ends early where no stick near the heading
+    // leaves both of the pyramid's leads a full step long (StepInputs keeps no other frame).
+    // That is where Mario comes level with the equilibrium point on the axis he climbs along.
+    bool climbed = false;
+    for (int i = 0; i < frames; i++)
+    {
+        const int turn = std::clamp(int(int16_t(climbYaw - marioState->faceAngle[1])), -16384, 16384);
+        if (!StepFrame(int16_t(marioState->faceAngle[1] + turn), 32))
+            break;
+        if (marioState->action != ACT_FINISH_TURNING_AROUND && marioState->action != ACT_WALKING)
+            return false;
+        climbed |= ClimbedOnFrame(marioState);
+    }
+    // A hold that never faced up the slope was no climb: the facing began too far round on
+    // the downhill side to reach the uphill half in the frames drawn.
+    if (!climbed)
+        return false;
+
+    // The turn back down: the minimum downhill angle, the run's own frame, until the facing
+    // is in the downhill half again. That is as many frames as the climb turned up, and one
+    // or two more where the downhill has turned on meanwhile.
+    for (int i = 0; i < 10; i++)
+    {
+        if (!RunDownhill_1f())
+            return false;
+        if (!ClimbedOnFrame(marioState))
+            return true;
+    }
+    return false;
+}
+
+bool Scattershot_BitfsScEnding::ClimbedOnFrame(const MarioState* marioState)
+{
+    // The game's own test (apply_slope_accel): a walk gains the slope's acceleration where
+    // the floor's downhill angle, read as Mario's update began, is within a quarter turn of
+    // the facing he turned to on that frame, and loses it everywhere else.
+    const int floorDYaw = int16_t(marioState->floorAngle - marioState->faceAngle[1]);
+    return floorDYaw <= -0x4000 || floorDYaw >= 0x4000;
 }
 
 bool Scattershot_BitfsScEnding::Dive(DiveKind kind)
