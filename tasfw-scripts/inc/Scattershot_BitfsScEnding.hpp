@@ -130,6 +130,7 @@ public:
     double weightCrouchSlide = 1; // the crouch slide (the maintainer, 2026-11-30): Z on the boosted run, on the landing stop's first frame or on any frame after it; a slide like the dive's, which slows up the slope by itself and carries Mario off the squish edge (ROADMAP 4.33)
     double weightSecondDive = 1;  // the second dive recover (the maintainer, 2026-12-01): after a boost, on its landing stop's first frame or after frames of the boosted run, another dive recover with the pause buffer, this one to the landing zone at the squish edge and aimed further up the edge, where the edge will stand in the catch's window later on (ROADMAP 4.33)
     double weightRunOff = 1;      // the searched run off along the edge (the maintainer, 2026-12-01): from a run near the squish edge, up to two frames of the stick held back and then a full stick up the edge held until Mario leaves, each tried in the game, and one of the leaves at over 16 of speed whose fall has a catch ahead is kept (ROADMAP 4.34)
+    double weightSnake = 0;       // the snake (the movement and its name are the maintainer's, 2026-12-14): on the run, a climb up the slope for a few frames and the turn back onto the downhill run, as one move. The climb gains height above the lava, so the downhill run after it is longer and Mario is faster where the approach begins. Off unless a config asks for it. At 1, runs from hand-overs at tilts of 0.6982 and 0.7132 took no longer and found as many squish cancels as without it, and about three times as many of their lineages had a climb of three frames or more; at 4 the runs at 0.7132 found fewer than half (ROADMAP 4.53)
 
     // The dive recover's steering in the air (the maintainer, 2026-10-21): each frame, the
     // sticks whose flight, held to its end, lands in reach of the squish edge are the
@@ -1055,6 +1056,7 @@ public:
         RUN_DOWNHILL,     // the same with a deviation
         TURN_UPHILL,      // toward uphill by up to 2048
         RUN_TO_EDGE,      // a full stick toward the squish edge, veering up to 40 degrees away from the run's edge, held one to six frames: the brake's way to the edge. From the boost's landing stop on its first frame it is the run at the landing's speed
+        SNAKE,            // the snake's climb and the turn back down (ROADMAP 4.53): a full stick at a heading drawn between the minimum downhill angle and straight up the slope, held one to six frames, the facing turning 2048 a frame toward it; then the minimum downhill angle until the facing is in the downhill half again. It ends on the downhill run, higher above the lava than it began; up to sixteen frames
         DIVE,             // the dive recover's first move: the turn to the aim, drawn across the catch's window, and the dive straight ahead at 29 speed or more once the edge is in reach, with the pause buffer (four frames); it ends on the dive's slide, and is taken only where the air model lands a rollout after it in reach, in the band for the share of dives that ask it
         ROLLOUT,          // the dive recover's second move: B on the slide for the rollout and its first frame, steered by the air model
         LANDING,          // the dive recover's third move: the rest of the rollout's flight, steered by the air model to a landing stop in its zone inside the squish edge, within the band wherever a flight keeps it
@@ -1470,6 +1472,30 @@ private:
     bool TurnUphill_1f();
     bool RunRandom();
     bool RunToEdge();
+    // The snake (the maintainer's name for the movement, 2026-12-14; ROADMAP 4.53): a climb
+    // before the downhill run. The run to the squish edge is downhill along the low edge, and
+    // it has to stay above the lava, so how long Mario can run downhill depends on how high he
+    // begins. A few frames up the slope first gain that height. The downhill run after them is
+    // longer, and Mario is faster where the approach begins. Each frame of the climb is a frame
+    // of tilt across the squish edge, which the ending has next to none of to spare, so the
+    // climb pays only where the speed makes a later step shorter: a fall of four frames in
+    // place of five, or a dive recover's rollout that stays in the band.
+    //
+    // The move plays the climb and the turn back down, as one move: a walk turns 2048 a
+    // frame, so both are several frames of the same stick, which one-frame draws seldom string
+    // together. The climb is a full stick held for one to six frames. Its heading is drawn
+    // between the minimum downhill angle on the target corner's side and straight up the
+    // slope, at least one frame's turn past the first. The hold ends early where no stick
+    // near the heading leaves both of the pyramid's leads a full step long: the stage keeps
+    // no other frame (StepInputs). Then the stick is the minimum downhill angle until the
+    // game counts the facing as downhill again (ClimbedOnFrame), ten frames at the most.
+    // False, the frames reverted, when no frame of the hold climbed (its first frame has no
+    // such stick, or the facing began too far round on the downhill side to reach the uphill
+    // half), when Mario stops walking, or when the turn back does not end.
+    bool Snake();
+    // Whether the frame just played was a frame of climbing: the game slowed the walk for the
+    // slope, since the facing was in the uphill half of the floor it began the frame on.
+    static bool ClimbedOnFrame(const MarioState* marioState);
     // The dive recover (the maintainer's BitFsScApproach_AttemptDr logic, 2026-10-11), as
     // three moves, so that the CSV has a row on the slide, one in the rollout and one at the
     // landing stop (the maintainer, 2026-10-13: while the recover was one move, the viewer

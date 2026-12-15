@@ -1493,6 +1493,32 @@ goals are (status as stated by the maintainer, 2026-09-08):
       byte, as `--export-row`'s; and README.md says how to get and start it.
       [Detail](docs/roadmap/4.52-db-viewer-release.md).
 
+- [ ] **4.53 The snake in the final run.** Raised 2026-12-14 by the maintainer. A snake
+      is a final run that first climbs the slope for some frames and then has the room to
+      run downhill for longer (the glossary). In the database it is the cause of the two
+      groups of squish cancels that lie beyond all the others: the one fall of four
+      frames, and 43 dive recover lineages whose rollout keeps the band. By the
+      maintainer's rule a cause of a new area is worth building (AGENTS.md, "What this
+      project is"), so the ending has a move for it since that day: `SNAKE`, a climb of
+      one to six frames and the turn back onto the downhill run, behind `moves.snake`,
+      with a case in `bitfs-turn --test`. Measured in 48 local runs. At a weight of 1 a
+      run takes no longer and finds about as many lineages, and the committed config has
+      that weight (the maintainer, 2026-12-14, after the runs). At the tilt 0.6982 the
+      runs with the move reach one kind of squish cancel just beyond the database, a run
+      off after a long climb, by small steps. No run found a second fall of four frames.
+      The dive recovers that keep the band came back with `landingBand` on, with the
+      move or without. At a weight of 4 a run finds fewer.
+      *Open:* the maintainer's: runs with `landingBand` on. No run with the move is
+      published. The move's numbers are not tuned. One `--test` case, on a push against
+      the track platform, searches without the move until its last check no longer
+      depends on which ten squish cancels its search finds first. Not followed up: the
+      15 hand-overs of the row's run with the most tilt across the squish edge, run
+      alone, find several times what all 100 find. Not measured: which oscillation
+      settings give hand-overs with the frames to spare that both groups came from.
+      *Done when:* a published run with the move on has been judged against the
+      database by the test for new areas, and that case's check is built.
+      [Detail](docs/roadmap/4.53-snake-in-the-final-run.md).
+
 ## Phase 5: toward a game- and console-agnostic framework
 
 Not scheduled. Listed so decisions in earlier phases do not paint us into a corner.

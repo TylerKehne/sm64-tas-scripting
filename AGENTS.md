@@ -20,7 +20,18 @@ presses A on its way to the level, and nothing after the BitFS entry may (the ma
 range of states a squish cancel is possible from, not to optimize for any one kind of
 solution (the maintainer, 2026-11-23). A setting is judged by the kinds of squish cancel a
 run reaches, not by its count alone: the ending's filter on the dive recover is off for
-that reason, although a run finds more squish cancels with it on (ROADMAP 4.11). The
+that reason, although a run finds more squish cancels with it on (ROADMAP 4.11).
+
+The mission is coverage: to cover as much of the space of squish cancels as we can (the
+maintainer, 2026-12-14, as a rule for this brute forcer in general). Coverage means,
+first, squish cancels in areas of the state space that none has reached yet. Squish
+cancels that lie between ones we have count too, but less. A move that is the cause of
+reaching a new area is always worth building, however small the area, and even when a
+run with that move weighted up finds fewer squish cancels. Runs need not cover the same
+ground: the solutions database keeps every published run, so move weights can differ
+from run to run. So a move is never advised against because what it reaches is small,
+rare or comes from few hand-overs. The question to answer is whether the move is the
+cause of states the other moves do not reach (ROADMAP 4.53 has a worked example). The
 framework is intended to become game- and console-agnostic later.
 
 ## Who it is for
@@ -552,7 +563,7 @@ the same procedure by hand at the end of every change.
   each unless told to ignore access violations; run with `"saveMode": "full"` when
   debugging, and expect test harnesses that install their own `SIGSEGV` handler to need
   the re-arming `LibSm64` already does (docs/libsm64.md, "Linux").
-- `bitfs-turn --test` has failing checks in one of its 37 cases on the committed
+- `bitfs-turn --test` has failing checks in one of its 38 cases on the committed
   config. That is known, and a change is judged by whether it adds to it. The case
   is "the first oscillation comes from the fixer's hand-over in every corner". It asks
   each corner for 200 first-oscillation solutions within 2,000 shots, and has failed
@@ -571,10 +582,14 @@ the same procedure by hand at the end of every change.
   the cases must not share a temp folder: they write their pass files into one folder
   under the temp directory, and each then reads the other's. A copy started with its
   own `TMP` and `TEMP` runs beside another. ROADMAP 4.20 has what is known.
-  The other 36 cases pass (2026-12-09; `-tce="*hand-over in every corner*"` leaves the
-  every-corner case out). They took 26.4 minutes with nothing else running. On
-  2026-12-07 they took 19.5 minutes before that day's moves for the first oscillation
-  and 32.5 with them, the second measured beside other runs. Three of them failed
+  The other 37 cases pass (2026-12-14; `-tce="*hand-over in every corner*"` leaves the
+  every-corner case out). They took 47.0 minutes that day, beside three ending runs
+  that used every thread. That run was made while the config had `moves.snake` at 0.
+  With it at 1, as committed later that day, the five cases that read the config's
+  ending stage were run again, and pass. The 36 cases of 2026-12-09 took 26.4 minutes
+  with nothing else running. On 2026-12-07 the cases took 19.5 minutes before that
+  day's moves for the first oscillation and 32.5 with them, the second measured
+  beside other runs. Three of them failed
   until 2026-12-07 (ROADMAP 4.43). The refusals case named a frame of the
   pyramid movie. The regime case showed a fault in the fixer's landing search, which
   is fixed. The five hand-overs case asked for 100 first oscillations within 4,000
@@ -607,7 +622,9 @@ the same procedure by hand at the end of every change.
   nothing, however it is steered. Before building a move for a new kind of squish
   cancel, work out how many frames it takes and compare that with the kinds that
   exist. `scripts/ending_coverage.py` prints the frames to spare of a run's solutions
-  (ROADMAP 4.27).
+  (ROADMAP 4.27). A climb before the downhill run, a snake, is such a move: after a
+  fast one every run off was caught a frame late, and it gave new squish cancels only
+  where its speed made a later step shorter (ROADMAP 4.53).
 - A rule that refuses a fall for lack of tilt has to allow for the hover frames the
   fall can still have. The ending's rule (`FallInTime`) allows three. A form of it
   that allowed none would have refused 23 of one run's 60 dive recover squish
@@ -682,6 +699,19 @@ the same procedure by hand at the end of every change.
   +z edge, because the stage's own brakes seldom leave that soon. Before advising
   against a move, measure how often the search reaches the thing through the moves it
   has, not only whether those moves can reach it (ROADMAP 4.27).
+- A run with the snake move on (`moves.snake`, 1 in the committed config since
+  2026-12-14) that finds no second fall of four frames, and nothing far beyond the
+  database, is the expected result, not a broken move. None of 32 local runs with the
+  move found either (2026-12-14). What the move brings is lineages with a climb. Where
+  the hand-overs have the frames for one, at a tilt of 0.6982, three times as many
+  lineages have a climb of three frames or more.
+  There the runs with the move reach one kind of squish cancel just beyond the
+  database: a run off after a climb of six frames or more. At a middle tilt, 0.6682,
+  a climb seldom ends in a squish cancel at all: in 64 lineages of 1,856. Keep the
+  weight at 1. At 4 a run finds fewer: less than half the squish cancels at a tilt of
+  0.7132, and a fifth fewer lineages at 0.6682. The dive recovers that keep the band
+  do not come from the move. They come from a hand-over that is fast and high above
+  the lava, and far more often with `landingBand` on (ROADMAP 4.53).
 - The boost finds no squish cancel on the committed setup and is off in the committed
   config (`moves.boost` 0). That is known, not a broken move. Turned on, a run of
   250,000 shots has about a third as many lineages: 31, 41 and 46 against 91, 86 and
@@ -836,6 +866,17 @@ the same procedure by hand at the end of every change.
   `bitfs-turn --test` puts the platform beside the squish, where the bully's pushes
   land Mario. Its squish cancels then say he touched it: under the search's own push,
   or under another push the row lists.
+- A change to the ending stage's settings in the committed config changes the searches
+  of three `--test` cases, and one of them can then fail with nothing broken. The
+  three take the config's ending stage as it is, its `moves` among the rest, and
+  search from the fourth example's last crossing with one seed: `export-solution` and
+  two of the `export-pushes` cases. The last of them needs a squish cancel that
+  touches a wall under the search's own push, and not on Mario's own frames, among
+  the ten its search finds first. With `moves.snake` at 1 all ten had touched the wall
+  on Mario's own frames, so that case makes its searches without the snake move
+  (2026-12-14). After a change to the committed ending's settings, run
+  `bitfs-turn --test -tc="export-*"`: five cases, two minutes (ROADMAP 4.28, "The
+  push"; ROADMAP 4.53).
 - A first oscillation that finds nothing ("no solutions at target oscillation 1") has
   most likely run out of frames. The axis of the normal that the leg runs against steps
   toward flat on every frame until Mario is back past the equilibrium point on it, and
@@ -1430,6 +1471,22 @@ the same procedure by hand at the end of every change.
   ending's `LEAVE_ALONG` move, kept where the fall after it has a catch.
   `FALL_TO_CATCH` is the only move offered on such a departure, whichever move made it
   (ROADMAP 4.27).
+- **Snake**: a final run of the ending that climbs before it runs downhill (the
+  maintainer's word, 2026-12-14). From the hand-over Mario turns up the slope for some
+  frames, which gains him room above the lava. He then has the room to run at the
+  minimum downhill angle for longer, so he is faster when he leaves or dives. Each frame
+  of the climb is a frame of tilt, and the ending has none to spare. So a snake pays
+  only where its speed makes a later step shorter: a fall of four frames where the
+  others take five, or a dive recover's rollout that stays in the band. In the database
+  of 2026-12-14 the snake is the cause of both, and both are areas nothing else had
+  reached. So the ending has a move for it, `SNAKE`, the config's `moves.snake`: a
+  climb of one to six frames and the turn back onto the downhill run, as one move. It
+  is 1 in the committed config (the maintainer, 2026-12-14), and 0, off, in a config
+  without the line. Without it a climb of three frames or more comes about by chance
+  in 13 lineages of 1,000. At a weight of 1 a run takes no longer and finds about as
+  many squish cancels and lineages as without it. At 4 it finds fewer: less than half
+  the squish cancels at the highest tilts, and a fifth fewer lineages at a middle one
+  (ROADMAP 4.53).
 - **uscx / uscz**: the squish cancel off the x-aligned or the z-aligned edge of the pyramid's
   top, the edge running along that axis (the maintainer's naming, 2026-10-06); the edge's
   height above the lava is set by the other axis's tilt component. Both are served by
@@ -1500,7 +1557,13 @@ the same procedure by hand at the end of every change.
   band wherever a flight keeps it. The ending's `landingBand` setting, when on, refuses a
   dive where no flight does (the maintainer, 2026-11-22). It is off in the committed
   config (the maintainer, 2026-11-23): from hand-overs at a tilt of 0.665 no rollout keeps
-  the band, and the dive recover's squish cancels are wanted all the same.
+  the band, and the dive recover's squish cancels are wanted all the same. At a tilt of
+  0.6982 some rollouts do keep it: a dive at 30 of speed, headed nearly straight up the
+  slope, from a hand-over that is fast and high above the lava. Such a dive recover is
+  squished with up to 0.415 of tilt along the squish edge, where all the others but
+  one have 0.365 at most. Of ten runs with the setting on at that tilt, six found
+  them, each from one hand-over of the run's 20 or 100, and none found the usual dive
+  recovers (ROADMAP 4.53).
 - **Aim**: the point on the squish edge the run and the dive recover head for, where the
   edge will stand at a chosen height within the catch window.
 - **Steep side**: the side face under the squish edge with its normal's y above -0.5,

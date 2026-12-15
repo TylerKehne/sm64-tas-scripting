@@ -4,6 +4,56 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-14: the ending's snake move, at a weight of 1 in the committed config (ROADMAP 4.53)
+
+Not a framework change. The ending has a new move, `SNAKE` (`moves.snake`): on the final
+run Mario climbs the slope for one to six frames and turns back onto the downhill run, as
+one move. Its weight is 0 when absent. The committed config has it at 1 (the maintainer,
+2026-12-14, after the runs below), so a run of the committed config plays the move.
+
+At 0 the stage does exactly the work it did. A deterministic pair of ending runs shows
+it: 3,000 shots, 16 threads, the corner resource, the cost model off so that every count
+is exact (`resources.costModel` false), from the 20 hand-overs of a published run at the
+tilt 0.6982, with no `snake` key in the config. One run is the build before the move, the
+other the build with it.
+
+| build | squish cancels | blocks | scripts | frame advances | saves | loads |
+|---|---|---|---|---|---|---|
+| before the move | 35 | 112,952 | 953,217 | 21,094,628 | 3,391 | 1,221,719 |
+| with the move, weight 0 | 35 | 112,952 | 953,217 | 21,094,628 | 3,391 | 1,221,719 |
+
+The two solutions files are the same byte for byte. With the cost model on, as the
+pipeline runs, another such pair (3,000 shots from 100 hand-overs at the tilt 0.7132) had
+the same blocks, scripts and loads, 98,664, 993,275 and 1,309,896, and differed by 0.01%
+in frame advances and 0.1% in saves: there the resource decides its saves by measured
+time.
+
+With the weight at 1 and at 4: the ending alone, 500,000 shots, 16 threads, the corner
+resource, the cost model on, from the hand-overs of three published runs (20 at the tilt
+0.6982, 100 at 0.7132 and 100 at 0.6682). Three runs at each weight from the first two
+and one from the third, made three at a time, one of each weight together, so the times
+compare the weights and are not the time of a run alone. The mean of the three, and for
+0.6682 the one run:
+
+| hand-overs | snake | search | CPU time | frame advances | saves | loads | scripts | blocks | squish cancels of the runs |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.6982 | off | 540 s | 5,381 s | 660,090,152 | 70,911,786 | 97,188,539 | 27,833,115 | 1,918,270 | 13,002, 10,492, 10,237 |
+| 0.6982 | 1 | 533 s | 5,299 s | 656,545,860 | 71,411,947 | 95,567,718 | 26,735,698 | 1,940,543 | 9,031, 11,874, 14,815 |
+| 0.6982 | 4 | 530 s | 5,225 s | 647,496,138 | 71,407,230 | 92,323,164 | 24,247,728 | 1,879,698 | 10,878, 8,244, 11,310 |
+| 0.7132 | off | 427 s | 4,086 s | 579,536,540 | 63,352,101 | 82,885,904 | 26,556,226 | 1,365,646 | 388, 354, 172 |
+| 0.7132 | 1 | 427 s | 4,086 s | 574,706,707 | 64,002,694 | 80,701,194 | 25,049,076 | 1,374,211 | 354, 174, 586 |
+| 0.7132 | 4 | 418 s | 3,947 s | 567,071,909 | 64,403,020 | 76,637,205 | 22,366,775 | 1,259,956 | 34, 164, 205 |
+| 0.6682 | off | 667 s | 7,125 s | 810,500,080 | 68,510,497 | 155,214,022 | 31,141,693 | 3,288,793 | 72,476 |
+| 0.6682 | 1 | 652 s | 6,965 s | 789,705,640 | 69,969,997 | 150,802,081 | 29,301,228 | 3,090,265 | 60,257 |
+| 0.6682 | 4 | 636 s | 6,604 s | 768,457,370 | 66,129,055 | 142,797,315 | 26,860,748 | 2,848,038 | 73,941 |
+
+The move costs nothing in time: a run with it takes as long for the same shots, or up to
+5% less. That is the ground for the committed weight of 1. It plays fewer moves, 4 to 6% fewer scripts at a weight of 1 and 13 to 16% fewer
+at 4, since a snake is one move of up to sixteen frames and one that fails ends its
+pellet. Saves change by 4% at the most, either way, and loads are down 2 to 8%. What the
+runs found is in ROADMAP 4.53. The perf suite was not run: none of its tiers runs the
+ending.
+
 ## 2026-12-13: the database viewer's result has the pyramid on a frame offset (ROADMAP 4.7)
 
 Not a framework change. With the point given, the query the panel writes selects the six
