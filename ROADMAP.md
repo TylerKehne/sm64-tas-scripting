@@ -1509,15 +1509,35 @@ goals are (status as stated by the maintainer, 2026-09-08):
       The dive recovers that keep the band came back with `landingBand` on, with the
       move or without. At a weight of 4 a run finds fewer.
       *Open:* the maintainer's: runs with `landingBand` on. No run with the move is
-      published. The move's numbers are not tuned. One `--test` case, on a push against
-      the track platform, searches without the move until its last check no longer
-      depends on which ten squish cancels its search finds first. Not followed up: the
-      15 hand-overs of the row's run with the most tilt across the squish edge, run
-      alone, find several times what all 100 find. Not measured: which oscillation
-      settings give hand-overs with the frames to spare that both groups came from.
+      published. The move's numbers are not tuned. One `--test` case searches without
+      the move (4.54). Not followed up: the 15 hand-overs of the row's run with the most
+      tilt across the squish edge, run alone, find several times what all 100 find. Not
+      measured: which oscillation settings give hand-overs with the frames to spare that
+      both groups came from.
       *Done when:* a published run with the move on has been judged against the
-      database by the test for new areas, and that case's check is built.
+      database by the test for new areas.
       [Detail](docs/roadmap/4.53-snake-in-the-final-run.md).
+
+- [ ] **4.54 A test case that depends on which squish cancels its search finds
+      first.** Found 2026-12-14. The `bitfs-turn --test` case "export-pushes: a push
+      that takes Mario against the track platform makes the squish cancel one that
+      touched it" searches three times with the committed config's ending stage. Its
+      last check needs a squish cancel that touches the wall under the search's own
+      push, and not on Mario's own frames, among the ten its third search finds first.
+      Which ten those are follows from the stage's settings. With `moves.snake` at 1 all
+      ten had touched the wall on Mario's own frames, and the check failed with nothing
+      broken. So the case writes `moves.snake` 0 into its stage since that day, and
+      finds what it found before. It can fail the same way when another setting of the
+      committed ending changes (AGENTS.md, "Known problems"). On 2026-12-09 the case was
+      changed for a like reason: a fixed number of shots had made it pass or fail by the
+      seed's luck.
+      *Left:* a check that does not depend on which squish cancels a search finds first.
+      One way, not tried: play a squish cancel of the first run again from its own
+      inputs with the wall in place, under the stage's metric script, so that the push
+      tested is the search's own.
+      *Done when:* the case passes with the committed config's weights as they are, the
+      snake's among them, and writes no weight into its stage.
+      [Detail](docs/roadmap/4.28-track-platform.md), "The push".
 
 ## Phase 5: toward a game- and console-agnostic framework
 

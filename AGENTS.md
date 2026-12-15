@@ -875,8 +875,7 @@ the same procedure by hand at the end of every change.
   the ten its search finds first. With `moves.snake` at 1 all ten had touched the wall
   on Mario's own frames, so that case makes its searches without the snake move
   (2026-12-14). After a change to the committed ending's settings, run
-  `bitfs-turn --test -tc="export-*"`: five cases, two minutes (ROADMAP 4.28, "The
-  push"; ROADMAP 4.53).
+  `bitfs-turn --test -tc="export-*"`: five cases, two minutes (ROADMAP 4.54).
 - A first oscillation that finds nothing ("no solutions at target oscillation 1") has
   most likely run out of frames. The axis of the normal that the leg runs against steps
   toward flat on every frame until Mario is back past the equilibrium point on it, and
