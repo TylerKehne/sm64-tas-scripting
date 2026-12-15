@@ -2297,7 +2297,11 @@ ignored. Any other setting, such as the sweep's name, has a checkbox for each va
 the number of squish cancels whose run had it. With a setting filtered, the query joins
 each squish cancel to its run's config, `JOIN (SELECT run, config FROM runs) USING (run)`,
 and has the settings' conditions in its `WHERE`:
-`(config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68`. New mirror… gets the same
+`(config->>'$.sweepRun.tilt')::DOUBLE BETWEEN 0.66 AND 0.68`. Each filtered setting is
+then also a column of the result, after the store's columns, so the table shows the value
+each squish cancel's run was made with (the maintainer, 2026-12-15). The column has the
+setting's name in the panel; a query of your own writes that name in double quotes,
+`"sweepRun.tilt"`. New mirror… gets the same
 filter as a condition, `run IN (SELECT run FROM runs WHERE ...)`, since a mirror's filter
 has to be one. docs/viewers.md, "The filter panel and the query it writes", has the rest.
 

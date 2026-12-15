@@ -989,10 +989,13 @@ How a setting is filtered depends on its values (the maintainer, 2026-12-12):
 A squish cancel passes the filter on the settings when its run's config passes it. With a
 setting filtered, the query joins each squish cancel to its run's config, and the
 settings' conditions are in its `WHERE` with the others (the maintainer, 2026-12-12: a
-join reads more easily):
+join reads more easily). Each filtered setting is a column of the result as well (the
+maintainer, 2026-12-15):
 
 ```sql
-SELECT squish_cancels.*
+SELECT squish_cancels.*,
+       (config->>'$.sweepRun.tilt')::DOUBLE AS "sweepRun.tilt",
+       list_filter(CAST(config->'$.stages' AS JSON[]), lambda s: s->>'$.name' = 'dr-final')[1]->>'$.visualize.title' AS "dr-final: visualize.title"
 FROM squish_cancels
 JOIN (SELECT run, config FROM runs) USING (run)
 WHERE fSpd BETWEEN 2 AND 4
@@ -1002,10 +1005,34 @@ WHERE fSpd BETWEEN 2 AND 4
 
 Only the runs' `run` and `config` are joined. Besides `run`, the runs table has six
 columns with the same names as columns of `squish_cancels`, such as `deterministic`.
-Joined whole, it would make a filter on those names ambiguous ("What it costs"). `squish_cancels.*` keeps
-the result to the squish cancels' own 60 columns. The runs table has one row for each run,
-so the join keeps one row for each squish cancel. With no setting filtered, the query is
-`SELECT * FROM squish_cancels` and its `WHERE`, as before.
+Joined whole, it would make a filter on those names ambiguous ("What it costs").
+`squish_cancels.*` keeps the whole config out of the result. The result has the squish
+cancels' own 60 columns, then a column for each setting filtered. The runs table has one
+row for each run, so the join keeps one row for each squish cancel. With no setting
+filtered, the query is `SELECT * FROM squish_cancels` and its `WHERE`, as before.
+
+A filtered setting's column holds the value the squish cancel's run was made with (the
+maintainer, 2026-12-15). A filter can pass several values of a setting, as a min does.
+Without the column the result would not say which of them a row came from.
+
+- The columns come after the store's, and after the six of the pyramid on a frame offset
+  when the point is given. They are in the order their conditions have in the `WHERE`.
+- A column's name is the setting's name in the panel. The name has dots, and a stage's
+  has a colon and a space, so SQL writes it in double quotes:
+  `"dr-final: args.normalSpecs.minXzSum"`. A query of the reader's own names the column
+  the same way, quotes included.
+- Its value is the one the filter compares: a number, `true` or `false`, or text.
+- A setting with no filter is not a column. The panel lists dozens of settings, and the
+  table would be hard to read with all of them.
+- In a binned result each row is a bin. A bin has five columns: the four the plot draws
+  by, and `n`, how many rows are in it. So the settings' columns are not there. A click on
+  an arrow lists its bin's rows, and those have them.
+- The store has no column with a setting's name. If it ever has one, the store's column
+  keeps the name: the plot and the table read the query as a subquery, and there DuckDB
+  names the second column of a name `<name>_1`.
+
+The columns' names and place, and the rule that only a filtered setting is a column, are
+the agent's choices, not yet reviewed.
 
 `->>` reads a setting as text, and the cast makes it a number. A stage's setting first
 finds the stage by its name in the list (`list_filter`), then reads its keys. The text in
@@ -1888,6 +1915,27 @@ measured against these tables.
   columns, none twice. With no setting filtered, the query was the one written before. The
   window ran the joined query: 267,436 rows, binned, with the counts of the drive before
   the change.
+  The filtered settings' columns (2026-12-15) were checked by two scripts outside the
+  repository, on a copy of the test store with a second run added. The second run had the
+  first run's 199 rows moved 1,000 units in x, and a config that differs in six settings.
+  One script went through the viewer's own `StoreData` and `Queries`. With no setting
+  filtered, the query and its 60 columns were the ones written before. With a min on
+  `dr-final`'s `minXzSum`, the result had the 60 columns and then the setting's. Each row
+  had its own run's value, 0.63 or 0.71, and a min of 0.7 passed the second run's 199 rows
+  alone. Four settings were then filtered at once, a range, a box for text, checkboxes and
+  a setting outside the stages, with `fSpd >= 0` and the point given. The result had the
+  60 columns, the six of the pyramid on a frame offset, and the four settings in the
+  order of their conditions, with the second run's values on each of its 186 rows. The
+  conditions a mirror gets named no column and passed the same 186 rows. With the plot's
+  cap lowered to 50, the result was binned, the binning was read as a binning of the
+  panel's query, and a bin's rows had the settings' columns. So did an arrow's rows,
+  unbinned. The movies' rows were read from the query. A setting's column renamed to
+  `marioX` was `marioX_1` in a subquery, and `marioX` still read the store's column. The
+  other script drove the window, hidden. A filter set as the panel sets it wrote the
+  column into the box, and the box's query counted as the panel's own. After a Run, the
+  table's last heading was the setting's name, each run's rows showed their own value,
+  and the panel's "seen" for the setting was 0.63 to 0.71. Reset put the start query
+  back. All 43 checks passed. Not checked: the store on R2.
 - **The partition section** (2026-12-12) has no test in CI. It was checked by scripts
   outside the repository on a copy of the store on R2, with runs added in four other
   setups and with all three answers on the track platform: 2,157,123 squish cancels in 11
@@ -2157,3 +2205,4 @@ measured against these tables.
 | 2026-12-14 | The partition section has a Platform line above the corners, for the pyramid the squish cancels are on: X- for the pyramid at slot 83, X+ for the one at slot 84. It starts with X+ checked, the work in hand. The panel no longer lists `pyramid`, so its Setup group is gone. The agent's choices, not yet reviewed: the line's place, first, as the store's folders have the pyramid first; X+ checked at start; and the gap between it and the corners' X- and X+. |
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |
 | 2026-12-15 | No state is too small to see. The maintainer reported that a state with no speed showed only at the arrow length 0, and called a fix for a speed of exactly 0 alone silly: a slow state was as hard to see. The shortest head was 1 point long at the view the window sets, less than one pixel of ink. Now no head is shorter than 3 points, at any zoom; zoomed in more than 3 times the shortest head is 1 point times the zoom, as before. The 3 points are the agent's choice, not yet reviewed (ROADMAP 4.4). |
+| 2026-12-15 | The maintainer asked whether a filtered setting of the Run config can be a column of the result. It is one now: with a setting filtered, the database viewer's query selects the setting after the store's columns, so the table shows the value each squish cancel's run was made with. The agent's choices, not yet reviewed: the column has the setting's name in the panel, in double quotes; it comes last; and a setting with no filter is not a column. |

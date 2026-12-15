@@ -106,7 +106,9 @@ have a box for text they contain; any other has a checkbox for each value, with 
 cancels of the runs whose config has it (the maintainer, 2026-12-12). A squish cancel
 passes their filter when its run's config passes it: the query joins each squish cancel to
 its run's config, JOIN (SELECT run, config FROM runs) USING (run), and has the settings'
-conditions in its WHERE. A mirror's filter has to be a condition, so New mirror... is given
+conditions in its WHERE. Each filtered setting is a column of the result too, after the
+store's, with its name in the panel: the value the row's run was made with (the maintainer,
+2026-12-15). A mirror's filter has to be a condition, so New mirror... is given
 the same filter as run IN (SELECT run FROM runs WHERE ...). It writes the query into the
 box. The query can be edited, or written from scratch, and Run sends it; nothing is queried
 before. While the box holds a query of the reader's own, the panel says so, and Apply, beside
@@ -396,8 +398,9 @@ class StoreData:
     has a range. One whose last key CONFIG_SEARCHED names is in `searched`, which the panel
     shows as a box for text the value contains: its filter is {"contains": text}, with case
     ignored. Any other is categorical: a value's count is the squish cancels of the runs
-    whose config has it. The panel's query joins each squish cancel to its run's config and
-    filters on it (query). Everywhere else one condition holds the filters on all of them:
+    whose config has it. The panel's query joins each squish cancel to its run's config,
+    filters on it, and has each filtered setting as a column (query). Everywhere else one
+    condition holds the filters on all of them:
     the squish cancel's run is one of the runs whose config passes them, a query on the runs
     table (conditions).
 
@@ -736,17 +739,26 @@ class StoreData:
         2026-12-12: a join reads more easily than the condition of conditions()). Only the
         runs' run and config are joined, so that no column the runs table shares with
         squish_cancels, such as deterministic, is ambiguous in the WHERE, and squish_cancels.*
-        keeps the result to its own columns. The runs table has one row for each run, so the
+        keeps the whole config out of the result. The runs table has one row for each run, so the
         join keeps one row for each squish cancel. Over R2 it found the same rows as the
         condition, as fast (docs/viewers.md, "What it costs").
 
         With the point given, the result has the pyramid on a frame offset's six values as
         columns after the store's, at the frame offset and the point in force, whether or not
         a filter names them (the maintainer, 2026-12-13): normX, normY, normZ, floorHeight,
-        ceilHeight and ceilNormY, each as its macro (frame_sql)."""
+        ceilHeight and ceilNormY, each as its macro (frame_sql).
+
+        Each setting of the runs' configs that has a filter is a column of the result as
+        well, after those (the maintainer, 2026-12-15): the value the squish cancel's run was
+        made with. The column has the setting's name in the panel, "dr-final:
+        args.normalSpecs.minXzSum", and the value as the filter compares it (setting_sql). A
+        setting with no filter is no column: the panel lists dozens of them. If the store
+        ever has a column with a setting's name, the store's keeps the name: the plot and
+        the table read the query as a subquery, and there DuckDB names the second name_1."""
         settings = self.setting_conditions()
         conditions = self.squish_conditions() + settings
         values = [] if None in self.point() else [f",\n       {self.frame_sql(column)} AS {column}" for column in FRAME_COLUMNS]
+        values += [f",\n       {self.settings[column]} AS {quoted(column)}" for column in self.filter if column in self.settings]
         head = ("SELECT " + ("squish_cancels.*" if settings else "*") + "".join(values) + "\nFROM squish_cancels"
                 + ("\nJOIN (SELECT run, config FROM runs) USING (run)" if settings else ""))
         return head + ("\nWHERE " + "\n  AND ".join(conditions) if conditions else "")
