@@ -3119,7 +3119,9 @@ of a sweep's run.
   it keeps under `configs/`: without the comments, `//` and `/* */`, and without the keys
   that start with `_`, the stages' `_comment` text, which `bitfs-turn` ignores too. It
   is written as JSON with no spaces or line breaks, with Parquet's JSON type, so DuckDB
-  reads it as JSON. The committed config goes from 53,505 characters to 4,058. The file
+  reads it as JSON. The committed config went from 53,505 characters to 4,058 that day.
+  Since 2026-12-15 its comments are a short line each and it has no `_comment` key, and
+  it goes from 16,784 characters to 4,064. The file
   under `configs/` is unchanged, comments and all.
 - The runs published before the column get it from `merge` (`with_configs` in
   `sc_db.py`): when `merge` rewrites a run's row, it fills in the config from the run's

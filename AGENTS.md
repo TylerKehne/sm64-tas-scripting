@@ -442,6 +442,13 @@ its place with numbers, and "it is cleaner" is not a number.
   past the death.
 - Compiler workarounds exist (`using` directives in `ScattershotThread`, the named static in
   `Inputs.cpp`). Each is catalogued in docs/compilers.md; add yours there.
+- A comment in the committed config is one short line, on its setting's line (the
+  maintainer, 2026-12-15). It says what the setting is and the values it takes. The
+  limit is 100 characters, the number chosen when the comments were cut down that day.
+  A block's comment is on the line that opens it. Measurements, history and reasons do
+  not go into the config. They go where the setting is explained: README.md,
+  "Configuration", the item's file under `docs/roadmap/`, or the comment on the
+  setting's field in the stage's header (`BitfsScEndingArgs` for the ending's).
 
 ## TASing with the framework
 
