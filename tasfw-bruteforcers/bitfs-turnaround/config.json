@@ -3,10 +3,10 @@
 	"sweep": { // the whole pipeline once for each tilt and axis difference in a list (README.md, "Sweeps")
 		"enabled": false, // true: bitfs-turn makes the sweep, not the single run this file describes
 		"name": "tilt", // the sweep's folder is <outputDirectory>/sweeps/<name>-<start time, UTC>
-		"minWindow": 0.63,
-		"maxWindow": 0.63, // the tilt windows' floors, minWindow to maxWindow in steps of 0.02; a window is 0.02 wide
-		"spacing": 0.005, // also run the tilts this far apart inside each window; 0 or absent: the window target alone
-		"windows": { "dr": -0.02, "dr-final": 0 }, // the stages whose tilt settings follow a run's window, with their offsets
+		"minTilt": 0.63,
+		"maxTilt": 0.65, // the lowest and the highest tilt a run tests, both included; the same value twice for one tilt
+		"spacing": 0.005, // also test the tilts this far apart from each target tilt; 0 or absent: the target tilts alone
+		"windows": { "dr": -0.02, "dr-final": 0 }, // the stages whose tilt window follows a run's tilt, with their offsets
 		"minAxisDiff": 0.39,
 		"maxAxisDiff": 0.39, // the axis differences each tilt is run at, minAxisDiff to maxAxisDiff in steps of 0.02
 		"axisDiffs": { "dr-final": 0 }, // the stages whose minCrossingAxisDiff follows a run's difference, with their offsets

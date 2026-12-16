@@ -408,11 +408,12 @@ boundary as diffs only; the new stage's solution data starts out default.
 With the config's `sweep` enabled, `bitfs-turn` runs no stage itself. It makes a sweep:
 the whole pipeline once for each tilt in a list, and with a list of axis differences once
 for each difference at each tilt (README.md, "Sweeps"). `Sweep.cpp` works out the runs
-from the config (`PlanSweep`: the windows, each window's target tilt, the tilts a spacing
-apart from it, and the differences) and writes each run's config (`SweepRunConfig`: the
-sweep's config with the run's tilt window and difference in the named stages, both axes
-of the target normal moved by half for a tilt off the window target, and a `sweepRun`
-block that names the sweep and the run). `PlanSweep` also marks the runs the lava check
+from the config (`PlanSweep`: the target tilts from the block's `minTilt` to its
+`maxTilt`, the tilts a spacing apart from each, and the differences) and writes each
+run's config (`SweepRunConfig`: the sweep's config with the run's window, 0.02 of tilt
+around its tilt, and its difference in the named stages, both axes of the target normal
+moved by half for a tilt that is no target tilt, and a `sweepRun` block that names the
+sweep and the run). `PlanSweep` also marks the runs the lava check
 skips: from a run's tilt and difference it works out the height over the lava of the
 final oscillation's highest possible crossing (`BitfsDrMetrics::EquilibriumClearance`,
 game-free), before any run starts. The run's config names no output directory:

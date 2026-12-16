@@ -245,9 +245,10 @@ RUNS = [
     ("publishedBy", "string", "", "who published it", False),
     ("publishedAt", "string", "", "when, UTC", False),
     ("retracted", "bool", "", "whether it was withdrawn", True),
-    ("sweepRun", "string", "", "the run's name in its sweep: its number, its window's floor, the tilt it tested and, in a sweep over the axis "
-     "difference too, the difference it set, as 03-w0.63-t0.6432 or 03-w0.63-t0.6432-d0.39; empty for a run that is not a sweep's (a new column "
-     "goes at the end, as in the squish cancels' table)", False),
+    ("sweepRun", "string", "", "the run's name in its sweep: its number, the tilt it tested and, in a sweep over the axis difference too, "
+     "the difference it set, as 03-t0.6432 or 03-t0.6432-d0.39 (a sweep made before 2026-12-15 has the floor of the run's window after the "
+     "number, as 03-w0.63-t0.6432-d0.39); empty for a run that is not a sweep's (a new column goes at the end, as in the squish cancels' "
+     "table)", False),
     ("minCrossingAxisDiff", "float64", "", "the least difference between |nX| and |nZ| at a crossing, in the oscillation stage that made the "
      "hand-overs (the config's minCrossingAxisDiff of the ending's input stage; 0: none). The differences a crossing can have lie 0.02 apart, "
      "so the hand-overs have the first of them at or above it, or more. Empty for a run whose manifest does not have it: a run made by a "

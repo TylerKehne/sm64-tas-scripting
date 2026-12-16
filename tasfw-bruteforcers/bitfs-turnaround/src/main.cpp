@@ -672,11 +672,12 @@ namespace
 	void PrintSweepPlan(const PipelineConfig& pipeline, const std::vector<SweepRun>& runs)
 	{
 		const SweepConfig& sweep = *pipeline.sweep;
-		std::printf("sweep \"%s\"%s: %zu run(s) of the pipeline, a window of %.9g of tilt each, the windows' floors from %.9g to %.9g", sweep.name.c_str(),
+		std::printf("sweep \"%s\"%s: %zu run(s) of the pipeline, at the tilts from %.9g to %.9g that a run can test: the target tilts, %.9g apart", sweep.name.c_str(),
 			sweep.enabled ? "" : " (not enabled: bitfs-turn makes the single run of the stages above)", runs.size(),
-			SweepWindowWidth, sweep.minWindow, runs.empty() ? sweep.minWindow : runs.back().window);
+			sweep.minTilt, sweep.maxTilt, SweepWindowWidth);
 		if (sweep.spacing > 0)
-			std::printf("; in a window, the tilts %.9g apart from the window target, both axes of the target normal moved by half the difference for each", sweep.spacing);
+			std::printf(", and the tilts %.9g apart from each, both axes of the target normal moved by half the difference for those", sweep.spacing);
+		std::printf("; a stage's window is %.9g of tilt wide, around the run's tilt for an offset of 0", SweepWindowWidth);
 		if (!sweep.axisDiffs.empty())
 		{
 			// The differences a crossing can have, so that a reader can see which one a setting
@@ -697,9 +698,9 @@ namespace
 		{
 			std::printf("  %s: tilt %.9g", run.name.c_str(), run.tilt);
 			if (run.tilt == run.target)
-				std::printf(", the window target");
+				std::printf(", a target tilt");
 			else
-				std::printf(", the window target %.9g %+.9g", run.target, run.tilt - run.target);
+				std::printf(", the target tilt %.9g %+.9g", run.target, run.tilt - run.target);
 			std::printf("; target normal (%.9g, %.9g)", run.targetNx, run.targetNz);
 			for (const auto& [stage, floor] : SweepStageFloors(pipeline, run))
 			{
@@ -856,9 +857,8 @@ namespace
 				const bool done = status == "done";
 				ordered entry = ordered::object();
 				entry["run"] = run.name;
-				entry["window"] = run.window;
-				entry["windowTarget"] = run.target;
 				entry["tilt"] = run.tilt;
+				entry["targetTilt"] = run.target;
 				entry["targetNx"] = run.targetNx;
 				entry["targetNz"] = run.targetNz;
 				entry["floors"] = floors;
@@ -893,8 +893,8 @@ namespace
 			record["commit"] = BuildCommit.empty() ? ordered(nullptr) : ordered(std::string(BuildCommit));
 			record["targetNx"] = *pipeline.targetNx;
 			record["targetNz"] = *pipeline.targetNz;
-			record["minWindow"] = sweep.minWindow;
-			record["maxWindow"] = sweep.maxWindow;
+			record["minTilt"] = sweep.minTilt;
+			record["maxTilt"] = sweep.maxTilt;
 			record["spacing"] = sweep.spacing;
 			record["windows"] = windows;
 			record["minAxisDiff"] = diffRange ? ordered(sweep.minAxisDiff) : ordered(nullptr);

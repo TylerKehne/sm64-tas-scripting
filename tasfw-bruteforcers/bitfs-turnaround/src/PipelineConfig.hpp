@@ -51,22 +51,25 @@ struct StageConfig
 // "sweep" at the top level (README.md, "Sweeps"; the maintainer, 2026-12-08): one start of
 // bitfs-turn as many runs of the pipeline, a run for each tilt in a range, and for each
 // axis difference in a range when the block has one, everything else in the config the
-// same. A run has a window, 0.02 of tilt wide. The config's target normal reaches one tilt
-// in a window, the window target; the other tilts a window is tested at lie `spacing`
-// apart from it, and a run at one of them has both axes of its target normal moved by half
-// the difference, which leaves the axis differences a crossing can have where they were.
-// Sweep.hpp works the runs out; main.cpp makes them.
+// same. The range is minTilt to maxTilt, both ends included (the maintainer, 2026-12-15;
+// until then the two settings were the floors of windows 0.02 wide, "minWindow" and
+// "maxWindow"). The tilts in it that a run can test are the target tilts, which a crossing
+// can have under the config's target normal (its own tilt plus a multiple of 0.02), and
+// the tilts `spacing` apart from each. A run at a tilt that is no target tilt has both axes
+// of its target normal moved by half the difference, which leaves the axis differences a
+// crossing can have where they were. Sweep.hpp works the runs out; main.cpp makes them.
 struct SweepConfig
 {
 	bool enabled = false; // true: bitfs-turn runs the sweep; false: one run of the stages, as with no "sweep" at all
 	std::string name;     // the sweep's folder under <outputDirectory>/sweeps begins with it, and so does its name in the solutions database
-	double minWindow = 0; // the lowest window's floor
-	double maxWindow = 0; // the highest window's floor; the windows lie 0.02 apart from the lowest
-	double spacing = 0;   // the tilts tested in a window: the window target and every tilt this far apart from it inside the window; 0: the window target alone
+	double minTilt = 0;   // the lowest tilt a run may test
+	double maxTilt = 0;   // the highest; the same as minTilt for one tilt, which then has to be a tilt a run can test
+	double spacing = 0;   // the tilts tested: every target tilt and every tilt this far apart from it, up to halfway to the next target tilt; 0: the target tilts alone
 	// The stages whose tilt the sweep sets, in the config's order, each with its offset from
-	// the run's window floor. An oscillation stage at offset o gets "startXzSum" and
-	// "minXzSum" at the floor plus o and "maxExitXzSum" 0.02 above them; the fixer gets its
-	// "minXzSum" there. A stage that is not named keeps the tilt the config gives it.
+	// the floor of the run's window, which is 0.01 under the run's tilt. An oscillation stage
+	// at offset o gets "startXzSum" and "minXzSum" at the floor plus o and "maxExitXzSum" 0.02
+	// above them; the fixer gets its "minXzSum" there. A stage that is not named keeps the
+	// tilt the config gives it.
 	std::vector<std::pair<std::string, double>> windows;
 	// The axis differences each tilt is run at (optional, the three keys together): from
 	// minAxisDiff to maxAxisDiff, 0.02 apart. The oscillation stages named in axisDiffs, in
@@ -89,7 +92,7 @@ struct SweepConfig
 struct SweepRunLabel
 {
 	std::string sweep; // the sweep: its name and the time it started
-	std::string run;   // the run in it: its number, its window's floor, the tilt it tests and, in a sweep with a range of axis differences, its difference
+	std::string run;   // the run in it: its number, the tilt it tests and, in a sweep with a range of axis differences, its difference
 };
 
 struct PipelineConfig

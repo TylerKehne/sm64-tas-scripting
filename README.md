@@ -356,7 +356,7 @@ two.
 "sweep": {
 	"enabled": true,
 	"name": "tilt",
-	"minWindow": 0.61, "maxWindow": 0.67,
+	"minTilt": 0.61, "maxTilt": 0.69,
 	"spacing": 0.005,
 	"windows": { "dr": -0.02, "dr-final": 0 },
 	"minAxisDiff": 0.35, "maxAxisDiff": 0.39,
@@ -365,34 +365,47 @@ two.
 }
 ```
 
-That block makes 48 runs: four windows, with their floors at 0.61, 0.63, 0.65 and 0.67,
-four tilts in each, and at each tilt the axis differences 0.35, 0.37 and 0.39.
+That block makes 48 runs: the 16 tilts from 0.613 to 0.688, 0.005 apart, and at each
+tilt the axis differences 0.35, 0.37 and 0.39.
 
 What a run of a sweep changes is the tilt, and with a list of differences the axis
 difference. Everything else stays the config's:
 
-- A **window** is 0.02 of tilt wide. The sweep runs the windows whose floors go from
-  `minWindow` to `maxWindow` in steps of 0.02. In a run, each oscillation stage that the
-  block's `windows` names gets the run's window: `startXzSum` and `minXzSum` at the
-  window's floor plus the stage's offset, and `maxExitXzSum` 0.02 above that. With
-  `"windows": { "dr": -0.02, "dr-final": 0 }` and the window from 0.63, `dr-final` has
-  0.63 to 0.65 and `dr` 0.61 to 0.63. A fixer named there gets its `minXzSum` the same
-  way. A stage that is not named keeps its own settings in every run.
-- The **window target** is the one tilt in a window that a crossing can have under the
-  config's target normal. A crossing's tilt is the target normal's own tilt plus a multiple
-  of 0.02. The committed target has a tilt of 0.558174578, so the window from 0.63 holds
-  0.638174578.
+- The sweep's **tilts** are those from `minTilt` to `maxTilt`, both included, that a run
+  can test (the maintainer, 2026-12-15). A crossing's tilt is the target normal's own tilt
+  plus a multiple of 0.02. So under the config's target normal a crossing can have only
+  those tilts: the **target tilts**. The committed target has a tilt of 0.558174578, so
+  0.618174578, 0.638174578 and 0.658174578 are target tilts. Without a `spacing` the
+  sweep makes a run at each target tilt in the range.
 - With a `spacing` the sweep also runs the tilts that are a multiple of the spacing away
-  from the window target, as far as the window goes. A spacing of 0.005 gives 0.633,
-  0.638, 0.643 and 0.648 in the window from 0.63: four runs a window. Such a tilt needs
-  another target normal, so the run moves both of the config's `targetNx` and `targetNz`
-  by half the difference, away from 0 for a higher tilt (the maintainer, 2026-12-08). The
+  from a target tilt, up to halfway to the next target tilt. A spacing of 0.005 gives
+  0.633, 0.638, 0.643 and 0.648 for the target tilt 0.638: the tilt 0.005 below it, the
+  target tilt itself, and the tilts 0.005 and 0.01 above it. The last is halfway to the
+  next target tilt, 0.658: its run is made from 0.638 with the tilt raised, not from
+  0.658 with the tilt lowered. Such a tilt needs another target normal, so the run moves
+  both of the config's `targetNx` and `targetNz` by half the difference, away from 0 for
+  a higher tilt (the maintainer, 2026-12-08). The
   difference between the two axes stays as it is, and with it the axis differences a
-  crossing can have (next item), so a difference setting asks for the same crossings at
-  every tilt. A tilt that would be an end of its window is refused: a stage compares the
+  crossing can have (the item on axis differences below), so a difference setting asks
+  for the same crossings at every tilt. A stage with a target normal of its own in its
+  `args` is refused, since it would not follow the moved one.
+- **One tilt alone** is a range that holds that tilt and no other, such as 0.635 to 0.64
+  for 0.638174578. The tilt itself as both `minTilt` and `maxTilt` does the same, written
+  with its nine decimals. A range that holds no tilt a run can test is refused, and the
+  message names the nearest such tilt below it and above it: with a spacing of 0.005,
+  0.63 to 0.63 is refused with 0.628174578 and 0.633174578. So no run is made at a tilt
+  that was not asked for. `bitfs-turn --list` prints a range's tilts and runs nothing.
+- A run's **window** is 0.02 of tilt wide, with the run's tilt in its middle: from 0.01
+  under the tilt to 0.01 over it. It holds the run's tilt and no other tilt that a
+  crossing of the run can have. In a run, each oscillation stage that the block's
+  `windows` names gets the run's window: `startXzSum` and `minXzSum` at the window's
+  floor plus the stage's offset, and `maxExitXzSum` 0.02 above that. With
+  `"windows": { "dr": -0.02, "dr-final": 0 }` and the tilt 0.638174578, `dr-final` has
+  0.628174578 to 0.648174578 and `dr` 0.608174578 to 0.628174578. A fixer named there
+  gets its `minXzSum` the same way. A stage that is not named keeps its own settings in
+  every run. An offset of 0.01, or of 0.01 plus a multiple of 0.02, is refused. It would
+  put an end of the stage's window on a tilt a crossing can have. A stage compares the
   tilt with the window's ends, and right at an end that comparison could go either way.
-  A stage with a target normal of its own in its `args` is refused too, since it would
-  not follow the moved one.
 - With `minAxisDiff`, `maxAxisDiff` and `axisDiffs` the sweep runs each tilt at several
   **axis differences**, from `minAxisDiff` to `maxAxisDiff` in steps of 0.02, the lowest
   first. A crossing's axis difference is how far apart |nX| and |nZ| are, and an
@@ -404,9 +417,9 @@ difference. Everything else stays the config's:
   |nZ| is the larger axis, and 0.011753744 plus a multiple of 0.02 where |nX| is. A
   setting asks for the first of these at or above it: 0.39 asks 0.408246256 of
   `dr-final`, whose crossings have |nZ| the larger. A setting that is one of these values
-  is refused, for the reason a tilt at a window's end is. The sweep does not touch a
-  stage's `oneCell`: with it off, as in the committed `dr-final`, a run's hand-overs have
-  the run's difference or a higher one.
+  is refused, for the reason an offset that puts a window's end on a tilt is. The sweep
+  does not touch a stage's `oneCell`: with it off, as in the committed `dr-final`, a
+  run's hand-overs have the run's difference or a higher one.
 - With `skipUnderLava` the sweep **skips the runs that cannot hand over above the lava**.
   A crossing happens near the equilibrium point of its normal: the spot where the pyramid
   would stop tilting if Mario stood there (the glossary in AGENTS.md). A stage's window
@@ -437,20 +450,20 @@ They print them for a sweep that is not enabled too, so the runs can be looked a
 the sweep is turned on:
 
 ```
-sweep "tilt" (not enabled: bitfs-turn makes the single run of the stages above): 4 run(s) of the pipeline, a window of 0.02 of tilt each, the windows' floors from 0.63 to 0.63; in a window, the tilts 0.005 apart from the window target, both axes of the target normal moved by half the difference for each; at each tilt, the axis differences 0.39 to 0.39, 0.02 apart (a crossing can have 0.0082 plus a multiple of 0.02 where |nZ| is the larger axis, 0.0118 plus one where |nX| is); a run is skipped where the equilibrium point of a stage's highest hand-over is more than 20 under the lava: 0 run(s) here
-  01-w0.63-t0.6332-d0.39: tilt 0.633174578, the window target 0.638174578 -0.005; target normal (-0.362464161, -0.190710417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.633174578, difference 0.391753744) 15.4 above the lava
-  02-w0.63-t0.6382-d0.39: tilt 0.638174578, the window target; target normal (-0.364964161, -0.193210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.638174578, difference 0.391753744) 13.1 above the lava
-  03-w0.63-t0.6432-d0.39: tilt 0.643174578, the window target 0.638174578 +0.005; target normal (-0.367464161, -0.195710417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.643174578, difference 0.391753744) 10.8 above the lava
-  04-w0.63-t0.6482-d0.39: tilt 0.648174578, the window target 0.638174578 +0.01; target normal (-0.369964161, -0.198210417); dr 0.61 to 0.63; dr-final 0.63 to 0.65; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.648174578, difference 0.391753744) 8.5 above the lava
+sweep "tilt" (not enabled: bitfs-turn makes the single run of the stages above): 4 run(s) of the pipeline, at the tilts from 0.63 to 0.65 that a run can test: the target tilts, 0.02 apart, and the tilts 0.005 apart from each, both axes of the target normal moved by half the difference for those; a stage's window is 0.02 of tilt wide, around the run's tilt for an offset of 0; at each tilt, the axis differences 0.39 to 0.39, 0.02 apart (a crossing can have 0.0082 plus a multiple of 0.02 where |nZ| is the larger axis, 0.0118 plus one where |nX| is); a run is skipped where the equilibrium point of a stage's highest hand-over is more than 20 under the lava: 0 run(s) here
+  01-t0.6332-d0.39: tilt 0.633174578, the target tilt 0.638174578 -0.005; target normal (-0.362464161, -0.190710417); dr 0.603174578 to 0.623174578; dr-final 0.623174578 to 0.643174578; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.633174578, difference 0.391753744) 15.4 above the lava
+  02-t0.6382-d0.39: tilt 0.638174578, a target tilt; target normal (-0.364964161, -0.193210417); dr 0.608174578 to 0.628174578; dr-final 0.628174578 to 0.648174578; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.638174578, difference 0.391753744) 13.1 above the lava
+  03-t0.6432-d0.39: tilt 0.643174578, the target tilt 0.638174578 +0.005; target normal (-0.367464161, -0.195710417); dr 0.613174578 to 0.633174578; dr-final 0.633174578 to 0.653174578; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.643174578, difference 0.391753744) 10.8 above the lava
+  04-t0.6482-d0.39: tilt 0.648174578, the target tilt 0.638174578 +0.01; target normal (-0.369964161, -0.198210417); dr 0.618174578 to 0.638174578; dr-final 0.638174578 to 0.658174578; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.648174578, difference 0.391753744) 8.5 above the lava
 ```
 
-That is the committed config's sweep. A run's name is its number, its window's floor and
-its tilt, and with a list of differences its difference. A run the lava check skips has
-`: skipped` at the end of its line, as in this line of a sweep over the windows from 0.58
-to 0.74:
+That is the committed config's sweep. A run's name is its number and its tilt, and with
+a list of differences its difference. A stage's two numbers are its window in that run.
+A run the lava check skips has `: skipped` at the end of its line, as in this line of a
+sweep over the tilts from 0.58 to 0.76:
 
 ```
-  25-w0.7-t0.7032-d0.39: tilt 0.703174578, the window target 0.718174578 -0.015; target normal (-0.357464161, -0.185710417); dr 0.68 to 0.7; dr-final 0.7 to 0.72; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.703174578, difference 0.391753744) 20.2 under the lava: skipped
+  25-t0.7032-d0.39: tilt 0.703174578, the target tilt 0.698174578 +0.005; target normal (-0.367464161, -0.195710417); dr 0.673174578 to 0.693174578; dr-final 0.693174578 to 0.713174578; dr-final axis difference 0.39; dr-final's highest hand-over (tilt 0.703174578, difference 0.391753744) 20.2 under the lava: skipped
 ```
 
 Each run is a process of its own: `bitfs-turn` starts itself again on a config written
@@ -459,8 +472,9 @@ hand, a run that crashes does not take the sweep with it, and a run that finds n
 does not stop the sweep. The sweep's files are in one folder,
 `<outputDirectory>/sweeps/<name>-<the time it started, UTC>/`:
 
-- `sweep.json`: the sweep's settings and a row for each run: its tilt, its window, its
-  target normal, each named stage's floor, its axis difference and each named stage's
+- `sweep.json`: the sweep's settings and a row for each run: its tilt, the target tilt
+  nearest to it (`targetTilt`), its target normal, each named stage's floor
+  (`floors`), its axis difference and each named stage's
   (`axisDiff`, `axisDiffs`), the highest hand-over of each stage the lava check measured
   (`highestHandOvers`: its tilt, its difference and its height above the lava), its
   status (`pending`, `running`, `done`, `stopped` by Ctrl+C, or `skipped` by the lava
@@ -489,25 +503,19 @@ column for each stage's solutions, whether the ending was published, the exit co
 the seconds. A `-` under a stage means the run did not get that far:
 
 ```
-sweep tilt-20261208-192723: 4 run(s) in 1189 s
+sweep e2e-20261216-011720: 2 run(s) in 502 s
   run                are-fix        dr  dr-final    ending  published  exit code  seconds
-  01-w0.63-t0.6332         1       179        73      8391         no          0      272
-  02-w0.63-t0.6382         1       168        38      6004         no          0      311
-  03-w0.63-t0.6432         1       202        64      7274         no          0      317
-  04-w0.63-t0.6482         1       217        18      3938         no          0      290
-4 of 4 run(s) came through every stage with solutions. ...
+  01-t0.6382-d0.39         1       184        30      5690          -          0      267
+  02-t0.6432-d0.39         1       204         1         0          -          1      235
+1 of 2 run(s) came through every stage with solutions. ...
 ```
 
-That table is from a local build, which publishes nothing, on a copy of the committed
-config with each ending cut to 30,000 shots (2026-12-08), before the sweep had its axis
-differences: the names have none. A run in which a stage finds nothing has `0` under
+That table is from a local build, on a copy of the committed config with a range of two
+tilts and each ending cut to 30,000 shots (2026-12-15). The copy had no `publish` line,
+so no run said whether it was published, and that column has `-`. With the line, a
+local build's runs have `no` there. A run in which a stage finds nothing has `0` under
 that stage, `-` under the stages after it and under `published`, and the exit code 1.
-This row is from a sweep over four windows made the same way, in which `dr-final` found
-nothing at the window from 0.65:
-
-```
-  03-w0.65-t0.6582         1       186         0         -          -          1      177
-```
+Run 02 is one: its ending found nothing.
 
 A run the lava check skipped has `-` under every stage, under `published` and under
 `seconds`, and `skipped` under `exit code`. The line under the table counts the skipped
@@ -663,26 +671,34 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   differences ("Sweeps"). `enabled` (required) chooses the mode: `true` runs the sweep,
   `false` the single run, and the block is checked either way. `name` is the start of the
   sweep's folder name, so it has no space and none of the characters a file name cannot
-  have. `minWindow` and `maxWindow` are the floors of the lowest and the highest tilt
-  window, 0.02 apart. `spacing` is how far apart the tilts within a window are, counted
-  from the window target; 0 or absent runs the window target alone. A run at a tilt other
-  than the window target moves both axes of the target normal by half the difference.
-  `windows` lists the stages whose tilt settings follow a run's window, each with its
-  offset from the window's floor: `dr-oscillations` stages and `are-fixer` stages, at
-  least one. `minAxisDiff` and `maxAxisDiff` are the lowest and the highest axis
-  difference, 0.02 apart, from 0 to under 1, and `axisDiffs` lists the stages whose
-  `minCrossingAxisDiff` follows a run's difference, each with its offset from it:
-  `dr-oscillations` stages, at least one. The three come together or not at all; without
-  them every run keeps the stages' own differences. `skipUnderLava`, optional, is the
-  number of units under the lava at which the lava check skips a run; without it every
-  run is made. A sweep needs the top level's `targetNx` and `targetNz`, and no `start`. A
-  block that still names `axis`, the setting that chose the one axis a run moved until
-  2026-12-08, is refused for an unknown key.
+  have. `minTilt` and `maxTilt` are the lowest and the highest tilt a run tests, both
+  included; the same value twice asks for that one tilt. The runs are made at the target
+  tilts in that range, which are the target normal's own tilt plus a multiple of 0.02.
+  `spacing` adds the tilts that far apart from each target tilt, up to halfway to the
+  next; 0 or absent runs the target tilts alone. A run at a tilt other than a target tilt
+  moves both axes of the target normal by half the difference. A range with no such tilt
+  in it is refused. `windows` lists the stages whose tilt settings follow a run's window,
+  which goes from 0.01 under the run's tilt to 0.01 over it, each with its offset from
+  the window's floor: `dr-oscillations` stages and `are-fixer` stages, at least one. An
+  offset of 0.01 plus a multiple of 0.02 is refused. `minAxisDiff` and `maxAxisDiff` are
+  the lowest and the highest axis difference, 0.02 apart, from 0 to under 1, and
+  `axisDiffs` lists the stages whose `minCrossingAxisDiff` follows a run's difference,
+  each with its offset from it: `dr-oscillations` stages, at least one. The three come
+  together or not at all; without them every run keeps the stages' own differences.
+  `skipUnderLava`, optional, is the number of units under the lava at which the lava
+  check skips a run; without it every run is made. A sweep needs the top level's
+  `targetNx` and `targetNz`, and no `start`. A block that still names `axis`, the setting
+  that chose the one axis a run moved until 2026-12-08, is refused for an unknown key. A
+  block that names `minWindow` or `maxWindow` is refused with what to write. Until
+  2026-12-15 those two were the floors of the lowest and the highest of a row of windows
+  0.02 wide. The tilts that `minWindow` w and `maxWindow` W gave are those of `minTilt` w
+  and `maxTilt` W + 0.02.
 - `sweepRun`: written by a sweep into each run's config, never by hand: `sweep` and
-  `run`, the names the run's manifests carry, and `window`, `tilt` and, in a sweep with
-  axis differences, `axisDiff` for the reader. A config has `sweepRun` or an enabled
-  `sweep`, not both. A config with `sweepRun` and no `outputDirectory` writes into the
-  folder the config file is in.
+  `run`, the names the run's manifests carry, and `tilt` and, in a sweep with axis
+  differences, `axisDiff` for the reader. A run's config written before 2026-12-15 also
+  has `window`, the floor of its window then, which is still allowed. A config has
+  `sweepRun` or an enabled `sweep`, not both. A config with `sweepRun` and no
+  `outputDirectory` writes into the folder the config file is in.
 - `visualizer`: the viewer's path (`analysis/visualizer.py`), which a stage's `visualize`
   needs ("The viewer"). `visualize` at the top level holds defaults for every stage's
   block, overridden key by key by the stage's own; it enables nothing on its own. The

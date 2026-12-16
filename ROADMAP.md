@@ -662,6 +662,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       under the lava is skipped (`skipUnderLava`): the tilt and the difference give the
       crossing's normal, and with it the height of its equilibrium point. That height is
       why `dr-final` found nothing from the tilt 0.653 up in the first official sweep.
+      Since 2026-12-15 the block names its range as tilts, `minTilt` to `maxTilt`, both
+      included, so a sweep can be one tilt alone, and a run's window is 0.01 to either
+      side of its tilt.
       *Open:* slot 83, the other pyramid, needs its own way in, and the stages other than
       `dr` still read slot 84 when this was written. For the sweep: the first one by an
       official build, started 2026-12-08, to be checked once it has ended (which runs
@@ -671,8 +674,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       seed, and the settings 4.12 left unmeasured: the moves' weights,
       `maxOscillations`, the rest's tilt, the speed rule); picking up a stopped sweep; a
       second try of a refused publish; the viewer's tabs in a long sweep; the squish
-      cancels by approach in its table. And whether the error pair within a cell changes
-      whether a squish cancel happens there.
+      cancels by approach in its table; what the window around the tilt changes for the
+      targeted crossing's aim and for a fixer named in `windows`, which was not measured.
+      And whether the error pair within a cell changes whether a squish cancel happens
+      there.
       [Detail](docs/roadmap/4.6-enumerate-every-corner.md).
 - [ ] **4.7 A solutions database.** Store the squish cancels with numerical data about each,
       queryable and filterable. Taken up 2026-12-03 on the maintainer's word: a cloud store
