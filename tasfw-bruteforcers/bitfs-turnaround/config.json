@@ -210,7 +210,7 @@
 					"walkOff": 1, // a slow walk off the edge, and the leave along the edge, which a dive in the fall needs
 					"parallel": 1, // a run off along the edge: a full stick along it for one to six frames (ROADMAP 4.34)
 					"quickturn": 1, // the one-frame walk out of a landing stop into idle
-					"cUp": 1, // C-up with a small stick: first person, a deceleration that no stick ends
+					"cUp": 1, // the C-up NUT spot trick: C-up and a walk that ends on a NUT spot at 1 of speed or under
 					"wait": 1, // a frame standing with no stick: the displacement alone (a NUT spot)
 					"strainBack": 1, // in the air after the departure, the stick back over the platform
 					"nutStop": 1, // from a stop at the squish edge, a stop searched onto a NUT spot

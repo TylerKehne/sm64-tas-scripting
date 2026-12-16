@@ -699,14 +699,18 @@ goals are (status as stated by the maintainer, 2026-09-08):
       of the user's, no longer in environment variables, with Key… in the viewer's store
       window to save it there once R2 takes it. Since 2026-12-13 the store has macros
       for the pyramid on a frame near the squish, which the viewer filters on. Since
+      2026-12-16 `leaveFirstPerson` is a corrected flag: one rule in `sc_db.py` corrects
+      its values wherever a row is read, and a merge writes them into the files, as the
+      merge on R2 did that day at the maintainer's go. Since
       2026-12-09, by the maintainer's workflow, a mirror holds the squish cancels that pass
       a filter and is brought up to date only when asked, from the viewer or with
       `sc_db.py mirror`, reading only the store's files with runs it has not checked; a
       publish goes to the store alone; and each Run of the viewer reads the store as it is.
       *Open:* the check of a reader's key, which comes last; a publish to R2 since that
       move; the rest of the week's test of
-      R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
-      2026-12-09; the viewer's movies, each of which opens the store again (making movies
+      R2; tests in CI for `sc_db.py` and the viewer; a mirror's sync after the merge that
+      ran on R2 on 2026-12-16, the first with the plan of 2026-12-09; the viewer's movies,
+      each of which opens the store again (making movies
       has to be fast, the maintainer, 2026-12-09); `publish`'s refusal that takes any
       failure of git for a missing commit;
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes
@@ -784,8 +788,10 @@ goals are (status as stated by the maintainer, 2026-09-08):
       committed config. The other moves, each weighted in
       the config's `moves`, are `LEAVE_ALONG`, `STRAIN_BACK`, `WAIT_FOR_TILT`,
       `PUNCH_CANCEL`, `AIR_DIVE`, `NUT_STOP`, `NUT_LAND` and `CUP_DECEL`, the C-up move.
-      Since 2026-12-09 that move gives Mario first person (a solution's `leaveFirstPerson`).
-      Before that it never did: the camera was zoomed out, and the press only zoomed it in.
+      Since 2026-12-09 that move gives Mario first person. Before that it never did: the
+      camera was zoomed out, and the press only zoomed it in. Since 2026-12-16 it searches
+      the C-up NUT spot trick (the glossary), and a solution's `leaveFirstPerson` says that
+      Mario left by that trick, not that he left in first person (4.55).
       What a run finds depends on the hand-over: on the setup measured, the normal's z at
       the crossing at 0.488 or more, a crossing at 30 or more, and a probed downhill run
       that reaches 37. The fall's search and the later work on the ending, with the
@@ -1547,6 +1553,29 @@ goals are (status as stated by the maintainer, 2026-09-08):
       *Done when:* the case passes with the committed config's weights as they are, the
       snake's among them, and writes no weight into its stage.
       [Detail](docs/roadmap/4.28-track-platform.md), "The push".
+
+- [ ] **4.55 The C-up NUT spot trick.** Reported 2026-12-16 by the maintainer:
+      `leaveFirstPerson` is meant to say that Mario left by the C-up NUT spot trick (the
+      glossary), and it was true for every departure in first person. Corrected that day
+      in three places. The metric script tells the trick by the game's state: the proof
+      is Mario's vertical speed at the end of the fall's first frame, -4 (the
+      maintainer). The ending's C-up move searches the trick: presses that end on a NUT
+      spot, found in the pyramid's model, played in the game, and kept where the fall
+      has a catch. And `sc_db.py` corrects the flag in the database's rows (4.7). A run
+      of 100,000 shots keeps 0 to 12 presses. Nine runs of each build found as many
+      squish cancels in as much time. Of the trick's cells, 58% are in no other row of
+      those eighteen runs.
+      *Open:* a NUT spot chained from the trick: the fall's first frame lands Mario back
+      on a NUT spot, and the next frame drops him again. The value counts such a leave.
+      The search cannot make one, and none was found on the game in 464,648 first frames
+      of the fall from the test movies' states. Also open: the agent's choices, which
+      the maintainer has not reviewed, and what was not reached, measured, tested or
+      run, the +x edge among it. The detail lists each.
+      *Done when:* the maintainer has kept or changed those choices; a published run has
+      rows marked by the trick; the trick has been run on the +x edge; and a chained NUT
+      spot is searched and has been played on the game, or the maintainer has said it
+      need not be.
+      [Detail](docs/roadmap/4.11-the-ending.md), "The C-up NUT spot trick".
 
 ## Phase 5: toward a game- and console-agnostic framework
 

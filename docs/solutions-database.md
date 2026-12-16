@@ -1379,7 +1379,7 @@ vocabulary. Each number has the game's own type.
 | `trackPlatformContact`, `trackPlatformIndex` | whether Mario touched the track platform after he started it, and the platform's index on the frame before the squish, 0 for a platform that never started. Each is empty where the run could not know it (below) |
 | `xSpeed`, `zSpeed`, `xzSpeed`, `xzYaw` | Mario's velocity over the ground on the frame before the squish: its x and z parts, its size, and its direction as a game angle like `faceYaw`, 0 toward +z and 16384 toward +x, 0 for a Mario who does not move. In a fall it is not `fSpd` along `faceYaw`, since the strain moves him sideways. The database viewer draws its arrows from the last two under its Velocity button, and from `faceYaw` and `fSpd` under Facing, the choice at every start. Empty in a row published before 2026-12-07 (below) |
 | `squishAction` | Mario's action on the frame before the squish, as `leaveAction` is his action on the frame before the departure. Empty in a row published before 2026-12-08 (below) |
-| `leaveFirstPerson` | whether Mario was in first person when he left the platform: the update that took him off began with the camera's C-up mode on, in an action that allows first person. Empty in a row published before 2026-12-09 (below) |
+| `leaveFirstPerson` | whether Mario left the platform by the C-up NUT spot trick (the glossary in AGENTS.md): in first person he began a frame on a NUT spot, walking or slowing down at 1 of speed or under, and fell on that frame with no step of his own on the ground. His vertical speed at that frame's end, -4, shows it. True as well where he departs later: after a hover on that frame, from the air, or after a landing back on a NUT spot, which drops him again. A corrected flag: the builds from before 2026-12-16 set it for every departure in first person ("A corrected flag" below). Empty in a row published before 2026-12-09 (below) |
 
 The setup is in the folders' names, and so is `trackPlatformContact` since 2026-12-12
 ("The store"). DuckDB shows them as the columns `pyramid`, `corner`, `edge` and
@@ -1399,6 +1399,10 @@ Rules for growth:
   column.
 - A column that turns out to say nothing is dropped, by the maintainer's decision only
   ("A dropped column" below).
+- A flag whose stored values are wrong for what it is meant to say is corrected, by the
+  maintainer's decision only (the maintainer, 2026-12-16). It keeps its name, one rule
+  corrects its values wherever a row is read, and the files are written again with them
+  ("A corrected flag" below).
 - Numbered kinds (`approach`, `leaveAction`, `squishAction`) are stored as their numbers.
   Their names are in `schema.json`, and the reader's view adds them as text, in the
   columns `approachName`, `leaveActionName` and `squishActionName`. A row never stores a
@@ -1459,10 +1463,18 @@ while his action allows it. A walk then becomes a brake, or under 16 of speed a 
 1 a frame, and the stick ends neither. A Mario who stops stands still in the game's
 first-person action. A press with the camera zoomed out only zooms it back in. The source
 movies zoom the camera out on their way to the level, so until that day the ending's C-up
-move never put Mario in first person (ROADMAP 4.11). The value is read on the departure
-frame, from Mario's input flags: they are the ones set by the update that took him off the
-platform. It is empty in every row published before it existed, and a run that finds one
-of those squish cancels again replaces its row, as for the velocity.
+move never put Mario in first person (ROADMAP 4.11). Until 2026-12-16 the value was read
+on the departure frame, from Mario's input flags: whether the update that took him off the
+platform found him in first person. That is true of every step off the edge in first
+person, and the column is meant to say one thing, the C-up NUT spot trick (the maintainer,
+2026-12-16; "A corrected flag" below). Since that day the ending's metric script tells the
+trick by the game's state on the frame of its fall. Mario's update found him in first
+person and off his floor. He came into the frame walking or slowing down, at 1 of speed or
+under. And the frame ended with his vertical speed at -4, which is the proof that the
+fall's step ran on it (the maintainer, 2026-12-16). Where that step left him is not asked:
+in the air, in a hover, or landed back on the top. The column is empty in every row
+published before it existed, and a run that finds one of those squish cancels again
+replaces its row, as for the velocity.
 
 Columns expected next, none of them needed for the first version: the hand-over a row came
 from with its crossing's speed and normal, and what the targeted mode aims at with its
@@ -1495,6 +1507,117 @@ shows the column as empty, as it shows any column of its own that no file has. I
 the store has already then has a value where the stored row has none, so the new copy
 replaces the stored row ("Duplicates"). Its `merge` keeps the column. A current
 `sc_db.py` still leaves the column out of its views, and its next `merge` drops it again.
+
+### A corrected flag
+
+`leaveFirstPerson` is a corrected flag since 2026-12-16: its stored values were wrong for
+what it is meant to say, and they are corrected in the rows the store has. The column
+keeps its name.
+
+The maintainer's report: the flag is meant to say the C-up NUT spot trick (the glossary in
+AGENTS.md), and it did not. The builds set it for every departure in first person. Nearly
+every such departure is a step off the edge. Mario is over 1 of speed, keeps some of it
+through the first-person slowdown, and takes a step on the ground that carries him over
+the edge. The trick is the other case. He begins the frame at 1 of speed or under, the
+slowdown stops him, and he falls on that same frame with no step of his own. The
+maintainer asked for the existing rows to be corrected.
+
+Until that day the store's rule was that a changed meaning is a new column, with no
+exception. The maintainer decided (2026-12-16) that the column keeps its name, and the
+rule got a line for this case ("Rules for growth"): a flag whose stored values are wrong
+for what it is meant to say is corrected, by the maintainer's decision only.
+
+A row's other columns tell the cases apart, so no run has to be made again.
+`leaveAction` and `leaveSpeed` are Mario's action and forward speed as the update that
+took him off the platform began. A leave by the trick is one of three kinds:
+
+- He departs on the frame of the trick's fall. `leaveAction` is a walk or a slowdown
+  (`ACT_WALKING`, `ACT_DECELERATING`) at 1 of speed or under, forward or backward. A step
+  off the edge in first person has more than 1.
+- The first frame of the trick's fall is a hover, and he departs a frame or more later.
+  `leaveAction` is an action in the air. A build from before 2026-12-16 never marked such
+  a row: the game puts Mario in first person only in an action on the ground.
+- The first frame of the trick's fall lands him back on the top, on a NUT spot, and the
+  next frame drops him again. `leaveAction` is the landing, `ACT_FREEFALL_LAND`. No
+  marked row of the store had that leave when the rule was written. One row had it, from
+  a run before the column existed, so its flag is empty.
+
+So the rule is: a true value stays only where the leave's action is a walk or a slowdown
+at 1 of speed or under, an action in the air, or that landing. A false or an empty value
+stays as it is, so the rule marks no row, and applying it twice changes nothing. A true
+value on a row with no leave action or no leave speed becomes empty, since nothing says
+which case it was; the store has no such row. It changes no row of a build since
+2026-12-16: those are marked only for the trick, whose leave is one of the three kinds.
+
+For the rows that the builds from before 2026-12-16 published to R2 the rule gives the
+right answer: none was the trick, and it unmarks all of them (the counts below). There is
+one kind of row it cannot judge. Such a build marked any departure in first person, and
+a departure from that landing with the C-up mode on is one. The rule keeps that mark, and
+the row does not say whether the fall before the landing began by the trick. R2 had no
+such row: of its 2,762,116 rows one left from that landing, and its flag is empty. That
+row is no trick and no NUT spot. Played on the game, its fall lands back on the top and
+then steps off the edge at 1.8 of speed, and the frame of that step ends with no
+vertical speed. A store in a folder that an older build published to could have a
+marked row of that kind.
+
+`sc_db.py` has the rule once (`CORRECTED_FLAGS`) and applies it wherever a row passes
+through:
+
+- The views give the corrected value. A query, the database viewer and a mirror's sync
+  never see the old one, whatever the files hold. A mirror copies its rows from the
+  store's view, so a mirror made or synced since holds the corrected values in its own
+  files. A mirror made before keeps the old values in its files, and its views correct
+  them.
+- `publish` corrects a run's rows before it writes them, and says how many values it
+  changed. That is for a run made by a build from before 2026-12-16.
+- `merge` writes a file again when one of its rows has a value the rule changes, whatever
+  the file's size, and says how many rows it corrected. It also puts the column's meaning,
+  as `sc_db.py` has it, into `schema.json`. A `publish` does that too.
+
+The views are right without the files being written again. The files are written again
+for the readers that do not have the rule: an `sc_db.py` or a release of the database
+viewer from before 2026-12-16, and anyone who reads the Parquet files with another tool.
+
+In the views the value is written as the stored flag AND a second part, not as a CASE,
+which has the same values. DuckDB takes a filter on it apart at the AND and gives the
+stored flag to its scan of the files. So a query for the marked rows still skips the row
+groups that hold none, as it did before the rule. The second part is true for an empty
+flag, so an empty flag stays empty and does not become false. A query that reads the flag
+also reads `leaveAction` and `leaveSpeed`. Measured on the store on R2 on 2026-12-16, at
+2,762,116 rows, four times each, a process for each query:
+
+| Query | The view of the commit before | The view with the rule |
+|---|---|---|
+| a count of the marked rows | 3.9 to 4.2 s | 4.1 to 4.3 s |
+| a count of the rows by the flag's value | 3.9 to 4.2 s | 4.2 to 4.4 s |
+| a count under a filter on another column (`fSpd`) | 4.1 to 4.3 s | 4.1 to 4.4 s |
+| a count of all rows | 3.8 to 4.0 s | 3.9 to 4.1 s |
+
+Opening the store takes most of each time. The rule costs 0.1 to 0.3 s on a query that
+reads the flag, and nothing that can be measured on one that does not.
+
+What the store on R2 held on 2026-12-16, before its files were written again: 2,762,116
+squish cancels in 140 runs, 7,489 of them marked, in 49 runs. All 7,489 left by a walk
+(5,423, at 1.61 to 17.70 of speed), a slowdown (2,011, at 2.24 to 12.54) or a brake (55,
+at 7.02 to 17.02). None is the trick, so the rule unmarks every one. 1,157,102 rows were
+unmarked and stay so. 1,597,525 are empty, from runs made before the column existed.
+
+The files on R2 were written again that day, at the maintainer's go. `merge` made one
+file of each table's 100 and said it had corrected `leaveFirstPerson` in 7,489 rows. Read
+back afterwards, the store holds what it held: 2,762,116 squish cancels, 140 runs and
+1,278,560 nodes of input. The flag is false in 1,164,591 rows and empty in 1,597,525. No
+file holds a true value any more: the `sc_db.py` of the commit before, which has no rule,
+gives the same two counts. The 300 files the merge replaced stay for 24 hours, as after
+any merge.
+
+`scripts/sc_db_corrected_test.py` checks all of it without the game: the rule on 38
+made-up rows, each with the value it has to give, the three kinds of leave among them and
+the ground actions that are none of them; the numbers the rule names, against the copied
+game header; a publish's correction; the test store through its view; a mirror of it; and
+a merge of a copy of it, with a second merge after it that finds nothing to do. The test
+store is kept as it was published, by a build from before 2026-12-16: one marked row in
+its file, a slowdown at 6.2 of speed, and the column's old meaning in its `schema.json`.
+CI runs the check after the pyramid check.
 
 ### The table of pushes, and a squish cancel's pushes
 
@@ -3634,3 +3757,65 @@ of a sweep's run.
   2026-12-14, in pull request #137, and passed in both Windows jobs, whose `dllcheck` was
   built with MSVC and with clang-cl.
 - Not run: the store on R2, and Linux.
+
+**A corrected flag: `leaveFirstPerson` is the C-up NUT spot trick** (2026-12-16)
+
+- The maintainer's report that day: `leaveFirstPerson` is not worked out correctly. It is
+  meant to say the C-up NUT spot trick, and for that Mario has to come onto the NUT spot
+  at 1 of speed or under. The move that searches the trick, the check of the value and the
+  existing rows were all to be corrected. "A corrected flag" has what was built for the
+  rows.
+- In `bitfs-turn`: the ending's metric script tells the trick by the game's state, and the
+  ending's C-up move searches it (ROADMAP 4.11, "The C-up NUT spot trick"). A solution's
+  `leaveFirstPerson` is true only for a leave by the trick. The proof that the trick
+  worked on a frame is Mario's vertical speed at its end, -4 (the maintainer, 2026-12-16).
+  The script goes by that, and not by whether the frame ended in the air, so a fall whose
+  first frame lands him back on a NUT spot counts as well.
+- In `scripts/sc_db.py`: the rule (`CORRECTED_FLAGS`), written once. The views give the
+  corrected value (`squish_cancels_view`), a `publish` corrects a run's rows
+  (`correct_flags`), and a `merge` writes again every file that holds a row the rule
+  changes (`holding_uncorrected`, `merge_select`). `schema.json` gets the column's meaning
+  as the script has it (`with_corrected_meanings`). The database viewer needed no change:
+  it reads the store through those views.
+- `scripts/sc_db_corrected_test.py` is the check ("A corrected flag"), in CI on Windows
+  after the pyramid check. Eight faults were put into `sc_db.py` in memory, one at a
+  time, and the check failed for each: a limit that leaves out a speed of exactly 1, a
+  view without the rule, a merge that does not look for the rows to correct, a rule
+  without the leaves from the air, a rule without the leave from a landing, a rule that
+  takes other actions on the ground for that landing, the rule's condition in the place of
+  the corrected value, which marks rows, and a corrected value that turns an empty flag
+  into false.
+- Checked on a copy of the store on R2 in a scratch folder: its live files, 441 of 196 MB,
+  100 in each of `squish_cancels`, `runs` and `inputs`. `merge` wrote one file for each
+  table and said it had corrected `leaveFirstPerson` in 7,489 rows. Before and after, the
+  three tables held 2,762,116 squish cancels, 140 runs and 1,278,560 nodes of input, with
+  the same columns of the same types. Every value was the same but the flag's, which
+  went from true to false in 7,489 rows and stayed as it was in the others. `schema.json`
+  changed in the column's meaning and in nothing else. A second merge found nothing to
+  merge. The `sc_db.py` of the commit before read the merged copy with no row marked.
+- Read only, on R2 itself: the counts of "A corrected flag", the same through the new
+  views as in the merged copy, and that section's timings. The plans were looked at on
+  the test store: a filter on the flag is in the scan of the files with the form built,
+  and was above the scan with a CASE.
+- The store's other checks, run again with the changed `sc_db.py`, pass: the pyramid
+  macros against the game (`scripts/sc_db_pyramid_test.py`), and a row's movie written
+  both ways (`scripts/sc_db_movie_test.py`). A pack of the database viewer's release was
+  made on Windows from the changed files (`analysis/release/build.py`), and its check
+  passed (`analysis/release/smoke_test.py`), the mirror and the update among its steps.
+- Decided by the maintainer (2026-12-16): the column is corrected under its own name, and
+  "Rules for growth" has a line for a corrected flag. Until then the store's rule asked
+  for a new column whenever a meaning changed.
+- The merge on R2, run that day at the maintainer's go: one file for each table in the
+  place of 100, 7,489 rows corrected, and 210 files that earlier merges had replaced
+  deleted. Read back afterwards through the new `sc_db.py` and through the one of the
+  commit before: the same 2,762,116 squish cancels, 140 runs and 1,278,560 nodes of input,
+  and no true value of the flag left in any file ("A corrected flag" has the counts).
+- The agent's choices, not yet reviewed: a marked
+  row with no leave action or no leave speed made empty; a mark kept on a leave from the
+  landing `ACT_FREEFALL_LAND`, for a NUT spot chained from the trick, which no marked row
+  has yet; `publish` correcting the run of an older build and not refusing it; `merge`
+  writing a file that holds such a row whatever its size; the test store left as it was
+  published; and the check's place in CI, in the step that has the game, though it needs
+  none, since that step has the packages.
+- Not run: a publish of a run made by an official build with the new value, since none
+  exists yet; the database viewer's window on a store with marked rows; and Linux.

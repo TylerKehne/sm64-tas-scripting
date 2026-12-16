@@ -4,6 +4,66 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-16: the ending's C-up move searches the C-up NUT spot trick (ROADMAP 4.11, 4.55)
+
+Not a framework change. Two things in the ending's search do more work, and one does less:
+
+- The C-up move (`CUP_DECEL`) finds its presses in the pyramid's model before it plays
+  any: up to 2,209 sticks after each of none to three frames of standing, each stick's
+  walk and slowdown worked out in the game's arithmetic. The sticks are tried only where
+  a frame ahead has a NUT spot near Mario, and most calls find no such frame. The presses
+  found are played in the game, 16 at the most, each for up to seven frames.
+- The metric script works out, on every frame on which Mario walks or slows down on the
+  pyramid at 1 of speed or under with the C-up mode on, whether the next tilt leaves him
+  off his floor (`CUpNutNext`). Where it does, it searches the fall from that frame.
+- The move is offered less: from a stop or from idle within 8 units of the squish edge,
+  and from a walk within the distance the walk still covers. Before, it was offered
+  from every stop and slow brake near the edge, and each draw played a frame or more.
+
+The ending alone on the committed config: nine runs of each build, the two builds in turn,
+100,000 shots from the 40 hand-overs of a `dr-final` run of 2026-12-06, 16 threads, the
+corner resource, the cost model on (ROADMAP 4.11, "The C-up NUT spot trick"). The first
+six pairs ran while other work used the machine. The last three ran with nothing else
+running, one run at a time. The lowest, the highest and the mean of the nine:
+
+| Build | Search | CPU time | Outside the resource | Frame advances | Saves | Loads | Scripts | Blocks | Squish cancels |
+|---|---|---|---|---|---|---|---|---|---|
+| master | 84 to 108 s, 94.2 | 1,338 to 1,700 s, 1,481 | 55.4 to 63.7% | 162.0 to 170.2 M, 166.4 | 18.5 to 19.9 M, 19.2 | 25.0 to 28.1 M, 26.7 | 8.76 to 9.20 M, 9.09 | 767,699 to 911,720, 847,215 | 11,573 to 22,234, 17,365 |
+| the change | 84 to 104 s, 94.4 | 1,320 to 1,625 s, 1,467 | 54.1 to 62.1% | 162.2 to 170.0 M, 166.4 | 18.4 to 19.9 M, 19.2 | 24.8 to 29.5 M, 26.8 | 8.74 to 9.19 M, 8.97 | 747,486 to 853,009, 801,306 | 12,765 to 23,118, 18,032 |
+
+These runs are not deterministic, so their counts differ from run to run, and the two
+builds' ranges overlap in every column. Over the nine pairs the change's mean is 0.2%
+more search time and 1.0% less CPU time. Its frame advances and saves are the same to
+within 0.05%. It has 0.5% more loads, 1.3% fewer scripts and 5.4% fewer blocks. So the
+runs show no difference in time between the two builds.
+
+The two sets of pairs disagree, which shows how little one set says. In the first six
+the change's mean was 6.6% more search time and 2.2% more CPU time. In the last three it
+was 11.1% less search time and 6.9% less CPU time: 93, 84 and 95 s against master's 108,
+108 and 90 s. A build's slowest run took 27% more CPU time than its fastest on master,
+and 23% more with the change. One run of the change made more loads than any of
+master's, 29.5 M against 28.1 M, and one made fewer than any, 24.8 M against 25.0 M.
+
+The blocks are the one count that is lower in both sets, by 4.2% and by 7.7%. The likely
+reason is the move itself. Master's move played a frame or more at every draw, and each
+state it made could become a block. The new move ends most draws with no frame played.
+That was not measured.
+
+The run of the official build's determinism check (`determinism-check.json`: 5,000 shots,
+4 threads, the deterministic mode, the cost model off) was made twice with the change's
+build on one machine. `scripts/determinism_check.py` found the two runs the same: the
+solutions file byte for byte, 34 squish cancels, 10,029,686 frame advances, 5,062 saves,
+1,414,240 loads, and the first squish cancel's movie. The perf suite was not run: none of
+its tiers runs the ending.
+
+Later that day the value `leaveFirstPerson` went by Mario's vertical speed at the end of
+the trick's frame, -4, and no longer by whether that frame ended in the air (the
+maintainer; ROADMAP 4.11, "The C-up NUT spot trick"). In the metric script that is one
+more number kept in a frame's status, the vertical speed, and comparisons of numbers
+where it tested Mario's action. The nine pairs above were not made again. The
+determinism check's run was: the same solutions file byte for byte, the same 34 squish
+cancels, frame advances, saves and loads, and the same movie.
+
 ## 2026-12-15: no arrowhead is too small to see (ROADMAP 4.4, 4.7)
 
 Not a framework change; the two viewers only, in `ArrowPart.place`

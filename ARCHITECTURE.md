@@ -578,7 +578,9 @@ Stage types, in the order the committed config uses them:
    walk off that faces 45 degrees or more from straight off the edge, toward either
    end of it, kept where its fall has a catch (the leave a dive in the fall needs,
    ROADMAP 4.27), a
-   punch cancel out of a landing stop, a C-up deceleration onto a NUT spot, a wait for
+   punch cancel out of a landing stop, the C-up NUT spot trick, which is a C-up press
+   and a walk that ends on a NUT spot at 1 of speed or under, searched and kept where
+   the fall from there has a catch (the glossary; ROADMAP 4.11), a wait for
    the displacement, a stop searched onto a NUT spot with the strain on its fall's first
    frame) and the air
    after it (the strain in and out, a dive pressed in the air, a frame with the pyramid his platform again, a
@@ -590,8 +592,10 @@ Stage types, in the order the committed config uses them:
    any one frame as well, the dive in the fall, and plays one fall that ends in a
    catch, ROADMAP 4.27). Every option is a weighted move and a solution
    records which it took. The metric script makes that search for a departure the fall
-   is the next move from, a run off or a walk off that faces along the edge. It makes
-   it once, on the departure's frame, and the frame's status carries the falls. So the
+   is the next move from, a run off or a walk off that faces along the edge, and for
+   the last frame on the platform before the C-up NUT spot trick's fall, whose first
+   frame is then searched with the rest of the fall. It makes
+   it once, on that frame, and the frame's status carries the falls. So the
    pellets that begin on that departure read one search, and the stage's script keeps
    nothing from one pellet to the next (hard rule 3). On any other frame the move
    searches for itself. After the departure a landing back on the platform ends the

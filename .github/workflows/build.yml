@@ -23,6 +23,8 @@
 # (scripts/sc_db_movie_test.py, ROADMAP 4.52), on Windows the solutions database's pyramid
 # macros against the game's own pyramids, bit for bit (scripts/sc_db_pyramid_test.py, with
 # sc_db.py's packages on Python 3.12; docs/solutions-database.md, "The pyramid on a frame"),
+# on Windows the solutions database's corrected flag, which needs those packages and no game
+# (scripts/sc_db_corrected_test.py; docs/solutions-database.md, "A corrected flag"),
 # the Tier C exact counts and
 # the CI-sized Tier D workload's exact counts (perf/tierd-ci*.json) against the committed
 # baselines (scripts/perf_compare.py --counts-only). The unlocked binary never leaves the
@@ -271,6 +273,14 @@ jobs:
         run: |
           python -m pip install --quiet --disable-pip-version-check -r scripts/sc_db_requirements.txt
           python scripts/sc_db_pyramid_test.py --dllcheck ${{ matrix.bindir }}/out/dllcheck.exe
+
+      # It needs no game. It is here because the step before installed sc_db.py's packages.
+      - name: The corrected flag has its corrected values (scripts/sc_db_corrected_test.py)
+        if: runner.os == 'Windows' && env.LIBSM64_KEY != ''
+        shell: bash
+        env:
+          SC_DB_NO_BOOTSTRAP: "1"  # the packages are installed already; the test makes no environment of its own
+        run: python scripts/sc_db_corrected_test.py
 
       - name: Tier C exact counts against the committed baseline
         if: runner.os == 'Windows' && env.LIBSM64_KEY != ''

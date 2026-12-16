@@ -676,6 +676,11 @@ count; 4 on Linux), then run everything about the game that is exact:
   Each of the test store's 199 squish cancels, played from its movie, has to have the
   normal the macros give on every frame from its departure on, as long as Mario stays
   off the pyramid (docs/solutions-database.md, "The pyramid on a frame");
+- the check of the solutions database's corrected flag on Windows,
+  `scripts/sc_db_corrected_test.py`. It needs no game. It runs here because the step
+  before it installs `sc_db.py`'s packages. It checks the rule that corrects
+  `leaveFirstPerson` on made-up rows, and on the test store a read through the view, a
+  mirror and a merge of a copy (docs/solutions-database.md, "A corrected flag");
 - Tier C with `perf_compare.py --counts-only` against the committed baseline, three
   repetitions like the suite's; the Framework benchmarks warm the resource with one
   unmeasured run first, so a cold first repetition cannot read the symbol table

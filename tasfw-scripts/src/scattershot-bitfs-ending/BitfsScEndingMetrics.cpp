@@ -163,6 +163,7 @@ void BitfsScEndingMetrics::SetStateVariables(MarioState* marioState, Object* pyr
     CustomStatus.marioZ = marioState->pos[2];
     CustomStatus.marioAction = marioState->action;
     CustomStatus.fSpd = marioState->forwardVel;
+    CustomStatus.ySpd = marioState->vel[1];
     CustomStatus.faceYaw = marioState->faceAngle[1];
     CustomStatus.pyraNormX = pyramid->oTiltingPyramidNormalX;
     CustomStatus.pyraNormY = pyramid->oTiltingPyramidNormalY;
@@ -229,6 +230,39 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
     CustomStatus.strainBackFrames = last.strainBackFrames;
     CustomStatus.nutLandings = last.nutLandings;
 
+    // The C-up NUT spot trick (the glossary), told by the game's own state. The game keeps
+    // the input flags of Mario's update until the next update, so at this frame's end they
+    // say what this frame's update found: first person, and no floor within 100 under him.
+    // He came into the frame walking or slowing down, at CUpNutSpeed or under, either way.
+    // Then the walk became the slowdown, which stopped him, and idle became the fall, all
+    // before any step of his on the ground (act_walking, act_decelerating,
+    // check_common_idle_cancels), and the fall's own step ran on this frame with this
+    // frame's stick. Faster than CUpNutSpeed he is not stopped: he takes his step first,
+    // and a step off the edge is a walk off like any, with no such fall.
+    //
+    // The proof that it worked is his vertical speed as the frame ends (the maintainer,
+    // 2026-12-16): CUpNutFallYSpeed, the 4 a fall's step takes off a speed of none. A step
+    // off the edge ends its frame at 0. Where the fall's step left him is not asked. He
+    // may be in the air past the edge, in a hover over the top, or landed back on the top:
+    // a landing on a NUT spot drops him again on the next frame, and the trick has worked
+    // all the same. Until that day the frame had to end in the air, which refused such a
+    // landing, and with it a NUT spot chained from the trick.
+    const bool cameSlow = (last.marioAction == ACT_WALKING || last.marioAction == ACT_DECELERATING)
+        && std::fabs(last.fSpd) <= CUpNutSpeed;
+    const bool firstPersonOffFloor = (marioState->input & INPUT_FIRST_PERSON) != 0 && (marioState->input & INPUT_OFF_FLOOR) != 0;
+    const bool fell = cameSlow && firstPersonOffFloor && marioState->vel[1] == CUpNutFallYSpeed;
+    // It is carried while that fall goes on and he has not departed. Every frame of a fall
+    // takes 4 more off his vertical speed, and no frame on the ground takes any off: a
+    // step on the ground leaves that speed as it is, or sets it to 0. So a frame on which
+    // the speed fell is one more frame of the fall. With a stick back over the top the
+    // fall's first frame is a hover, and the departure a later frame. After a landing on a
+    // NUT spot the next frame drops him with no step of his own, and the speed falls again.
+    // A Mario who lands anywhere else stands there, and one who slides or steps off the
+    // edge after a landing does it on the ground: the speed does not fall, and the trick's
+    // fall is over.
+    const bool fallsOn = last.cUpNutFall && marioState->vel[1] < last.ySpd;
+    CustomStatus.cUpNutFall = !last.departed && (fell || fallsOn);
+
     if (last.departed)
     {
         // The air: the pyramid may be his platform again for a frame or two of straining back,
@@ -283,17 +317,23 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
         CustomStatus.leaveAction = last.marioAction;
         CustomStatus.leaveSpeed = last.fSpd;
         CustomStatus.leaveYaw = last.faceYaw;
-        // First person on the departure frame: the update that made it had the C-up mode on,
-        // which a C-up press turns on a frame before (the game keeps the update's input
-        // flags until the next update).
-        CustomStatus.leaveFirstPerson = (marioState->input & INPUT_FIRST_PERSON) != 0;
+        // A leave by the C-up NUT spot trick: the trick's fall is the one that departs. Being
+        // in first person on this frame is not enough. A Mario who comes to the edge in
+        // first person at over CUpNutSpeed steps off it, and that is a walk off like any.
+        // Until 2026-12-16 this value was the first person alone, and every one of the
+        // 7,489 squish cancels it marked in the solutions database was such a walk off
+        // (ROADMAP 4.11).
+        CustomStatus.leaveFirstPerson = CustomStatus.cUpNutFall;
         CustomStatus.leaveEdgeDistance = last.edgeDistance;
         CustomStatus.leaveAtSquishEdge = OverSquishEdge(marioState, pyramid);
         // The fall next: a run off's departure, or a walk off the edge, from idle or from a
         // slower walk than a run off's, that faces LeaveAlongFirst or more from straight
         // off the squish edge, either way. It is told by the game's state, whichever move
         // made the leave: the stage's leave along the edge makes such a leave, and so do
-        // its other walks off the edge now and then.
+        // its other walks off the edge now and then. Not where the frame before had the
+        // fall next already: that was the last frame before the C-up NUT spot trick's
+        // fall (cUpNutNext), the fall was searched from there, and this frame is its
+        // first.
         const bool walkedOff = action == ACT_FREEFALL && (last.marioAction == ACT_IDLE || last.marioAction == ACT_WALKING)
             && std::abs(int(int16_t(marioState->faceAngle[1] - atan2s(_squishOutZ, _squishOutX)))) >= LeaveAlongFirst;
         // And only a leave the stage keeps: off the squish edge, and no faster off it than
@@ -304,9 +344,15 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
         const float offEdge = _squishOutX * marioState->vel[0] + _squishOutZ * marioState->vel[2];
         const bool kept = CustomStatus.leaveAtSquishEdge && (_args.maxLeaveSpeed <= 0.0f || offEdge <= _args.maxLeaveSpeed);
         CustomStatus.fallNext = _args.weightFallToCatch > 0 && (action & ACT_FLAG_AIR) != 0
-            && (CustomStatus.approach == Approach::RUN_OFF || walkedOff) && kept;
+            && (CustomStatus.approach == Approach::RUN_OFF || walkedOff) && kept && !last.fallNext;
         return;
     }
+
+    // The last frame before the C-up NUT spot trick's fall. The next frame falls whatever
+    // is written on it, so the fall is the next move, and it is searched from here: its
+    // first frame, the trick's own, with the rest of it (fallNext).
+    CustomStatus.cUpNutNext = CUpNutNext(marioState, pyramid);
+    CustomStatus.fallNext = _args.weightFallToCatch > 0 && CustomStatus.cUpNutNext;
 
     switch (last.phase)
     {
@@ -674,6 +720,36 @@ float BitfsScEndingMetrics::AirStep::Pyramid::FindFloor(float x, float y, float 
         break;
     }
     return height;
+}
+
+const BitfsScEndingMetrics::AirStep::Pyramid::Triangle* BitfsScEndingMetrics::AirStep::Pyramid::TopAt(float x, float y, float z, float& height) const
+{
+    // FindFloor's tests, for the triangle itself.
+    const int32_t xi = int16_t(x);
+    const int32_t yi = int16_t(y);
+    const int32_t zi = int16_t(z);
+    for (const Triangle& triangle : top)
+    {
+        const int32_t x1 = triangle.v[0][0], z1 = triangle.v[0][2];
+        const int32_t x2 = triangle.v[1][0], z2 = triangle.v[1][2];
+        if ((z1 - zi) * (x2 - x1) - (x1 - xi) * (z2 - z1) < 0)
+            continue;
+        const int32_t x3 = triangle.v[2][0], z3 = triangle.v[2][2];
+        if ((z2 - zi) * (x3 - x2) - (x2 - xi) * (z3 - z2) < 0)
+            continue;
+        if ((z3 - zi) * (x1 - x3) - (x3 - xi) * (z1 - z3) < 0)
+            continue;
+        if (triangle.ny == 0.0f)
+            continue;
+        const float topHeight = -(float(xi) * triangle.nx + triangle.nz * float(zi) + triangle.originOffset) / triangle.ny;
+        if (float(yi) - (topHeight + -78.0f) < 0.0f)
+            continue;
+        if (!(topHeight > LavaHeight))
+            return nullptr;
+        height = topHeight;
+        return &triangle;
+    }
+    return nullptr;
 }
 
 float BitfsScEndingMetrics::AirStep::Pyramid::FindCeil(float x, float y, float z) const
@@ -1999,10 +2075,22 @@ int BitfsScEndingMetrics::FallSticks(int16_t facing, int turn, int16_t cameraYaw
 std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFall(const BitfsScEndingArgs& args, const CustomScriptStatus& state,
     const MarioState* marioState, const Object* pyramid, const PushRange& pushes, int16_t cameraYaw, bool bDown)
 {
-    const int framesLeft = int(int64_t(args.probeWindow) - (state.frame - state.departureFrame));
-    const int hoversLeft = state.nutLandings > 0 ? MaxHoverFrames : std::max(0, MaxHoverFrames - state.strainBackFrames);
-    const int diveFrom = args.weightAirDive <= 0 || marioState->action != ACT_FREEFALL ? 0 : bDown ? 2 : 1;
-    const AirStep::Mario mario = AirStep::Mario::Of(marioState, pyramid);
+    // On the last frame before the C-up NUT spot trick's fall the falls begin with the
+    // next frame, whose update stops Mario and drops him before any step of his
+    // (CalculatePhase has the chain). So he is taken as that leaves him: falling, with no
+    // speed. The pyramid is still his platform, so the search's first tilt is toward him
+    // and carries him off the top, as the game's will. The departure is still ahead: the
+    // fall has the probe's whole window after it, and every hover frame.
+    const bool trick = state.cUpNutNext;
+    const int framesLeft = trick ? args.probeWindow + 1 : int(int64_t(args.probeWindow) - (state.frame - state.departureFrame));
+    const int hoversLeft = trick || state.nutLandings > 0 ? MaxHoverFrames : std::max(0, MaxHoverFrames - state.strainBackFrames);
+    const int diveFrom = args.weightAirDive <= 0 || (!trick && marioState->action != ACT_FREEFALL) ? 0 : bDown ? 2 : 1;
+    AirStep::Mario mario = AirStep::Mario::Of(marioState, pyramid);
+    if (trick)
+    {
+        mario.action = ACT_FREEFALL;
+        mario.forwardVel = 0.0f;
+    }
 
     // The search is this call's own: it begins with nothing and is gone when the call ends.
     FallSearch search;
@@ -2056,6 +2144,30 @@ std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFa
     for (uint32_t index : order)
         fall->catches.push_back(catches[index]);
     return fall;
+}
+
+bool BitfsScEndingMetrics::CUpNutNext(const MarioState* marioState, const Object* pyramid)
+{
+    // What the next frame's update will find (CalculatePhase has the chain it then runs): a
+    // walk or a slowdown at CUpNutSpeed or under, first person, and no floor within 100
+    // under him. First person is the camera's C-up mode in an action that allows it, as
+    // these two do (update_mario_inputs). His floor is the game's own test, on the pyramid
+    // after its next tilt, which carries him: both by the pyramid's model.
+    if (marioState->action != ACT_WALKING && marioState->action != ACT_DECELERATING)
+        return false;
+    if (!(std::fabs(marioState->forwardVel) <= CUpNutSpeed) || marioState->marioObj->platform != pyramid)
+        return false;
+    const int16_t cameraFlags = *static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+    if (!(cameraFlags & CamMoveCUpMode))
+        return false;
+    AirStep::Pyramid tilted = AirStep::Pyramid::Of(pyramid);
+    float x = marioState->pos[0];
+    float y = marioState->pos[1];
+    float z = marioState->pos[2];
+    tilted.Tilt(x, y, z, true);
+    bool isTop;
+    const float floorHeight = tilted.FindFloor(x, y, z, isTop);
+    return !isTop && y > floorHeight + 100.0f; // update_mario_geometry_inputs, INPUT_OFF_FLOOR
 }
 
 bool BitfsScEndingMetrics::OverSquishEdge(const MarioState* marioState, const Object* pyramid)
