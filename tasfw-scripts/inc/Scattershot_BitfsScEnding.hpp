@@ -116,7 +116,7 @@ public:
     double weightWalkOff = 1;    // a slow walk off the edge
     double weightParallel = 1;   // a run off along the edge: a full stick along it, held until Mario leaves the platform, six frames at most
     double weightQuickturn = 1;  // the one-frame walk out of a landing stop into idle
-    double weightCUp = 1;        // C-up with a small stick: first person from the next frame, a deceleration that no stick ends, down to under one unit of speed
+    double weightCUp = 1;        // the C-up NUT spot trick (the glossary): C-up and a walk that the first-person slowdown ends on a NUT spot at 1 of speed or under, kept where the fall from there has a catch
     double weightWait = 1;       // a neutral frame standing: the displacement alone (a NUT spot)
     double weightStrainBack = 1; // in the air after the departure, the stick back over the platform
     double weightAirDive = 1;    // in the air after the departure, falling: B, a dive that adds 15 to the forward speed along the facing (the maintainer's third example leaves at 8 and dives in the air to 22, 2026-10-21). The weight of the one-frame move, and of the dive in the fall's search: where a fall has catches with a dive and without, the dive is drawn weight / (1 + weight) of the time, and at 0 the search plays no dive
@@ -206,6 +206,7 @@ public:
         float marioZ = 0;
         uint32_t marioAction = 0;
         float fSpd = 0;
+        float ySpd = 0; // Mario's vertical speed at this frame's end
         int16_t faceYaw = 0;
         float pyraNormX = 0;
         float pyraNormY = 0;
@@ -230,7 +231,24 @@ public:
         uint32_t leaveAction = 0;      // Mario on the frame before it
         float leaveSpeed = 0;
         int16_t leaveYaw = 0;
-        bool leaveFirstPerson = false; // Mario was in first person on the departure frame (the camera's C-up mode on, in an action that allows it)
+        bool leaveFirstPerson = false; // Mario left by the C-up NUT spot trick (the glossary): cUpNutFall on the departure frame
+        // The C-up NUT spot trick (the glossary), told by the game's own state. On this frame
+        // Mario's update found him in first person and off his floor. He came into the
+        // frame walking or slowing down, at CUpNutSpeed or under. And the frame ended with
+        // his vertical speed at CUpNutFallYSpeed, the proof that the fall's step ran on it.
+        // With all of that the frame went from the walk to the slowdown, to idle and to
+        // the fall, before any step of his on the ground. Where the fall's step left him
+        // does not matter: in the air past the edge, in a hover over the top, or landed
+        // back on the top. It stays true while that fall goes on, which is while his
+        // vertical speed falls from frame to frame. So it is still true after a hover, and
+        // after a landing back on a NUT spot, which drops him again on the next frame.
+        bool cUpNutFall = false;
+        // The next frame is the trick's fall, whatever is written on it. Mario walks or
+        // slows down on the pyramid at CUpNutSpeed or under, the camera's C-up mode is on,
+        // and the pyramid's next tilt carries him off the top, by the pyramid's model
+        // (CUpNutNext). The fall is searched from this frame (fallNext), so that its first
+        // frame, which the stick strains and B dives on, is found with the rest of it.
+        bool cUpNutNext = false;
         float leaveEdgeDistance = -1;
         bool leaveAtSquishEdge = false; // the edge nearest him at the departure is the squish edge and he is past it
         int strainBackFrames = 0;      // frames after it with the pyramid his platform again while airborne
@@ -242,20 +260,22 @@ public:
         // before already had under the air's drag of speed (CalculatePhase).
         bool ceilingStop = false;
 
-        // The departure the fall is the next move from, and the only one (the glossary,
-        // "Run off along the edge" and "Leave along the edge"): a run off's, or a walk off
-        // that faces LeaveAlongFirst or more from straight off the squish edge, with the
-        // fall's move on (weightFallToCatch). It is a leave the stage keeps: off the squish
-        // edge, and no faster off it than a leave may be (maxLeaveSpeed). Every pellet that
-        // begins on such a frame asks for the falls it has, and so do the moves that keep
-        // a leave only where its fall has a catch. So the script searches them on that
-        // frame, once (SearchFall), and `fall` is what it found: the falls that end in a
-        // catch, null where there is none. The framework keeps the status of a block's
-        // frames for every pellet of a shot. So for the pellets that begin on such a frame
-        // the search is made once a shot and not once a pellet. A departure a pellet makes
-        // itself is a frame of that pellet alone, and is searched in it. On every other
-        // frame `fall` is null and says nothing: the stage's fall move searches those
-        // frames for itself, where it is drawn on one.
+        // The frame the fall is the next move from, and the only one. It is one of two
+        // kinds. The first is a departure (the glossary, "Run off along the edge" and
+        // "Leave along the edge"): a run off's, or a walk off that faces LeaveAlongFirst
+        // or more from straight off the squish edge. It has to be a leave the stage keeps:
+        // off the squish edge, and no faster off it than a leave may be (maxLeaveSpeed).
+        // The second is the last frame on the platform before the C-up NUT spot trick's
+        // fall (cUpNutNext). The fall's move has to be on (weightFallToCatch). Every
+        // pellet that begins on such a frame asks for the falls it has, and so do the
+        // moves that keep a leave only where its fall has a catch. So the script searches
+        // them on that frame, once (SearchFall), and `fall` is what it found: the falls
+        // that end in a catch, null where there is none. The framework keeps the status
+        // of a block's frames for every pellet of a shot. So for the pellets that begin
+        // on such a frame the search is made once a shot and not once a pellet. A frame a
+        // pellet makes itself is a frame of that pellet alone, and is searched in it. On
+        // every other frame `fall` is null and says nothing: the stage's fall move
+        // searches those frames for itself, where it is drawn on one.
         bool fallNext = false;
         std::shared_ptr<const Fall> fall;
 
@@ -332,6 +352,28 @@ public:
     // (update_air_without_turn).
     static constexpr float RunOffSpeed = 16.0f;
     static constexpr float AirDrag = 0.35f;
+    // The most speed, either way, with which Mario may come onto a NUT spot for the C-up NUT
+    // spot trick (the glossary). In first person a walk becomes the slowdown, which takes 1
+    // off his speed and stops him where that leaves none (update_decelerating_speed:
+    // approach_f32 to 0 by 1, then the test for 0). So a speed of exactly 1 stops him too:
+    // the limit is part of the range. A stopped Mario who is off his floor falls on that
+    // same frame. Over 1 he keeps some speed and takes his step on the ground first.
+    static constexpr float CUpNutSpeed = 1.0f;
+    // Mario's vertical speed at the end of the frame of the C-up NUT spot trick: the proof
+    // that the trick worked, and what the maintainer looks for in memory to be sure of it
+    // (2026-12-16). He comes into the frame from a walk, with no vertical speed. The fall's
+    // first step runs on that same frame, and the game takes a fall's 4 off his vertical
+    // speed after the step, wherever the step left him (perform_air_step: apply_gravity
+    // after the quarter steps, also after one that lands). So the speed is -4 whether he
+    // ends the frame in the air, in a hover, in a dive, or landed back on the top. A step
+    // off the edge runs no step of a fall on its frame, and ends it at 0.
+    static constexpr float CUpNutFallYSpeed = -4.0f;
+    // The camera's movement flags the trick is told by (gCameraMovementFlags; the game's
+    // camera.h). While the camera is zoomed out, which a C-down press does, a C-up press
+    // only zooms it back in. Otherwise the press turns the C-up mode on, and Mario's update
+    // on the next frame puts him in first person, in an action that allows it.
+    static constexpr int16_t CamMoveZoomedOut = 0x0002; // CAM_MOVE_ZOOMED_OUT
+    static constexpr int16_t CamMoveCUpMode = 0x2000;   // CAM_MOVE_C_UP_MODE
     // How far from straight off the squish edge a walk off faces, at the least, for its
     // departure to have the fall as its next move (CustomScriptStatus::fallNext): 45
     // degrees. A dive in the air needs a facing far from straight off: the dive adds 15 to
@@ -472,6 +514,11 @@ public:
             // side face may be a ceiling over it.
             float FindFloor(float x, float y, float z, bool& isTop) const;
             float FindFloor(float x, float y, float z, bool& isTop, bool& underTop) const;
+            // The top's triangle that is the floor at a position, by find_floor's tests,
+            // and its height there; null where the floor is the lava. A step on the
+            // ground takes its length from the normal of the triangle Mario is on
+            // (perform_ground_step).
+            const Triangle* TopAt(float x, float y, float z, float& height) const;
             // find_ceil at a position: the height of the side face over it, NoCeiling where
             // there is none. The four sides are the apex with two of the top's corners
             // each, read as read_surface_data reads them and in the order the game keeps
@@ -870,6 +917,12 @@ public:
     // has not had yet; after a landing on a NUT spot the fall began again, and that count
     // with it. It dives only from a fall, and only with the dive's weight above 0.
     //
+    // On the last frame before the C-up NUT spot trick's fall (the status's cUpNutNext)
+    // the falls begin with the next frame, which is the trick's. Mario is taken as the
+    // trick leaves him, falling with no speed, on the pyramid as it is now: the search
+    // plays the next tilt, which carries him off the top, and that frame's stick and B
+    // with it. Such a fall has the whole of the probe's window, and every hover frame.
+    //
     // The answer depends on the frame's state and on nothing else. The sticks' turn comes
     // from Mario's place there (FallTurn), not from a draw, so every search of one frame is
     // the same search: the metric script can make it once for every pellet that begins on
@@ -951,6 +1004,11 @@ private:
     // At a departure: whether the outer edge nearest Mario is the squish edge and he is on
     // it or past it, by the face.
     bool OverSquishEdge(const MarioState* marioState, const Object* pyramid);
+    // Whether the next frame is the C-up NUT spot trick's fall (CustomScriptStatus,
+    // cUpNutNext): Mario walks or slows down on the pyramid at CUpNutSpeed or under, the
+    // camera's C-up mode is on, and the pyramid's next tilt, played in its model, carries
+    // him off the top with his floor over 100 below him.
+    bool CUpNutNext(const MarioState* marioState, const Object* pyramid);
     // The slow leave from idle: where the stage's LeaveSlow is drawn from idle, each of
     // its sticks played for a frame and reverted, and the slowest walk that leaves the
     // platform kept in the status (slowLeaveTried has why it is done here).
@@ -989,7 +1047,7 @@ public:
     uint32_t leaveAction = 0;
     float leaveSpeed = 0;
     int16_t leaveYaw = 0;
-    int leaveFirstPerson = 0;
+    int leaveFirstPerson = 0;  // he left by the C-up NUT spot trick (the glossary), 1 or 0
     int quickturn = 0;
     float leaveEdgeDistance = -1;
     int strainBackFrames = 0;
@@ -1076,14 +1134,14 @@ public:
         PARALLEL,         // a full stick along the edge, either way, held for one to six frames or until Mario is in the air: the run off along the edge. After one frame of braking it leaves at about 21 of speed facing far up the edge, and the fall after it moves 90 units and more up the edge
         RUN_OFF,          // from a run at over 16 of speed near the squish edge: the run off along the edge, searched. None, one or two frames of the stick held back, then a full stick up the edge held until Mario leaves the platform, each played in the game; of the leaves at over 16 of speed whose fall has a catch ahead, one is drawn and kept; up to twelve frames; it ends on the departure, where FALL_TO_CATCH is the next move, and fails where no such leave has a catch
         QUICKTURN,        // from a landing or braking stop: a minimum-magnitude stick, then neutral; two frames, three from a landing stop still carrying its speed
-        CUP_DECEL,        // C-up with a small stick or none, a press that turns the camera's C-up mode on: Mario is in first person from the next frame. Where the camera is zoomed out, or C-up is held on the frame before, it first rewrites the two frames before this one, C-up on the first and none on the second, so that the camera zooms in and this frame's C-up is a press; it fails where the C-up mode is not on after the press. One frame, and two rewritten
+        CUP_DECEL,        // the C-up NUT spot trick (the glossary), searched: from a stop, idle or a slow walk near the squish edge, neutral frames from idle, then C-up with a stick and the first-person slowdown after it, to a frame on which Mario is at 1 of speed or under on a NUT spot. The presses that end on one are found in the pyramid's model and the game's arithmetic for a walk, played in the game, and the first is kept whose fall from there has a catch. Where the camera is zoomed out, or C-up is held on the frame before, it first rewrites the two frames before, C-up on the first and none on the second, so that the camera zooms in and the press is a press. One to seven frames, and two rewritten; it ends on the last frame before the fall, where FALL_TO_CATCH is the next move, and fails where no press ends on a NUT spot with a catch ahead
         WAIT,             // a neutral frame
         WAIT_FOR_TILT,    // stopped on the platform: neutral frames until the tilt across the squish edge has just the steps the leave and the fall need; up to sixteen
         STRAIN_BACK,      // in the air: the stick in or out on the platform's line, at the magnitude that holds Mario where the sweeping edge catches him
         AIR_DIVE,         // in the air, falling: B with that stick, a dive that adds 15 to the forward speed and keeps the fall's vertical speed (the maintainer's third example, 2026-10-21)
         NUT_STOP,         // from a stop: a walk and stop onto a NUT spot, the next frame's carry taking him off with no step of his own, then StrainBack's stick on that frame; two to twelve frames
         NUT_LAND,         // in the air: the stick that gives a platform frame, a hover within the band over the top or a touch down on a NUT spot, which the next frame drops him from; one or two frames
-        FALL_TO_CATCH     // in the air: the whole fall to a catch, one of the falls from here that end in one, as a search of them in the air model finds them, hover frames among them and B, the dive in the air, on any one frame; drawn by whether it dives and on which frame, then evenly over where along the squish edge it ends and how fast; up to the probe's window of frames; it fails where no fall from here is caught
+        FALL_TO_CATCH     // in the air, or on the last frame before the C-up NUT spot trick's fall: the whole fall to a catch, one of the falls from here that end in one, as a search of them in the air model finds them, hover frames among them and B, the dive in the air, on any one frame; drawn by whether it dives and on which frame, then evenly over where along the squish edge it ends and how fast; up to the probe's window of frames; it fails where no fall from here is caught
     };
 
     // How far from the pyramid's home the search lets Mario be, on each axis.
@@ -1295,12 +1353,33 @@ public:
     // off, 45 degrees from it, it then moves about 6 a frame toward the edge.
     static constexpr int LeaveAlongFrames = 4;
     static constexpr float LeaveAlongReach = 24.0f;
-    // The camera's movement flags the C-up move reads (gCameraMovementFlags; the game's
-    // camera.h). While the camera is zoomed out, which a C-down press does, a C-up press
-    // only zooms it back in. Otherwise the press turns the C-up mode on, and Mario's update
-    // on the next frame puts him in first person, in an action that allows it.
-    static constexpr int16_t CamMoveZoomedOut = 0x0002; // CAM_MOVE_ZOOMED_OUT
-    static constexpr int16_t CamMoveCUpMode = 0x2000;   // CAM_MOVE_C_UP_MODE
+    // The camera's movement flags the C-up move reads (BitfsScEndingMetrics has what they
+    // are).
+    static constexpr int16_t CamMoveZoomedOut = BitfsScEndingMetrics::CamMoveZoomedOut;
+    static constexpr int16_t CamMoveCUpMode = BitfsScEndingMetrics::CamMoveCUpMode;
+    // The C-up NUT spot trick's move (CUpDecel). The most speed its press's walk may have,
+    // and with it the most frames of the first-person slowdown after it: the slowdown
+    // takes 1 a frame, so a walk at 4 is at 1 after three. And how far inside the squish
+    // edge the move is offered from a stop or from idle: a walk at that speed and the
+    // slowdown after it cover 4 + 3 + 2 + 1 units along the tilted top, about eight toward
+    // the edge. From a walk or a slowdown it is offered within the reach of the speed
+    // Mario has (SelectMovementOptions).
+    static constexpr float CUpSpeed = 4.0f;
+    static constexpr int CUpFrames = 3;
+    static constexpr float CUpReach = 8.0f;
+    // The neutral frames it may stand before the press, from idle. A NUT spot is there on
+    // few frames, and each frame stood is another frame's spot to walk onto. No more than
+    // these: every frame on the platform takes a step of the tilt the squish needs.
+    static constexpr int CUpWaits = 3;
+    // The largest stick, on either axis, among the presses: a walk from a stop or from
+    // idle begins at the stick's magnitude, and a larger stick than this begins it over
+    // CUpSpeed.
+    static constexpr int CUpStick = 30;
+    // The presses played in the game at the most, of those found, and the facings they are
+    // told apart by when they are put in order: this many equal parts of a full turn,
+    // counted from straight off the squish edge.
+    static constexpr int CUpTries = 16;
+    static constexpr int CUpFacings = 16;
 
     Scattershot_BitfsScEnding(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args)
         : Alias_ScattershotThread_BitfsScEnding(scattershot), _args(args),
@@ -1732,7 +1811,101 @@ private:
     // nothing of that search outlasts the call.
     std::shared_ptr<const BitfsScEndingMetrics::Fall> FallFrom(const BitfsScEndingMetrics::CustomScriptStatus& state);
     bool Quickturn();
+    // The C-up NUT spot trick (the glossary; the maintainer, 2026-12-16), searched. In
+    // first person a walk becomes a slowdown of 1 a frame that no stick ends. Where Mario
+    // begins a frame of it on a NUT spot at 1 of speed or under, the slowdown stops him
+    // and he falls on that same frame, with no step of his own: the fall's first step is
+    // that frame's, and the frame's stick strains it. Faster, he takes his step first,
+    // and steps off the edge as any walk does.
+    //
+    // A NUT spot is narrow, and few frames have one. The game's floor test is on whole
+    // numbers, so Mario is on the top up to the edge's place cut to a whole number. The
+    // edge sweeps outward every frame, and the pyramid carries Mario with it, a little
+    // less far. He is off his floor on the next frame only where the carry takes him past
+    // the edge's new whole number: a strip a few tenths of a unit wide at the most, just
+    // inside the edge, on the frames whose whole numbers allow one (ROADMAP 4.11).
+    //
+    // So the move finds its presses before it plays any (CUpPresses). The pyramid's model
+    // says which of the next frames have a NUT spot near him. For those, every stick's
+    // walk and the slowdown after it are played in the game's own arithmetic, and the
+    // sticks that end on the spot are the presses. Most calls end there, with none. The
+    // presses are then played in the game, CUpTries at the most, and the first is kept
+    // that the game ends on a NUT spot with a catch ahead of the fall from it
+    // (PressCUp, PlayCUpPress). The game decides what a press came to, never the model.
+    //
+    // The fall from a NUT spot begins with no speed, right at the edge, and the edge
+    // sweeps outward after it. A Mario who faces off the edge cannot keep beside it: the
+    // stick along his facing changes his speed by 1.5 a frame, and the edge moves about 3.
+    // One who faces along the edge can, since the stick across his facing moves him 10 at
+    // once (the glossary, "Strain"). Of the 383 NUT spots the presses of two runs came to,
+    // 313 faced within 22.5 degrees of straight off the edge, and 2 of those had a catch.
+    // Of the 70 that faced further along it 17 had one, all at the one step of the tilt
+    // that left the fall its seven frames, where 17 of 23 had one (ROADMAP 4.11). So the
+    // presses are tried by facing: one of each facing they have, then a second of each,
+    // so that a facing few presses have is tried as soon as one that many have. And from
+    // a stop, where a walk keeps the stop's facing to within a sixteenth of a turn, the
+    // move goes on to the quickturn when none of the stop's own presses is kept: two
+    // frames to idle, and from idle a walk faces the way its stick points (Quickturn).
+    //
+    // The move ends on the last frame before the fall. The fall's move is the only move
+    // offered there (SelectMovementOptions), and it plays one of the falls the metric
+    // script found from that frame: the trick's own frame is the first frame of each, so
+    // its stick, a hover on it and a dive on it are searched with the rest of the fall.
+    // False where no press ends on a NUT spot, or none of those played has a catch ahead.
     bool CUpDecel();
+    // The presses from the frame the game is on, found and played: the first that is kept
+    // (PlayCUpPress), of CUpTries at the most. Where the camera is zoomed out, or C-up was
+    // held on the frame before, the two frames before this one are rewritten first, so
+    // that the press's C-up turns the C-up mode on (the glossary, "First person"). False,
+    // no frame played, where no press is kept; the rewrite may then have been made.
+    bool PressCUp();
+    // One press of the C-up move: the neutral frames stood before it, from idle, the stick
+    // of the press, and the way Mario faces once the press's walk has turned him.
+    struct CUpPress
+    {
+        int waits = 0;
+        int8_t stickX = 0;
+        int8_t stickY = 0;
+        int16_t facing = 0;
+    };
+    // The presses of one call, found with no frame played. A press is a number of frames
+    // stood first, CUpWaits at the most and only from idle, and a stick up to CUpStick,
+    // or from a walk or a slowdown no stick. It is kept where its walk and the slowdown
+    // after it end on a NUT spot (CUpPressLands). The frames that have a NUT spot near
+    // him are found first (CUpSpotAhead), and only the sticks whose walk ends on one of
+    // those frames are played.
+    std::vector<CUpPress> CUpPresses(const MarioState* marioState, const Object* pyramid, int16_t cameraYaw) const;
+    // Whether the pyramid's next tilt makes a NUT spot near a Mario who stands at a place
+    // on its top: on a line out toward the squish edge through him, or through a place
+    // CUpReach to either side of him along the edge, the last place on the top is one the
+    // tilt carries off it, with the floor there over 100 below. By the pyramid's model
+    // (AirStep::Pyramid: the game's tilt, carry and floor test).
+    static bool CUpSpotAhead(const BitfsScEndingMetrics::AirStep::Pyramid& model, float x, float y, float z, float outX, float outZ, float alongX, float alongZ);
+    // Whether a press ends on a NUT spot, played without the game. From a Mario at a place
+    // on the pyramid, in `action` at `speed` and `facing`: the press's frame with the stick
+    // given, then the first-person slowdown while he is over CUpNutSpeed, then the tilt
+    // after it. Every frame is the pyramid's tilt and carry in its model, then his speed
+    // (CUpWalk, or 1 less) and his step on the ground in the game's arithmetic: four
+    // quarter steps over the top's triangles (perform_ground_step). False where a tilt
+    // is short of a full step, a step leaves the top, the walk is over CUpSpeed or does
+    // not move him, or the tilt after the last frame leaves him on his floor. `facing` is
+    // his facing before the press, and after the call the facing the press's walk left him.
+    static bool CUpPressLands(BitfsScEndingMetrics::AirStep::Pyramid model, float x, float y, float z, uint32_t action, float speed, int16_t& facing, int16_t intendedYaw, float intendedMag);
+    // The pyramid's next tilt in its model, with Mario its platform: he is carried, his
+    // position changed in place. False where the tilt is short of a full step on the
+    // normal's x or z, which the stage keeps no frame after (ValidateState).
+    static bool CUpTilt(BitfsScEndingMetrics::AirStep::Pyramid& model, float& x, float& y, float& z);
+    // Mario's speed and facing after one frame of a stick, from a stop, idle, a slowdown or
+    // a walk, on a floor with the unit normal given: the stick's start of a walk
+    // (set_mario_action_moving), the walk's speed and turn (update_walking_speed) and the
+    // slope's part (apply_slope_accel). With no stick, a walk or a slowdown loses 1.
+    static void CUpWalk(uint32_t action, float& speed, int16_t& facing, int16_t intendedYaw, float intendedMag, float normalX, float normalY, float normalZ);
+    // One press played in the game, its frames written: the neutral frames, the press,
+    // and neutral frames while he walks or slows down faster than CUpNutSpeed. True where
+    // that ends on the last frame before the trick's fall, by the metric script
+    // (cUpNutNext), and a fall from there has a catch (FallFrom). The caller reverts the
+    // frames or keeps them.
+    bool PlayCUpPress(const CUpPress& press);
     // The strain's frame, with the buttons given: B on a freefall frame is the dive in the air
     // (AirDive), which adds 15 to the forward speed, 48 at most, keeps the fall's vertical
     // speed and the facing, and leaves the stick's effect as in any air frame; the
@@ -1778,6 +1951,8 @@ private:
     // game is asked whether the next frame squishes him; a catch it refuses is dropped and
     // another drawn. The move ends on the catch, where the probe tries the bully. It looks
     // for no place and no speed of its own: what one departure has is what it draws from.
-    // False, nothing written, when this fall has no catch.
+    // False, nothing written, when this fall has no catch. On the last frame before the
+    // C-up NUT spot trick's fall (cUpNutNext) the move is the same: the falls begin with
+    // the trick's own frame, and that frame is the first it plays.
     bool FallToCatch();
 };

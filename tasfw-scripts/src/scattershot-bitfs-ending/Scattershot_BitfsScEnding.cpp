@@ -61,6 +61,18 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
     // The searched run off: from a run at over the run off's speed, within its reach of the
     // squish edge.
     const bool runOffReaches = running && speed > BitfsScEndingMetrics::RunOffSpeed && edgeDistance <= RunOffReach;
+    // The C-up NUT spot trick: from a stop or from idle within CUpReach of the squish edge,
+    // which a walk at the move's most speed and the slowdown after it cover. Or from a walk
+    // or a slowdown that is slow already, within the reach of the speed it has: what it
+    // moves while it loses 1 a frame, and a unit more for the press's own frame, on which
+    // a stick can still add to it. Offered within CUpReach from a walk as well, the move
+    // was drawn 12,000 to 16,000 times from one in a run of 100,000 shots, and found a
+    // press from one once in two runs: a failed move ends the pellet (ROADMAP 4.11).
+    const bool slow = (action == ACT_WALKING || action == ACT_DECELERATING) && speed >= 0.0f && speed <= CUpSpeed;
+    float slowReach = 1.0f;
+    for (float left = speed; slow && left > 0.0f; left -= 1.0f)
+        slowReach += left;
+    const bool cUpReaches = ((stopped || action == ACT_IDLE) && edgeDistance <= CUpReach) || (slow && edgeDistance <= slowReach);
 
     // The random frame's stick: mostly full, any yaw where a turnaround is wanted; its buttons
     // from ApplyMovement's probabilities.
@@ -82,6 +94,15 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
         {
             {BasicMoves::RANDOM_BUTTONS, 1}
         });
+
+    // The last frame before the C-up NUT spot trick's fall has the fall next, nothing else
+    // (the metric script's cUpNutNext): the next frame is the fall's first whatever a move
+    // writes on it, and the metric script has searched the falls from here already.
+    if (state.fallNext && !state.departed)
+    {
+        AddMovementOption(CustomMoves::FALL_TO_CATCH);
+        return;
+    }
 
     switch (state.phase)
     {
@@ -177,7 +198,10 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
                 {CustomMoves::RELEASE, 3 * _args.weightBrake},
                 {CustomMoves::WALK_OFF, speed < 16.0f ? _args.weightWalkOff : 0},
                 {CustomMoves::PARALLEL, _args.weightParallel},
-                {CustomMoves::CUP_DECEL, speed < 16.0f ? _args.weightCUp : 0}
+                // The C-up NUT spot trick fails wherever no frame ahead has a NUT spot, most
+                // calls, and a failed move ends the pellet, so it is drawn about as often
+                // as the random frame, here and from a stop.
+                {CustomMoves::CUP_DECEL, cUpReaches ? _args.weightCUp : 0}
             });
         break;
 
@@ -213,7 +237,7 @@ void Scattershot_BitfsScEnding::SelectMovementOptions()
                 {CustomMoves::PARALLEL, _args.weightParallel},
                 {CustomMoves::QUICKTURN, stopped ? 3 * _args.weightQuickturn : 0},
                 {CustomMoves::PUNCH_CANCEL, action == ACT_FREEFALL_LAND_STOP || action == ACT_IDLE ? 2 * _args.weightPunchCancel : 0},
-                {CustomMoves::CUP_DECEL, 2 * _args.weightCUp},
+                {CustomMoves::CUP_DECEL, cUpReaches ? _args.weightCUp : 0},
                 {CustomMoves::WAIT, 2 * _args.weightWait},
                 {CustomMoves::WAIT_FOR_TILT, stopped ? 3 * _args.weightWait : 0},
                 // NutStop fails wherever the tilt has no NUT spot, and a failed move ends the
@@ -426,9 +450,11 @@ BinaryStateBin<16> Scattershot_BitfsScEnding::GetStateBin()
     // leave was explored (2026-10-06).
     // A crouch slide's row is a slide of its own as well. And a boosted run keeps its own
     // population: on the run the fitness is speed, and a run at 45 would take every bin
-    // from the runs at 30 that share it.
+    // from the runs at 30 that share it. The last frame before the C-up NUT spot trick's
+    // fall is fine as well, and has its facing to the HAU at the bin's end: the fall
+    // begins there, and a walk onto the spot that faces another way has other falls.
     const bool fine = metrics.phase == BitfsScEndingMetrics::Phase::DIVE || metrics.phase == BitfsScEndingMetrics::Phase::EDGE
-        || metrics.phase == BitfsScEndingMetrics::Phase::AIR || marioState->action == ACT_CROUCH_SLIDE;
+        || metrics.phase == BitfsScEndingMetrics::Phase::AIR || marioState->action == ACT_CROUCH_SLIDE || metrics.cUpNutNext;
     state.AddValueBits(bitCursor, 1, 1);
     state.AddValueBits(bitCursor, 4, actionValue);
     state.AddValueBits(bitCursor, 3, int(metrics.phase));
@@ -487,6 +513,11 @@ BinaryStateBin<16> Scattershot_BitfsScEnding::GetStateBin()
         state.AddValueBits(bitCursor, 2, std::clamp(metrics.strainBackFrames, 0, 3));
         state.AddValueBits(bitCursor, 2, std::clamp(metrics.nutLandings, 0, 3));
         state.AddValueBits(bitCursor, 1, metrics.leaveFirstPerson ? 1 : 0);
+    }
+    else if (metrics.cUpNutNext)
+    {
+        state.AddValueBits(bitCursor, 1, 1);
+        state.AddValueBits(bitCursor, 12, uint16_t(marioState->faceAngle[1]) >> 4);
     }
 
     return state;
@@ -810,9 +841,10 @@ bool Scattershot_BitfsScEnding::ForceAddToCsv()
     // (the maintainer, 2026-12-01: the new moves are to show in the CSV): the run on from
     // its landing, the brake, the crouch slide, the second dive recover and whatever
     // they come to. A boost's own dive, rollout and landing are rows of the dive's phase
-    // and a dive recover's landing, forced already.
+    // and a dive recover's landing, forced already. And the last frame before the C-up NUT
+    // spot trick's fall, which is the row of a press the C-up move kept.
     const auto state = GetMetrics(GetCurrentFrame());
-    if (state.boosted)
+    if (state.boosted || state.cUpNutNext)
         return true;
     if (state.departed)
         return int64_t(GetCurrentFrame()) == state.departureFrame || state.catchPlacements >= 0 || state.squishCancel;
@@ -2712,26 +2744,78 @@ bool Scattershot_BitfsScEnding::Quickturn()
 
 bool Scattershot_BitfsScEnding::CUpDecel()
 {
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    const int16_t* cameraFlags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+    Object* pyramid = Pyramid();
+
+    // The C-up NUT spot trick (the glossary; the maintainer, 2026-12-16). A C-up press turns
+    // the camera's C-up mode on, and Mario's update reads the mode a frame later: from the
+    // next frame he is in first person, where a walk is a slowdown of 1 a frame that no
+    // stick ends. Where he begins a frame of it at 1 of speed or under, the slowdown stops
+    // him, and a stopped Mario who is off his floor falls at once (act_walking,
+    // act_decelerating, check_common_idle_cancels). So on a NUT spot that one frame goes
+    // from the walk to the fall with no step of his on the ground, and the fall's own step
+    // is that frame's, under that frame's stick. Without first person the stick would end
+    // the slowdown, and he would step off the edge as any walk does.
+    //
+    // From a stop, from idle, or from a walk or a slowdown that is slow already, on the
+    // platform. With the C-up mode on already a C-up is no press that turns it on.
+    const bool stopped = marioState->action == ACT_FREEFALL_LAND_STOP || marioState->action == ACT_BRAKING_STOP;
+    const bool walking = marioState->action == ACT_WALKING || marioState->action == ACT_DECELERATING;
+    if (!stopped && marioState->action != ACT_IDLE && !(walking && marioState->forwardVel >= 0.0f && marioState->forwardVel <= CUpSpeed))
+        return false;
+    if (marioState->marioObj->platform != pyramid || (*cameraFlags & CamMoveCUpMode))
+        return false;
+
+    // A landing stop's first frame still has the landing's speed, and a stick on it is a
+    // walk at that speed (Quickturn has the frame): the stop gets it first.
+    if (stopped && marioState->forwardVel != 0.0f)
+    {
+        AdvanceFrameWrite(Inputs(0, 0, 0));
+        if ((marioState->action != ACT_FREEFALL_LAND_STOP && marioState->action != ACT_BRAKING_STOP) || marioState->forwardVel != 0.0f
+            || marioState->marioObj->platform != pyramid)
+            return false;
+    }
+
+    // The presses from where he is. From a stop a walk keeps the stop's facing, to within
+    // a sixteenth of a turn, and a fall from a NUT spot is seldom caught unless he faces
+    // along the edge (the header has the numbers). So where none of the stop's own
+    // presses is kept, the quickturn comes first: two frames to idle, and from idle a walk
+    // faces the way its stick points.
+    if (PressCUp())
+        return true;
+    if (!stopped)
+        return false;
+    if (!Quickturn() || marioState->marioObj->platform != pyramid || (*cameraFlags & CamMoveCUpMode))
+        return false;
+    return PressCUp();
+}
+
+bool Scattershot_BitfsScEnding::PressCUp()
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
     Camera* camera = *(Camera**)(ReadState("gCamera"));
     const int16_t* cameraFlags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+    Object* pyramid = Pyramid();
 
-    // C-up with a small stick or none. The press turns the camera's C-up mode on, and Mario's
-    // update reads the mode a frame later: from the next frame he is in first person, where
-    // a walk turns into a deceleration that no stick ends before the speed is gone, a unit
-    // a frame. Under one unit the ground step barely moves him while the displacement does
-    // (the NUT spot).
-    //
+    // The presses that end on a NUT spot, found with no frame played. Most calls end here:
+    // no frame ahead has a NUT spot that a press's walk ends on.
+    std::vector<CUpPress> presses = CUpPresses(marioState, pyramid, camera->yaw);
+    if (presses.empty())
+        return false;
+
     // While the camera is zoomed out a C-up press only zooms it back in, and Mario stays out
     // of first person. The source movies zoom out before the pyramids, so every lineage starts
     // zoomed out. A C-up held on the frame before is no press at all. In either case the two
     // frames before this one are rewritten first: C-up on the first, a press that zooms the
-    // camera in, and none on the second, so that this frame's C-up is a press again. The zoom
+    // camera in, and none on the second, so that the press's C-up is a press again. The zoom
     // moves nothing of Mario's, and it is kept out until a lineage needs the C-up mode (the
     // maintainer, 2026-12-09). The frames before the stage's start are not the search's to
     // rewrite.
+    const int16_t cameraYaw = camera->yaw;
     const int64_t frame = int64_t(GetCurrentFrame());
     const bool cUpHeld = (GetInputs(frame - 1).buttons & Buttons::C_UP) != 0;
-    if (!(*cameraFlags & CamMoveCUpMode) && ((*cameraFlags & CamMoveZoomedOut) || cUpHeld))
+    if ((*cameraFlags & CamMoveZoomedOut) || cUpHeld)
     {
         if (frame - 2 <= int64_t(config.StartFrame))
             return false;
@@ -2747,19 +2831,373 @@ bool Scattershot_BitfsScEnding::CUpDecel()
         // have put Mario in first person a frame early.
         if (*cameraFlags & (CamMoveZoomedOut | CamMoveCUpMode))
             return false;
+        // The presses' sticks were worked out under the camera's yaw, which a zoom leaves
+        // as it was. Should it not have, they are worked out again.
+        if (camera->yaw != cameraYaw)
+        {
+            presses = CUpPresses(marioState, pyramid, camera->yaw);
+            if (presses.empty())
+                return false;
+        }
     }
 
-    static constexpr float Magnitudes[3] = { 2.0f, 4.0f, 8.0f };
-    int draw = int(GetTempRng() % 4);
-    if (draw == 0)
-        AdvanceFrameWrite(Inputs(Buttons::C_UP, 0, 0));
-    else
+    // The order the presses are played in, by facing: one press of each facing they have,
+    // then a second of each, and so on, the facings counted from straight off the squish
+    // edge in CUpFacings equal parts of a turn. The facing the order begins at is drawn,
+    // and so is the press it begins at within each facing, so that a press is as likely to
+    // be played as another of its facing.
+    static constexpr size_t Stride = 1000003; // a prime over any number of presses: each press of a facing comes up once
+    std::array<std::vector<int>, CUpFacings> byFacing;
+    const int16_t offYaw = SquishEdgeYaw();
+    for (size_t i = 0; i < presses.size(); i++)
+        byFacing[size_t(uint16_t(presses[i].facing - offYaw)) * CUpFacings / 65536].push_back(int(i));
+    const size_t firstFacing = size_t(GetTempRng() % uint64_t(CUpFacings));
+    const size_t firstPress = size_t(GetTempRng() % uint64_t(presses.size()));
+    std::vector<int> order;
+    const size_t tries = std::min(size_t(CUpTries), presses.size());
+    for (size_t round = 0; order.size() < tries; round++)
     {
-        int16_t intendedYaw = int16_t(GetTempRng() % 65536);
-        auto stick = Inputs::GetClosestInputByYawHau(intendedYaw, Magnitudes[draw - 1], camera->yaw);
-        AdvanceFrameWrite(Inputs(Buttons::C_UP, stick.first, stick.second));
+        for (size_t i = 0; i < size_t(CUpFacings) && order.size() < tries; i++)
+        {
+            const std::vector<int>& facing = byFacing[(firstFacing + i) % size_t(CUpFacings)];
+            if (round < facing.size())
+                order.push_back(facing[(firstPress + round * Stride) % facing.size()]);
+        }
     }
-    return (*cameraFlags & CamMoveCUpMode) != 0;
+
+    // The presses are played in the game, and the first that is kept ends the move.
+    struct Trick
+    {
+        int press = -1; // the press kept, its index
+    };
+    auto trick = ModifyCompareAdhoc<Trick, std::tuple<int>>(
+        [&](auto iteration, auto& params) //paramsGenerator
+        {
+            if (size_t(iteration) >= order.size())
+                return false;
+            params = std::tuple(order[size_t(iteration)]);
+            return true;
+        },
+        [&](auto status, int index) //script
+        {
+            status->press = index;
+            return PlayCUpPress(presses[size_t(index)]);
+        },
+        [&](auto incumbent, auto) { return incumbent; }, //comparator
+        [&](auto) { return true; } //terminator: the first press that is kept
+    );
+    return trick.executed;
+}
+
+std::vector<Scattershot_BitfsScEnding::CUpPress> Scattershot_BitfsScEnding::CUpPresses(const MarioState* marioState, const Object* pyramid, int16_t cameraYaw) const
+{
+    using Model = BitfsScEndingMetrics::AirStep::Pyramid;
+    std::vector<CUpPress> presses;
+    const uint32_t action = marioState->action;
+    const bool moving = action == ACT_WALKING || action == ACT_DECELERATING;
+    float outX, outZ, alongX, alongZ;
+    SquishDirections(outX, outZ, alongX, alongZ);
+
+    // The frames ahead as they are for a Mario who stands where he is: the pyramid after
+    // each tilt, where it has carried him, and the top's triangle under him there. They
+    // are his own frames while he waits in idle, which he can while every tilt is a full
+    // step and the top stays his floor (`stands`). For a Mario who walks a few units they
+    // are near enough to say which frames have a NUT spot near him.
+    struct Ahead
+    {
+        Model pyramid;
+        float x = 0, y = 0, z = 0;
+        const Model::Triangle* floor = nullptr;
+        bool stands = true;
+    };
+    static constexpr int Tilts = CUpWaits + CUpFrames + 1;
+    std::array<Ahead, Tilts + 1> ahead;
+    ahead[0].pyramid = Model::Of(pyramid);
+    ahead[0].x = marioState->pos[0];
+    ahead[0].y = marioState->pos[1];
+    ahead[0].z = marioState->pos[2];
+    for (size_t tilts = 1; tilts < ahead.size(); tilts++)
+    {
+        Ahead& now = ahead[tilts];
+        now = ahead[tilts - 1];
+        const bool full = CUpTilt(now.pyramid, now.x, now.y, now.z);
+        // A Mario who stands is put on his floor's height every frame (stationary_ground_step).
+        float height = 0.0f;
+        now.floor = now.pyramid.TopAt(now.x, now.y, now.z, height);
+        if (now.floor != nullptr)
+            now.y = height;
+        now.stands = now.stands && full && now.floor != nullptr;
+    }
+
+    // The frames that can be the trick's last on the platform. A press that stands `waits`
+    // frames and slows down for `frames` more ends its last frame after waits + frames + 1
+    // tilts. It can be a press only where the tilt after that makes a NUT spot near him.
+    const int maxWaits = action == ACT_IDLE ? CUpWaits : 0;
+    std::array<bool, Tilts + 1> spot{};
+    bool anySpot = false;
+    for (int tilts = 1; tilts <= maxWaits + CUpFrames + 1; tilts++)
+    {
+        const Ahead& last = ahead[size_t(tilts)];
+        spot[size_t(tilts)] = CUpSpotAhead(last.pyramid, last.x, last.y, last.z, outX, outZ, alongX, alongZ);
+        anySpot = anySpot || spot[size_t(tilts)];
+    }
+    if (!anySpot)
+        return presses;
+
+    // The sticks, as the game reads them under the camera's yaw. It reads a stick under 8
+    // on an axis as none on that axis. No stick is a press only from a walk or a
+    // slowdown, which it slows by 1.
+    struct Stick
+    {
+        int16_t yaw = 0;
+        float mag = 0;
+        int8_t x = 0;
+        int8_t y = 0;
+    };
+    std::vector<Stick> sticks;
+    sticks.reserve(size_t(2 * CUpStick + 1) * size_t(2 * CUpStick + 1));
+    for (int stickX = -CUpStick; stickX <= CUpStick; stickX++)
+    {
+        if (stickX != 0 && std::abs(stickX) < 8)
+            continue;
+        for (int stickY = -CUpStick; stickY <= CUpStick; stickY++)
+        {
+            if (stickY != 0 && std::abs(stickY) < 8)
+                continue;
+            if (stickX == 0 && stickY == 0 && !moving)
+                continue;
+            const auto intended = Inputs::GetIntendedYawMagFromInput(int8_t(stickX), int8_t(stickY), cameraYaw);
+            sticks.push_back(Stick{ intended.first, intended.second, int8_t(stickX), int8_t(stickY) });
+        }
+    }
+
+    for (int waits = 0; waits <= maxWaits; waits++)
+    {
+        // He can stand this many frames, and the top is his floor as the press's frame begins.
+        const Ahead& from = ahead[size_t(waits)];
+        const Ahead& pressed = ahead[size_t(waits) + 1];
+        if (!from.stands || pressed.floor == nullptr)
+            break;
+        for (const Stick& stick : sticks)
+        {
+            // The walk's speed says how many frames of slowdown follow it, and so which
+            // frame is the last on the platform: one with a NUT spot after it, or the
+            // stick is no press. Then the press is played in the model.
+            float speed = marioState->forwardVel;
+            int16_t facing = marioState->faceAngle[1];
+            CUpWalk(action, speed, facing, stick.yaw, stick.mag, pressed.floor->nx, pressed.floor->ny, pressed.floor->nz);
+            if (!(speed > 0.0f) || speed > CUpSpeed)
+                continue;
+            const int frames = int(std::ceil(speed)) - 1;
+            if (!spot[size_t(waits + frames + 1)])
+                continue;
+            int16_t walked = marioState->faceAngle[1];
+            if (CUpPressLands(from.pyramid, from.x, from.y, from.z, action, marioState->forwardVel, walked, stick.yaw, stick.mag))
+                presses.push_back(CUpPress{ waits, stick.x, stick.y, walked });
+        }
+    }
+    return presses;
+}
+
+bool Scattershot_BitfsScEnding::CUpSpotAhead(const BitfsScEndingMetrics::AirStep::Pyramid& model, float x, float y, float z, float outX, float outZ, float alongX, float alongZ)
+{
+    // The game's floor test is on the position cut to whole numbers, and the top's corners
+    // are whole numbers too, so where the top ends can differ by a unit from one place
+    // along the edge to another. Three lines out toward the edge are looked at: his own,
+    // and one CUpReach to either side, as far as a press's walk takes him.
+    for (const float side : { 0.0f, -CUpReach, CUpReach })
+    {
+        const float lineX = x + side * alongX;
+        const float lineZ = z + side * alongZ;
+        // Whether the top is the floor `travel` out along the line, and its height there.
+        auto onTop = [&](float travel, float& height)
+        {
+            bool isTop;
+            height = model.FindFloor(lineX + travel * outX, y, lineZ + travel * outZ, isTop);
+            return isTop;
+        };
+        float height = 0.0f;
+        if (!onTop(0.0f, height) || onTop(2.0f * CUpReach, height))
+            continue;
+        // Where the top ends on the line, to a few ten-thousandths of a unit. A place
+        // further out than another is further out after the tilt as well, so a NUT spot,
+        // where the tilt makes one, ends there.
+        float inside = 0.0f;
+        float outside = 2.0f * CUpReach;
+        for (int i = 0; i < 16; i++)
+        {
+            const float middle = 0.5f * (inside + outside);
+            (onTop(middle, height) ? inside : outside) = middle;
+        }
+        if (!onTop(inside, height))
+            continue;
+        // A Mario who stands there, after the next tilt has carried him: off the top, with
+        // his floor over 100 below him (update_mario_geometry_inputs, INPUT_OFF_FLOOR).
+        BitfsScEndingMetrics::AirStep::Pyramid tilted = model;
+        float nextX = lineX + inside * outX;
+        float nextY = height;
+        float nextZ = lineZ + inside * outZ;
+        tilted.Tilt(nextX, nextY, nextZ, true);
+        bool isTop;
+        const float floorHeight = tilted.FindFloor(nextX, nextY, nextZ, isTop);
+        if (!isTop && nextY > floorHeight + 100.0f)
+            return true;
+    }
+    return false;
+}
+
+bool Scattershot_BitfsScEnding::CUpPressLands(BitfsScEndingMetrics::AirStep::Pyramid model, float x, float y, float z, uint32_t action, float speed, int16_t& facing, int16_t intendedYaw, float intendedMag)
+{
+    // A frame on the ground begins with the pyramid's tilt, which carries him, and with the
+    // floor the game then finds under him (update_mario_geometry_inputs). False where the
+    // tilt is short of a full step or the top is not his floor.
+    const BitfsScEndingMetrics::AirStep::Pyramid::Triangle* floor = nullptr;
+    auto begin = [&]()
+    {
+        if (!CUpTilt(model, x, y, z))
+            return false;
+        float height = 0.0f;
+        floor = model.TopAt(x, y, z, height);
+        return floor != nullptr;
+    };
+    // His step on the ground: four quarter steps, each as long as a quarter of his velocity
+    // times the normal's y of the floor he is on, and each onto the floor the game finds
+    // where it ends (perform_ground_step). False where a quarter step ends off the top:
+    // that is a step off the edge, or down onto the lava.
+    auto step = [&]()
+    {
+        const float velX = speed * sins(uint16_t(facing));
+        const float velZ = speed * coss(uint16_t(facing));
+        for (int i = 0; i < 4; i++)
+        {
+            const float nextX = x + floor->ny * (velX / 4.0f);
+            const float nextZ = z + floor->ny * (velZ / 4.0f);
+            float height = 0.0f;
+            floor = model.TopAt(nextX, y, nextZ, height);
+            if (floor == nullptr)
+                return false;
+            x = nextX;
+            y = height;
+            z = nextZ;
+        }
+        return true;
+    };
+
+    // The press's frame: a walk like any, since first person begins a frame later.
+    if (!begin())
+        return false;
+    CUpWalk(action, speed, facing, intendedYaw, intendedMag, floor->nx, floor->ny, floor->nz);
+    if (!(speed > 0.0f) || speed > CUpSpeed || !step())
+        return false;
+    // The slowdown's frames, while he is faster than the trick allows: 1 less, and a step.
+    while (speed > BitfsScEndingMetrics::CUpNutSpeed)
+    {
+        if (!begin())
+            return false;
+        speed -= 1.0f;
+        if (!step())
+            return false;
+    }
+    // The NUT spot: the next tilt carries him off the top, with his floor over 100 below
+    // him (update_mario_geometry_inputs, INPUT_OFF_FLOOR).
+    if (!CUpTilt(model, x, y, z))
+        return false;
+    bool isTop;
+    const float floorHeight = model.FindFloor(x, y, z, isTop);
+    return !isTop && y > floorHeight + 100.0f;
+}
+
+bool Scattershot_BitfsScEnding::CUpTilt(BitfsScEndingMetrics::AirStep::Pyramid& model, float& x, float& y, float& z)
+{
+    // A full step leaves the normal's part 0.01 more or less than it was, to the bit
+    // (approach_by_increment). A shorter one puts it on the goal.
+    const float normalX = model.nx;
+    const float normalZ = model.nz;
+    model.Tilt(x, y, z, true);
+    return (model.nx == normalX + 0.01f || model.nx == normalX - 0.01f) && (model.nz == normalZ + 0.01f || model.nz == normalZ - 0.01f);
+}
+
+void Scattershot_BitfsScEnding::CUpWalk(uint32_t action, float& speed, int16_t& facing, int16_t intendedYaw, float intendedMag, float normalX, float normalY, float normalZ)
+{
+    // No stick: a stop and idle stay as they are, and a walk becomes the slowdown, which
+    // takes 1 off the speed (act_walking, update_decelerating_speed).
+    if (!(intendedMag > 0.0f))
+    {
+        if (action == ACT_WALKING || action == ACT_DECELERATING)
+            speed = speed > 1.0f ? speed - 1.0f : speed < -1.0f ? speed + 1.0f : 0.0f;
+        return;
+    }
+
+    // From idle the walk starts the way the stick points (check_common_idle_cancels). A walk
+    // that begins is at the stick's magnitude, 8 at the most, where it was slower
+    // (set_mario_action_moving).
+    if (action == ACT_IDLE)
+        facing = intendedYaw;
+    if (action != ACT_WALKING)
+    {
+        const float start = std::min(intendedMag, 8.0f);
+        if (0.0f <= speed && speed < start)
+            speed = start;
+    }
+
+    // update_walking_speed: toward the stick's magnitude, and the facing 0x800 toward the
+    // stick's yaw.
+    if (speed <= 0.0f)
+        speed += 1.1f;
+    else if (speed <= std::min(intendedMag, 32.0f))
+        speed += 1.1f - speed / 43.0f;
+    else if (normalY >= 0.95f)
+        speed -= 1.0f;
+    const int turn = int16_t(intendedYaw - facing);
+    facing = int16_t(intendedYaw - (turn > 0x800 ? turn - 0x800 : turn < -0x800 ? turn + 0x800 : 0));
+
+    // apply_slope_accel: on a slope, 1.7 times its steepness more with the facing within a
+    // quarter turn of downhill, and as much less with it uphill.
+    if (normalY <= 0.9659258f)
+    {
+        const float steepness = std::sqrt(normalX * normalX + normalZ * normalZ);
+        const int16_t floorDYaw = int16_t(atan2s(normalZ, normalX) - facing);
+        speed += floorDYaw > -0x4000 && floorDYaw < 0x4000 ? 1.7f * steepness : -1.7f * steepness;
+    }
+}
+
+bool Scattershot_BitfsScEnding::PlayCUpPress(const CUpPress& press)
+{
+    MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+    const int16_t* cameraFlags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+    Object* pyramid = Pyramid();
+
+    // The frames stood first: idle, on the platform.
+    for (int wait = 0; wait < press.waits; wait++)
+    {
+        AdvanceFrameWrite(Inputs(0, 0, 0));
+        if (marioState->action != ACT_IDLE || marioState->marioObj->platform != pyramid)
+            return false;
+    }
+
+    // The press: C-up with the stick, a frame of walking like any, since first person
+    // begins a frame later. Then no stick, which first person would not read anyway, while
+    // he is faster than the trick allows.
+    AdvanceFrameWrite(Inputs(Buttons::C_UP, press.stickX, press.stickY));
+    if (!(*cameraFlags & CamMoveCUpMode))
+        return false;
+    for (int frame = 0; ; frame++)
+    {
+        if (MarioDeath::IsDying(*marioState) || marioState->marioObj->platform != pyramid)
+            return false;
+        if (marioState->action != ACT_WALKING && marioState->action != ACT_DECELERATING)
+            return false;
+        if (std::fabs(marioState->forwardVel) <= BitfsScEndingMetrics::CUpNutSpeed)
+            break;
+        if (frame >= CUpFrames)
+            return false;
+        AdvanceFrameWrite(Inputs(0, 0, 0));
+    }
+
+    // Kept where the game has him on the last frame before the trick's fall, and a fall
+    // from there has a catch. The metric script searched the falls on this frame.
+    const auto state = GetMetrics(GetCurrentFrame());
+    return state.cUpNutNext && FallFrom(state) != nullptr;
 }
 
 bool Scattershot_BitfsScEnding::WaitForTilt()
@@ -3031,7 +3469,11 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
     Object* pyramid = Pyramid();
     const auto state = GetMetrics(GetCurrentFrame());
-    if (!state.departed || !(marioState->action & ACT_FLAG_AIR) || marioState->marioObj->platform == pyramid)
+    // From a fall after the departure, off the platform. Or from the last frame before the
+    // C-up NUT spot trick's fall (the metric script's cUpNutNext), where the next frame is
+    // the fall's first whatever is written on it.
+    const bool falling = state.departed && (marioState->action & ACT_FLAG_AIR) != 0 && marioState->marioObj->platform != pyramid;
+    if (!falling && !state.cUpNutNext)
         return false;
 
     // The squish comes on the frame whose face covers Mario with the top more than FloorReach

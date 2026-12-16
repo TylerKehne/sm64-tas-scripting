@@ -5,6 +5,7 @@
 #include "Tests.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -20,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <LibSm64.hpp>
@@ -1705,23 +1707,23 @@ namespace
 		int64_t _replayBefore;
 	};
 
-	// The search from the fourth example's last crossing on the game, one thread, deterministic:
-	// the movie's inputs before `replayBefore`, the stage's moves after, run as the thread
-	// class given, ReplayedEnding or one derived from it.
+	// The ending's search from a frame of a movie on the game, one thread, deterministic: the
+	// movie's inputs before `replayBefore`, the stage's moves after, run as the thread class
+	// given, ReplayedEnding or one derived from it.
 	template <class TEnding, class... TMore>
-	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwestAs(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions, TMore... more)
+	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunEndingAs(LibSm64& resource, const fs::path& movie, int64_t startFrame, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions, TMore... more)
 	{
 		PipelineConfig pipeline = PipelineConfig::Load(g_config);
 		pipeline.threads = 1;
 		pipeline.outputDirectory = TestOutputDirectory();
 		StageConfig stage = StageOfType(pipeline, "sc-ending");
-		stage.m64 = SouthwestMovie(pipeline);
-		stage.startFrame = SouthwestCrossing;
+		stage.m64 = movie;
+		stage.startFrame = startFrame;
 		stage.scattershot["deterministic"] = true;
 		stage.scattershot["csvSamplePeriod"] = 1000000; // a CSV of the rows the ending forces, in the test directory
 		stage.scattershot["seed"] = 6;
 		stage.scattershot["pelletsPerShot"] = 200;
-		stage.scattershot["pelletMaxScripts"] = 40; // the crossing to the catch is 31 frames: one pellet replays them all
+		stage.scattershot["pelletMaxScripts"] = 40; // the fourth example's crossing to its catch is 31 frames: one pellet replays them all
 		stage.scattershot["pelletMaxFrameDistance"] = 50;
 		stage.scattershot["maxConsecutiveFailedPellets"] = 10;
 		stage.scattershot["maxShots"] = maxShots;
@@ -1731,6 +1733,14 @@ namespace
 			.ImportResourcePerThread([&](int) -> Sm64Resource* { return &resource; })
 			.ConfigureMetricScript(args)
 			.template Run<TEnding>(args, replayBefore, more...); // the chain's type depends on the lambda above, a dependent type inside this template
+	}
+
+	// That search from the fourth example's last crossing.
+	template <class TEnding, class... TMore>
+	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwestAs(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots, int maxSolutions, TMore... more)
+	{
+		PipelineConfig pipeline = PipelineConfig::Load(g_config);
+		return RunEndingAs<TEnding>(resource, SouthwestMovie(pipeline), SouthwestCrossing, args, replayBefore, maxShots, maxSolutions, more...);
 	}
 
 	std::vector<ScattershotSolution<BitfsScEndingSolution>> RunSouthwest(LibSm64& resource, const BitfsScEndingArgs& args, int64_t replayBefore, int maxShots)
@@ -2812,7 +2822,10 @@ namespace
 	// Each landing's path replayed (Apply), then one neutral frame: whether the landing was
 	// on a NUT spot, as the game shows it. The frame ends with Mario in the air and the
 	// fall's own step already taken, so with a vertical speed below zero; a step off by his
-	// own speed ends it in the air with none yet.
+	// own speed ends it in the air with none yet. And whether that frame took a fall's 4
+	// off the vertical speed he landed with: the game's own sign that a fall's step ran on
+	// it (BitfsScEndingMetrics::CUpNutFallYSpeed), which the metric script tells a fall
+	// that goes on through a landing by.
 	class LandingTrace : public TopLevelScript<Sm64Resource>
 	{
 	public:
@@ -2820,6 +2833,8 @@ namespace
 		{
 		public:
 			std::vector<bool> nutSpots; // one per diff
+			std::vector<bool> fellOn;   // one per diff: the frame after the landing ended with his vertical speed 4 under the landing's
+			std::vector<bool> fellLess; // one per diff: it ended with that speed lower than the landing's at all
 		};
 		CustomScriptStatus CustomStatus = CustomScriptStatus();
 
@@ -2832,15 +2847,20 @@ namespace
 			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
 			for (const M64Diff& diff : _diffs)
 			{
-				bool nutSpot = false;
+				bool nutSpot = false, fellOn = false, fellLess = false;
 				ExecuteAdhoc([&]()
 					{
 						Apply(diff);
+						const float landed = marioState->vel[1];
 						AdvanceFrameWrite(Inputs(0, 0, 0));
 						nutSpot = (marioState->action & ACT_FLAG_AIR) != 0 && marioState->vel[1] < 0.0f;
+						fellOn = marioState->vel[1] == landed + BitfsScEndingMetrics::CUpNutFallYSpeed;
+						fellLess = marioState->vel[1] < landed;
 						return true;
 					});
 				CustomStatus.nutSpots.push_back(nutSpot);
+				CustomStatus.fellOn.push_back(fellOn);
+				CustomStatus.fellLess.push_back(fellLess);
 			}
 			return true;
 		}
@@ -2852,9 +2872,11 @@ namespace
 	};
 
 	// The search from the example's leave, the movie's inputs up to it, then every landing it
-	// kept: whether it was on a NUT spot.
+	// kept: whether it was on a NUT spot. `fallsOnDiffer` counts the landings where the
+	// vertical speed says otherwise: it fell by a fall's 4 on the frame after a landing that
+	// was not on a NUT spot, or fell at all there, or did not fall by 4 after one that was.
 	template <bool Ruled>
-	std::vector<bool> RunLandings(LibSm64& resource, int maxShots)
+	std::vector<bool> RunLandings(LibSm64& resource, int maxShots, int& fallsOnDiffer)
 	{
 		const BitfsScEndingArgs args = SouthwestArgs();
 		auto solutions = RunSouthwestAs<LandingsAfterDeparture<Ruled>>(resource, args, SouthwestLeave, maxShots, 100000);
@@ -2871,6 +2893,8 @@ namespace
 		auto trace = TopLevelScriptBuilder<LandingTrace>::Build(m64)
 			.ImportResource(&resource)
 			.Run(SouthwestCrossing, diffs);
+		for (size_t i = 0; i < trace.nutSpots.size(); i++)
+			fallsOnDiffer += trace.fellOn[i] != trace.nutSpots[i] || trace.fellLess[i] != trace.nutSpots[i] ? 1 : 0;
 		return trace.nutSpots;
 	}
 }
@@ -2884,7 +2908,13 @@ namespace
 // his own. The stage's search from the fourth example's leave, with a landing as its
 // solution, run under the death rule alone and under the stage's validation, and a neutral
 // frame played after every landing found: without the rule some landings are not on a NUT
-// spot, with it every landing kept is. One thread, deterministic.
+// spot, with it every landing kept is. And Mario's vertical speed tells the two apart, as
+// the metric script reads it for a fall that goes on through a landing (cUpNutFall): on the
+// frame after a landing on a NUT spot it is 4 under the landing's, since a fall's step ran,
+// and after any other landing it is not lower at all. A landing on a NUT spot is rare, and
+// this search found none when the check was written (2026-12-16: 18 landings, none on a NUT
+// spot). So the case shows the second half on the game, and the first half only where a
+// later search happens to land on one. One thread, deterministic.
 TEST_CASE("sc-ending: after the departure a landing back on the platform ends the lineage unless it is on a NUT spot")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -2893,18 +2923,24 @@ TEST_CASE("sc-ending: after the departure a landing back on the platform ends th
 	OneResource(pipeline, resources);
 
 	const int shots = 20;
-	const std::vector<bool> free = RunLandings<false>(resources[0], shots);
-	const std::vector<bool> ruled = RunLandings<true>(resources[0], shots);
+	int fallsOnDiffer = 0;
+	const std::vector<bool> free = RunLandings<false>(resources[0], shots, fallsOnDiffer);
+	const std::vector<bool> ruled = RunLandings<true>(resources[0], shots, fallsOnDiffer);
 	REQUIRE(!free.empty());
 
 	const size_t freeOther = size_t(std::count(free.begin(), free.end(), false));
 	const size_t ruledOther = size_t(std::count(ruled.begin(), ruled.end(), false));
 	CHECK(freeOther > 0);
 	CHECK(ruledOther == 0);
+	// The vertical speed on the frame after each landing: 4 lower after a landing on a NUT
+	// spot, not lower after any other.
+	const size_t onNutSpot = free.size() - freeOther + ruled.size() - ruledOther;
+	CHECK(fallsOnDiffer == 0);
 
-	char line[240];
-	std::snprintf(line, sizeof(line), "under the death rule alone %zu of %zu landings in %d shots were not on a NUT spot; under the stage's validation %zu of %zu",
-		freeOther, free.size(), shots, ruledOther, ruled.size());
+	char line[400];
+	std::snprintf(line, sizeof(line), "under the death rule alone %zu of %zu landings in %d shots were not on a NUT spot; under the stage's validation %zu of %zu; "
+		"on the frame after a landing the vertical speed fell after none of the %zu that were not on a NUT spot, and by 4 after each of the %zu that were",
+		freeOther, free.size(), shots, ruledOther, ruled.size(), freeOther + ruledOther, onNutSpot);
 	MESSAGE(line);
 }
 
@@ -4182,56 +4218,133 @@ TEST_CASE("sc-ending: on a landing stop's first frame a stick is a run at the la
 
 namespace
 {
-	// The frame the C-up move is played on from the landing stop: the fourth example's stop,
-	// on the frame the stop has taken the landing's speed. The example walks off the squish
-	// edge from it. Its camera is zoomed out there, as the source movies' cameras are.
-	constexpr int64_t SouthwestCUp = SouthwestLanding + 1;
+	// A squish cancel by the C-up NUT spot trick (the glossary), as a movie beside the config's
+	// movie. Two of them: an ending run found each on the track movie (2026-12-16; ROADMAP
+	// 4.11), and each movie is the track movie to the stages' start with that run's inputs
+	// after it. The setup is the fourth example's: oscillations in corner 3, the squish off the
+	// +z edge. In both the dive recover lands, a frame of no input takes the landing's speed,
+	// and the quickturn leaves Mario idle right at the squish edge, with C-up on the
+	// quickturn's first frame, which zoomed the camera in. On the idle frame comes the press,
+	// with a small stick.
+	struct CUpTrick
+	{
+		const char* movie;
+		int64_t crossing;  // the hand-over's last crossing, which the ending began at
+		int64_t idle;      // Mario idle after the quickturn: the frame of the press
+		int64_t last;      // the last frame before the trick's fall
+		int64_t departure; // the departure
+		int64_t squish;    // the frame before the squish
+	};
+	constexpr CUpTrick CUpTricks[] = {
+		// The press's walk is at 2.94, and first person slows it down by 1 a frame. Three frames
+		// later Mario is at 0.94 on a NUT spot, and the fall departs on its first frame.
+		{ "bitfs-cup-nut-spot-trick-jp.m64", 3607, 3631, 3634, 3635, 3640 },
+		// The press's walk is under 1, and Mario is on a NUT spot a frame later. The fall's
+		// first frame is a hover: he is in the air with the pyramid still his platform, and
+		// departs on the next frame.
+		{ "bitfs-cup-nut-spot-trick-hover-jp.m64", 3603, 3627, 3628, 3630, 3635 },
+	};
 
-	// The ending's search on the fourth example, with the C-up move played once and neutral
-	// frames after it. The move is reached one of two ways.
-	// On the landing stop: the movie's inputs up to the move, and the move on SouthwestCUp.
-	// Where `pressedBefore` is a frame of the movie's, C-up is pressed there too: a zoom in
-	// that the movie made itself. A solution is the departure. For a path still on the
-	// platform it is the frame two after the move's, where the first person the move gave
-	// shows.
-	// On a brake: from the final run at SouthwestSlideFrom, the stage's run to the squish
-	// edge and its release are drawn against each other while Mario runs. The release is
-	// played on every frame of the brake, and the move on the brake's first frame under 16
-	// of speed, where the stage offers it. A solution is a departure after the move.
-	// Of the stage's rules only the death rule is kept.
+	fs::path CUpTrickMovie(const PipelineConfig& pipeline, const CUpTrick& trick)
+	{
+		return pipeline.m64.parent_path() / trick.movie;
+	}
+
+	BitfsScEndingArgs CUpTrickArgs(const CUpTrick& trick)
+	{
+		BitfsScEndingArgs args = SouthwestArgs(); // the same setup
+		args.initialFrame = trick.crossing;
+		return args;
+	}
+
+	// The ending's search on one of those movies with the C-up move played once, on the idle
+	// frame: the movie's inputs up to the move without their C-up, the move, and after it the
+	// move the stage chooses. Where `pressedBefore` is a frame before the move, C-up is pressed
+	// there: a zoom in that is not the move's. A solution is a departure after the move. Every
+	// frame is judged by the stage's own rules.
 	class CUpOnce : public ReplayedEnding
 	{
 	public:
-		CUpOnce(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args, int64_t replayBefore, int64_t pressedBefore, bool brake)
-			: ReplayedEnding(scattershot, args, replayBefore), _pressedBefore(pressedBefore), _brake(brake) {}
+		CUpOnce(Alias_Scattershot_BitfsScEnding& scattershot, const BitfsScEndingArgs& args, int64_t moveFrame, int64_t pressedBefore)
+			: ReplayedEnding(scattershot, args, moveFrame), _moveFrame(moveFrame), _pressedBefore(pressedBefore) {}
 
 		void SelectMovementOptions() override
 		{
-			if (!_brake)
-			{
-				AddMovementOption(int64_t(GetCurrentFrame()) == SouthwestCUp ? CustomMoves::CUP_DECEL : CustomMoves::WAIT);
-				return;
-			}
-			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
-			const int16_t flags = *static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
-			if (flags & CamMoveCUpMode)
-				AddMovementOption(CustomMoves::WAIT);
-			else if (marioState->action == ACT_WALKING)
-				AddRandomMovementOption({ {CustomMoves::RUN_TO_EDGE, 1}, {CustomMoves::RELEASE, 1} });
-			else if (marioState->action == ACT_BRAKING && marioState->forwardVel < 16.0f)
+			if (int64_t(GetCurrentFrame()) == _moveFrame)
 				AddMovementOption(CustomMoves::CUP_DECEL);
+			else
+				ReplayedEnding::SelectMovementOptions();
+		}
+
+		bool ApplyMovement() override
+		{
+			const int64_t frame = int64_t(GetCurrentFrame());
+			if (frame >= _moveFrame)
+				return ReplayedEnding::ApplyMovement();
+			Inputs inputs = GetInputs(frame);
+			inputs.buttons &= uint16_t(~Buttons::C_UP);
+			if (frame == _pressedBefore)
+				inputs.buttons |= Buttons::C_UP;
+			AdvanceFrameWrite(inputs);
+			return true;
+		}
+
+		bool IsSolution() override
+		{
+			const int64_t frame = int64_t(GetCurrentFrame());
+			return frame > _moveFrame && GetMetrics(frame).departed;
+		}
+
+	private:
+		int64_t _moveFrame;
+		int64_t _pressedBefore;
+	};
+
+	// A walk in first person without the stage's C-up move, on the fourth example. From the
+	// final run at SouthwestSlideFrom the stage's run to the squish edge and its release are
+	// drawn against each other while Mario runs, and the release is played on every frame of
+	// the brake. Where the brake has stopped him, this class presses C-up twice, a frame
+	// apart: the first press zooms the camera in, the second turns the C-up mode on. The
+	// second comes with a full stick straight off the squish edge, a walk from the stop at
+	// about 8 of speed. Frames of no input follow: in first person the walk is a slowdown of
+	// 1 a frame, which no stick ends. Near the edge it carries Mario off the platform, at
+	// whatever speed it has left. Further in it stops him on the platform. A solution is a
+	// departure after the presses, or Mario standing in first person. Of the stage's rules
+	// only the death rule is kept.
+	class FirstPersonWalk : public ReplayedEnding
+	{
+	public:
+		using ReplayedEnding::ReplayedEnding;
+
+		void SelectMovementOptions() override
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			if (marioState->action == ACT_WALKING)
+				AddRandomMovementOption({ {CustomMoves::RUN_TO_EDGE, 1}, {CustomMoves::RELEASE, 1} });
 			else
 				AddMovementOption(CustomMoves::RELEASE);
 		}
 
 		bool ApplyMovement() override
 		{
-			if (int64_t(GetCurrentFrame()) != _pressedBefore)
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			const int16_t* flags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
+			if (int64_t(GetCurrentFrame()) < SouthwestSlideFrom)
 				return ReplayedEnding::ApplyMovement();
-			Inputs inputs = GetInputs(_pressedBefore);
-			inputs.buttons |= Buttons::C_UP;
-			AdvanceFrameWrite(inputs);
-			return true;
+			if (*flags & CamMoveCUpMode)
+			{
+				AdvanceFrameWrite(Inputs(0, 0, 0));
+				return true;
+			}
+			if (marioState->action != ACT_BRAKING_STOP)
+				return ReplayedEnding::ApplyMovement();
+			AdvanceFrameWrite(Inputs(Buttons::C_UP, 0, 0));
+			AdvanceFrameWrite(Inputs(0, 0, 0));
+			// Straight off the +z edge is the game's angle 0.
+			const auto stick = Inputs::GetClosestInputByYawHau(0, 32.0f, camera->yaw);
+			AdvanceFrameWrite(Inputs(Buttons::C_UP, stick.first, stick.second));
+			return (*flags & CamMoveCUpMode) != 0;
 		}
 
 		bool ValidateState() override
@@ -4242,19 +4355,17 @@ namespace
 
 		bool IsSolution() override
 		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
 			const int64_t frame = int64_t(GetCurrentFrame());
 			const auto state = GetMetrics(frame);
 			if (state.departed)
-				return frame == state.departureFrame && (!_brake || Pressed(frame));
-			return !_brake && frame == SouthwestCUp + 2;
+				return frame == state.departureFrame && Pressed(frame);
+			return marioState->action == ACT_FIRST_PERSON;
 		}
 
 	private:
-		int64_t _pressedBefore;
-		bool _brake;
-
-		// Whether a frame of the brake's run, before `frame`, has C-up: the move's, or the
-		// zoom it rewrote. A brake that leaves the platform before the move is no solution.
+		// Whether a frame of the path, before `frame`, has C-up: this class's presses. A brake
+		// that leaves the platform before them is no solution.
 		bool Pressed(int64_t frame)
 		{
 			for (int64_t earlier = SouthwestSlideFrom; earlier < frame; earlier++)
@@ -4264,29 +4375,68 @@ namespace
 		}
 	};
 
-	// What the game shows of a path through the C-up move, its solution's inputs replayed from
-	// the stage's start. A state is the one a frame begins with.
-	struct CUpPath
+	// One frame played from the last frame before the trick's fall, as the game ends it.
+	struct CUpFall
 	{
-		int64_t press = -1;               // the move's frame: the path's last with C-up
-		Inputs zoom;                      // the inputs of the two frames before the move's, and of the move's own
-		Inputs release;
-		Inputs pressInputs;
-		int16_t flagsAtPress = 0;         // the camera's movement flags as the move's frame begins
-		bool marioAsUnzoomed = false;     // Mario then as he is with no C-up on the two frames before, bit for bit
-		int16_t flagsAfter = 0;           // the flags as the next frame begins
-		bool allowedAfter = false;        // Mario's action then allows first person
-		bool nextObserved = false;        // the path goes on past that frame
-		bool firstPersonAfter = false;    // and his update on that frame put him in first person
-		int64_t departure = -1;           // the departure frame, as the metric script has it; -1 for a path still on the platform
-		bool cUpModeAtLeave = false;      // the C-up mode on as the update that left begins
-		bool allowedAtLeave = false;      // his action then allows first person
-		bool firstPersonAtLeave = false;  // that update put him in first person
-		bool leaveFirstPerson = false;    // the metric script's value at the departure
+		bool firstPerson = false;     // the update's input flags: first person,
+		bool offFloor = false;        // and no floor within 100 under Mario as it began
+		uint32_t action = 0;          // his action at the frame's end
+		float speed = 0;              // his forward speed then
+		float ySpeed = 0;             // his vertical speed then
+		bool trickFall = false;       // the metric script's cUpNutFall
+		bool departed = false;        // the frame is the departure
+		bool hover = false;           // it ended in the air with the pyramid still his platform
+		bool landed = false;          // it ended on the ground with the pyramid his platform: back on the top
+		// After a landing, the next frame under no input.
+		bool dropped = false;         // it ended in the air
+		float nextYSpeed = 0;         // his vertical speed at its end
+		bool nextTrickFall = false;   // the metric script's cUpNutFall on it
+		bool left = false;            // he departed: on this frame, or on a later frame of no input, after a hover or a landing
+		bool leftFirstPerson = false; // the metric script's leaveFirstPerson at that departure
+		uint32_t leaveAction = 0;     // and its leaveAction
 	};
 
-	// Each path replayed frame by frame under the stage's metric script, and again to the
-	// move's frame with no C-up on the two frames before it.
+	// What the game shows of a path, its inputs replayed from the frame the search began at. A
+	// state is the one a frame begins with.
+	struct CUpPath
+	{
+		int64_t press = -1;               // the path's last frame with C-up: the press that turns the C-up mode on
+		int16_t flagsAtPress = 0;         // the camera's movement flags as the press's frame begins
+		bool marioAsUnzoomed = false;     // Mario then as he is with no C-up on any frame before, bit for bit
+		int16_t flagsAfter = 0;           // the flags as the press's frame ends
+		float walkSpeed = 0;              // Mario's forward speed then: the press's walk
+
+		int slowFrames = 0;               // the frames after the press that Mario began walking or slowing down at CUpNutSpeed or under, on the pyramid, with the C-up mode on
+		int slowFell = 0;                 // those of them the game began with no floor within 100 under him
+		int slowDiffer = 0;               // those of them where the metric script's cUpNutNext said otherwise
+
+		int64_t last = -1;                // the last frame before the trick's fall, as the metric script has it (cUpNutNext); -1 for a path with none
+		uint32_t lastAction = 0;          // Mario as that frame begins: his action,
+		float lastSpeed = 0;              // his forward speed,
+		bool lastOnPlatform = false;      // whether the pyramid is his platform,
+		bool lastCUpMode = false;         // and whether the camera's C-up mode is on
+		bool lastFallNext = false;        // the metric script has the fall as the next move from there
+		CUpFall fall;                     // that frame as the path played it,
+		CUpFall neutral;                  // under no input,
+		CUpFall dive;                     // under B alone,
+		std::vector<CUpFall> sticks;      // under each of eight full sticks,
+		std::vector<CUpFall> scan;        // and, where the trace was asked to scan, under every stick the C-up move tries
+
+		int64_t departure = -1;           // the departure frame, as the metric script has it; -1 for a path still on the platform
+		uint32_t leaveAction = 0;         // the metric script's leaveAction and leaveSpeed: Mario as the update that left began
+		float leaveSpeed = 0;
+		bool leaveFirstPerson = false;    // and its leaveFirstPerson
+		bool firstPersonAtLeave = false;  // the update that left: its input flags have first person,
+		bool offFloorAtLeave = false;     // and no floor within 100 under Mario as it began
+		float ySpeedAtLeave = 0;          // his vertical speed at that update's end
+	};
+
+	// Each path replayed frame by frame under the stage's metric script, from the frame given,
+	// and again to the press's frame with no C-up before it. From the last frame before the
+	// trick's fall, the next frame is also played under other inputs. With `scan` those are
+	// also the sticks the C-up move tries, 2,209 of them: small sticks, which move a falling
+	// Mario by a unit and a half at the most, so that some land him back on the top right at
+	// its edge.
 	class CUpTrace : public TopLevelScript<Sm64Resource, BitfsScEndingMetrics>
 	{
 	public:
@@ -4297,76 +4447,116 @@ namespace
 		};
 		CustomScriptStatus CustomStatus = CustomScriptStatus();
 
-		CUpTrace(const std::vector<M64Diff>& diffs) : _diffs(diffs) {}
+		CUpTrace(const std::vector<M64Diff>& diffs, int64_t from, bool scan = false) : _diffs(diffs), _from(from), _scan(scan) {}
 
 		bool validation() override { return true; }
 		bool execution() override
 		{
 			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
 			const int16_t* flags = static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
-			LongLoad(SouthwestCrossing);
+			LongLoad(_from);
 			for (const M64Diff& diff : _diffs)
 			{
 				CUpPath path;
 				for (const auto& [frame, inputs] : diff.frames)
 					if (inputs.buttons & Buttons::C_UP)
 						path.press = int64_t(frame);
-				if (path.press - 2 <= SouthwestCrossing)
+				if (path.press <= _from)
 				{
 					CustomStatus.paths.push_back(path);
 					continue;
 				}
-				path.zoom = diff.frames.at(uint64_t(path.press - 2));
-				path.release = diff.frames.at(uint64_t(path.press - 1));
-				path.pressInputs = diff.frames.at(uint64_t(path.press));
-				const int64_t last = int64_t(diff.frames.rbegin()->first);
+				const int64_t end = int64_t(diff.frames.rbegin()->first);
 				auto inputsAt = [&](const M64Diff& inputs, int64_t frame)
 				{
 					return inputs.frames.contains(uint64_t(frame)) ? inputs.frames.at(uint64_t(frame)) : GetInputs(frame);
 				};
 
-				M64Diff unzoomed = diff;
-				unzoomed.frames[uint64_t(path.press - 2)].buttons &= uint16_t(~Buttons::C_UP);
-				unzoomed.frames[uint64_t(path.press - 1)].buttons &= uint16_t(~Buttons::C_UP);
 				MarioState unzoomedMario{};
 				ExecuteAdhoc([&]()
 					{
-						for (int64_t frame = SouthwestCrossing; frame < path.press; frame++)
-							AdvanceFrameWrite(inputsAt(unzoomed, frame));
+						for (int64_t frame = _from; frame < path.press; frame++)
+						{
+							Inputs inputs = inputsAt(diff, frame);
+							inputs.buttons &= uint16_t(~Buttons::C_UP);
+							AdvanceFrameWrite(inputs);
+						}
 						unzoomedMario = *marioState;
 						return true;
 					});
 
 				ExecuteAdhoc([&]()
 					{
-						for (int64_t frame = SouthwestCrossing; frame <= last + 1; frame++)
+						for (int64_t frame = _from; frame <= end; frame++)
 						{
 							if (frame == path.press)
 							{
 								path.flagsAtPress = *flags;
 								path.marioAsUnzoomed = SameMario(*marioState, unzoomedMario);
 							}
-							if (frame == path.press + 1)
+
+							// The state this frame begins with, as the metric script has it. The
+							// script has no state of the first frame here: no frame was played to it.
+							bool departedBefore = false, slow = false, nutNext = false;
+							if (frame > _from)
+							{
+								const auto state = GetMetrics(frame);
+								departedBefore = state.departed;
+								nutNext = state.cUpNutNext;
+								slow = frame > path.press && (marioState->action == ACT_WALKING || marioState->action == ACT_DECELERATING)
+									&& std::fabs(marioState->forwardVel) <= BitfsScEndingMetrics::CUpNutSpeed && state.onPlatform
+									&& (*flags & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0;
+								if (nutNext && path.last < 0 && frame > path.press)
+								{
+									path.last = frame;
+									path.lastAction = marioState->action;
+									path.lastSpeed = marioState->forwardVel;
+									path.lastOnPlatform = state.onPlatform;
+									path.lastCUpMode = (*flags & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0;
+									path.lastFallNext = state.fallNext;
+									path.fall = PlayFall(inputsAt(diff, frame));
+									path.neutral = PlayFall(Inputs(0, 0, 0));
+									path.dive = PlayFall(Inputs(Buttons::B, 0, 0));
+									for (const auto& [stickX, stickY] : FullSticks)
+										path.sticks.push_back(PlayFall(Inputs(0, stickX, stickY)));
+									// The C-up move's sticks: on each axis none, or 8 to its most
+									// either way. The game reads a smaller value as none.
+									const int most = Scattershot_BitfsScEnding::CUpStick;
+									for (int stickX = -most; _scan && stickX <= most; stickX++)
+										for (int stickY = -most; stickY <= most; stickY++)
+											if ((stickX == 0 || std::abs(stickX) >= 8) && (stickY == 0 || std::abs(stickY) >= 8))
+												path.scan.push_back(PlayFall(Inputs(0, int8_t(stickX), int8_t(stickY))));
+								}
+							}
+
+							AdvanceFrameWrite(inputsAt(diff, frame));
+							if (frame == path.press)
 							{
 								path.flagsAfter = *flags;
-								path.allowedAfter = (marioState->action & ACT_FLAG_ALLOW_FIRST_PERSON) != 0;
+								path.walkSpeed = marioState->forwardVel;
 							}
-							if (frame == path.press + 2)
+
+							// A frame Mario began slow enough for the trick: whether the game
+							// found him off his floor, and whether the metric script had said so.
+							const bool offFloor = (marioState->input & INPUT_OFF_FLOOR) != 0;
+							if (slow)
 							{
-								path.nextObserved = true;
-								path.firstPersonAfter = (marioState->input & INPUT_FIRST_PERSON) != 0;
+								path.slowFrames++;
+								path.slowFell += offFloor ? 1 : 0;
+								path.slowDiffer += nutNext != offFloor ? 1 : 0;
 							}
-							if (frame == last)
+							// The update that left the platform.
+							if (!departedBefore && GetMetrics(frame + 1).departed)
 							{
-								path.cUpModeAtLeave = (*flags & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0;
-								path.allowedAtLeave = (marioState->action & ACT_FLAG_ALLOW_FIRST_PERSON) != 0;
+								path.firstPersonAtLeave = (marioState->input & INPUT_FIRST_PERSON) != 0;
+								path.offFloorAtLeave = offFloor;
+								path.ySpeedAtLeave = marioState->vel[1];
 							}
-							if (frame <= last)
-								AdvanceFrameWrite(inputsAt(diff, frame));
 						}
-						path.firstPersonAtLeave = (marioState->input & INPUT_FIRST_PERSON) != 0;
-						const auto& state = GetMetrics(GetCurrentFrame());
+						const auto state = GetMetrics(GetCurrentFrame());
 						path.departure = state.departed ? state.departureFrame : -1;
+						path.leaveAction = state.leaveAction;
+						path.leaveSpeed = state.leaveSpeed;
 						path.leaveFirstPerson = state.leaveFirstPerson;
 						return true;
 					});
@@ -4377,6 +4567,55 @@ namespace
 		bool assertion() override { return true; }
 
 	private:
+		// The frames of no input played after a hover: a fall has three hovers at the most.
+		static constexpr int HoverFrames = 6;
+		// Full sticks, eight ways.
+		static constexpr std::array<std::pair<int8_t, int8_t>, 8> FullSticks = { {
+			{ int8_t(0), int8_t(127) }, { int8_t(90), int8_t(90) }, { int8_t(127), int8_t(0) }, { int8_t(90), int8_t(-90) },
+			{ int8_t(0), int8_t(-127) }, { int8_t(-90), int8_t(-90) }, { int8_t(-127), int8_t(0) }, { int8_t(-90), int8_t(90) } } };
+
+		// One frame under the inputs given, from the state the script is at, and reverted. A
+		// frame that ends with Mario landed back on the top is followed by one frame of no
+		// input: on a NUT spot that frame drops him again. A frame that ends in a hover, or
+		// such a drop, is played on under no input until he departs or is on the ground again.
+		CUpFall PlayFall(const Inputs& inputs)
+		{
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			CUpFall fall;
+			ExecuteAdhoc([&]()
+				{
+					AdvanceFrameWrite(inputs);
+					auto state = GetMetrics(GetCurrentFrame());
+					fall.firstPerson = (marioState->input & INPUT_FIRST_PERSON) != 0;
+					fall.offFloor = (marioState->input & INPUT_OFF_FLOOR) != 0;
+					fall.action = marioState->action;
+					fall.speed = marioState->forwardVel;
+					fall.ySpeed = marioState->vel[1];
+					fall.trickFall = state.cUpNutFall;
+					fall.departed = state.departed;
+					fall.hover = !state.departed && state.onPlatform && (marioState->action & ACT_FLAG_AIR) != 0;
+					fall.landed = !state.departed && state.onPlatform && (marioState->action & ACT_FLAG_AIR) == 0;
+					if (fall.landed)
+					{
+						AdvanceFrameWrite(Inputs(0, 0, 0));
+						state = GetMetrics(GetCurrentFrame());
+						fall.dropped = (marioState->action & ACT_FLAG_AIR) != 0;
+						fall.nextYSpeed = marioState->vel[1];
+						fall.nextTrickFall = state.cUpNutFall;
+					}
+					for (int i = 0; (fall.hover || fall.dropped) && i < HoverFrames && !state.departed && (marioState->action & ACT_FLAG_AIR) != 0; i++)
+					{
+						AdvanceFrameWrite(Inputs(0, 0, 0));
+						state = GetMetrics(GetCurrentFrame());
+					}
+					fall.left = state.departed;
+					fall.leftFirstPerson = state.leaveFirstPerson;
+					fall.leaveAction = state.leaveAction;
+					return true;
+				});
+			return fall;
+		}
+
 		static bool SameMario(const MarioState& a, const MarioState& b)
 		{
 			return std::memcmp(a.pos, b.pos, sizeof(a.pos)) == 0 && std::memcmp(a.vel, b.vel, sizeof(a.vel)) == 0
@@ -4386,129 +4625,343 @@ namespace
 		}
 
 		const std::vector<M64Diff>& _diffs;
+		int64_t _from;
+		bool _scan;
 	};
 }
 
-// The C-up move puts Mario in first person (2026-12-09; the maintainer: a C-up press with the
-// camera zoomed out only zooms it back in, and the first person is what changes his physics).
-// The press turns the camera's C-up mode on, and Mario's update reads it a frame later. The
-// fourth example's camera is zoomed out, as the source movies' cameras are. The move is
-// played in the ending's search, with neutral frames after it, four ways. On the example's
-// landing stop three ways: as the movie has the camera; after a C-up of the movie's own on
-// its final run, which zoomed the camera in; and after a C-up on the frame before the move's,
-// which zoomed it in there and is still held. And on a brake toward the squish edge from the
-// final run, on its first frame under 16 of speed, where the stage offers the move. Every
-// path is replayed on the game. Zoomed out, or with C-up held, the move rewrites the two
-// frames before its own: C-up on the first, none on the second, their other inputs kept.
-// The zoom changes nothing about Mario: as the move's frame begins he is as he would be
-// without it, and the camera is zoomed in and not yet in the C-up mode. On the next frame the
-// C-up mode is on, and Mario is in first person wherever his action allows it. On the stop, a
-// path that stays on the platform is in first person. On the brake, the slowdown after the
-// move, which no stick ends, can carry Mario off the platform in first person. The metric
-// script's leaveFirstPerson is the game's first person on the update that left the platform,
-// from the C-up mode and the action as that update began. One thread, deterministic.
-TEST_CASE("sc-ending: the C-up move puts Mario in first person, zooming the camera in on the frames before it where it is zoomed out")
+// The C-up NUT spot trick (the glossary; the maintainer, 2026-12-16), and the value that says
+// a squish cancel left by it, leaveFirstPerson. In first person a walk is a slowdown of 1 a
+// frame that no stick ends. A Mario who begins a frame of it at 1 of speed or under, off his
+// floor, goes from the walk to the fall on that frame with no step of his on the ground: the
+// slowdown stops him, and a stopped Mario who is off his floor falls. The fall's own step is
+// that frame's, under that frame's inputs.
+//
+// Two movies of the trick, each a squish cancel an ending run found (CUpTricks): in one the
+// fall departs on its first frame, in the other that frame is a hover. First each movie as it
+// is. Then the stage's C-up move, played on the movie's idle frame, three ways: with the
+// camera zoomed out, as the source movies have it; after a C-up on the final run, which
+// zoomed the camera in; and after a C-up on the frame before the move's, which zoomed it in
+// there and is still held. The stage chooses the moves after it. Every path is replayed on
+// the game. The checks, in the order of a path:
+// - The move stands some frames or none and then presses. Zoomed out, or with C-up held, it
+//   rewrites the two frames before its own: C-up on the first, none on the second, their
+//   other inputs kept. The zoom changes nothing about Mario. As the press's frame begins the
+//   camera is zoomed in and not yet in the C-up mode, and on the next frame the mode is on.
+// - The move ends on the last frame before the trick's fall: Mario walks or slows down at 1
+//   of speed or under, on the pyramid, with the C-up mode on, and the metric script has the
+//   fall as the next move from there.
+// - The next frame is the fall's first whatever is written on it. Under the path's own
+//   inputs, under none, under B and under eight full sticks, the game begins it with Mario
+//   in first person and off his floor, and ends it with his vertical speed at -4: one step
+//   of a fall, which a step off an edge does not have. That speed is the proof that the
+//   trick worked (the maintainer, 2026-12-16), and the metric script's value goes by it.
+//   It holds wherever the fall's step left him: in the air, in a hover, or landed back on
+//   the top. Each movie's own fall is also played under every stick the C-up move tries,
+//   2,209 of them. Some of those land him back on the top: 952 in the first movie and none
+//   in the second, measured 2026-12-16. The case asks only that some do. Under no input his
+//   forward speed is 0: the slowdown stopped him. Under B he dives.
+// - After a landing back on the top, one more frame of no input. On a NUT spot it would
+//   drop him again, his vertical speed 4 lower again, and the trick's fall would go on: a
+//   NUT spot chained from the trick. No landing of these movies is on one. Each leaves him
+//   standing, his vertical speed no lower, and the metric script's value is false from
+//   there. So the chain itself is not played here. That the value stays true through one
+//   rests on the game's code, not on a frame seen on the game (ROADMAP 4.55).
+// - A fall that departs on that frame left by the trick, from the walk or the slowdown. One
+//   whose first frame is a hover, in the air with the pyramid still his platform, left by
+//   the trick too, a frame or more later and from the air.
+//
+// Then first person without the trick, on the fourth example: a walk from a brake's stop,
+// with C-up pressed by the test, carries Mario off the squish edge in first person at over 1
+// of speed, or stops him on the platform. A step off the edge in first person is a walk off
+// like any, and leaveFirstPerson is false for it: until 2026-12-16 it was true (ROADMAP
+// 4.11). On every frame that Mario begins slow enough for the trick, the metric script's
+// cUpNutNext says whether the game then finds him off his floor. One thread, deterministic.
+TEST_CASE("sc-ending: the C-up move ends on the last frame before the C-up NUT spot trick's fall, and leaveFirstPerson is that trick, not first person alone")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	for (const CUpTrick& trick : CUpTricks)
+		REQUIRE_MESSAGE(fs::exists(CUpTrickMovie(pipeline, trick)), "a movie of the C-up NUT spot trick is not beside the config's movie");
 	REQUIRE_MESSAGE(fs::exists(SouthwestMovie(pipeline)), "the fourth example movie is not beside the config's movie");
 	std::vector<LibSm64> resources;
 	OneResource(pipeline, resources);
-	M64 m64(SouthwestMovie(pipeline));
-	REQUIRE(m64.load());
 	auto noCUp = [](Inputs inputs)
 	{
 		inputs.buttons &= uint16_t(~Buttons::C_UP);
 		return inputs;
 	};
-
-	const BitfsScEndingArgs args = SouthwestArgs();
+	const float nutSpeed = BitfsScEndingMetrics::CUpNutSpeed;
 	const int shots = 40;
-	struct Variant
-	{
-		const char* name;
-		int64_t pressedBefore; // the movie's own C-up, -1 for none
-		bool rewinds;          // the move rewrites the two frames before its own
-		bool brake;            // on a brake from the final run, not on the landing stop
-	};
-	const Variant variants[] = {
-		{ "on the stop, zoomed out", -1, true, false },
-		{ "on the stop, zoomed in on the final run", SouthwestCrossing + 12, false, false },
-		{ "on the stop, C-up held from the frame before", SouthwestCUp - 1, true, false },
-		{ "on a brake, zoomed out", -1, true, true },
-	};
+	// The move's search ends at this many falls: a press of the hover's movie has several
+	// times the falls of the other's, and a search of all of them takes minutes.
+	const int moveFalls = 30;
 	std::string summary;
-	for (const Variant& variant : variants)
+
+	// One frame played from the last frame before the trick's fall: the trick worked on it,
+	// whatever was written on it. The proof is Mario's vertical speed at the frame's end (the
+	// maintainer, 2026-12-16), and it holds wherever the fall's step left him: in the air, in a
+	// hover, or landed back on the top. After a landing the next frame is one of two kinds.
+	// On a NUT spot it drops him again with no step of his own: his vertical speed falls by 4
+	// again, the trick's fall goes on, and a departure from it left by the trick. Anywhere
+	// else the fall is over: his vertical speed does not fall, whatever he does there.
+	const float trickYSpeed = BitfsScEndingMetrics::CUpNutFallYSpeed;
+	struct Counts
 	{
-		INFO("the variant ", variant.name);
-		auto solutions = RunSouthwestAs<CUpOnce>(resources[0], args, variant.brake ? SouthwestSlideFrom : SouthwestCUp, shots, 100000,
-			variant.pressedBefore, variant.brake);
+		int air = 0, hovers = 0, landings = 0, chained = 0, chainedLeft = 0;
+	};
+	auto fell = [&](const CUpFall& fall, uint32_t lastAction, Counts& counts)
+	{
+		CHECK(fall.firstPerson);
+		CHECK(fall.offFloor);
+		CHECK(fall.ySpeed == trickYSpeed);
+		CHECK(fall.trickFall);
+		const bool air = (fall.action & ACT_FLAG_AIR) != 0;
+		CHECK(air != fall.landed);
+		counts.air += air ? 1 : 0;
+		counts.hovers += fall.hover ? 1 : 0;
+		counts.landings += fall.landed ? 1 : 0;
+		if (fall.landed)
+		{
+			const bool chained = fall.dropped && fall.nextYSpeed == 2.0f * trickYSpeed;
+			CHECK(fall.nextTrickFall == chained);
+			if (!chained)
+				CHECK(fall.nextYSpeed >= fall.ySpeed);
+			if (fall.left)
+				CHECK(fall.leftFirstPerson == chained);
+			if (fall.left && chained)
+				CHECK((fall.leaveAction == ACT_FREEFALL_LAND || (fall.leaveAction & ACT_FLAG_AIR) != 0));
+			counts.chained += chained ? 1 : 0;
+			counts.chainedLeft += chained && fall.left ? 1 : 0;
+			return;
+		}
+		CHECK(fall.departed != fall.hover);
+		if (!fall.left)
+			return;
+		CHECK(fall.leftFirstPerson);
+		if (fall.departed)
+			CHECK(fall.leaveAction == lastAction);
+		else
+			CHECK((fall.leaveAction & ACT_FLAG_AIR) != 0);
+	};
+	auto counted = [](const Counts& counts)
+	{
+		return std::to_string(counts.air) + " ended in the air, " + std::to_string(counts.hovers) + " of them in a hover, and "
+			+ std::to_string(counts.landings) + " on the top, " + std::to_string(counts.chained) + " of those on a NUT spot that dropped him again";
+	};
+
+	// A path that left by the trick: the frame it fell from, the frame after it under every
+	// input tried, and its own departure.
+	int direct = 0, hoverFirst = 0;
+	Counts others;
+	auto leftByTheTrick = [&](const CUpPath& path)
+	{
+		REQUIRE(path.last > path.press);
+		CHECK((path.lastAction == ACT_WALKING || path.lastAction == ACT_DECELERATING));
+		CHECK(std::fabs(path.lastSpeed) <= nutSpeed);
+		CHECK(path.lastOnPlatform);
+		CHECK(path.lastCUpMode);
+		CHECK(path.lastFallNext);
+		CHECK(path.slowFrames > 0);
+		CHECK(path.slowDiffer == 0);
+
+		Counts own;
+		fell(path.fall, path.lastAction, own);
+		CHECK((path.fall.action & ACT_FLAG_AIR) != 0);
+		fell(path.neutral, path.lastAction, own);
+		CHECK(path.neutral.action == ACT_FREEFALL);
+		CHECK(path.neutral.speed == 0.0f);
+		CHECK(path.neutral.departed);
+		fell(path.dive, path.lastAction, own);
+		CHECK((path.dive.action == ACT_DIVE || path.dive.action == ACT_DIVE_SLIDE));
+		for (const CUpFall& stick : path.sticks)
+			fell(stick, path.lastAction, others);
+
+		// The path's own fall departs, and the leave is the trick's.
+		REQUIRE(path.departure >= 0);
+		CHECK(path.leaveFirstPerson);
+		if (path.fall.departed)
+		{
+			direct++;
+			CHECK(path.departure == path.last + 1);
+			CHECK(path.leaveAction == path.lastAction);
+			CHECK(path.leaveSpeed == path.lastSpeed);
+			CHECK(path.firstPersonAtLeave);
+			CHECK(path.offFloorAtLeave);
+			CHECK(path.ySpeedAtLeave == trickYSpeed);
+		}
+		else
+		{
+			hoverFirst++;
+			CHECK(path.fall.hover);
+			CHECK(path.departure > path.last + 1);
+			CHECK((path.leaveAction & ACT_FLAG_AIR) != 0);
+		}
+	};
+
+	// The trick's movies, and the C-up move on each. `landedBack` counts the played frames of
+	// the two movies' own falls that ended with Mario landed back on the top: the case the
+	// vertical speed tells and the frame's ending in the air would not.
+	int landedBack = 0;
+	for (const CUpTrick& trick : CUpTricks)
+	{
+		INFO("the movie: ", std::string(trick.movie));
+		M64 m64(CUpTrickMovie(pipeline, trick));
+		REQUIRE(m64.load());
+		const BitfsScEndingArgs args = CUpTrickArgs(trick);
+		const bool hovers = trick.departure > trick.last + 1;
+		{
+			INFO("the movie's own squish cancel");
+			M64Diff recorded;
+			for (int64_t frame = trick.crossing; frame < trick.squish; frame++)
+				recorded.frames[uint64_t(frame)] = m64.frames.at(uint64_t(frame));
+			const std::vector<M64Diff> diffs = { recorded };
+			auto trace = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs, trick.crossing, true);
+			REQUIRE(trace.paths.size() == 1);
+			const CUpPath& path = trace.paths[0];
+			CHECK(path.press == trick.idle);
+			CHECK(path.last == trick.last);
+			leftByTheTrick(path);
+			CHECK(path.departure == trick.departure);
+			CHECK(path.fall.hover == hovers);
+			// The fall's first frame under every stick the C-up move tries. Each is the trick,
+			// by Mario's vertical speed, and some land him back on the top.
+			Counts scanned;
+			for (const CUpFall& stick : path.scan)
+				fell(stick, path.lastAction, scanned);
+			landedBack += scanned.landings;
+			char line[240];
+			std::snprintf(line, sizeof(line), "%s%s: a walk at %.3f after the press, the fall from %s at %.3f, %s", summary.empty() ? "" : "; ", trick.movie,
+				double(path.walkSpeed), path.lastAction == ACT_WALKING ? "the walk" : "a slowdown", double(path.lastSpeed),
+				hovers ? "its first frame a hover" : "a departure on its first frame");
+			summary += line;
+			summary += "; of that frame under the move's " + std::to_string(path.scan.size()) + " sticks, " + counted(scanned)
+				+ ", " + std::to_string(scanned.chainedLeft) + " of which then departed";
+		}
+
+		struct Variant
+		{
+			const char* name;
+			int64_t pressedBefore; // a C-up before the move, -1 for none
+			bool rewrites;         // the move rewrites the two frames before its own
+		};
+		const Variant variants[] = {
+			{ "zoomed out", -1, true },
+			{ "zoomed in on the final run", trick.crossing + 5, false },
+			{ "C-up held from the frame before", trick.idle - 1, true },
+		};
+		for (const Variant& variant : variants)
+		{
+			INFO("the variant: ", std::string(variant.name));
+			auto solutions = RunEndingAs<CUpOnce>(resources[0], CUpTrickMovie(pipeline, trick), trick.crossing, args, trick.idle, shots, moveFalls, variant.pressedBefore);
+			REQUIRE(!solutions.empty());
+			std::vector<M64Diff> diffs;
+			for (const auto& solution : solutions)
+				diffs.push_back(solution.m64Diff);
+			auto trace = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs, trick.crossing);
+			REQUIRE(trace.paths.size() == diffs.size());
+
+			direct = hoverFirst = 0;
+			others = Counts();
+			int waited = 0;
+			for (size_t i = 0; i < trace.paths.size(); i++)
+			{
+				const CUpPath& path = trace.paths[i];
+				const M64Diff& diff = diffs[i];
+				// The press: on the move's first frame, or after frames of no input.
+				REQUIRE(path.press >= trick.idle);
+				CHECK(path.press <= trick.idle + Scattershot_BitfsScEnding::CUpWaits);
+				for (int64_t frame = trick.idle; frame < path.press; frame++)
+					CHECK(diff.frames.at(uint64_t(frame)) == Inputs(0, 0, 0));
+				waited += path.press > trick.idle ? 1 : 0;
+				// The rewrite: C-up on the first of the two frames before the move's where the
+				// camera is zoomed out or C-up is held, none on the second, their other inputs
+				// the movie's. The path has no other C-up than the one that zoomed in and the
+				// press.
+				const Inputs zoom = diff.frames.at(uint64_t(trick.idle - 2));
+				const Inputs release = diff.frames.at(uint64_t(trick.idle - 1));
+				CHECK(((zoom.buttons & Buttons::C_UP) != 0) == variant.rewrites);
+				CHECK((release.buttons & Buttons::C_UP) == 0);
+				CHECK(noCUp(zoom) == noCUp(m64.frames.at(uint64_t(trick.idle - 2))));
+				CHECK(noCUp(release) == noCUp(m64.frames.at(uint64_t(trick.idle - 1))));
+				int cUps = 0;
+				for (const auto& [frame, inputs] : diff.frames)
+					cUps += (inputs.buttons & Buttons::C_UP) != 0 ? 1 : 0;
+				CHECK(cUps == 2);
+				// The zoom changes nothing about Mario: the press's frame begins with him as he is
+				// without it, the camera zoomed in and not in the C-up mode. As it ends the C-up
+				// mode is on.
+				CHECK(path.marioAsUnzoomed);
+				CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveZoomedOut) == 0);
+				CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveCUpMode) == 0);
+				CHECK((path.flagsAfter & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0);
+				// The move ends on the last frame before the trick's fall, and the fall is the
+				// trick's.
+				leftByTheTrick(path);
+			}
+			// Each movie's kind of fall is among the falls the search makes from its press.
+			CHECK((hovers ? hoverFirst : direct) > 0);
+			summary += std::string("; ") + variant.name + ": " + std::to_string(trace.paths.size()) + " falls of the trick's, "
+				+ std::to_string(waited) + " after a frame stood or more, " + std::to_string(direct) + " departed on the fall's first frame and "
+				+ std::to_string(hoverFirst) + " after a hover; of that frame under eight full sticks, " + counted(others);
+		}
+	}
+	CHECK(landedBack > 0);
+
+	// First person without the trick.
+	{
+		INFO("a walk from a brake's stop, in first person");
+		M64 m64(SouthwestMovie(pipeline));
+		REQUIRE(m64.load());
+		const BitfsScEndingArgs args = SouthwestArgs();
+		auto solutions = RunSouthwestAs<FirstPersonWalk>(resources[0], args, SouthwestSlideFrom, shots, 100000);
 		REQUIRE(!solutions.empty());
 		std::vector<M64Diff> diffs;
 		for (const auto& solution : solutions)
 			diffs.push_back(solution.m64Diff);
-		auto trace = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs);
+		auto trace = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs, SouthwestCrossing);
 		REQUIRE(trace.paths.size() == diffs.size());
 
-		int departures = 0, standing = 0, firstPerson = 0, left = 0;
+		int departures = 0, standing = 0, stepsOff = 0, tricks = 0, slowFrames = 0, slowFell = 0;
+		float slowest = 0.0f;
 		for (const CUpPath& path : trace.paths)
 		{
-			REQUIRE(path.press - 2 > SouthwestCrossing);
-			if (!variant.brake)
-				CHECK(path.press == SouthwestCUp);
-			// The rewrite: C-up on the first frame before the move's where it rewinds, none on
-			// the second, the press on the move's own; their other inputs as they were: the
-			// movie's on the stop, and on the brake the release's neutral stick before the
-			// move, a run's stick or the release's on the frame before that.
-			CHECK(((path.zoom.buttons & Buttons::C_UP) != 0) == variant.rewinds);
-			CHECK((path.release.buttons & Buttons::C_UP) == 0);
-			CHECK((path.pressInputs.buttons & Buttons::C_UP) != 0);
-			if (variant.brake)
-			{
-				CHECK(noCUp(path.zoom).buttons == 0);
-				CHECK(noCUp(path.release) == Inputs(0, 0, 0));
-			}
-			else
-			{
-				CHECK(noCUp(path.zoom) == noCUp(m64.frames.at(uint64_t(path.press - 2))));
-				CHECK(noCUp(path.release) == noCUp(m64.frames.at(uint64_t(path.press - 1))));
-			}
-			// The zoom changes nothing about Mario: the move's frame begins with him as he is
-			// without it, the camera zoomed in and not in the C-up mode. The next frame begins
-			// with the C-up mode on.
-			CHECK(path.marioAsUnzoomed);
-			CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveZoomedOut) == 0);
-			CHECK((path.flagsAtPress & Scattershot_BitfsScEnding::CamMoveCUpMode) == 0);
+			REQUIRE(path.press > SouthwestSlideFrom);
 			CHECK((path.flagsAfter & Scattershot_BitfsScEnding::CamMoveCUpMode) != 0);
-			if (path.nextObserved)
+			CHECK(path.slowDiffer == 0);
+			slowFrames += path.slowFrames;
+			slowFell += path.slowFell;
+			if (path.departure < 0)
 			{
-				CHECK(path.firstPersonAfter == path.allowedAfter);
-				firstPerson += path.firstPersonAfter ? 1 : 0;
-			}
-			if (path.departure >= 0)
-			{
-				// The departure's first person, as the game has it.
-				departures++;
-				CHECK(path.departure > path.press);
-				CHECK(path.leaveFirstPerson == path.firstPersonAtLeave);
-				CHECK(path.firstPersonAtLeave == (path.cUpModeAtLeave && path.allowedAtLeave));
-				left += path.leaveFirstPerson ? 1 : 0;
-			}
-			else
-			{
-				// A path kept on the stop two frames after the move's.
 				standing++;
-				CHECK(!variant.brake);
-				CHECK(path.nextObserved);
+				continue;
+			}
+			// The leave is the trick's where the game shows the trick, and nowhere else: Mario
+			// began the update that left walking or slowing down at CUpNutSpeed or under, in
+			// first person, off his floor.
+			departures++;
+			const bool slow = (path.leaveAction == ACT_WALKING || path.leaveAction == ACT_DECELERATING) && std::fabs(path.leaveSpeed) <= nutSpeed;
+			CHECK(path.leaveFirstPerson == (slow && path.firstPersonAtLeave && path.offFloorAtLeave));
+			tricks += path.leaveFirstPerson ? 1 : 0;
+			if (path.leaveFirstPerson)
+				CHECK(path.ySpeedAtLeave == trickYSpeed);
+			if (path.firstPersonAtLeave && !path.leaveFirstPerson)
+			{
+				// A step off the edge in first person: faster than the trick allows, and with
+				// no step of a fall on that frame.
+				CHECK(std::fabs(path.leaveSpeed) > nutSpeed);
+				CHECK(path.ySpeedAtLeave == 0.0f);
+				slowest = stepsOff == 0 ? std::fabs(path.leaveSpeed) : std::min(slowest, std::fabs(path.leaveSpeed));
+				stepsOff++;
 			}
 		}
-		CHECK(firstPerson > 0);
-		if (variant.brake)
-			CHECK(left > 0);
-		summary += std::string(summary.empty() ? "" : "; ") + variant.name + ": " + std::to_string(departures) + " departures and "
-			+ std::to_string(standing) + " paths still on the platform, " + std::to_string(firstPerson)
-			+ " in first person on the frame after the move's, " + std::to_string(left) + " left in it";
+		CHECK(stepsOff > 0);
+		char line[480];
+		std::snprintf(line, sizeof(line), "; a walk in first person from a brake's stop: %d departures, %d of them steps off the edge in first person, "
+			"the slowest at %.2f of speed, and %d by the trick; %d paths stopped on the platform; of %d frames begun slow enough for the trick, "
+			"%d began off the floor", departures, stepsOff, double(slowest), tricks, standing, slowFrames, slowFell);
+		summary += line;
 	}
-	const std::string line = "in " + std::to_string(shots) + " shots each: " + summary;
+	const std::string line = "the move until it has " + std::to_string(moveFalls) + " falls each way, the walk in " + std::to_string(shots) + " shots: " + summary;
 	MESSAGE(line);
 }
 
