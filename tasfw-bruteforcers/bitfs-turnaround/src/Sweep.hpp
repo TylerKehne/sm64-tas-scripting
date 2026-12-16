@@ -15,7 +15,11 @@
 #include "PipelineConfig.hpp"
 
 // How wide a run's window is, in tilt. The tilt at a crossing moves in steps of this size,
-// so a window this wide holds one tilt of the target normal's lattice: the window target.
+// so the target tilts, the tilts a crossing can have under the config's target normal, lie
+// this far apart, and a window this wide around a run's tilt holds that tilt and no other
+// that a crossing of the run can have. A run's window is centred on its tilt (the
+// maintainer, 2026-12-15), so no tilt is ever at an end of its window, where a stage's
+// comparison of floats could count it as inside or as outside.
 inline constexpr double SweepWindowWidth = 0.02;
 
 // How far apart the axis differences of a sweep's runs are. Each axis of the normal steps
@@ -44,10 +48,10 @@ struct SweepHandOverHeight
 
 struct SweepRun
 {
-	std::string name;    // "03-w0.63-t0.6432", or "03-w0.63-t0.6432-d0.39" with a range of differences: its number in the sweep, its window's floor, the tilt it tests and its difference; the name of its folder
-	double window = 0;   // the floor of the run's window
-	double target = 0;   // the window target: the tilt the config's target normal reaches in this window
-	double tilt = 0;     // the tilt the run tests: the window target, or a multiple of the sweep's spacing from it
+	std::string name;    // "03-t0.6432", or "03-t0.6432-d0.39" with a range of differences: its number in the sweep, the tilt it tests and its difference; the name of its folder
+	double window = 0;   // the floor of the run's window: 0.01 under its tilt, half of SweepWindowWidth
+	double target = 0;   // the target tilt nearest the run's tilt, the lower of two that are as near
+	double tilt = 0;     // the tilt the run tests: a target tilt, or a multiple of the sweep's spacing from one
 	double targetNx = 0; // the run's target normal: the config's, both axes moved by half of tilt - target, away from 0 for a higher tilt
 	double targetNz = 0;
 	std::optional<double> axisDiff; // the run's axis difference, from the sweep's range; none when the sweep has no range of them
@@ -55,13 +59,17 @@ struct SweepRun
 	bool skipped = false; // true: a checked stage's highest hand-over is more than skipUnderLava under the lava, and the run is not made
 };
 
-// The sweep's runs, in the order they are made: the windows from the lowest up, in a window
-// the tilts from the lowest up, and at a tilt the axis differences from the lowest up. A run
-// the lava check skips keeps its place and its number. A config error when a tilt lies on
-// the edge of its window, where a stage's float comparison could count it as inside or
-// outside, when a difference a stage would get is one that a crossing can have, where the
-// same is true, or when a stage names a target normal of its own that a moved target would
-// not reach.
+// The sweep's runs, in the order they are made: the tilts from the lowest up, and at a tilt
+// the axis differences from the lowest up. The tilts are those from the sweep's "minTilt"
+// to its "maxTilt", both included, that a run can test: every target tilt (the target
+// normal's own tilt plus a multiple of SweepWindowWidth), and with a spacing every tilt a
+// multiple of it from a target tilt, up to halfway to the next target tilt. A run the lava
+// check skips keeps its place and its number. A config error when the range holds no tilt
+// a run can test; the message names the nearest one below it and above it. Also when a
+// stage's offset in "windows" puts an end of its window on a tilt a crossing can have,
+// where a stage's float comparison could count it as inside or outside, when a difference
+// a stage would get is one that a crossing can have, where the same is true, or when a
+// stage names a target normal of its own that a moved target would not reach.
 std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline);
 
 // The tilt settings a run gives the stages the sweep's "windows" name: each stage's floor,

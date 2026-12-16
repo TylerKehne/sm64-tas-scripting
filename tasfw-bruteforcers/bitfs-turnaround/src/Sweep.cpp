@@ -13,10 +13,17 @@ namespace fs = std::filesystem;
 
 namespace
 {
-	// A tilt this near an end of its window is refused. The stages compare the tilt, a sum
+	// A tilt a crossing can have that is this near an end of a stage's window is refused,
+	// and so is a difference this near a stage's setting. The stages compare the tilt, a sum
 	// of two floats, with the window's ends as floats, and so near an end the comparison
 	// could go either way.
 	constexpr double EdgeTolerance = 1e-6;
+
+	// How far outside the sweep's range a tilt may be and still count as in it. The config's
+	// numbers have nine decimals, and a tilt worked out from them differs from the number a
+	// person would write for it only by what a double's sum leaves, far less than this. So
+	// "minTilt" and "maxTilt" set to a tilt's own nine decimals take that tilt in.
+	constexpr double RangeTolerance = 1e-9;
 
 	// A sum of the config's numbers without the last digits a binary sum leaves (0.57 + 0.06
 	// is 0.6300000000000001), so that a run's config shows the number that was meant.
@@ -148,31 +155,59 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 		diffs.emplace_back(diff);
 	}
 
+	// A run's window is its tilt's own, half the width to either side, and a stage's is that
+	// moved by the stage's offset. The tilts a crossing of the run can have lie the width
+	// apart from the run's tilt, so an offset of half the width, or that plus a multiple of
+	// the width, would put one of them on an end of the stage's window.
+	const double half = SweepWindowWidth / 2;
+	for (const auto& [stage, offset] : sweep.windows)
+	{
+		if (std::abs(std::remainder(offset - half, SweepWindowWidth)) < EdgeTolerance)
+			ConfigError("\"" + stage + "\" in sweep.windows is " + Number(offset, 9, true) + ", which puts an end of the stage's window on a tilt a crossing can have: a run's window goes from "
+				+ Number(half, 6, true) + " under its tilt to " + Number(half, 6, true) + " over it, and the stage's is that moved by its offset. The stage compares the tilt with the window's ends as floats, "
+				+ "so there it could count as inside or as outside. Use an offset that is not " + Number(half, 6, true) + " plus a multiple of " + Number(SweepWindowWidth, 6, true));
+	}
+
+	// The tilts a run can test, from the lowest up: every target tilt, which is the target
+	// normal's own tilt plus a multiple of the width, and with a spacing the tilts a multiple
+	// of it from that target tilt, up to halfway to the next one. A tilt halfway between two
+	// target tilts is the lower one's, with the tilt raised. A run is made at each of them
+	// from "minTilt" to "maxTilt", both included: the range only chooses among the tilts,
+	// and no stage compares a tilt with its ends.
+	const int reach = sweep.spacing > 0 ? int(std::floor(half / sweep.spacing + RangeTolerance)) : 0;
+	const bool reachesHalfway = reach > 0 && std::abs(reach * sweep.spacing - half) < RangeTolerance;
+	const int first = int(std::floor((sweep.minTilt - targetTilt) / SweepWindowWidth)) - 1;
+	const int last = int(std::ceil((sweep.maxTilt - targetTilt) / SweepWindowWidth)) + 1;
+	// The nearest such tilt under the range and over it, for the message when the range holds
+	// none. The loop goes a whole width past either end of the range, so it finds both. Plain
+	// numbers and a flag, not optionals: GCC warns that an optional it cannot see set may be
+	// read uninitialized (-Wmaybe-uninitialized).
+	double below = 0, above = 0;
+	bool foundAbove = false;
 	std::vector<SweepRun> runs;
 	bool anyMoved = false;
-	for (int i = 0;; i++)
+	for (int j = first; j <= last; j++)
 	{
-		const double window = Rounded(sweep.minWindow + i * SweepWindowWidth);
-		if (window > sweep.maxWindow + EdgeTolerance)
-			break;
-		// The window target: the target's tilt plus the multiple of the width that puts it in
-		// this window.
-		const double target = targetTilt + SweepWindowWidth * std::ceil((window - targetTilt) / SweepWindowWidth);
-		const int reach = sweep.spacing > 0 ? int(std::ceil(SweepWindowWidth / sweep.spacing)) : 0;
-		for (int k = -reach; k <= reach; k++)
+		const double target = Rounded(targetTilt + j * SweepWindowWidth);
+		for (int k = reachesHalfway ? 1 - reach : -reach; k <= reach; k++)
 		{
 			const double shift = k * sweep.spacing;
-			const double tilt = target + shift;
-			const double top = window + SweepWindowWidth;
-			if (std::abs(tilt - window) < EdgeTolerance || std::abs(tilt - top) < EdgeTolerance)
-				ConfigError("the sweep would test the tilt " + Number(tilt, 9, true) + ", which is an end of its window, " + Number(window, 6, true) + " to "
-					+ Number(top, 6, true) + ". A stage compares the tilt with the window's ends as floats, so there it could count as inside or as outside. "
-					+ "Move \"minWindow\" or change \"spacing\" so that no tested tilt is an end of a window");
-			if (tilt < window || tilt > top)
+			const double tilt = Rounded(target + shift);
+			if (tilt < sweep.minTilt - RangeTolerance)
+			{
+				below = tilt;
 				continue;
+			}
+			if (tilt > sweep.maxTilt + RangeTolerance)
+			{
+				if (!foundAbove)
+					above = tilt;
+				foundAbove = true;
+				continue;
+			}
 
 			SweepRun run;
-			run.window = window;
+			run.window = Rounded(tilt - half);
 			run.target = target;
 			run.tilt = tilt;
 			run.targetNx = *pipeline.targetNx;
@@ -200,6 +235,14 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 			}
 		}
 	}
+	if (runs.empty())
+	{
+		std::string range = "\"minTilt\" " + Number(sweep.minTilt, 9, true) + " to \"maxTilt\" " + Number(sweep.maxTilt, 9, true);
+		ConfigError("the sweep's range of tilts, " + range + ", holds no tilt a run can test. The nearest are " + Number(below, 9, true) + " below it and " + Number(above, 9, true)
+			+ " above it. A run can test the target normal's own tilt, " + Number(targetTilt, 9, true) + ", plus a multiple of " + Number(SweepWindowWidth, 6, true)
+			+ (sweep.spacing > 0 ? ", and the tilts a multiple of the spacing, " + Number(sweep.spacing, 9, true) + ", from one of those" : std::string())
+			+ ". Widen the range to take one in, or give one as both \"minTilt\" and \"maxTilt\"");
+	}
 
 	// A stage's own target normal stands in for the top level's, so a moved target would not
 	// reach that stage.
@@ -214,7 +257,7 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 	}
 
 	// A run's name: its number, with zeros in front so the folders sort in the runs' order,
-	// its window's floor, its tilt and its axis difference.
+	// its tilt and its axis difference.
 	const size_t digits = std::max<size_t>(2, std::to_string(runs.size()).size());
 	const int tiltDecimals = sweep.spacing > 0 && sweep.spacing < 1e-4 ? 6 : 4;
 	for (size_t i = 0; i < runs.size(); i++)
@@ -222,7 +265,7 @@ std::vector<SweepRun> PlanSweep(const PipelineConfig& pipeline)
 		// Padded by hand: GCC 14 warns that snprintf's "%0*zu" may be truncated (-Wformat-truncation).
 		std::string number = std::to_string(i + 1);
 		number.insert(0, digits - number.size(), '0');
-		runs[i].name = number + "-w" + Number(runs[i].window, 6, true) + "-t" + Number(runs[i].tilt, tiltDecimals, false);
+		runs[i].name = number + "-t" + Number(runs[i].tilt, tiltDecimals, false);
 		if (runs[i].axisDiff)
 			runs[i].name += "-d" + Number(*runs[i].axisDiff, 6, true);
 	}
@@ -300,7 +343,7 @@ ordered_json SweepRunConfig(const ordered_json& root, const PipelineConfig& pipe
 			stage["visualize"]["title"] = run.name + " " + stage["visualize"].value("title", name);
 	}
 
-	config["sweepRun"] = { { "sweep", sweep }, { "run", run.name }, { "window", run.window }, { "tilt", Rounded(run.tilt) } };
+	config["sweepRun"] = { { "sweep", sweep }, { "run", run.name }, { "tilt", run.tilt } };
 	if (run.axisDiff)
 		config["sweepRun"]["axisDiff"] = *run.axisDiff;
 	return config;

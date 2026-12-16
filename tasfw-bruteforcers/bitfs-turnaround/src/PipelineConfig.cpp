@@ -350,19 +350,28 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	if (root.contains("sweep"))
 	{
 		const json& block = RequireObject(root, "sweep", "the top level");
-		RejectUnknownKeys(block, { "enabled", "name", "minWindow", "maxWindow", "spacing", "windows", "minAxisDiff", "maxAxisDiff", "axisDiffs", "skipUnderLava" }, "sweep");
+		// The two settings that were the floors of the lowest and the highest window until
+		// 2026-12-15 (the maintainer). A block that still names them is refused with what to
+		// write, so that no config makes another sweep than it was written for.
+		for (const char* old : { "minWindow", "maxWindow" })
+		{
+			if (block.contains(old))
+				ConfigError("\"" + std::string(old) + "\" in sweep is gone. \"minTilt\" and \"maxTilt\" name the lowest and the highest tilt a run tests, both included, "
+					"so the tilts that \"minWindow\" w and \"maxWindow\" W gave are those of \"minTilt\" w and \"maxTilt\" W + 0.02 (README.md, \"Sweeps\")");
+		}
+		RejectUnknownKeys(block, { "enabled", "name", "minTilt", "maxTilt", "spacing", "windows", "minAxisDiff", "maxAxisDiff", "axisDiffs", "skipUnderLava" }, "sweep");
 		SweepConfig sweep;
 		sweep.enabled = Require<bool>(block, "enabled", "sweep");
 		sweep.name = Require<std::string>(block, "name", "sweep");
 		if (sweep.name.empty() || sweep.name.find_first_of("/\\:*?\"<>| ") != std::string::npos)
 			ConfigError("\"name\" in sweep, \"" + sweep.name + "\", is empty or not usable as a folder name");
-		sweep.minWindow = Require<double>(block, "minWindow", "sweep");
-		sweep.maxWindow = Require<double>(block, "maxWindow", "sweep");
-		if (!(sweep.minWindow > 0) || !(sweep.maxWindow >= sweep.minWindow) || !(sweep.maxWindow < 2))
-			ConfigError("\"minWindow\" and \"maxWindow\" in sweep are the floors of the lowest and the highest window, tilts between 0 and 2, the lowest first");
+		sweep.minTilt = Require<double>(block, "minTilt", "sweep");
+		sweep.maxTilt = Require<double>(block, "maxTilt", "sweep");
+		if (!(sweep.minTilt > 0) || !(sweep.maxTilt >= sweep.minTilt) || !(sweep.maxTilt < 2))
+			ConfigError("\"minTilt\" and \"maxTilt\" in sweep are the lowest and the highest tilt a run tests, tilts between 0 and 2, the lowest first");
 		sweep.spacing = Optional<double>(block, "spacing", 0.0, "sweep");
 		if (sweep.spacing != 0 && !(sweep.spacing >= 1e-6))
-			ConfigError("\"spacing\" in sweep is a difference of tilt: 0 for the window target alone, or 0.000001 and more");
+			ConfigError("\"spacing\" in sweep is a difference of tilt: 0 for the target tilts alone, or 0.000001 and more");
 		// The stages a block of the sweep names, each with its offset, in the config's order.
 		auto namedStages = [&](const char* key, bool fixerToo, const char* what)
 		{
@@ -404,7 +413,7 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 		if (block.contains("skipUnderLava"))
 			sweep.skipUnderLava = Require<double>(block, "skipUnderLava", "sweep");
 		if (!pipeline.targetNx)
-			ConfigError("a sweep needs \"targetNx\" and \"targetNz\" at the top level: the window target is the tilt that normal reaches in a window");
+			ConfigError("a sweep needs \"targetNx\" and \"targetNz\" at the top level: the tilts it can test are counted from that normal's own tilt");
 		if (sweep.enabled && root.contains("start"))
 			ConfigError("\"start\" and an enabled sweep do not go together: every run of a sweep begins at the first stage, in a folder of its own, with no earlier solutions to start from");
 		pipeline.sweep = std::move(sweep);
@@ -414,6 +423,8 @@ PipelineConfig PipelineConfig::Parse(const json& root, const fs::path& configDir
 	if (root.contains("sweepRun"))
 	{
 		const json& block = RequireObject(root, "sweepRun", "the top level");
+		// "window": the floor of the run's window, which a sweep wrote until 2026-12-15. It is
+		// still allowed, so that a run's config from such a sweep loads.
 		RejectUnknownKeys(block, { "sweep", "run", "window", "tilt", "axisDiff" }, "sweepRun");
 		pipeline.sweepRun = SweepRunLabel { Require<std::string>(block, "sweep", "sweepRun"), Require<std::string>(block, "run", "sweepRun") };
 		if (pipeline.sweep && pipeline.sweep->enabled)
