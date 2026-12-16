@@ -699,14 +699,18 @@ goals are (status as stated by the maintainer, 2026-09-08):
       of the user's, no longer in environment variables, with Key… in the viewer's store
       window to save it there once R2 takes it. Since 2026-12-13 the store has macros
       for the pyramid on a frame near the squish, which the viewer filters on. Since
+      2026-12-16 `leaveFirstPerson` is a corrected flag: one rule in `sc_db.py` corrects
+      its values wherever a row is read, and a merge writes them into the files, as the
+      merge on R2 did that day at the maintainer's go. Since
       2026-12-09, by the maintainer's workflow, a mirror holds the squish cancels that pass
       a filter and is brought up to date only when asked, from the viewer or with
       `sc_db.py mirror`, reading only the store's files with runs it has not checked; a
       publish goes to the store alone; and each Run of the viewer reads the store as it is.
       *Open:* the check of a reader's key, which comes last; a publish to R2 since that
       move; the rest of the week's test of
-      R2; tests in CI for `sc_db.py` and the viewer; a merge on R2 with the plan of
-      2026-12-09; the viewer's movies, each of which opens the store again (making movies
+      R2; tests in CI for `sc_db.py` and the viewer; a mirror's sync after the merge that
+      ran on R2 on 2026-12-16, the first with the plan of 2026-12-09; the viewer's movies,
+      each of which opens the store again (making movies
       has to be fast, the maintainer, 2026-12-09); `publish`'s refusal that takes any
       failure of git for a missing commit;
       `scripts/ending_coverage.py` on a published run; a band of push angles that goes

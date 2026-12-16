@@ -138,7 +138,8 @@ R2_FREE_GB = 10
 # checkboxes). The ending's metrics keep their names, and each number has the game's own
 # type. A column is never renamed and never changes type or meaning; a new one goes at the
 # end. A column that is dropped, by the maintainer's decision, leaves this list for
-# DROPPED_COLUMNS below.
+# DROPPED_COLUMNS below. A flag that builds once set for more rows than it means keeps its
+# name and its meaning, and its values are corrected (CORRECTED_FLAGS below).
 SQUISH_CANCELS = [
     ("run", "string", "", "the run that found it", False),
     ("ordinal", "uint32", "", "its number in the run's solutions file, from 0; with run, the row's name", False),
@@ -200,8 +201,12 @@ SQUISH_CANCELS = [
      "game's atan2s of zSpeed and xSpeed, 0 with no velocity", False),
     ("squishAction", "uint32", "", "Mario's action on the frame before the squish, squishFrame; the names are in schema.json. Empty in a row "
      "of a run made before 2026-12-08", True),
-    ("leaveFirstPerson", "bool", "", "whether Mario was in first person on the departure frame: the camera's C-up mode was on, which a C-up "
-     "press turns on for the frames after it, and his action allowed it. Empty in a row of a run made before 2026-12-09", True),
+    ("leaveFirstPerson", "bool", "", "whether Mario left the platform by the C-up NUT spot trick: in first person he began a frame walking "
+     "or slowing down at 1 of speed or under, with no floor within 100 under him, so the slowdown stopped him and he fell on that frame with "
+     "no step of his own on the ground. His vertical speed at that frame's end, -4, shows it. He need not depart on that frame: the fall's "
+     "first frame may be a hover, or land him back on a NUT spot, which drops him again a frame later. "
+     "A build from before 2026-12-16 set it for every departure in first person, and those values are corrected. Empty in a row of a run "
+     "made before 2026-12-09", True),
 ]
 
 # The runs table (docs/solutions-database.md, "A run"): one row for each published run.
@@ -289,6 +294,49 @@ TABLES = {"squish_cancels": SQUISH_CANCELS, "runs": RUNS, "inputs": INPUTS, "bul
 # frame later, and only where it turns the camera's C-up mode on (the maintainer, 2026-12-09).
 # leaveFirstPerson says what does.
 DROPPED_COLUMNS = {"squish_cancels": ["leaveCUp"]}
+
+# The flags whose stored values are corrected, each by the maintainer's decision
+# (docs/solutions-database.md, "A corrected flag"). Such a flag was set by some builds for more
+# rows than it means. Its rule is a condition, in SQL, on the row's other columns, each named
+# in double quotes: a true value is kept only where the condition holds. A false or an empty
+# value stays as it is, so a row is never marked by the rule, and applying the rule twice
+# changes nothing. The views apply it to every row they read (squish_cancels_view), publish to
+# a run's rows (correct_flags), and merge writes a file again where the rule changes a row of
+# it (holding_uncorrected), so that a reader without the rule gets the right values too.
+#
+# leaveFirstPerson is whether Mario left by the C-up NUT spot trick (the glossary in
+# AGENTS.md). A build from before 2026-12-16 set it for every departure in first person, and a
+# departure in first person is nearly always a plain step off the edge (the maintainer,
+# 2026-12-16). The trick's departure is one of three kinds, which the row's leave tells apart
+# from such a step. Either Mario began the departure's frame walking or slowing down at 1 of
+# speed or under: faster than that he takes his step first. Or the fall's first frame was a
+# hover, so that he departed later, from the air, which no step off an edge does in first
+# person. Or that frame landed him back on the top, on a NUT spot, which dropped him again:
+# he then departed from the landing that a fall ends in (ACT_FREEFALL_LAND), a NUT spot
+# chained from the trick. A leave from that landing can also be no trick at all, and a build
+# from before that day would have marked one made in first person. The store on R2 had no
+# marked row with that leave: one row had it, from a run before the flag existed.
+ACT_WALKING, ACT_DECELERATING, ACT_FREEFALL_LAND, ACT_FLAG_AIR = 0x04000440, 0x0400044A, 0x04000471, 0x00000800  # the game's, as tasfw-core's Sm64.hpp has them
+CORRECTED_FLAGS = {"squish_cancels": {
+    "leaveFirstPerson": f'("leaveAction" IN ({ACT_WALKING}, {ACT_DECELERATING}) AND abs("leaveSpeed") <= 1) OR ("leaveAction" & {ACT_FLAG_AIR}) != 0 '
+                        f'OR "leaveAction" = {ACT_FREEFALL_LAND}',
+}}
+
+
+def corrected_flag(name, condition):
+    """A corrected flag's value as an SQL expression: a true kept only where the flag's
+    condition holds, a false and an empty value as they are (CORRECTED_FLAGS). It is written
+    as the stored flag AND a second part, not as a CASE, which has the same values: DuckDB
+    takes a filter on it apart at the AND and gives the stored flag to its scan of the files,
+    so a query for the marked rows still skips the row groups that hold none. The second part
+    is true for an empty flag, so that an empty flag stays empty and does not become false."""
+    return f'("{name}" AND (({condition}) OR "{name}" IS NULL))'
+
+
+def flag_columns(name, condition):
+    """The columns a corrected flag's value is worked out from: the flag itself, and the ones
+    its condition names."""
+    return {name, *re.findall(r'"(\w+)"', condition)}
 
 
 def kept_columns(table):
@@ -1199,13 +1247,16 @@ def missing_columns(connection, table, paths):
     return [(name, kind) for name, kind, _, _, _ in file_columns(table) if name not in have]
 
 
-def squish_cancels_view(paths, names, rows_kept=None, missing=()):
+def squish_cancels_view(paths, names, rows_kept=None, missing=(), corrected=True):
     """The squish cancels' view as a query over some of the table's files: their rows that
     rows_kept passes (kept_rows), every column of the table (table_files), those of
     FOLDER_COLUMNS from the names of the files' folders, and beside each numbered kind a
     column of its names, <column>Name, from schema.json's names. DuckDB opens only the files
     whose folders' names pass a filter on those columns. The store's view is this over all its
-    files; a sync of a mirror reads the files that hold runs new to the mirror through it."""
+    files; a sync of a mirror reads the files that hold runs new to the mirror through it.
+    The corrected flags have their corrected values (CORRECTED_FLAGS). That names their
+    columns, so `missing` has to list the ones no file has; corrected is False for a view
+    made before those are known, which is never read."""
     def named(column):
         table = names.get(column)
         if not table:
@@ -1213,7 +1264,8 @@ def squish_cancels_view(paths, names, rows_kept=None, missing=()):
         whens = " ".join(f"WHEN {int(value)} THEN '{name}'" for value, name in sorted(table.items(), key=lambda item: int(item[0])))
         return f"CASE {column} {whens} END AS {column}Name"
 
-    return ("SELECT *, " + ", ".join(named(column) for column in NAMED_COLUMNS)
+    flags = ", ".join(f'{corrected_flag(name, condition)} AS "{name}"' for name, condition in CORRECTED_FLAGS["squish_cancels"].items())
+    return ("SELECT *" + (f" REPLACE ({flags})" if corrected else "") + ", " + ", ".join(named(column) for column in NAMED_COLUMNS)
             + " FROM " + table_files("squish_cancels", paths, missing, FOLDER_OPTIONS)
             + (f" WHERE {rows_kept}" if rows_kept else ""))
 
@@ -1339,9 +1391,11 @@ class Store:
         (replacedRows; publish). The views are made from the store's manifest and schema as
         they are now, or from the ones given, as make_views gives the ones it made them from.
         missing gives, for each table, the columns that none of its files has, as make_views
-        finds them. They are added to the view, NULL in every row. None when the store has no
-        runs."""
+        finds them. They are added to the view, NULL in every row. Without it the squish
+        cancels' flags are not corrected (squish_cancels_view): make_views makes such views
+        only to find those columns. None when the store has no runs."""
         manifest = manifest or self.manifest()
+        corrected = missing is not None
         missing = missing or {}
         if not manifest["tables"].get("runs"):
             return None
@@ -1360,7 +1414,7 @@ class Store:
         statements += [
             f"CREATE OR REPLACE VIEW runs AS {runs_view(files('runs'), retracted, missing.get('runs', ()))};",
             "CREATE OR REPLACE VIEW squish_cancels AS " + squish_cancels_view(
-                files("squish_cancels"), names, kept_rows(retracted, manifest["replacedRows"]), missing.get("squish_cancels", ())) + ";",
+                files("squish_cancels"), names, kept_rows(retracted, manifest["replacedRows"]), missing.get("squish_cancels", ()), corrected) + ";",
             f"CREATE OR REPLACE VIEW inputs AS SELECT * FROM {table_files('inputs', files('inputs'), missing.get('inputs', ()))}{keep};",
             f"CREATE OR REPLACE VIEW bully_pushes AS SELECT * FROM {table_files('bully_pushes', files('bully_pushes'), missing.get('bully_pushes', ()))};",
             *query_macros(),
@@ -1390,7 +1444,8 @@ class Store:
         opened_schema), which view_files and refresh go by. DuckDB gives a view the columns its
         files have. A column of the table that none of them has, as one added to this script
         since the store's last publish, is then added to the view as NULL: the views are made
-        again with it. The files' footers are cached by then, so that fetches nothing."""
+        again with it, and with the squish cancels' flags corrected, which needs their columns
+        in the view. The files' footers are cached by then, so that fetches nothing."""
         manifest = manifest or self.manifest()
         schema = self.schema()
         statements = self.open_statements(manifest=manifest, schema=schema)
@@ -1404,8 +1459,7 @@ class Store:
             lacking = [(name, kind) for name, kind, _, _, _ in columns if name not in have]
             if lacking:
                 missing[table] = lacking
-        if missing:
-            connection.execute(self.open_statements(missing=missing, manifest=manifest, schema=schema))
+        connection.execute(self.open_statements(missing=missing, manifest=manifest, schema=schema))
         self.missing, self.opened, self.opened_schema = missing, manifest, schema
 
     def refresh(self, connection):
@@ -1863,6 +1917,27 @@ def collect_rows(manifest, solutions_file):
     return columns, inputs
 
 
+def correct_flags(table, data):
+    """The corrected flags of a table (CORRECTED_FLAGS) in rows gathered for a publish, as
+    lists of the columns' values: each flag's list is replaced by its corrected values.
+    DuckDB works them out, so a publish applies the very rule the views do. Returns how many
+    values each flag's rule changed."""
+    import pyarrow as pa
+    kinds = {name: kind for name, kind, _, _, _ in TABLES[table]}
+    changed = {}
+    for name, condition in CORRECTED_FLAGS.get(table, {}).items():
+        read = sorted(flag_columns(name, condition))
+        staged = pa.table({**{column: pa.array(data[column], type=arrow_type(kinds[column])) for column in read},
+                           "_row": pa.array(range(len(data[name])), type=pa.int64())})
+        connection = duckdb_connect()
+        connection.register("staged", staged)
+        values = [value for (value,) in connection.execute(f"SELECT {corrected_flag(name, condition)} FROM staged ORDER BY _row").fetchall()]
+        connection.close()
+        changed[name] = sum(1 for old, new in zip(data[name], values) if old != new)
+        data[name] = values
+    return changed
+
+
 def check_pushes(ordinal, pushes, metrics, stored, distances):
     """A solution's pushes as publish stores them, refused unless they are what bitfs-turn
     writes: in a run that worked them out (its manifest's pushesStored), each solution's
@@ -2176,6 +2251,10 @@ def publish(args):
               "(\"replayOnGame\": false), so checkedOnGame is false on every row")
 
     columns, inputs = collect_rows(manifest, solutions_file)
+    for name, changed in correct_flags("squish_cancels", columns).items():
+        if changed:
+            print(f"{name}: corrected in {changed:,} row(s), which the run's build marked and the column's meaning does not cover "
+                  "(docs/solutions-database.md, \"A corrected flag\")")
     count = len(inputs)
     stored = args.inputs == "stored"
     data = dict(columns)
@@ -2417,7 +2496,7 @@ def update_schema(store, data):
     actions = action_names()
 
     def add(schema):
-        schema = without_dropped(schema or {"tables": {}, "names": {}})
+        schema = with_corrected_meanings(without_dropped(schema or {"tables": {}, "names": {}}))
         for table, table_columns in TABLES.items():
             have = {c["name"] for c in schema["tables"].setdefault(table, [])}
             for name, kind, unit, meaning, categorical in table_columns:
@@ -2441,6 +2520,17 @@ def without_dropped(schema):
     for table, dropped in DROPPED_COLUMNS.items():
         if table in schema.get("tables", {}):
             schema["tables"][table] = [column for column in schema["tables"][table] if column["name"] not in dropped]
+    return schema
+
+
+def with_corrected_meanings(schema):
+    """schema.json with the meaning this script has for each corrected flag (CORRECTED_FLAGS):
+    a correction changes what the stored meaning has to say."""
+    for table, flags in CORRECTED_FLAGS.items():
+        meanings = {name: meaning for name, _, _, meaning, _ in TABLES[table]}
+        for column in schema.get("tables", {}).get(table, []):
+            if column["name"] in flags:
+                column["meaning"] = meanings[column["name"]]
     return schema
 
 
@@ -3364,7 +3454,9 @@ def merge(args):
     lists as replaced (replacedRows), and repeats of a squish cancel among its rows, of which
     it keeps the earliest run's row (docs/solutions-database.md, "Duplicates"). So is a file
     that still holds a column dropped from its table (DROPPED_COLUMNS), which the new file
-    leaves out; schema.json loses such a column too. Written on its own, such a file holds only
+    leaves out; schema.json loses such a column too. And so is a file with a row whose flag
+    a correction changes (CORRECTED_FLAGS): the new file has the corrected values, and
+    schema.json the flag's meaning as this script has it. Written on its own, such a file holds only
     runs it held before, which a mirror has checked already, so a sync of the mirror does not
     read it. Combined with other files, it would hold their runs too, and a sync would read all
     of it for a new one.
@@ -3386,7 +3478,8 @@ def merge(args):
     for table in TABLES:
         if table == "bully_pushes":
             continue  # one small file, written once, with no run's rows in it
-        holding = holding_dropped(footers, store, table, manifest["tables"].get(table, []))
+        holding = (holding_dropped(footers, store, table, manifest["tables"].get(table, []))
+                   | holding_uncorrected(footers, store, table, manifest["tables"].get(table, [])))
         # A run's own row stays, marked retracted; its squish cancels and its tree go.
         left_out = set() if table == "runs" else set(retracted) | (replaced_runs if table == "squish_cancels" else set())
         folders = {}
@@ -3429,7 +3522,7 @@ def merge(args):
             connection.execute(f"CREATE TABLE merged AS {ordered(table, f'({selected})')}")
             total = connection.execute("SELECT count(*) FROM merged").fetchone()[0]
             before = sum(entry["rows"] for entry in entries)
-            causes = []
+            causes, corrections = [], []
             if before > total and table != "runs":
                 listed = ", ".join(sql_text(run) for run in retracted)
                 live = connection.execute(f"SELECT count(*) FROM {source} WHERE run NOT IN ({listed})").fetchone()[0] if retracted else before
@@ -3440,6 +3533,11 @@ def merge(args):
                     if number:
                         causes.append(f"{number:,} {what}")
             causes += [f"the column {name}" for name in dropped]
+            for name, condition in CORRECTED_FLAGS.get(table, {}).items():
+                if flag_columns(name, condition) <= available:
+                    changed = connection.execute(f'SELECT count(*) FROM {source} WHERE "{name}" = true AND ({condition}) IS NOT TRUE').fetchone()[0]
+                    if changed:
+                        corrections.append(f"{name} in {changed:,} row(s) of the files")
             pieces = max(1, -(-sum(entry["bytes"] for entry in entries) // file_bytes))
             per = max(1, -(-total // pieces))
             new = []
@@ -3455,7 +3553,8 @@ def merge(args):
                     else f"{entries[0]['path'].rsplit('/', 1)[1]} written again on its own")
             print(f"{folder}: {what}, {sum(entry['bytes'] for entry in entries):,} bytes, "
                   f"{before:,} rows, into {len(new)} file(s), {sum(entry['bytes'] for entry in new):,} bytes"
-                  + (f"; dropped {', '.join(causes)}" if causes else ""))
+                  + (f"; dropped {', '.join(causes)}" if causes else "")
+                  + (f"; corrected {', '.join(corrections)}" if corrections else ""))
             done.append((table, entries, new))
 
         added = [entry for _, _, new in done for entry in new]
@@ -3489,8 +3588,11 @@ def merge(args):
     except SystemExit:
         store.delete(entry["path"] for entry in added)
         raise
-    if any(column["name"] in dropped for table, dropped in DROPPED_COLUMNS.items() for column in store.schema()["tables"].get(table, [])):
+    schema = store.schema()
+    if any(column["name"] in dropped for table, dropped in DROPPED_COLUMNS.items() for column in schema["tables"].get(table, [])):
         store.change_json("schema.json", without_dropped)
+    if with_corrected_meanings(json.loads(json.dumps(schema))) != schema:
+        store.change_json("schema.json", with_corrected_meanings)
     print(f"merged at {store.location}; the {sum(len(entries) for _, entries, _ in done)} file(s) it replaced stay for "
           f"{args.keep_hours:g} hours, until a merge after that deletes them")
     delete_replaced(store, args.keep_hours)
@@ -3513,18 +3615,48 @@ def holding_dropped(connection, store, table, entries):
     return {names[file] for file in found}
 
 
+def holding_uncorrected(connection, store, table, entries):
+    """The names of a table's files, among entries, that hold a row whose flag a correction
+    changes (CORRECTED_FLAGS): the flag is true and its condition does not hold. Only the
+    files with every column the rule reads are asked, as their footers list their columns, and
+    of those DuckDB reads only the row groups that have a true value of the flag."""
+    flags = CORRECTED_FLAGS.get(table)
+    if not flags or not entries:
+        return set()
+    names = {store.path(entry["path"]): entry["path"] for entry in entries}
+    files = ", ".join(sql_text(path) for path in names)
+    have = {}
+    for file, column in connection.execute(f"SELECT file_name, name FROM parquet_schema([{files}])").fetchall():
+        have.setdefault(file, set()).add(column)
+    found = set()
+    for name, condition in flags.items():
+        asked = sorted(file for file, columns in have.items() if flag_columns(name, condition) <= columns)
+        if asked:
+            found |= {file for (file,) in connection.execute(
+                f"SELECT DISTINCT filename FROM read_parquet([{', '.join(sql_text(file) for file in asked)}], union_by_name = true, "
+                f'hive_partitioning = false, filename = true) WHERE "{name}" = true AND ({condition}) IS NOT TRUE').fetchall()}
+    unnamed = found - set(names)
+    if unnamed:
+        refuse(f"DuckDB names a file {next(iter(unnamed))}, which is none of the files asked about")
+    return {names[file] for file in found}
+
+
 def merge_select(table, available, retracted, source, replaced_rows=()):
     """The rows of a merged file from its files, with the columns its files hold
     (file_columns) in the table's order and types: a column no file has yet is NULL. The rows
     of the retracted runs are left out, but for their runs' own rows, which are kept and
     marked. Of the squish cancels, the replaced rows are left out too, and of the copies of
     one squish cancel, all but the earliest run's: repeats published before publish looked for
-    duplicates. The files merged are of one folder, so of one answer on the track platform."""
+    duplicates. The files merged are of one folder, so of one answer on the track platform.
+    A corrected flag is written with its corrected values (CORRECTED_FLAGS)."""
     listed = ", ".join(sql_text(run) for run in retracted)
+    flags = {name: condition for name, condition in CORRECTED_FLAGS.get(table, {}).items() if flag_columns(name, condition) <= available}
     columns = []
     for name, kind, _, _, _ in file_columns(table):
         if table == "runs" and name == "retracted" and retracted:
             columns.append(f"coalesce(retracted, false) OR run IN ({listed}) AS retracted")
+        elif name in flags:
+            columns.append(f"CAST({corrected_flag(name, flags[name])} AS {DUCKDB_TYPES[kind]}) AS \"{name}\"")
         elif name in available:
             columns.append(f"CAST(\"{name}\" AS {DUCKDB_TYPES[kind]}) AS \"{name}\"")
         else:

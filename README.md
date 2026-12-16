@@ -1856,16 +1856,31 @@ cancel that ends in a dive has `ACT_DIVE` there, one that ends in a plain fall
 `ACT_FREEFALL`. It is empty in every row published before the column existed, and a run
 that finds one of those squish cancels again replaces its row.
 
-`leaveFirstPerson` says whether Mario was in first person when he left the platform (the
-maintainer, 2026-12-09): the update that took him off began with the camera's C-up mode
-on, in an action that allows first person. A C-up press turns the mode on, and Mario is in
-first person from the next frame. With the camera zoomed out, as the source movies have
-it, a press only zooms it back in. The column takes the place of `leaveCUp`, which said
-whether C-up was held on the frame Mario left on, and so said nothing about him. That
-column is dropped: the views leave it out, and the next `merge` rewrites the files that
-still have it (docs/solutions-database.md, "A dropped column"). `leaveFirstPerson` is
-empty in every row published before it existed, and a run that finds one of those squish
-cancels again replaces its row.
+`leaveFirstPerson` says whether Mario left the platform by the C-up NUT spot trick (the
+maintainer, 2026-12-16; the glossary in AGENTS.md). In first person he began a frame on a
+NUT spot, walking or slowing down at 1 of speed or under. The slowdown stopped him, and he
+fell on that same frame with no step of his own on the ground. The frame ends with his
+vertical speed at -4, which is the proof that the trick worked. Where that frame is a
+hover, he departs a frame or more later, from the air, and the column is true as well. It
+is also true where that frame lands him back on a NUT spot, which drops him again a frame
+later; no run has made such a leave yet. A C-up press turns the camera's C-up mode on, and
+Mario is in first person from the next frame. With the camera zoomed out, as the source
+movies have it, a press only zooms it back in.
+
+The column was added on 2026-12-09, and until 2026-12-16 the builds set it for every
+departure in first person. Nearly all of those are a plain step off the edge at over 1 of
+speed, which is not the trick. So the column is a corrected flag: `sc_db.py` keeps a true
+value only where the row's leave is the trick's, wherever it reads a row, and a `merge`
+writes the files again with the corrected values (docs/solutions-database.md, "A
+corrected flag"). None of the 7,489 rows the store had marked on 2026-12-16 is the trick,
+and the merge on R2 that day unmarked them in the files.
+
+The column took the place of `leaveCUp`, which said whether C-up was held on the frame
+Mario left on, and so said nothing about him. That column is dropped: the views leave it
+out, and the next `merge` rewrites the files that still have it
+(docs/solutions-database.md, "A dropped column"). `leaveFirstPerson` is empty in every row
+published before it existed, and a run that finds one of those squish cancels again
+replaces its row.
 
 The store keeps one copy of each squish cancel (the maintainer, 2026-12-05). Two squish
 cancels of one setup are duplicates when their state is the same: the squish frame,
