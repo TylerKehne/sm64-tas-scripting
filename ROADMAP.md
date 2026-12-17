@@ -1669,12 +1669,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       neither `moves.snake` nor `moves.airNutSpot`. Both are 0 in a config without the
       line, and the committed config has both at 1. So the run that the two machines
       compare has no snake and searches no landing on a NUT spot. The check is there
-      because a published run is made again on a reader's machine for a row's movie
-      (README.md, "The official build"), and a run on the committed config plays both
-      moves. Known so far, for the landings: with `airNutSpot` at 1 the check's ending
-      wrote the same solutions file in ten runs on one machine, by builds of both
-      compilers (4.56's file, "The maintainer's review"). Two machines were not
-      compared.
+      for a run that stores no inputs: such a run is made again on a reader's machine to
+      get a row's movie (README.md, "The official build"). With the committed config's
+      moves such a run plays both. Known so far, for the landings: with `airNutSpot` at
+      1 the check's ending wrote the same solutions file in ten runs on one machine, by
+      builds of both compilers (4.56's file, "The maintainer's review"). Two machines
+      were not compared.
       *Done when:* the check's config names both moves at the committed weights and the
       check passes on its two runners, or the maintainer has decided that the check's
       run stays as it is.
