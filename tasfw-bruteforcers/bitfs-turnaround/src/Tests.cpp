@@ -2914,7 +2914,8 @@ namespace
 // and after any other landing it is not lower at all. A landing on a NUT spot is rare, and
 // this search found none when the check was written (2026-12-16: 18 landings, none on a NUT
 // spot). So the case shows the second half on the game, and the first half only where a
-// later search happens to land on one. One thread, deterministic.
+// later search happens to land on one. The case of the searched landing further down replays
+// a landing on a NUT spot from a movie of its own. One thread, deterministic.
 TEST_CASE("sc-ending: after the departure a landing back on the platform ends the lineage unless it is on a NUT spot")
 {
 	PipelineConfig pipeline = PipelineConfig::Load(g_config);
@@ -2995,6 +2996,44 @@ namespace
 		int slowLeaveFrames = 0; // the path's frames the metric script holds the slow leave from idle for
 		int slowLeaveLeft = 0;   // those of them that have a walk that leaves the platform
 		int slowLeaveDiffer = 0; // those of them where the slowest such walk, each tried again in the game, is not the one it holds
+		// A landing back on the top after the departure (ROADMAP 4.56). On a NUT spot the fall
+		// goes on: the landing's frame takes a fall's 4 off his vertical speed, and the next
+		// frame drops him and takes 4 more.
+		int landings = 0;            // frames after the departure that ended with him on the ground, the pyramid his platform
+		int nutLandings = 0;         // the metric script's count of them on the path's last frame
+		int64_t landedFrame = -1;    // the first of them
+		bool landedFromHover = false; // the frame before it was a hover
+		float ySpeedBefore = 0;      // his vertical speed as the landing's frame began,
+		float ySpeedLanded = 0;      // as it ended,
+		float ySpeedAfter = 0;       // and as the frame after it ended
+		bool airAfter = false;       // that frame ended in the air
+		float alongStepAfter = 0;    // the normal's x on that frame less its x on the landing's frame, each without its sign: the tilt's step along the fourth example's squish edge
+		float alongStepLater = 0;    // the same step a frame later, when he is in the air
+		int afterLanding = 0;        // the model's frames that began with him landed on a NUT spot: the drop
+		int stickAfterLanding = 0;   // those of the frames under other sticks
+		int stickLanded = 0;         // the frames under other sticks that the game ended with him landed on the top
+		// The fall searched from the path's departure with those landings asked for, as the
+		// stage's fall move searches a departure the metric script holds no falls for.
+		int searchCatches = 0;       // the catches it found
+		int searchLanded = 0;        // those of them through a landing on a NUT spot
+		bool searchOwn = false;      // the path's own fall is one of those: its sticks are the path's inputs from the fall's first frame to its end
+		// The C-up NUT spot trick's fall (the glossary; ROADMAP 4.55). It begins on the top, so
+		// its first frames come before the departure: the pyramid is still Mario's platform on
+		// them. The fall's first frame is then the one after the last frame before the trick's
+		// fall, and the model, the other sticks and the search above begin there.
+		struct TrickFrame
+		{
+			uint32_t action = 0;     // Mario's action as the frame begins,
+			float speed = 0;         // his forward speed,
+			float ySpeed = 0;        // his vertical speed,
+			bool onPlatform = false; // whether the pyramid is his platform,
+			bool trickFall = false;  // the metric script's cUpNutFall,
+			float along = 0;         // and the normal's x without its sign: the tilt along the fourth example's squish edge
+		};
+		int64_t trickLast = -1;      // the last frame before the trick's fall, as the metric script has it (cUpNutNext); -1 for a path with none
+		std::vector<TrickFrame> trickFrames; // the frames from that one to the frame after the departure
+		int afterTrick = 0;          // the model's frames that began on that last frame: the trick's fall's first
+		int stickAfterTrick = 0;     // those of the frames under other sticks
 	};
 
 	// Each fall's path replayed (Apply) under the stage's metric script, which reads the
@@ -3027,6 +3066,8 @@ namespace
 						for (int64_t frame = _startFrame + 1; frame <= end; frame++)
 						{
 							const auto& state = GetMetrics(frame);
+							if (!departed && flown.trickLast < 0 && state.cUpNutNext)
+								flown.trickLast = frame;
 							if (!departed && state.departed)
 							{
 								departed = true;
@@ -3038,10 +3079,41 @@ namespace
 							}
 							else if (departed && state.onPlatform && (state.marioAction & ACT_FLAG_AIR))
 								flown.hovers++;
+							else if (departed && state.onPlatform)
+							{
+								// A landing back on the top: what the frames around it did to his
+								// vertical speed and to the tilt.
+								flown.landings++;
+								if (flown.landedFrame >= 0 || frame >= end)
+									continue;
+								const float ySpeedLanded = state.ySpd;
+								const float alongLanded = std::fabs(state.pyraNormX);
+								const auto before = GetMetrics(frame - 1);
+								const auto after = GetMetrics(frame + 1);
+								flown.landedFrame = frame;
+								flown.landedFromHover = before.onPlatform && (before.marioAction & ACT_FLAG_AIR) != 0;
+								flown.ySpeedBefore = before.ySpd;
+								flown.ySpeedLanded = ySpeedLanded;
+								flown.ySpeedAfter = after.ySpd;
+								flown.airAfter = (after.marioAction & ACT_FLAG_AIR) != 0;
+								flown.alongStepAfter = std::fabs(after.pyraNormX) - alongLanded;
+								if (frame + 2 <= end)
+									flown.alongStepLater = std::fabs(GetMetrics(frame + 2).pyraNormX) - std::fabs(after.pyraNormX);
+							}
 						}
 						flown.airFrames = int(end - departure);
 						flown.endsInDive = GetMetrics(end).marioAction == ACT_DIVE;
 						flown.diveSpeed = GetMetrics(end).fSpd;
+						flown.nutLandings = GetMetrics(end).nutLandings;
+
+						// The fall's first frame: the departure, or for the C-up NUT spot trick's
+						// fall the last frame before it, where Mario is still on the top.
+						const int64_t fallFrom = flown.trickLast >= 0 ? flown.trickLast : departure;
+						for (int64_t frame = flown.trickLast; flown.trickLast >= 0 && frame <= std::min(departure + 1, end); frame++)
+						{
+							const auto state = GetMetrics(frame);
+							flown.trickFrames.push_back({ state.marioAction, state.fSpd, state.ySpd, state.onPlatform, state.cUpNutFall, std::fabs(state.pyraNormX) });
+						}
 
 						// The air model on the fall's own frames: from the state before each of its
 						// inputs, the model's frame against the game's. The frame after a hover is
@@ -3051,20 +3123,34 @@ namespace
 						Object* objectPool = (Object*)(ReadState("gObjectPool"));
 						Object* pyramid = &objectPool[84];
 						Camera* camera = *(Camera**)(ReadState("gCamera"));
-						for (int64_t frame = departure; frame < end; frame++)
+						for (int64_t frame = fallFrom; frame < end; frame++)
 						{
 							Load(uint64_t(frame));
-							if (!(marioState->action & ACT_FLAG_AIR))
+							// A frame that begins with him landed on a NUT spot is a frame of the
+							// fall too (ROADMAP 4.56): the tilt carries him off the top, the game
+							// turns his landing into the fall before the landing's step, and the
+							// stick and B act on the fall. The model plays it as a fall's frame.
+							const bool landed = LandedOnNutSpot(marioState, pyramid);
+							// So is the frame after the last one before the C-up NUT spot trick's
+							// fall: the game stops him and drops him before any step of his, and
+							// the fall's step is that frame's. The model plays it as a fall's
+							// frame from no speed, as the fall's search does (SearchFall).
+							const bool trick = frame == flown.trickLast;
+							if (!(marioState->action & ACT_FLAG_AIR) && !landed && !trick)
 								continue;
 							auto predicted = AirStep::Mario::Of(marioState, pyramid);
+							if (landed || trick)
+								predicted.action = ACT_FREEFALL;
+							if (trick)
+								predicted.forwardVel = 0.0f;
 							auto predictedPyramid = AirStep::Pyramid::Of(pyramid);
-							const bool hovering = predicted.onPlatform;
+							const bool hovering = predicted.onPlatform && !landed && !trick;
 							const Inputs inputs = GetInputs(frame);
 							// The dive in the air: B on a fall's frame, and the dive's frames after it.
 							const bool diving = marioState->action == ACT_DIVE || ((inputs.buttons & Buttons::B) != 0 && marioState->action == ACT_FREEFALL);
 							if (diving && flown.diveFrame == 0)
-								flown.diveFrame = int(frame - departure) + 1;
-							PlayOtherSticks(flown, hovering, diving, (inputs.buttons & Buttons::B) != 0);
+								flown.diveFrame = int(frame - fallFrom) + 1;
+							PlayOtherSticks(flown, hovering, diving, (inputs.buttons & Buttons::B) != 0, landed, trick);
 							const auto intended = inputs.stick_x == 0 && inputs.stick_y == 0
 								? std::pair<int16_t, float>(marioState->faceAngle[1], 0.0f)
 								: Inputs::GetIntendedYawMagFromInput(inputs.stick_x, inputs.stick_y, camera->yaw);
@@ -3073,6 +3159,8 @@ namespace
 							AdvanceFrameRead();
 							flown.modelFrames++;
 							flown.afterHover += hovering ? 1 : 0;
+							flown.afterLanding += landed ? 1 : 0;
+							flown.afterTrick += trick ? 1 : 0;
 							flown.diveFrames += diving ? 1 : 0;
 							flown.modelDiffer += SameAsGame(marioState, pyramid, predicted) ? 0 : 1;
 						}
@@ -3090,6 +3178,14 @@ namespace
 								CheckFalls(flown, state, frame);
 							if (state.slowLeaveTried)
 								CheckSlowLeave(flown, state);
+						}
+
+						// Where the landings on a NUT spot are asked for (weightAirNutSpot): the
+						// fall searched from its first frame, and the path's own fall in it.
+						if (departed && _args.weightAirNutSpot > 0)
+						{
+							Load(uint64_t(fallFrom));
+							SearchOwnFall(flown, fallFrom, end);
 						}
 						return true;
 					});
@@ -3124,12 +3220,50 @@ namespace
 				{
 					const Fall::Catch& x = again->catches[i];
 					const Fall::Catch& y = state.fall->catches[i];
-					same = x.frames == y.frames && x.diveFrame == y.diveFrame && x.place == y.place && x.speed == y.speed && x.sticks == y.sticks;
+					same = x.frames == y.frames && x.landings == y.landings && x.diveFrame == y.diveFrame && x.place == y.place && x.speed == y.speed
+						&& again->paths[x.path] == state.fall->paths[y.path];
 				}
 			}
 			flown.fallNextFrames++;
 			flown.fallNextCaught += state.fall != nullptr ? 1 : 0;
 			flown.fallNextDiffer += same ? 0 : 1;
+		}
+
+		// The fall searched from the path's fall's first frame `from`, at the cursor, with the
+		// landings on a NUT spot asked for (ROADMAP 4.56): the search the stage's fall move
+		// makes on a departure the metric script holds no falls for, and the one the metric
+		// script makes on the last frame before the C-up NUT spot trick's fall. And the path's
+		// own fall among its catches: one through a landing whose sticks, frame for frame, are
+		// the inputs the path plays from there to its end, with B on its dive's frame alone.
+		void SearchOwnFall(HoverFlown& flown, int64_t from, int64_t end)
+		{
+			using Fall = BitfsScEndingMetrics::Fall;
+			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
+			Object* objectPool = (Object*)(ReadState("gObjectPool"));
+			Camera* camera = *(Camera**)(ReadState("gCamera"));
+			const auto state = GetMetrics(from);
+			const auto pushes = BitfsScEndingMetrics::PushRange::Of(objectPool, _args.bully, marioState->marioObj);
+			const bool bDown = (GetInputs(from - 1).buttons & Buttons::B) != 0;
+			const std::shared_ptr<const Fall> fall = BitfsScEndingMetrics::SearchFall(_args, state, marioState, &objectPool[_args.platform], pushes, camera->yaw, bDown);
+			if (fall == nullptr)
+				return;
+			flown.searchCatches = int(fall->catches.size());
+			for (const Fall::Catch& found : fall->catches)
+			{
+				if (found.landings == 0)
+					continue;
+				flown.searchLanded++;
+				if (from + found.frames != end)
+					continue;
+				bool played = true;
+				for (int f = 0; played && f < found.frames; f++)
+				{
+					const Inputs inputs = GetInputs(from + f);
+					const auto stick = fall->inputs[fall->paths[found.path][size_t(f)]];
+					played = inputs.stick_x == stick.first && inputs.stick_y == stick.second && ((inputs.buttons & Buttons::B) != 0) == (found.diveFrame == f + 1);
+				}
+				flown.searchOwn = flown.searchOwn || played;
+			}
 		}
 
 		// The slow leave the metric script holds for an idle frame, against the leave's
@@ -3174,6 +3308,14 @@ namespace
 		static constexpr int OtherYaws = 16;
 		static constexpr float OtherMagnitudes[2] = { 32.0f, 16.0f };
 
+		// Whether a frame begins with Mario landed on a NUT spot: in the fall's landing on the
+		// pyramid's top, where its next tilt carries him off it (AirStep::Pyramid::NutSpot).
+		static bool LandedOnNutSpot(const MarioState* marioState, const Object* pyramid)
+		{
+			return marioState->action == ACT_FREEFALL_LAND && marioState->marioObj->platform == pyramid
+				&& BitfsScEndingMetrics::AirStep::Pyramid::Of(pyramid).NutSpot(marioState->pos[0], marioState->pos[1], marioState->pos[2]);
+		}
+
 		// Whether the game's Mario after a frame is the model's.
 		static bool SameAsGame(const MarioState* marioState, const Object* pyramid, const BitfsScEndingMetrics::AirStep::Mario& predicted)
 		{
@@ -3187,8 +3329,11 @@ namespace
 		// search plays, with the fall's own B. Each is played in the game beside the model and
 		// reverted. The search plays a fall on sticks all round, on a hover's frames and a
 		// dive's alike, so the model has to be the game's on them too, not only on the sticks
-		// of the falls it chose.
-		void PlayOtherSticks(HoverFlown& flown, bool hovering, bool diving, bool pressB)
+		// of the falls it chose. With `landed` the frame begins with him landed on a NUT spot,
+		// and the model plays it as a fall's frame. With `trick` it is the frame after the last
+		// one before the C-up NUT spot trick's fall, and the model plays it as a fall's frame
+		// from no speed.
+		void PlayOtherSticks(HoverFlown& flown, bool hovering, bool diving, bool pressB, bool landed, bool trick)
 		{
 			using AirStep = BitfsScEndingMetrics::AirStep;
 			MarioState* marioState = *(MarioState**)(ReadState("gMarioState"));
@@ -3202,6 +3347,10 @@ namespace
 					ExecuteAdhoc([&]()
 						{
 							auto predicted = AirStep::Mario::Of(marioState, pyramid);
+							if (landed || trick)
+								predicted.action = ACT_FREEFALL;
+							if (trick)
+								predicted.forwardVel = 0.0f;
 							auto predictedPyramid = AirStep::Pyramid::Of(pyramid);
 							const auto stick = Inputs::GetClosestInputByYawHau(int16_t(marioState->faceAngle[1] + direction * (65536 / OtherYaws)), magnitude, camera->yaw);
 							const auto intended = Inputs::GetIntendedYawMagFromInput(stick.first, stick.second, camera->yaw);
@@ -3210,6 +3359,9 @@ namespace
 							AdvanceFrameWrite(Inputs(pressB ? Buttons::B : 0, stick.first, stick.second));
 							flown.stickFrames++;
 							flown.stickAfterHover += hovering ? 1 : 0;
+							flown.stickAfterLanding += landed ? 1 : 0;
+							flown.stickAfterTrick += trick ? 1 : 0;
+							flown.stickLanded += marioState->action == ACT_FREEFALL_LAND && marioState->marioObj->platform == pyramid ? 1 : 0;
 							flown.stickDiveFrames += diving ? 1 : 0;
 							flown.stickBonks += marioState->action == ACT_SOFT_BONK || marioState->action == ACT_BACKWARD_AIR_KB ? 1 : 0;
 							flown.stickDiffer += SameAsGame(marioState, pyramid, predicted) ? 0 : 1;
@@ -3334,6 +3486,122 @@ TEST_CASE("sc-ending: the slow leave from a landing stop is over in two frames a
 		"the air model played %d of their frames, %d of them after a hover, and differed from the game on %d; "
 		"under the search's other sticks it played %d frames more, %d of them after a hover, and differed on %d",
 		falls.size(), shots, prompt, double(slowest), modelFrames, afterHover, modelDiffer, stickFrames, stickAfterHover, stickDiffer);
+	MESSAGE(line);
+}
+
+namespace
+{
+	// A squish cancel through a landing on a NUT spot (the glossary; ROADMAP 4.56), as a movie
+	// beside the config's movie: the track movie to the stages' start, then the inputs of one
+	// squish cancel an ending run found with moves.airNutSpot at 1 (2026-12-16), written by
+	// bitfs-turn --export-row. The setup is the fourth example's: oscillations in corner 3,
+	// the squish off the +z edge. The dive recover lands at the squish edge, a frame of no
+	// input takes the landing's speed, and a small stick walks Mario off the edge at 3.4 of
+	// speed. The fall's first two frames are hovers. On its third frame a stick the search
+	// aimed there lands him on the top, on a NUT spot. The next frame's tilt carries him off
+	// the top and the fall goes on, four more frames to the squish.
+	constexpr const char* NutLandingMovieName = "bitfs-nut-spot-landing-jp.m64";
+	constexpr int64_t NutLandingCrossing = 3595;  // the hand-over's last crossing, which the ending began at
+	constexpr int64_t NutLandingDeparture = 3617; // the departure
+	constexpr int64_t NutLandingLanded = 3620;    // the frame that ends with Mario landed on the NUT spot
+	constexpr int64_t NutLandingSquish = 3624;    // the frame before the squish
+}
+
+// A landing on a NUT spot after the departure, searched (ROADMAP 4.56, 2026-12-16; the
+// glossary, "NUT spot" and "VSC"). The fall's search keeps such a landing and plays sticks
+// aimed at one (moves.airNutSpot). The landing's frame is a frame on the platform, so the
+// pyramid tilts toward Mario on the next frame and not toward flat. And the game keeps his
+// vertical speed through it, so the fall goes on from the speed it had. One movie of it, a
+// squish cancel an ending run found (NutLandingMovieName). The checks:
+// - The stage accepts the movie: with its own inputs for the stage's moves, a frame each,
+//   every frame passes the stage's validation, the landing's among them, and the probe
+//   finds the squish cancel, with one landing on a NUT spot counted.
+// - The landing, read from the game. It comes off a hover. Its frame takes a fall's 4 off
+//   his vertical speed, and the next frame ends in the air with 4 more off: the fall went
+//   on. On that next frame the tilt along the squish edge gains a step, and a frame later,
+//   with him in the air, it loses one.
+// - The air model beside the game on every frame of the fall, the drop from the NUT spot
+//   among them, under the movie's own inputs and under the 32 sticks the fall's search
+//   plays. A frame that begins with him landed on a NUT spot is played as a fall's frame.
+// - The fall searched from the movie's departure, as the stage's fall move searches it, has
+//   the movie's own fall among its catches: through a landing, with the movie's sticks.
+// One thread, deterministic.
+TEST_CASE("sc-ending: a searched fall lands on a NUT spot, the game drops Mario with the fall's speed kept, and the squish is cancelled")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = pipeline.m64.parent_path() / NutLandingMovieName;
+	REQUIRE_MESSAGE(fs::exists(movie), "the movie of a landing on a NUT spot is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	BitfsScEndingArgs args = SouthwestArgs(); // the same setup
+	args.initialFrame = NutLandingCrossing;
+	args.weightAirNutSpot = 1;
+
+	// The stage's own rules on the movie's frames, and its probe.
+	auto solutions = RunEndingAs<ReplayedEnding>(resources[0], movie, NutLandingCrossing, args, std::numeric_limits<int64_t>::max(), 5, 1);
+	REQUIRE(solutions.size() == 1);
+	const BitfsScEndingSolution& solution = solutions[0].data;
+	CHECK(solution.approach == int(BitfsScEndingMetrics::Approach::DIVE_RECOVER));
+	CHECK(solution.departureFrame == NutLandingDeparture);
+	CHECK(solution.squishFrame == NutLandingSquish);
+	CHECK(solution.nutLandings == 1);
+	CHECK(solution.strainBackFrames == 2);
+
+	// The movie's fall replayed and read from the game.
+	M64 m64(movie);
+	REQUIRE(m64.load());
+	M64Diff recorded;
+	for (int64_t frame = NutLandingCrossing; frame < NutLandingSquish; frame++)
+		recorded.frames[uint64_t(frame)] = m64.frames.at(uint64_t(frame));
+	const std::vector<M64Diff> diffs = { recorded };
+	auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
+		.ImportResource(&resources[0])
+		.ConfigureMetricScript(args)
+		.Run(NutLandingCrossing, diffs, args);
+	REQUIRE(trace.falls.size() == 1);
+	const HoverFlown& flown = trace.falls[0];
+
+	// The landing: off a hover, with the fall's speed kept through it, and a step of tilt
+	// along the squish edge gained on the frame after it.
+	const float fallStep = BitfsScEndingMetrics::CUpNutFallYSpeed; // a fall's step: -4
+	CHECK(flown.hovers == 2);
+	CHECK(flown.landings == 1);
+	CHECK(flown.nutLandings == 1);
+	CHECK(flown.landedFrame == NutLandingLanded);
+	CHECK(flown.landedFromHover);
+	CHECK(flown.ySpeedBefore < 0.0f);
+	CHECK(flown.ySpeedLanded == flown.ySpeedBefore + fallStep);
+	CHECK(flown.airAfter);
+	CHECK(flown.ySpeedAfter == flown.ySpeedLanded + fallStep);
+	CHECK(flown.alongStepAfter > 0.005f);
+	CHECK(flown.alongStepLater < -0.005f);
+	CHECK(flown.airFrames == int(NutLandingSquish - NutLandingDeparture));
+
+	// The air model on the fall's frames, the drop among them.
+	CHECK(flown.modelFrames == flown.airFrames);
+	CHECK(flown.afterHover == 2);
+	CHECK(flown.afterLanding == 1);
+	CHECK(flown.modelDiffer == 0);
+	CHECK(flown.stickFrames > 0);
+	CHECK(flown.stickAfterLanding > 0);
+	CHECK(flown.stickDiffer == 0);
+
+	// The fall searched from the departure has catches through a landing, the movie's own
+	// among them. Where the metric script holds a frame's falls, they are the search's.
+	CHECK(flown.searchLanded > 0);
+	CHECK(flown.searchOwn);
+	CHECK(flown.fallNextDiffer == 0);
+
+	char line[720];
+	std::snprintf(line, sizeof(line), "the fall of %d frames hovered on %d and landed on a NUT spot on frame %lld: his vertical speed %.0f before it, %.0f on it, %.0f a frame later, "
+		"the tilt along the edge %+.3f on the frame after the landing and %+.3f on the one after that; the air model played %d of the fall's frames, %d of them the drop, and differed from the game on %d; "
+		"under the search's other sticks it played %d frames more, %d of them the drop and %d ending landed on the top, and differed on %d; "
+		"the fall searched from the departure has %d catches, %d of them through a landing, the movie's own fall %s",
+		flown.airFrames, flown.hovers, static_cast<long long>(flown.landedFrame), double(flown.ySpeedBefore), double(flown.ySpeedLanded), double(flown.ySpeedAfter),
+		double(flown.alongStepAfter), double(flown.alongStepLater), flown.modelFrames, flown.afterLanding, flown.modelDiffer,
+		flown.stickFrames, flown.stickAfterLanding, flown.stickLanded, flown.stickDiffer,
+		flown.searchCatches, flown.searchLanded, flown.searchOwn ? "among them" : "not among them");
 	MESSAGE(line);
 }
 
@@ -4665,8 +4933,9 @@ namespace
 //   drop him again, his vertical speed 4 lower again, and the trick's fall would go on: a
 //   NUT spot chained from the trick. No landing of these movies is on one. Each leaves him
 //   standing, his vertical speed no lower, and the metric script's value is false from
-//   there. So the chain itself is not played here. That the value stays true through one
-//   rests on the game's code, not on a frame seen on the game (ROADMAP 4.55).
+//   there. So the chain itself is not played here. The case after this one plays it, on a
+//   movie of its own: there the trick's frame is a hover, and the landing on a NUT spot is
+//   the frame after it (ROADMAP 4.55).
 // - A fall that departs on that frame left by the trick, from the walk or the slowdown. One
 //   whose first frame is a hover, in the air with the pyramid still his platform, left by
 //   the trick too, a frame or more later and from the air.
@@ -4962,6 +5231,177 @@ TEST_CASE("sc-ending: the C-up move ends on the last frame before the C-up NUT s
 		summary += line;
 	}
 	const std::string line = "the move until it has " + std::to_string(moveFalls) + " falls each way, the walk in " + std::to_string(shots) + " shots: " + summary;
+	MESSAGE(line);
+}
+
+namespace
+{
+	// A squish cancel by the C-up NUT spot trick with a landing on a NUT spot chained to it (the
+	// glossary; ROADMAP 4.55 and 4.56), as a movie beside the config's movie: the track movie
+	// to the stages' start, then the inputs of one squish cancel an ending run found with
+	// moves.airNutSpot at 1 (2026-12-16), written by bitfs-turn --export-row. The setup and
+	// the approach are those of the other movies of the trick (CUpTricks). The press's walk is
+	// at 1.65, and a frame of the slowdown later Mario is at 0.65 on a NUT spot. The fall's
+	// first frame is a hover. Its second lands him back on the top, on a NUT spot. Its third
+	// drops him again, and that frame is the departure. He dives on the fourth and is
+	// squished after the seventh.
+	constexpr CUpTrick CUpChain = { "bitfs-cup-nut-spot-trick-chain-jp.m64", 3595, 3618, 3620, 3623, 3627 };
+}
+
+// A landing on a NUT spot chained to the C-up NUT spot trick (the glossary; ROADMAP 4.55 and
+// 4.56). The trick starts Mario's fall while the pyramid is still his platform. A hover and a
+// landing on a NUT spot keep it his platform for more frames of that fall, so his falling
+// speed builds while the pyramid still tilts toward him (the maintainer, 2026-12-16). The
+// fall's search makes such a fall where the landings are asked for (moves.airNutSpot). One
+// movie of it, a squish cancel an ending run found (CUpChain). The checks:
+// - The stage accepts the movie: with its own inputs for the stage's moves, a frame each,
+//   every frame passes the stage's validation, and the probe finds the squish cancel. Its
+//   leave is the trick's, from the fall's landing. That landing comes before the departure,
+//   so the solution's count of landings, which begins at the departure, is 0.
+// - The trick, read from the game: the fall begins from a slowdown at 1 of speed or under on
+//   the top, in first person, with no floor within 100 under Mario, and its first frame
+//   ends with his vertical speed at -4.
+// - The fall's frames before the departure. Its first ends in a hover, its second landed on
+//   the top, its third in the air past the edge: the departure. Each takes a fall's 4 off
+//   his vertical speed, the landing's frame among them, and the metric script carries the
+//   trick's fall through all three. On each of the three the tilt along the squish edge
+//   gains a step, and on the frame after the departure it loses one.
+// - The air model beside the game on every frame of the fall, from its first frame on the
+//   top, under the movie's own inputs and under the 32 sticks the fall's search plays.
+// - The fall searched from the last frame before the trick's fall has the movie's own fall
+//   among its catches: through a landing, with the movie's sticks. The falls the metric
+//   script holds for that frame are that search's.
+// One thread, deterministic.
+TEST_CASE("sc-ending: a landing on a NUT spot chained to the C-up NUT spot trick keeps the pyramid tilting toward Mario while he falls, and the leave is the trick's")
+{
+	PipelineConfig pipeline = PipelineConfig::Load(g_config);
+	const fs::path movie = CUpTrickMovie(pipeline, CUpChain);
+	REQUIRE_MESSAGE(fs::exists(movie), "the movie of a NUT spot chained to the C-up NUT spot trick is not beside the config's movie");
+	std::vector<LibSm64> resources;
+	OneResource(pipeline, resources);
+
+	BitfsScEndingArgs args = CUpTrickArgs(CUpChain);
+	args.weightAirNutSpot = 1;
+	const float fallStep = BitfsScEndingMetrics::CUpNutFallYSpeed; // a fall's step: -4
+
+	// The stage's own rules on the movie's frames, and its probe.
+	auto solutions = RunEndingAs<ReplayedEnding>(resources[0], movie, CUpChain.crossing, args, std::numeric_limits<int64_t>::max(), 5, 1);
+	REQUIRE(solutions.size() == 1);
+	const BitfsScEndingSolution& solution = solutions[0].data;
+	CHECK(solution.approach == int(BitfsScEndingMetrics::Approach::DIVE_RECOVER));
+	CHECK(solution.leaveFirstPerson == 1);
+	CHECK(solution.leaveAction == ACT_FREEFALL_LAND);
+	CHECK(solution.departureFrame == CUpChain.departure);
+	CHECK(solution.squishFrame == CUpChain.squish);
+	CHECK(solution.nutLandings == 0);
+	CHECK(solution.strainBackFrames == 0);
+
+	M64 m64(movie);
+	REQUIRE(m64.load());
+	M64Diff recorded;
+	for (int64_t frame = CUpChain.crossing; frame < CUpChain.squish; frame++)
+		recorded.frames[uint64_t(frame)] = m64.frames.at(uint64_t(frame));
+	const std::vector<M64Diff> diffs = { recorded };
+
+	// The trick: the last frame before its fall, and the fall's first frame as the game ends it.
+	auto pressed = TopLevelScriptBuilder<CUpTrace>::Build(m64).ImportResource(&resources[0]).ConfigureMetricScript(args).Run(diffs, CUpChain.crossing);
+	REQUIRE(pressed.paths.size() == 1);
+	const CUpPath& path = pressed.paths[0];
+	CHECK(path.press == CUpChain.idle);
+	REQUIRE(path.last == CUpChain.last);
+	CHECK((path.lastAction == ACT_WALKING || path.lastAction == ACT_DECELERATING));
+	CHECK(std::fabs(path.lastSpeed) <= BitfsScEndingMetrics::CUpNutSpeed);
+	CHECK(path.lastOnPlatform);
+	CHECK(path.lastCUpMode);
+	CHECK(path.lastFallNext);
+	CHECK(path.slowFrames > 0);
+	CHECK(path.slowDiffer == 0);
+	CHECK(path.fall.firstPerson);
+	CHECK(path.fall.offFloor);
+	CHECK(path.fall.ySpeed == fallStep);
+	CHECK(path.fall.trickFall);
+	CHECK(path.fall.hover);
+	// The departure: from the fall's landing, by the drop from the NUT spot, with the speed of
+	// three frames of a fall. The leave is the trick's.
+	CHECK(path.departure == CUpChain.departure);
+	CHECK(path.leaveAction == ACT_FREEFALL_LAND);
+	CHECK(path.leaveFirstPerson);
+	CHECK(path.offFloorAtLeave);
+	CHECK(path.ySpeedAtLeave == 3.0f * fallStep);
+
+	// The movie's fall replayed and read from the game, frame by frame.
+	auto trace = TopLevelScriptBuilder<HoverTrace>::Build(m64)
+		.ImportResource(&resources[0])
+		.ConfigureMetricScript(args)
+		.Run(CUpChain.crossing, diffs, args);
+	REQUIRE(trace.falls.size() == 1);
+	const HoverFlown& flown = trace.falls[0];
+	REQUIRE(flown.trickLast == CUpChain.last);
+	REQUIRE(flown.trickFrames.size() == 5);
+	const HoverFlown::TrickFrame& onTop = flown.trickFrames[0];   // the last frame before the fall
+	const HoverFlown::TrickFrame& hover = flown.trickFrames[1];   // after the fall's first frame
+	const HoverFlown::TrickFrame& landed = flown.trickFrames[2];  // after its second
+	const HoverFlown::TrickFrame& dropped = flown.trickFrames[3]; // after its third: the departure
+	const HoverFlown::TrickFrame& later = flown.trickFrames[4];   // a frame on
+	CHECK(onTop.onPlatform);
+	CHECK(std::fabs(onTop.speed) <= BitfsScEndingMetrics::CUpNutSpeed);
+	CHECK(hover.action == ACT_FREEFALL);
+	CHECK(hover.onPlatform);
+	CHECK(hover.ySpeed == fallStep);
+	CHECK(hover.trickFall);
+	CHECK(landed.action == ACT_FREEFALL_LAND);
+	CHECK(landed.onPlatform);
+	CHECK(landed.ySpeed == 2.0f * fallStep);
+	CHECK(landed.trickFall);
+	CHECK((dropped.action & ACT_FLAG_AIR) != 0);
+	CHECK(!dropped.onPlatform);
+	CHECK(dropped.ySpeed == 3.0f * fallStep);
+	CHECK(dropped.trickFall);
+	CHECK(!later.trickFall);
+	// The tilt along the squish edge: a step gained on each frame of the fall that began
+	// with the pyramid his platform, and a step lost on the first that did not.
+	CHECK(hover.along - onTop.along > 0.005f);
+	CHECK(landed.along - hover.along > 0.005f);
+	CHECK(dropped.along - landed.along > 0.005f);
+	CHECK(later.along - dropped.along < -0.005f);
+	// After the departure the fall has no hover and no landing.
+	CHECK(flown.hovers == 0);
+	CHECK(flown.landings == 0);
+	CHECK(flown.nutLandings == 0);
+	CHECK(flown.airFrames == int(CUpChain.squish - CUpChain.departure));
+
+	// The air model on the fall's frames, from its first frame on the top.
+	CHECK(flown.modelFrames == int(CUpChain.squish - CUpChain.last));
+	CHECK(flown.afterTrick == 1);
+	CHECK(flown.afterHover == 1);
+	CHECK(flown.afterLanding == 1);
+	CHECK(flown.modelDiffer == 0);
+	CHECK(flown.stickFrames > 0);
+	CHECK(flown.stickAfterTrick > 0);
+	CHECK(flown.stickAfterLanding > 0);
+	CHECK(flown.stickDiffer == 0);
+
+	// The fall searched from the last frame before the trick's fall has catches through a
+	// landing, the movie's own among them. The falls the metric script holds there are the
+	// search's.
+	CHECK(flown.fallNextFrames > 0);
+	CHECK(flown.fallNextCaught > 0);
+	CHECK(flown.fallNextDiffer == 0);
+	CHECK(flown.searchLanded > 0);
+	CHECK(flown.searchOwn);
+
+	char line[1200];
+	std::snprintf(line, sizeof(line), "the press's walk at %.3f, the fall from %s at %.3f on frame %lld; its first frame a hover at %.0f of vertical speed, its second landed on a NUT spot at %.0f, "
+		"its third the departure at %.0f; the tilt along the edge %+.3f, %+.3f and %+.3f on those three frames and %+.3f on the frame after; the dive on the fall's frame %d; "
+		"the air model played %d of the fall's %d frames, 1 of them the trick's first frame and %d the drop, and differed from the game on %d; "
+		"under the search's other sticks it played %d frames more, %d of them the trick's first frame, %d the drop and %d ending landed on the top, and differed on %d; "
+		"the fall searched from the last frame before the trick's fall has %d catches, %d of them through a landing, the movie's own fall %s",
+		double(path.walkSpeed), path.lastAction == ACT_WALKING ? "the walk" : "a slowdown", double(path.lastSpeed), static_cast<long long>(path.last),
+		double(hover.ySpeed), double(landed.ySpeed), double(dropped.ySpeed),
+		double(hover.along - onTop.along), double(landed.along - hover.along), double(dropped.along - landed.along), double(later.along - dropped.along), flown.diveFrame,
+		flown.modelFrames, int(CUpChain.squish - CUpChain.last), flown.afterLanding, flown.modelDiffer,
+		flown.stickFrames, flown.stickAfterTrick, flown.stickAfterLanding, flown.stickLanded, flown.stickDiffer,
+		flown.searchCatches, flown.searchLanded, flown.searchOwn ? "among them" : "not among them");
 	MESSAGE(line);
 }
 

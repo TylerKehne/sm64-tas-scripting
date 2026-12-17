@@ -590,7 +590,10 @@ Stage types, in the order the committed config uses them:
    edge so that the top is far enough above him for the squish a frame sooner; the
    move searches the fall's sticks in a model of the game's air arithmetic, with B on
    any one frame as well, the dive in the fall, and plays one fall that ends in a
-   catch, ROADMAP 4.27). Every option is a weighted move and a solution
+   catch, ROADMAP 4.27; where the config's `moves.airNutSpot` is above 0, which it is
+   not in the committed config, the search also keeps a fall that lands on a NUT spot
+   and goes on from it, and plays sticks aimed at the NUT spots in reach, ROADMAP
+   4.56). Every option is a weighted move and a solution
    records which it took. The metric script makes that search for a departure the fall
    is the next move from, a run off or a walk off that faces along the edge, and for
    the last frame on the platform before the C-up NUT spot trick's fall, whose first

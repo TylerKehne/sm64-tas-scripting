@@ -270,7 +270,11 @@ void BitfsScEndingMetrics::CalculatePhase(const CustomScriptStatus& last, MarioS
         CustomStatus.phase = Phase::AIR;
         if (CustomStatus.onPlatform && (action & ACT_FLAG_AIR))
             CustomStatus.strainBackFrames++;
-        if (CustomStatus.onPlatform && !(action & ACT_FLAG_AIR) && (last.marioAction & ACT_FLAG_AIR))
+        // A landing: from the air, or from another landing, where the frame dropped him from
+        // a NUT spot and its fall landed him on the top again (a chain). Such a frame takes
+        // a fall's 4 off his vertical speed. A Mario who stays landed has it set to 0.
+        const bool chained = marioState->vel[1] < 0.0f && marioState->vel[1] < last.ySpd;
+        if (CustomStatus.onPlatform && !(action & ACT_FLAG_AIR) && ((last.marioAction & ACT_FLAG_AIR) || chained))
             CustomStatus.nutLandings++;
         // The ceiling stop: a fall whose quarter step a side face did not let him take ends
         // the frame with no speed at all (common_air_action_step: mario_set_forward_vel
@@ -822,6 +826,19 @@ bool BitfsScEndingMetrics::AirStep::Pyramid::Squishes(float x, float y, float z)
     return 0.0f <= space && space <= SquishSpace;
 }
 
+bool BitfsScEndingMetrics::AirStep::Pyramid::NutSpot(float x, float y, float z) const
+{
+    // The next tilt, toward him, which carries him where he was the platform's at the tilt
+    // before as well. Then the game's own test of his floor, on the top as that tilt
+    // placed it and on his position as it left him, both truncated to whole numbers
+    // (update_mario_geometry_inputs, INPUT_OFF_FLOOR).
+    Pyramid tilted = *this;
+    tilted.Tilt(x, y, z, true);
+    bool isTop;
+    const float floorHeight = tilted.FindFloor(x, y, z, isTop);
+    return !isTop && y > floorHeight + 100.0f;
+}
+
 BitfsScEndingMetrics::AirStep::Mario BitfsScEndingMetrics::AirStep::Mario::Of(const MarioState* marioState, const Object* pyramid)
 {
     Mario mario;
@@ -1290,9 +1307,14 @@ BitfsScEndingMetrics::PushRange BitfsScEndingMetrics::PushRange::Of(const Object
     return Of(objectPool[bully].hitboxRadius, objectPool[bully].hurtboxRadius, marioObj);
 }
 
-bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom)
+bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom,
+    bool nutLandings, int16_t cameraYaw)
 {
     _catches.clear();
+    _aimed.clear();
+    _strips.clear();
+    _stickCount = 0;
+    _cameraYaw = cameraYaw;
     _pyramids.clear();
     for (std::vector<State>& level : _levels)
         level.clear();
@@ -1304,6 +1326,9 @@ bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const 
     _frames = std::clamp(frames, 0, MaxFrames);
     _action = mario.action;
     _diveFrames = 0;
+    // Only a fall's landing is one the next frame can cancel to a fall with its speed kept
+    // (act_freefall_land): a dive lands in its slide, which has no such cancel.
+    _nutLandings = nutLandings && mario.action == ACT_FREEFALL;
     _yaw = mario.yaw;
     _rootX = mario.x;
     _rootY = mario.y;
@@ -1321,11 +1346,12 @@ bool BitfsScEndingMetrics::FallSearch::Start(const AirStep::Mario& mario, const 
     _facingAlong = _alongX * gSineTable[facing] + _alongZ * gCosineTable[facing];
     _sideOut = float(outX) * gSineTable[side] + float(outZ) * gCosineTable[side];
     _sideAlong = _alongX * gSineTable[side] + _alongZ * gCosineTable[side];
+    _homeAlong = _alongX * _homeX + _alongZ * _homeZ;
 
     if (_frames <= 0)
         return false;
-    const State root{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, -1, uint16_t(IndexOf(pyramid)), uint8_t(0),
-        uint8_t(std::clamp(hoversLeft, 0, MaxHovers)), mario.onPlatform, false, uint8_t(0) };
+    const State root{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, -1, uint16_t(IndexOf(pyramid)), uint16_t(0),
+        uint8_t(std::clamp(hoversLeft, 0, MaxHovers)), uint8_t(0), mario.onPlatform, false, false };
     _levels[0].push_back(root);
 
     // The frames a dive is played on: for a fall, each frame from diveFrom on where a catch
@@ -1869,6 +1895,8 @@ bool BitfsScEndingMetrics::FallSearch::MayPlace(const Ahead& next, float x, floa
 void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCount)
 {
     stickCount = std::min(stickCount, MaxSticks);
+    _stickCount = stickCount;
+    std::array<Aim, MaxAims> aims;
     // A cell's key, never 0: the table's empty slot.
     auto cell = [](int64_t along, int64_t across, int64_t speed, int64_t height, int64_t rest)
     {
@@ -1895,9 +1923,16 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
         const uint32_t later = (_diveFrames >> frame) & ~uint32_t(1);
 
         // The table of cells taken on this frame: twice the states that can come of it at the
-        // least. On a dive frame a state can play every stick twice, with B and without.
+        // least. On a dive frame a state can play every stick twice, with B and without. A
+        // state the pyramid is the platform of can play its aimed sticks as well.
+        size_t plays = from.size() * size_t(stickCount) * (mayDive ? 2 : 1);
+        if (_nutLandings)
+        {
+            for (const State& state : from)
+                plays += state.onPlatform ? size_t(MaxAims) : 0;
+        }
         size_t slots = 256;
-        while (slots < 2 * std::min(MaxStates, from.size() * size_t(stickCount) * (mayDive ? 2 : 1)))
+        while (slots < 2 * std::min(MaxStates, plays))
             slots *= 2;
         _seen.assign(slots, 0);
         const size_t mask = slots - 1;
@@ -1935,31 +1970,68 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
             // twice, without B and with it.
             const uint32_t action = state.diveFrame != 0 ? uint32_t(ACT_DIVE) : _action;
             const bool diveNow = mayDive && state.diveFrame == 0 && DiveCanCatch(state, _frames - (frame - 1));
+            const int given = stickCount * (diveNow ? 2 : 1);
 
-            for (int play = 0; play < stickCount * (diveNow ? 2 : 1); play++)
+            // The sticks aimed at a NUT spot, played after those given: for a fall that the
+            // pyramid is the platform of, so that the next tilt carries him, and not on the
+            // last frame, which no catch can follow.
+            int aimCount = 0;
+            if (_nutLandings && state.onPlatform && state.diveFrame == 0 && frame < _frames)
             {
-                const int s = play % stickCount;
-                const bool bPressed = play >= stickCount;
+                AirStep::Mario begins;
+                begins.x = x;
+                begins.y = y;
+                begins.z = z;
+                begins.vy = state.vy;
+                begins.forwardVel = state.speed;
+                begins.yaw = _yaw;
+                begins.action = action;
+                aimCount = AimAtNutSpots(begins, tilted, aims);
+            }
+
+            for (int play = 0; play < given + aimCount; play++)
+            {
+                const bool aimed = play >= given;
+                const int s = aimed ? 0 : play % stickCount;
+                const bool bPressed = !aimed && play >= stickCount;
                 AirStep::Mario mario;
-                mario.x = x;
-                mario.y = y;
-                mario.z = z;
-                mario.vy = state.vy;
-                mario.forwardVel = state.speed;
-                mario.yaw = _yaw;
-                mario.action = action;
-                if (!AirStep::FrameOnTilted(mario, here, sticks[s].yaw, sticks[s].mag, bPressed))
-                    continue;
+                if (aimed)
+                    mario = aims[size_t(play - given)].landed;
+                else
+                {
+                    mario.x = x;
+                    mario.y = y;
+                    mario.z = z;
+                    mario.vy = state.vy;
+                    mario.forwardVel = state.speed;
+                    mario.yaw = _yaw;
+                    mario.action = action;
+                    if (!AirStep::FrameOnTilted(mario, here, sticks[s].yaw, sticks[s].mag, bPressed))
+                        continue;
+                }
                 // The action the frame ends in: the one it was played in, or the dive that B
-                // began. Anything else is a landing or a bonk, the end of this fall.
+                // began. Anything else is a landing or a bonk, the end of this fall. The one
+                // landing that is not the end is a fall's landing on a NUT spot, where the
+                // search keeps those: the next frame's tilt carries him off the top and the
+                // fall goes on from there with the speeds it has. The pyramid carries him
+                // only where he was its platform at this frame's tilt as well, so only a
+                // landing from a frame on the platform is asked about.
                 const uint32_t ending = bPressed ? uint32_t(ACT_DIVE) : action;
-                if (mario.landed || mario.action != ending)
+                const bool landed = aimed || (_nutLandings && state.onPlatform && mario.landed && mario.action == ACT_FREEFALL_LAND && mario.onPlatform
+                    && here.NutSpot(mario.x, mario.y, mario.z));
+                if (!landed && (mario.landed || mario.action != ending))
                     continue;
                 const bool diving = ending == ACT_DIVE;
                 const uint8_t diveFrame = bPressed ? uint8_t(frame) : state.diveFrame;
                 uint8_t hoversLeft = state.hoversLeft;
                 bool squished = false;
-                if (mario.onPlatform)
+                if (landed)
+                {
+                    // Not a hover: it takes none of the hover frames, and they are counted
+                    // anew from here.
+                    hoversLeft = uint8_t(MaxHovers);
+                }
+                else if (mario.onPlatform)
                 {
                     if (hoversLeft == 0)
                         continue;
@@ -1979,10 +2051,12 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
                 const bool stopped = mario.hitWall || (state.stopped && mario.forwardVel == 0.0f);
 
                 // A dive and a fall in one cell are two states: what they do next differs.
+                // So are a landing and a hover.
                 const uint64_t key = cell(int64_t(std::floor((_alongX * mario.x + _alongZ * mario.z) / CellAlong)),
                     int64_t(std::floor((float(_outX) * mario.x + float(_outZ) * mario.z) / CellAcross)),
                     int64_t(std::floor(mario.forwardVel / CellSpeed)), int64_t(std::floor(mario.y / CellHeight)),
-                    int64_t(tilted) * 128 + (diving ? 64 : 0) + (stopped ? 32 : 0) + int64_t(hoversLeft) * 4 + (mario.onPlatform ? 2 : 0) + (squished ? 1 : 0));
+                    int64_t(tilted) * 128 + (diving ? 64 : 0) + (stopped ? 32 : 0) + int64_t(hoversLeft) * 4 + (mario.onPlatform ? 2 : 0) + (squished ? 1 : 0)
+                        + (landed ? int64_t(1) << 40 : 0));
                 size_t slot = size_t(key) & mask;
                 while (_seen[slot] != 0 && _seen[slot] != key)
                     slot = (slot + 1) & mask;
@@ -2007,27 +2081,379 @@ void BitfsScEndingMetrics::FallSearch::Search(const Stick* sticks, int stickCoun
                     {
                         std::array<Placement, MaxPlacements> placements;
                         if (CatchPlacements(_pyramids[size_t(after)].face, _outX, _outZ, mario.x, mario.y, mario.z, _pushes, placements) > 0)
-                            _catches.push_back(Catch{ frame, int(i), uint8_t(s), mario.x, mario.y, mario.z, mario.forwardVel, stopped, int(diveFrame) });
+                            _catches.push_back(Catch{ frame, int(i), uint16_t(s), mario.x, mario.y, mario.z, mario.forwardVel, stopped, int(diveFrame) });
                     }
                     continue;
                 }
-                if (to.size() >= MaxStates)
+                if (to.size() >= MaxStates || (aimed && _aimed.size() >= MaxAimed))
                 {
                     _overflowed = true;
                     continue;
                 }
                 // Kept where a catch can still come of it: as it falls or dives now, or, for a
-                // fall, by a dive on one of the dive frames still ahead.
-                const State child{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, int32_t(i), uint16_t(tilted), uint8_t(s), hoversLeft, mario.onPlatform, stopped, diveFrame };
+                // fall, by a dive on one of the dive frames still ahead. An aimed stick is
+                // kept with its state, and its index follows those of the sticks given.
+                const uint16_t stick = aimed ? uint16_t(size_t(stickCount) + _aimed.size()) : uint16_t(s);
+                const State child{ mario.x, mario.y, mario.z, mario.vy, mario.forwardVel, int32_t(i), uint16_t(tilted), stick, hoversLeft, diveFrame, mario.onPlatform, stopped, landed };
                 if (!child.onPlatform && !CanCatch(child, _frames - frame, diving ? 0 : later))
                     continue;
+                if (aimed)
+                    _aimed.push_back(aims[size_t(play - given)].stick);
                 to.push_back(child);
             }
         }
     }
 }
 
-void BitfsScEndingMetrics::FallSearch::Sticks(const Catch& found, std::array<uint8_t, MaxFrames>& sticks) const
+const BitfsScEndingMetrics::FallSearch::Strips& BitfsScEndingMetrics::FallSearch::StripsAt(int pyramid, int unit)
+{
+    Tilted& at = _pyramids[size_t(pyramid)];
+    if (at.strips < 0)
+    {
+        at.strips = int(_strips.size());
+        at.firstUnit = unit - AimUnits / 2;
+        _strips.resize(_strips.size() + size_t(AimUnits));
+    }
+    const int index = unit - at.firstUnit;
+    if (index < 0 || index >= AimUnits)
+    {
+        _far = FindStrips(pyramid, unit);
+        return _far;
+    }
+    Strips& strips = _strips[size_t(at.strips) + size_t(index)];
+    if (!strips.asked)
+        strips = FindStrips(pyramid, unit);
+    return strips;
+}
+
+BitfsScEndingMetrics::FallSearch::Strips BitfsScEndingMetrics::FallSearch::FindStrips(int pyramid, int unit) const
+{
+    Strips strips;
+    strips.asked = true;
+
+    // The top's edge in the unit, by the game's own floor test (TopAt). The test is on
+    // whole numbers, so the edge is the same on every line of the unit, and it is found on
+    // the unit's middle. The face has the edge within a unit; the test is asked from over
+    // the top.
+    const Tilted& at = _pyramids[size_t(pyramid)];
+    const float middle = float(unit) + 0.5f - _homeAlong;
+    const float middleX = _homeX + _alongX * middle;
+    const float middleZ = _homeZ + _alongZ * middle;
+    const float edge = at.face.EdgeOut(_outX, _outZ, middleX, middleZ);
+    const float above = at.face.TopHeight(middleX + float(_outX) * edge, middleZ + float(_outZ) * edge) + 50.0f;
+    float height = 0.0f;
+    float inside = edge - 2.0f;
+    float outside = edge + 2.0f;
+    if (at.pyramid.TopAt(middleX + float(_outX) * inside, above, middleZ + float(_outZ) * inside, height) == nullptr
+        || at.pyramid.TopAt(middleX + float(_outX) * outside, above, middleZ + float(_outZ) * outside, height) != nullptr)
+        return strips;
+    for (int i = 0; i < 14; i++)
+    {
+        const float between = (inside + outside) / 2.0f;
+        if (at.pyramid.TopAt(middleX + float(_outX) * between, above, middleZ + float(_outZ) * between, height) != nullptr)
+            inside = between;
+        else
+            outside = between;
+    }
+
+    // Where in the unit the carry takes a Mario who lands at the edge onto a whole number
+    // along it. The carry changes evenly along a unit, by a few hundredths over it, so it
+    // is taken at the unit's two ends. A unit and its carry reach over one whole number or
+    // over two. The unit is split there, unless that leaves a part too thin to aim at, and
+    // the lines are shared out: two to each of two parts, or the two outer parts of three
+    // get one each.
+    auto carried = [&](float share) //how far along the edge the next tilt carries a Mario who lands at the edge, at a share of the unit
+    {
+        const float along = float(unit) + share - _homeAlong;
+        float x = _homeX + _alongX * along + float(_outX) * inside;
+        float z = _homeZ + _alongZ * along + float(_outZ) * inside;
+        const float before = _alongX * x + _alongZ * z;
+        float y = height;
+        AirStep::Pyramid moved = at.pyramid;
+        moved.Tilt(x, y, z, true);
+        return _alongX * x + _alongZ * z - before;
+    };
+    const float carryFrom = carried(0.0f);
+    const float stretch = 1.0f + carried(1.0f) - carryFrom;
+    std::array<float, 2> splits = { 0.0f, 0.0f };
+    int splitCount = 0;
+    if (stretch > 0.5f)
+    {
+        for (float whole = std::floor(carryFrom) + 1.0f; splitCount < 2; whole += 1.0f)
+        {
+            const float share = (whole - carryFrom) / stretch;
+            if (share > 1.0f - AimThinnest)
+                break;
+            if (share >= AimThinnest)
+                splits[size_t(splitCount++)] = share;
+        }
+    }
+    static_assert(AimLines == 4);
+    std::array<float, AimLines + 1> parts = { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+    if (splitCount == 1)
+        parts = { 0.0f, splits[0] / 2.0f, splits[0], (splits[0] + 1.0f) / 2.0f, 1.0f };
+    else if (splitCount == 2)
+        parts = { 0.0f, splits[0], (splits[0] + splits[1]) / 2.0f, splits[1], 1.0f };
+
+    // The strip on each line: the places a Mario who lands is carried off the top from by
+    // the next tilt. Across the edge the carry changes little over a unit, so they reach
+    // from the edge inward without a gap. The innermost is looked for at twice the depth
+    // each time, from the narrowest strip aimed at, and then between the last depth that
+    // is a NUT spot and the first that is not.
+    for (int line = 0; line < AimLines; line++)
+    {
+        strips.lines[size_t(line)].from = parts[size_t(line)];
+        strips.lines[size_t(line)].to = parts[size_t(line) + 1];
+        const float along = float(unit) + (parts[size_t(line)] + parts[size_t(line) + 1]) / 2.0f - _homeAlong;
+        const float lineX = _homeX + _alongX * along;
+        const float lineZ = _homeZ + _alongZ * along;
+        auto nutSpot = [&](float out, float& top) //a landing at a place across the edge is on a NUT spot, and the top's height there
+        {
+            const float x = lineX + float(_outX) * out;
+            const float z = lineZ + float(_outZ) * out;
+            return at.pyramid.TopAt(x, above, z, top) != nullptr && at.pyramid.NutSpot(x, top, z);
+        };
+        float highHeight = 0.0f;
+        if (!nutSpot(inside, highHeight))
+            continue;
+        float lowHeight = highHeight;
+        float spot = inside;
+        float plain = inside;
+        bool ends = false;
+        for (float depth = AimNarrowest; !ends && depth < 2.0f * AimDeepest; depth *= 2.0f)
+        {
+            const float deeper = inside - std::min(depth, AimDeepest);
+            if (nutSpot(deeper, height))
+            {
+                spot = deeper;
+                lowHeight = height;
+            }
+            else
+            {
+                plain = deeper;
+                ends = true;
+            }
+        }
+        if (inside - spot < AimNarrowest)
+            continue;
+        for (int i = 0; ends && i < 4; i++)
+        {
+            const float between = (plain + spot) / 2.0f;
+            if (nutSpot(between, height))
+            {
+                spot = between;
+                lowHeight = height;
+            }
+            else
+                plain = between;
+        }
+        strips.lines[size_t(line)].low = spot;
+        strips.lines[size_t(line)].high = inside;
+        strips.lines[size_t(line)].height = std::max(lowHeight, highHeight);
+        strips.any = true;
+    }
+    return strips;
+}
+
+int BitfsScEndingMetrics::FallSearch::AimAtNutSpots(const AirStep::Mario& from, int tilted, std::array<Aim, MaxAims>& aims)
+{
+    const AirStep::Pyramid& here = _pyramids[size_t(tilted)].pyramid;
+    const float outNow = float(_outX) * (from.x - _homeX) + float(_outZ) * (from.z - _homeZ);
+    const float alongNow = _alongX * (from.x - _homeX) + _alongZ * (from.z - _homeZ);
+    const float edge = _pyramids[size_t(tilted)].face.EdgeOut(_outX, _outZ, from.x, from.z);
+
+    // A frame of his fall (update_air_without_turn). The drag takes AirDrag off his speed,
+    // which leaves him a velocity across the edge and along it. Then the stick: its part
+    // along his facing changes his speed by ForwardStrain at the most, and its part across
+    // moves him SidewaysStrain a frame at the most, the two on a circle. So the velocities
+    // a stick can give him are an ellipse around the one the drag leaves, and these are
+    // its reach across the edge and along it.
+    const float drag = from.forwardVel > AirDrag ? from.forwardVel - AirDrag : from.forwardVel < -AirDrag ? from.forwardVel + AirDrag : 0.0f;
+    const float restOut = drag * _facingOut;
+    const float restAlong = drag * _facingAlong;
+    const float reachOut = std::sqrt(ForwardStrain * _facingOut * ForwardStrain * _facingOut + SidewaysStrain * _sideOut * SidewaysStrain * _sideOut);
+    const float reachAlong = std::sqrt(ForwardStrain * _facingAlong * ForwardStrain * _facingAlong + SidewaysStrain * _sideAlong * SidewaysStrain * _sideAlong);
+    // His facing and the direction across it are at right angles, to the trig tables'
+    // rounding, so a velocity has one speed and one sideways strain.
+    const float turned = _facingOut * _sideAlong - _sideOut * _facingAlong;
+    if (std::fabs(turned) < 0.5f || reachAlong < 0.5f)
+        return 0;
+    // Not where no stick takes him to a strip within the frame. A strip lies within
+    // AimDeepest inside the edge, and the face has the edge within a unit.
+    if (outNow + std::max(0.0f, restOut + reachOut) < edge - AimDeepest - 1.0f)
+        return 0;
+
+    // Where the frame begins: over the top, or beside it, which is where the frame after a
+    // landing on a NUT spot begins.
+    float topNow = 0.0f;
+    const bool beside = here.TopAt(from.x, from.y, from.z, topNow) == nullptr;
+
+    // The whole units of the edge a stick can take him to within the frame, and in each
+    // that has a strip, the frame's four quarter steps (perform_air_step): by the end of
+    // one he has moved that part of the frame's velocity, and fallen that part of his
+    // falling speed. He lands on the first quarter step that ends over the top, at its
+    // height or under it.
+    const int unitNow = int(std::floor(alongNow + _homeAlong));
+    const int first = std::max(unitNow - AimSpan, int(std::floor(alongNow + std::min(0.0f, restAlong - reachAlong) + _homeAlong)));
+    const int last = std::min(unitNow + AimSpan, int(std::floor(alongNow + std::max(0.0f, restAlong + reachAlong) + _homeAlong)));
+    int count = 0;
+    for (int unit = first; unit <= last; unit++)
+    {
+        const Strips& kept = StripsAt(tilted, unit);
+        if (!kept.any)
+            continue;
+        const std::array<Strip, AimLines> lines = kept.lines;
+        for (int step = 1; step <= 4; step++)
+        {
+            const float part = float(step) / 4.0f;
+            const float height = from.y + part * from.vy;
+            // The innermost place of a strip that this quarter step can land him at. From
+            // beside the top it is the first quarter step that ends over the top only where
+            // the one before still ends beside it: he moves evenly, so that leaves the
+            // strip's outermost part, the narrower the later the quarter step.
+            auto innermost = [&](const Strip& strip)
+            {
+                return beside && step > 1 ? std::max(strip.low, strip.high - (outNow - strip.high) / float(step - 1)) : strip.low;
+            };
+            // The unit's lines, until a stick lands him in the unit.
+            bool lands = false;
+            for (const Strip& strip : lines)
+            {
+                if (strip.high <= strip.low || height > strip.height + 0.01f)
+                    continue;
+                // The part of the line's strip that a stick can end this quarter step in.
+                // It is looked for in the line's part of the unit where no stick would
+                // take him, or as near that as the part goes: there the stick has the most
+                // left for moving him across the edge. What the stick adds to his velocity
+                // along the edge is then given. That leaves the sticks on a chord of their
+                // circle, and a chord is a stretch across the edge: around `centre`,
+                // `half` to either side.
+                const float inset = std::min(AimInset, (strip.to - strip.from) / 4.0f);
+                const float along = std::clamp(alongNow + part * restAlong, float(unit) + strip.from - _homeAlong + inset, float(unit) + strip.to - _homeAlong - inset);
+                const float added = (along - alongNow) / part - restAlong;
+                const float share = added / reachAlong;
+                if (share * share >= 1.0f)
+                    continue;
+                const float mixed = ForwardStrain * ForwardStrain * _facingOut * _facingAlong + SidewaysStrain * SidewaysStrain * _sideOut * _sideAlong;
+                const float centre = outNow + part * (restOut + share * mixed / reachAlong);
+                const float half = part * ForwardStrain * SidewaysStrain * std::fabs(turned) * std::sqrt(1.0f - share * share) / reachAlong;
+                const float low = std::max(innermost(strip), centre - half);
+                const float high = std::min(strip.high, centre + half);
+                if (low > high)
+                    continue;
+
+                // The middle of that part is the place aimed at. Not where an earlier
+                // quarter step lands him on the way there: one that ends over the top, at
+                // its height or under it.
+                const float out = (low + high) / 2.0f;
+                bool sooner = false;
+                for (int earlier = 1; earlier < step && !sooner; earlier++)
+                {
+                    const float way = float(earlier) / float(step);
+                    const float wayOut = outNow + way * (out - outNow);
+                    const float wayAlong = alongNow + way * (along - alongNow);
+                    const float wayHeight = from.y + float(earlier) / 4.0f * from.vy;
+                    float top = 0.0f;
+                    sooner = here.TopAt(_homeX + float(_outX) * wayOut + _alongX * wayAlong, wayHeight, _homeZ + float(_outZ) * wayOut + _alongZ * wayAlong, top) != nullptr
+                        && wayHeight <= top;
+                }
+                if (sooner)
+                    continue;
+
+                // The velocity that ends this quarter step there, and the stick that makes
+                // it: its part along his facing and its part across, each as a share of a
+                // full stick.
+                const float velocityOut = (out - outNow) / part;
+                const float velocityAlong = (along - alongNow) / part;
+                const float forward = ((velocityOut * _sideAlong - _sideOut * velocityAlong) / turned - drag) / ForwardStrain;
+                const float sideways = (_facingOut * velocityAlong - velocityOut * _facingAlong) / turned / SidewaysStrain;
+                const float magnitude = std::min(1.0f, std::sqrt(forward * forward + sideways * sideways));
+
+                // That stick as the controller has it (update_mario_joystick_inputs, read
+                // backward): the intended magnitude is the square of the stick's length,
+                // the intended yaw its direction turned by the camera's yaw. The
+                // controller's sticks are whole numbers, so the solved stick lies between
+                // some of them, and a strip is narrow. So each of those around it is read
+                // as the game reads it, and where its frame is to end this quarter step is
+                // worked out: in this unit, in some line's part of it, inside that line's
+                // strip. Those that are to end deepest inside a strip are played.
+                const int16_t base = int16_t(_yaw + atan2s(forward, sideways) - _cameraYaw);
+                const float length = 64.0f * std::sqrt(magnitude);
+                const int solvedX = int(std::lround(length * gSineTable[uint16_t(base) >> 4]));
+                const int solvedY = int(std::lround(-length * gCosineTable[uint16_t(base) >> 4]));
+                struct Tried
+                {
+                    float inside = 0;
+                    Aimed stick;
+                };
+                std::array<Tried, AimPlays> deepest;
+                int found = 0;
+                for (int x = solvedX - AimReach; x <= solvedX + AimReach; x++)
+                {
+                    for (int y = solvedY - AimReach; y <= solvedY + AimReach; y++)
+                    {
+                        // The controller's stick with its dead zone back on: the game takes
+                        // 6 off either axis from 8 on, so no axis is read as 1 (adjust_analog_stick).
+                        if (x == 1 || x == -1 || y == 1 || y == -1)
+                            continue;
+                        const int rawX = x > 0 ? x + 6 : x < 0 ? x - 6 : 0;
+                        const int rawY = y > 0 ? y + 6 : y < 0 ? y - 6 : 0;
+                        if (rawX < -128 || rawX > 127 || rawY < -128 || rawY > 127)
+                            continue;
+                        const auto read = Inputs::GetIntendedYawMagFromInput(int8_t(rawX), int8_t(rawY), _cameraYaw);
+                        const uint16_t turn = uint16_t(int16_t(read.first - _yaw)) >> 4;
+                        float speed = drag + read.second / 32.0f * gCosineTable[turn] * ForwardStrain;
+                        if (speed > 32.0f)
+                            speed -= 1.0f;
+                        if (speed < -16.0f)
+                            speed += 2.0f;
+                        const float strain = read.second / 32.0f * gSineTable[turn] * SidewaysStrain;
+                        const float endsOut = outNow + part * (speed * _facingOut + strain * _sideOut);
+                        const float endsAlong = alongNow + part * (speed * _facingAlong + strain * _sideAlong);
+                        const float within = endsAlong + _homeAlong - float(unit);
+                        if (within < 0.0f || within >= 1.0f)
+                            continue;
+                        size_t line = 0;
+                        while (line + 1 < lines.size() && within >= lines[line].to)
+                            line++;
+                        const Strip& nearest = lines[line];
+                        if (nearest.high <= nearest.low)
+                            continue;
+                        const float least = innermost(nearest);
+                        if (endsOut < (least > nearest.low ? least : least - AimSlack) || endsOut > nearest.high + 0.01f)
+                            continue;
+                        Tried tried{ std::min(endsOut - least, nearest.high - endsOut), Aimed{ Stick{ read.first, read.second }, int8_t(rawX), int8_t(rawY) } };
+                        for (int i = 0; i < found; i++)
+                        {
+                            if (tried.inside > deepest[size_t(i)].inside)
+                                std::swap(tried, deepest[size_t(i)]);
+                        }
+                        if (found < AimPlays)
+                            deepest[size_t(found++)] = tried;
+                    }
+                }
+                for (int i = 0; i < found && !lands; i++)
+                {
+                    AirStep::Mario mario = from;
+                    const Aimed& stick = deepest[size_t(i)].stick;
+                    if (!AirStep::FrameOnTilted(mario, here, stick.stick.yaw, stick.stick.mag, false))
+                        continue;
+                    if (!mario.landed || mario.action != ACT_FREEFALL_LAND || !mario.onPlatform || !here.NutSpot(mario.x, mario.y, mario.z))
+                        continue;
+                    aims[size_t(count++)] = Aim{ stick, mario };
+                    lands = true;
+                }
+                if (lands)
+                    break;
+            }
+            if (count == MaxAims)
+                return count;
+        }
+    }
+    return count;
+}
+
+void BitfsScEndingMetrics::FallSearch::Sticks(const Catch& found, Path& sticks) const
 {
     sticks[size_t(found.frames) - 1] = found.stick;
     int state = found.parent;
@@ -2037,6 +2463,20 @@ void BitfsScEndingMetrics::FallSearch::Sticks(const Catch& found, std::array<uin
         sticks[size_t(frame) - 1] = at.stick;
         state = at.parent;
     }
+}
+
+uint32_t BitfsScEndingMetrics::FallSearch::Landings(const Catch& found) const
+{
+    uint32_t landings = 0;
+    int state = found.parent;
+    for (int frame = found.frames - 1; frame >= 1; frame--)
+    {
+        const State& at = _levels[size_t(frame)][size_t(state)];
+        if (at.landed)
+            landings |= uint32_t(1) << (frame - 1);
+        state = at.parent;
+    }
+    return landings;
 }
 
 int BitfsScEndingMetrics::FallTurn(const AirStep::Mario& mario)
@@ -2094,7 +2534,7 @@ std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFa
 
     // The search is this call's own: it begins with nothing and is gone when the call ends.
     FallSearch search;
-    if (!search.Start(mario, AirStep::Pyramid::Of(pyramid), args.squishEdgeX, args.squishEdgeZ, pushes, framesLeft, hoversLeft, diveFrom))
+    if (!search.Start(mario, AirStep::Pyramid::Of(pyramid), args.squishEdgeX, args.squishEdgeZ, pushes, framesLeft, hoversLeft, diveFrom, args.weightAirNutSpot > 0, cameraYaw))
         return nullptr;
     std::array<FallSearch::Stick, FallStickCount> sticks;
     std::array<std::pair<int8_t, int8_t>, FallStickCount> inputs;
@@ -2104,7 +2544,7 @@ std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFa
     if (found.empty())
         return nullptr;
 
-    // Each catch as the draw reads it, with its sticks, then the draw's order. Two catches
+    // Each catch as the draw reads it, and its sticks, then the draw's order. Two catches
     // that are equal in all the draw reads are ordered by how the search came to them, so
     // the order is one order whatever the sort does with equals.
     const float outX = float(args.squishEdgeX);
@@ -2112,21 +2552,26 @@ std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFa
     const float alongX = -outZ;
     const float alongZ = outX;
     std::vector<Fall::Catch> catches(found.size());
+    std::vector<FallSearch::Path> paths(found.size());
     std::vector<uint32_t> order(found.size());
     for (size_t i = 0; i < found.size(); i++)
     {
         Fall::Catch& reached = catches[i];
         reached.frames = found[i].frames;
+        reached.landings = search.Landings(found[i]);
         reached.diveFrame = found[i].diveFrame;
         reached.place = int(std::floor((alongX * (found[i].x - pyramid->oPosX) + alongZ * (found[i].z - pyramid->oPosZ)) / FallDrawAlong));
         reached.speed = int(std::floor(found[i].speed / FallDrawSpeed));
-        search.Sticks(found[i], reached.sticks);
+        reached.path = uint32_t(i);
+        search.Sticks(found[i], paths[i]);
         order[i] = uint32_t(i);
     }
     std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) //comparator
         {
             const Fall::Catch& first = catches[a];
             const Fall::Catch& second = catches[b];
+            if (first.landings != second.landings)
+                return first.landings < second.landings;
             if (first.diveFrame != second.diveFrame)
                 return first.diveFrame < second.diveFrame;
             if (first.place != second.place)
@@ -2138,11 +2583,34 @@ std::shared_ptr<const BitfsScEndingMetrics::Fall> BitfsScEndingMetrics::SearchFa
             return found[a].parent != found[b].parent ? found[a].parent < found[b].parent : found[a].stick < found[b].stick;
         });
 
+    // The fall's sticks: those searched on every frame, then the aimed ones that a catch's
+    // fall plays, in the order the catches come to them. The search aims far more sticks
+    // than end in a catch, and a fall is kept for as long as its frame's status is.
     auto fall = std::make_shared<Fall>();
-    fall->inputs = inputs;
+    fall->inputs.assign(inputs.begin(), inputs.begin() + stickCount);
+    const std::vector<FallSearch::Aimed>& aimed = search.AimedSticks();
+    constexpr uint16_t unplaced = 0xFFFF;
+    std::vector<uint16_t> placed(aimed.size(), unplaced);
     fall->catches.reserve(found.size());
     for (uint32_t index : order)
-        fall->catches.push_back(catches[index]);
+    {
+        const Fall::Catch& reached = catches[index];
+        for (int frame = 0; frame < reached.frames; frame++)
+        {
+            uint16_t& stick = paths[index][size_t(frame)];
+            if (stick < stickCount)
+                continue;
+            uint16_t& place = placed[size_t(stick) - size_t(stickCount)];
+            if (place == unplaced)
+            {
+                place = uint16_t(fall->inputs.size());
+                fall->inputs.emplace_back(aimed[size_t(stick) - size_t(stickCount)].x, aimed[size_t(stick) - size_t(stickCount)].y);
+            }
+            stick = place;
+        }
+        fall->catches.push_back(reached);
+    }
+    fall->paths = std::move(paths);
     return fall;
 }
 
@@ -2160,14 +2628,7 @@ bool BitfsScEndingMetrics::CUpNutNext(const MarioState* marioState, const Object
     const int16_t cameraFlags = *static_cast<const int16_t*>(ReadState("gCameraMovementFlags"));
     if (!(cameraFlags & CamMoveCUpMode))
         return false;
-    AirStep::Pyramid tilted = AirStep::Pyramid::Of(pyramid);
-    float x = marioState->pos[0];
-    float y = marioState->pos[1];
-    float z = marioState->pos[2];
-    tilted.Tilt(x, y, z, true);
-    bool isTop;
-    const float floorHeight = tilted.FindFloor(x, y, z, isTop);
-    return !isTop && y > floorHeight + 100.0f; // update_mario_geometry_inputs, INPUT_OFF_FLOOR
+    return AirStep::Pyramid::Of(pyramid).NutSpot(marioState->pos[0], marioState->pos[1], marioState->pos[2]);
 }
 
 bool BitfsScEndingMetrics::OverSquishEdge(const MarioState* marioState, const Object* pyramid)

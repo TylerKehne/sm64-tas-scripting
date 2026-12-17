@@ -1540,7 +1540,11 @@ took him off the platform began. A leave by the trick is one of three kinds:
 - The first frame of the trick's fall lands him back on the top, on a NUT spot, and the
   next frame drops him again. `leaveAction` is the landing, `ACT_FREEFALL_LAND`. No
   marked row of the store had that leave when the rule was written. One row had it, from
-  a run before the column existed, so its flag is empty.
+  a run before the column existed, so its flag is empty. The same leave comes of a
+  landing on a later frame: the trick's frame is a hover, the next frame lands him on a
+  NUT spot, and the frame after that drops him. A run with `moves.airNutSpot` above 0
+  makes such rows since 2026-12-16 (ROADMAP 4.56). Their `nutLandings` is 0, since that
+  count begins at the departure and the landing comes before it.
 
 So the rule is: a true value stays only where the leave's action is a walk or a slowdown
 at 1 of speed or under, an action in the air, or that landing. A false or an empty value

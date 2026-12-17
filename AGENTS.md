@@ -121,7 +121,7 @@ its place with numbers, and "it is cleaner" is not a number.
 | `perf/` | Committed benchmark baselines, one directory per machine and compiler (`tyler-desktop\`, `tyler-desktop-clang\`): a JSON file per benchmark family plus `context.json`, written by `scripts\perf.ps1 -SaveBaseline` (a whole run; with `-Filter`, just that family's file is added or replaced and the reference binaries stay) and read through `perf_compare.py compare`, not by hand (the one hand edit is a renamed benchmark's row key, numbers untouched, as when the metric-script rows were renamed); `tierd-ci.json` is CI's Tier D baseline. `perf/results/` is gitignored. |
 | `analysis/` | `visualizer.py`, the scattershot viewer (a live plot of a run's CSV, one tab per run; the search launches it, README.md "The viewer") with `requirements.txt`, which it installs into its own `analysis/.venv` on first start; `db_viewer.py`, the database viewer (the solutions database's squish cancels filtered, first by pyramid, corner, squish edge and track platform in its partition section, and on the pyramid as it is on a frame near the squish among the rest, drawn as arrows as the viewer draws a run, a result of more than 200,000 rows binned by a query it writes into its query box, and made into movies; the store read as it is at every Run; mirrors made from its filter, brought up to date and deleted; the key for R2 checked with R2 and saved in the key file; README.md, "The database viewer"), which runs in `sc_db.py`'s environment and starts with a double click on `db_viewer.cmd` (Windows) or `db_viewer.sh`, with no argument: the store is chosen in it and kept for the next start; `viewer_shared.py`, what the two share: the filter panel, the arrows, the box that sets their length and the buttons that choose whether they show Mario's facing and forward speed or his velocity over the ground, the plot's equal scale and its redraw once a resize has ended, and the filter's text (docs/viewers.md is the spec of all three); `viewer_update.py`, how the database viewer's release updates itself: it looks for a newer release, downloads and checks it, and puts it in the old one's place, keeping the `data` folder; `release/`, the database viewer's release (ROADMAP 4.52; README.md, "The database viewer as a download"): `build.py` packs it with PyInstaller into `build/db-viewer-release/`, with the packages `requirements.txt` pins, the same bytes from the same files, `runtime_hook.py` is the first code the release runs, which sends its temporary folder into its `data` folder, `smoke_test.py` checks a pack, an update of it among the rest, `update_test.py` checks the update on small folders, and `release_version.py` writes a release's version file and says whether its packs changed; also the pipeline's default output directory (`runs/`, each run's CSV with the viewer's files for it and the `error.m64` dump; `solutions/*.json`, less the ending's solutions file of a published run, which `sc_db.py publish` removes; `m64/` holds the movies the pipeline wrote until 2026-12-07, which the parity harness still plays), the viewer's own settings and log (`visualizer/`), where `sc_db.py m64` keeps its reruns, a folder for each run (`reruns/<run>/`), where the database viewer's New mirror… puts a mirror unless told another folder (`mirrors/`), and where a sweep keeps its runs (`sweeps/<name>-<start time>/`: `sweep.json`, and a folder for each run with its `config.json`, `log.txt`, `solutions/` and `runs/`; README.md, "Sweeps"), all gitignored. Only the program files are directly in `analysis/`; everything the runs and the viewer write goes into these folders (the maintainer, 2026-12-08). |
 | `res/` | Gitignored runtime inputs: 24 copies of the libsm64 DLL (made by `scripts/unlock_libsm64.py`), other source .m64 files, and thousands of exported solution .m64 files. |
-| `movies/` | The committed source movies: `bitfs-pyramid-jp.m64` (JP, 3,804 frames; the tests, the perf suite and CI use it), `bitfs-pyramid-track-jp.m64` (JP, 3,833 frames; the same movie with the BitFS track platform started, made by `trackstart`: Mario walks a circle on the platform from frame 3095, it moves from 3117, and from the slide kick at 3165 the movie is the pyramid movie 29 frames later, so its frame 3279 is the pyramid movie's 3250; `config.json` names it since 2026-11-24, its stages at 3279, README.md "On the track movie"), `bitfs-osc-final-jp.m64` (JP, 3,726 frames; the oscillations done by hand to frame 3604, once the source of a final-oscillation experiment, unreferenced now), `1keyU.m64` (US, 7,628 frames; a whole 1-key run, the source of the US way into BitFS) and `bitfs-pyramid-us.m64` (US, 3,871 frames; `1keyU.m64` to its BitFS entry, then the JP movie from its own: its frame 3397 is the JP movie's 3330, the libsm64 tests run on it when `res\` has the US DLL). Also the maintainer's example movies the ending's tests replay (`bitfs-turn --test`): `pyramid_<home x>_<corner>.m64`, eight corners of the two pyramids, `uscx_5.m64`, `uscz_pyramid_-1945_southeast_-p15259_p82917_p41379.m64.m64` (the uscz example), `SingleBullyBlueprint2024.m64` (the third example, its squish cancel by a bully hacked at the level's first frame; ROADMAP 4.11) and `pyramid_-1945_southwest_-p35726_p87575_-p20781.m64` (the fourth example: the uscx example turned half a turn, oscillations in corner 3 and the squish off the +z edge, with a fall that moves sideways up the edge; the ending stage's own search is run on it, ROADMAP 4.11, and the dr stage's from its fifth crossing, ROADMAP 4.12, and from its seventh, ROADMAP 4.26). And the two movies the test of the ending's C-up move replays (`bitfs-turn --test`): `bitfs-cup-nut-spot-trick-jp.m64` and `bitfs-cup-nut-spot-trick-hover-jp.m64` (JP; each is the track movie to frame 3279, then one squish cancel by the C-up NUT spot trick, found by a run of 2026-12-16 and written by `bitfs-turn --export-row`, which checked it on the game. In the first Mario departs on the frame of the trick's fall. In the second that frame is a hover, and he departs on the frame after it; ROADMAP 4.11). |
+| `movies/` | The committed source movies: `bitfs-pyramid-jp.m64` (JP, 3,804 frames; the tests, the perf suite and CI use it), `bitfs-pyramid-track-jp.m64` (JP, 3,833 frames; the same movie with the BitFS track platform started, made by `trackstart`: Mario walks a circle on the platform from frame 3095, it moves from 3117, and from the slide kick at 3165 the movie is the pyramid movie 29 frames later, so its frame 3279 is the pyramid movie's 3250; `config.json` names it since 2026-11-24, its stages at 3279, README.md "On the track movie"), `bitfs-osc-final-jp.m64` (JP, 3,726 frames; the oscillations done by hand to frame 3604, once the source of a final-oscillation experiment, unreferenced now), `1keyU.m64` (US, 7,628 frames; a whole 1-key run, the source of the US way into BitFS) and `bitfs-pyramid-us.m64` (US, 3,871 frames; `1keyU.m64` to its BitFS entry, then the JP movie from its own: its frame 3397 is the JP movie's 3330, the libsm64 tests run on it when `res\` has the US DLL). Also the maintainer's example movies the ending's tests replay (`bitfs-turn --test`): `pyramid_<home x>_<corner>.m64`, eight corners of the two pyramids, `uscx_5.m64`, `uscz_pyramid_-1945_southeast_-p15259_p82917_p41379.m64.m64` (the uscz example), `SingleBullyBlueprint2024.m64` (the third example, its squish cancel by a bully hacked at the level's first frame; ROADMAP 4.11) and `pyramid_-1945_southwest_-p35726_p87575_-p20781.m64` (the fourth example: the uscx example turned half a turn, oscillations in corner 3 and the squish off the +z edge, with a fall that moves sideways up the edge; the ending stage's own search is run on it, ROADMAP 4.11, and the dr stage's from its fifth crossing, ROADMAP 4.12, and from its seventh, ROADMAP 4.26). And the two movies the test of the ending's C-up move replays (`bitfs-turn --test`): `bitfs-cup-nut-spot-trick-jp.m64` and `bitfs-cup-nut-spot-trick-hover-jp.m64` (JP; each is the track movie to frame 3279, then one squish cancel by the C-up NUT spot trick, found by a run of 2026-12-16 and written by `bitfs-turn --export-row`, which checked it on the game. In the first Mario departs on the frame of the trick's fall. In the second that frame is a hover, and he departs on the frame after it; ROADMAP 4.11). And the two movies the tests of the searched landing on a NUT spot replay (`bitfs-turn --test`), each the track movie to frame 3279 and then one squish cancel, found by a run of 2026-12-16 with `moves.airNutSpot` at 1 and written by `bitfs-turn --export-row`, which checked it on the game: `bitfs-nut-spot-landing-jp.m64` (JP; the fall lands on a NUT spot after the departure and goes on, by a stick the fall's search aimed there; ROADMAP 4.56) and `bitfs-cup-nut-spot-trick-chain-jp.m64` (JP; the C-up NUT spot trick with a landing chained to it: the trick's frame is a hover, the next lands on a NUT spot, and the next drops Mario, which is the departure; ROADMAP 4.55 and 4.56). |
 | `scripts/` | `build.ps1` (the supported build entry point on Windows), `test.ps1`, `perf.ps1` and its compare script, `unlock_libsm64.py` (the game from a ROM or the CI key), `perf_scaling_hang.ps1`, `dll_symbols.py`, `dll_layout.py` (the layout table from a DLL's DWARF), `dll_game_bytes.py` (a build's `LibSm64KnownGameBytes` entry from its COFF symbols: where the game's bytes of `.data` and `.bss` end and the C runtime's begin), `decomp_diff.py` with `decomp_pin.json` (the copied decomp files against their pinned upstream revision; docs/decomp.md), `action_names.py` (`tasfw-scripts/inc/Sm64ActionNames.hpp`, the Mario actions' names from the copied `Sm64.hpp`, which the stages' CSV rows carry beside the action's hex; `--check` in CI), `decode_cache_model.py` (a model of a scattershot run's block tree and what a per-thread savestate cache would save of its decoding; ROADMAP 4.3), `are_cell_model.py` (where Mario must rest on the pyramid for a wanted adjusted remainder error, in the game's float32 arithmetic: the width and spacing of the position bands per axis; ROADMAP 4.8), `ending_coverage.py` (what the squish cancels in an ending's solution files cover: Mario's facing, speed and place on the frame before the squish, the frames of tilt each had to spare, which ended in a ceiling stop, the bully pushes that cancel each squish and the room between the shortest and the longest, and the share of all the runs' cells each run has; ROADMAP 4.27 and 4.31), `fetch_deps.py` (the dependency tarballs into `build/downloads` with retries, from the CMake files' own names, URLs and hashes; CI runs it after restoring that directory from its cache), `sc_db.py` (the solutions database of ROADMAP 4.7, on Cloudflare R2 by default or in a folder: `publish` an ending run's squish cancels, made by the official build of its commit, leaving out any whose state the store or the run already has (one copy of each squish cancel), and removing the run's solutions file once the store has all of it (no second copy of a published run), `sql` over them in DuckDB, beside the table of every bully push the probe can make, `bully_pushes`, which each row's `pushes` lists by number, and with macros for a push's distance and angle and for the pyramid on a frame near the squish, its normal, the height of its top at a point and the height and the normal's y of the side over it, the game's to the bit (docs/solutions-database.md, "The pyramid on a frame"), `m64` a row's movie through `bitfs-turn --export-row`, or by a rerun of a run that stores no inputs, and with `--push` one of its pushes played, `mirror` the squish cancels a filter passes into a folder, a mirror, brought up to date by that filter only when asked (`mirror` again, or the database viewer's Sync) and deleted with `--delete`, `retract` runs, `merge` small files, and apart from them the files that hold rows to drop, `migrate` a store or a mirror to the folders of 2026-12-12, which have inside each setup's folder a folder for each answer on whether Mario touched the track platform, and repair a store that an older `sc_db.py` has published into the old folders, `fetch` the official build of a commit into `build/releases/<commit>/` with a config beside it, the changes made to the previous build's config carried over, ready to run; the key for R2 in the user's key file, `sc_db_keys.json` beside the tool's settings file, never printed; README.md, "The solutions database"), which runs in its own environment, `scripts/.sc_db-venv`, made on its first start from `sc_db_requirements.txt`; the database viewer (`analysis/db_viewer.py`) runs in it too. `determinism_check.py`: the official build's determinism check, two or more runs of `determinism-check.json` made on different machines compared value by value (README.md, "The official build"). `sc_db_movie_test.py`: the check that `sc_db.py` writes a row's movie as `bitfs-turn --export-row` does, for the database viewer's release, which has no game (ROADMAP 4.52): three rows of the store, kept with their inputs in `tasfw-tests/data/sc_db_rows.json`, each made into a movie both ways and the two compared byte for byte; CI runs it where it has the game. `sc_db_pyramid_test.py`: the check that the store's pyramid macros give the game's values bit for bit, through `dllcheck --pyramid`, on the test store's squish cancels and the last frames of three movies; CI runs it where it has the game. `sc_db_corrected_test.py`: the check of the store's corrected flag, `leaveFirstPerson` (docs/solutions-database.md, "A corrected flag"): the rule on made-up rows, and on the test store a read through the view, a mirror and a merge of a copy; it needs no game, and CI runs it after the pyramid check, where `sc_db.py`'s packages are installed. |
 | `cmake/` | `AddOptimizationFlags` (arch flag, detected for the machine unless `TASFW_ARCH_FLAGS` fixes it, as the official build's preset `msvc-official` does at `/arch:AVX2`; FP determinism, LTO unless `TASFW_LTO=OFF`, OpenMP; applied to every first-party target), `Warnings` (`/W3`, `/W4`, `-Wall -Wextra` on every first-party target, and `TASFW_WARNINGS_AS_ERRORS`) and `SystemIncludes` (fetched dependencies as system headers, so their warnings never count). |
 | `docs/` | Provenance of the DLL (libsm64.md), what was copied from the decomp and at which revision (decomp.md), compiler pitfalls, performance, how to TAS with the framework (tasing.md), the spec of the two viewers and of the code they share (viewers.md), and the design of the solutions database (solutions-database.md; ROADMAP 4.7, a design with the maintainer's decisions: Parquet files on Cloudflare R2, read by DuckDB on each reader's machine; built so far: the run manifest, `bitfs-turn --export-row` and `scripts/sc_db.py`, the first of its five pull requests, the database viewer, the second, the official build with the rerun, the third, the store on R2 with `mirror`, `retract` and `merge`, the fourth, and the bully pushes, the fifth; the readers' keys are checked last). `docs/roadmap/` holds the detail of the roadmap's long items, a file for each, named by the item's number (`4.27-squish-cancel-coverage.md` for ROADMAP 4.27): what was measured, found, tried and built ("Documentation must match the repository" below has the rule). |
@@ -572,7 +572,7 @@ the same procedure by hand at the end of every change.
   each unless told to ignore access violations; run with `"saveMode": "full"` when
   debugging, and expect test harnesses that install their own `SIGSEGV` handler to need
   the re-arming `LibSm64` already does (docs/libsm64.md, "Linux").
-- `bitfs-turn --test` has failing checks in one of its 38 cases on the committed
+- `bitfs-turn --test` has failing checks in one of its 40 cases on the committed
   config. That is known, and a change is judged by whether it adds to it. The case
   is "the first oscillation comes from the fixer's hand-over in every corner". It asks
   each corner for 200 first-oscillation solutions within 2,000 shots, and has failed
@@ -591,13 +591,17 @@ the same procedure by hand at the end of every change.
   the cases must not share a temp folder: they write their pass files into one folder
   under the temp directory, and each then reads the other's. A copy started with its
   own `TMP` and `TEMP` runs beside another. ROADMAP 4.20 has what is known.
-  The other 37 cases pass (2026-12-14; `-tce="*hand-over in every corner*"` leaves the
-  every-corner case out). They took 47.0 minutes that day, beside three ending runs
-  that used every thread. That run was made while the config had `moves.snake` at 0.
-  With it at 1, as committed later that day, the five cases that read the config's
-  ending stage were run again, and pass. On 2026-12-16 the 37 passed again, with the
-  case of the C-up NUT spot trick in the place of the C-up move's earlier case: 25.5
-  minutes, beside other checks and a second copy of the cases. The 36 cases of
+  The other 39 cases pass (2026-12-16; `-tce="*hand-over in every corner*"` leaves the
+  every-corner case out). They took 26.5 minutes that day, beside a few short checks,
+  and 25.4 minutes on the clang-cl build with nothing else running.
+  Two of them were added that day: a searched landing on a NUT spot, and a landing
+  chained to the C-up NUT spot trick (ROADMAP 4.56). Earlier that day the 37 cases
+  before them passed, with the case of the C-up NUT spot trick in the place of the
+  C-up move's earlier case: 25.5 minutes, beside other checks and a second copy of the
+  cases. The 37 cases of 2026-12-14 took 47.0 minutes, beside three ending runs that
+  used every thread. That run was made while the config had `moves.snake` at 0. With
+  it at 1, as committed later that day, the five cases that read the config's ending
+  stage were run again, and pass. The 36 cases of
   2026-12-09 took 26.4 minutes with nothing else running. On 2026-12-07 the cases took
   19.5 minutes before that
   day's moves for the first oscillation and 32.5 with them, the second measured
@@ -792,9 +796,13 @@ the same procedure by hand at the end of every change.
   result, not a broken move. The flag is the C-up NUT spot trick (the glossary). The
   trick needs a NUT spot, and the C-up move (`CUP_DECEL`) a press whose walk ends on
   one at 1 of speed or under, with a catch ahead of the fall from it. Most calls find
-  no such press. Nine runs of 100,000 shots kept 9, 0, 4, 6, 4, 4, 9, 0 and 0 presses,
-  and marked 180, 0, 5, 113, 8, 4, 210, 0 and 0 squish cancels: the rows of one press
-  differ only in the fall. All came off a dive recover and the quickturn. A fall from a
+  no such press: a NUT spot is within the move's reach in under four calls of ten, and
+  a press ends on one in one call of 135. A run of 100,000 shots keeps 7 to 111
+  presses. Fewer lead to a squish cancel, since a catch after one is often a pancake.
+  Nine runs marked 180, 0, 5, 113, 8, 4, 210, 0 and 0 squish cancels, and twelve more
+  0, 1, 0, 0, 8, 3, 21, 27, 1, 18, 73 and 6: the rows of one press differ only in the
+  fall. All came off a dive recover and the quickturn. In runs with `moves.airNutSpot`
+  above 0, 3 of 1,665 came without the quickturn. A fall from a
   NUT spot seldom has a catch where Mario faces straight off the squish edge: 2 of 313
   such NUT spots had one, and 17 of 70 that faced over 22.5 degrees along the edge.
   From a landing stop that facing takes the quickturn's two frames. Until 2026-12-16
@@ -815,6 +823,59 @@ the same procedure by hand at the end of every change.
   speed. So the test of the C-up move replays two movies of its own, each a squish
   cancel by the trick from a run (`movies/bitfs-cup-nut-spot-trick-jp.m64` and
   `movies/bitfs-cup-nut-spot-trick-hover-jp.m64`; ROADMAP 4.11).
+- An ending whose `NUT_LAND` rows are all hovers, and one with no row by `NUT_STOP`,
+  is the expected result, not a broken run. Neither move finds a NUT spot as built
+  (2026-12-16). `NUT_LAND` is offered only on a frame on which the pyramid is not
+  Mario's platform. A landing from such a frame is never on a NUT spot: a NUT spot
+  exists through the pyramid's carry, and the pyramid carries Mario only when he was
+  its platform at its update before as well. So a landing on a NUT spot needs a hover
+  on the frame before it. None of the 2 million landings the move played in six runs
+  was on one. `NUT_STOP` found no NUT spot in 40,000 calls: in three calls of four no
+  stick it tries leaves Mario standing. Since 2026-12-16 it keeps two drops from a NUT
+  spot that come on its own frames, which it took for a step off the edge until then.
+  A call seldom has one: one call in four runs, where that was last counted. A landing
+  on a NUT spot after the departure comes from the fall's search, with
+  `moves.airNutSpot` above 0 (the next entry). Without that setting, as in the
+  committed config, a run has one by chance alone, off a hover: 34 squish cancels in
+  26 runs, from six lineages (ROADMAP 4.56; 4.11, "The NUT spot moves, counted").
+- A run with the landing on a NUT spot searched (`moves.airNutSpot` above 0, which
+  the committed config does not set) finds about as many squish cancels as a run
+  without it, in about as much time: about 3% more by the search's own counters, too
+  little for pairs of runs to show. That is the expected result, not a setting that
+  does nothing. What it adds is a kind of fall: one that lands on a NUT spot and goes on
+  (the glossary, "NUT spot" and "VSC"). At a weight of 1 a run of 100,000 shots has
+  173 to 517 squish cancels through such a landing, from 57 to 182 lineages of its
+  1,150 to 1,710 (ten runs). They are the rows with `nutLandings` above 0, in an
+  ending's solutions and in the database. Most land after two hovers, and are
+  squished seven frames after the departure. None has two such landings. About 24
+  lineages a run have a squish cancel with a frame to spare only through such a
+  landing. Of the 609 such lineages of seven of the runs, 21 lay beyond the database
+  and beyond every other squish cancel of the same runs. A random draw of as many
+  other dive recover lineages had 1.5. So judge the setting by where its squish
+  cancels lie, not by a run's count. The weight itself changes little: it acts only
+  at a departure that has catches with a landing and without, which few have. Three
+  runs at 4 found about as many squish cancels, 294 to 486 of them through a landing
+  (ROADMAP 4.56).
+- A squish cancel whose fall lands on a NUT spot before the departure has
+  `nutLandings` at 0. That is the count's rule, not a fault: it counts landings from
+  the departure on. Such a fall is the C-up NUT spot trick's, with a landing chained
+  to it (the glossary). The trick starts the fall on the top, a hover and a landing
+  on a NUT spot follow, and Mario departs when the landing drops him. Those rows have
+  `leaveFirstPerson` true and `leaveAction` `ACT_FREEFALL_LAND`. Only a run with
+  `moves.airNutSpot` above 0 makes them, and few do: 2 of 7 runs at a weight of 1 had
+  4 and 2, each a lineage of its own, and 26 runs without the setting had none. At
+  the squish they have a tilt of 0.245 along the edge, where most of the trick's
+  squish cancels have 0.225. The trick's falls with two hovers have 0.245 as well.
+  Nearly all of them dive in the fall. None lies beyond what is known, and 37 of
+  their 40 cells are in no other row (ROADMAP 4.56, "The trick with a landing chained
+  to it").
+- A dive recover cannot land straight on a NUT spot, and a Mario who is dropped from
+  its landing stop does not fall any sooner. That is VSC (the glossary; the
+  maintainer, 2026-12-16). The rollout lands while Mario still moves upward, in 98
+  landings of 100, and standing does not set that speed to 0. So a Mario whom the tilt
+  drops from the landing stop rises first, and on the frame after the landing he still
+  has the rollout's 30 to 40 of forward speed. Do not build a move for either (ROADMAP
+  4.11, "The NUT spot moves, counted").
 - The fall's search plays one set of sticks from a departure, so a test or a
   measurement from one departure can find no catch where another set of sticks has
   some. That is known, not a broken search. The sticks are 16 directions at a full and
@@ -1400,8 +1461,19 @@ the same procedure by hand at the end of every change.
   maintainer, 2026-11-22): a landing starts the fall again, and the tilt does not last a
   second fall. A NUT spot is narrow, 0.005 to 0.8 units wide where it was measured, and
   few frames have one: the game's floor test is on whole numbers, and the spot is there
-  only where the frame's carry takes Mario past the edge's new whole number.
-- **C-up NUT spot trick**: a leave of the ending (the maintainer, 2026-12-16). In first
+  only where the frame's carry takes Mario past the edge's new whole number. A landing
+  on one after the departure needs a frame on the platform before it, a hover or
+  another such landing: the pyramid carries Mario only when he was its platform at its
+  update before as well, and the spot is there only through that carry. Such a landing
+  keeps the fall's vertical speed (VSC, below), so the fall goes on. The fall's search
+  keeps such a landing, and plays sticks aimed at one, where the config's
+  `moves.airNutSpot` is above 0 (2026-12-16). In a config without the line, as the
+  committed one is, the weight is 0, and the ending then gets such a landing by chance
+  only (ROADMAP 4.56).
+- **C-up NUT spot trick**: a leave of the ending (the maintainer, 2026-12-16). Its point
+  is to start Mario's fall without departing the platform, so that his falling speed
+  builds while the pyramid still tilts toward him (the maintainer). Hover frames and
+  landings on a NUT spot after it do the same thing, and are chained with it. In first
   person Mario begins a frame on a NUT spot, walking or slowing down at 1 of speed or
   under. On that one frame the game turns his walk into the slowdown, the slowdown
   takes 1 off his speed and stops him, and a stopped Mario who is off his floor falls.
@@ -1419,11 +1491,24 @@ the same procedure by hand at the end of every change.
   A solution says whether Mario left by the trick, `leaveFirstPerson`: he departed on
   the frame of that fall. It is also true where that frame was a hover and he departed
   later, from the air, which is the agent's reading and not yet reviewed. And it is
-  true where he departed from a chained NUT spot, which the search does not try yet
-  and no run has made (ROADMAP 4.55). The ending's C-up move searches the trick
+  true where he departed from a chained NUT spot. The fall's search makes such falls
+  where `moves.airNutSpot` is above 0, and squish cancels come of them: the trick's
+  frame a hover, the next a landing on a NUT spot, the next the drop, which is the
+  departure. The pyramid tilts toward him on all three (ROADMAP 4.55, 4.56). The
+  ending's C-up move searches the trick
   (`CUP_DECEL`, the config's `moves.cUp`), and the fall's move plays the fall from the
-  NUT spot. A run of 100,000 shots keeps 0 to 12 presses of the move, and three runs
-  of ten kept none (ROADMAP 4.11).
+  NUT spot. A run of 100,000 shots keeps 7 to 111 presses of the move. Fewer lead to a
+  squish cancel, and six runs of twenty-one had none (ROADMAP 4.11).
+- **VSC (vertical speed conservation)**: the game keeps Mario's vertical speed through
+  a landing until an action sets it to 0 (the maintainer's term, 2026-12-16). A walk,
+  a slide and a landing action that runs its step set it to 0. Standing does not, and
+  neither does a landing action that the game turns into a fall before its step. Two
+  things follow for the ending. A landing on a NUT spot after the departure is dropped
+  again on the next frame with the fall's speed kept, so the fall goes on and does not
+  start again: there VSC helps (the maintainer; ROADMAP 4.56). And a dive recover
+  cannot land straight on a NUT spot (the maintainer): its rollout lands while Mario
+  still moves upward, so a drop from the landing stop rises first (ROADMAP 4.11, "The
+  NUT spot moves, counted").
 - **Strain**: the stick held while Mario is in the air. A full stick across his facing
   moves him 10 units a frame sideways, at once; a full stick along his facing changes his
   speed by 1.5 a frame.
