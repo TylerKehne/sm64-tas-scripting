@@ -753,9 +753,10 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   oscillation stages. The comments on `BitfsScEndingArgs`
   (`tasfw-scripts/inc/Scattershot_BitfsScEnding.hpp`) have them for the ending's
   settings and moves. The roadmap items a comment names have the rest. A move's weight
-  that the committed config does not name has the default its comment there gives.
-  `moves.airNutSpot` is one: the landing on a NUT spot, searched in the fall, which is
-  0, off (ROADMAP 4.56).
+  that a config does not name has the default its comment there gives: 1 for most, and
+  0, off, for three. Those are `moves.boost` (ROADMAP 4.33), `moves.snake` (ROADMAP
+  4.53) and `moves.airNutSpot`, the landing on a NUT spot searched in the fall (ROADMAP
+  4.56). The committed config names every weight: the boost at 0, the other two at 1.
 - The `dr-oscillations` stage names the setup it works toward (ROADMAP 4.6): `platform`,
   the tilting pyramid's object slot (84, the one the movie's dive lands on, or 83;
   `BitFsObjects.hpp`, verified at start-up), `quadrant`, the corner as the signs of the

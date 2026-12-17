@@ -4,10 +4,25 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-17: the committed config searches the landings on a NUT spot (ROADMAP 4.56)
+
+A change of the committed config alone, by the maintainer's decision: the ending stage's
+`moves` has `"airNutSpot": 1`. No code changed. An ending run on the committed config
+now makes the search of the entry below with the setting at 1, which costs about 3% of a
+run by the search's own counters. That entry has every number. A config without the line
+has the weight at 0 and runs as before. The determinism check's config is such a config
+(ROADMAP 4.61).
+
+Run again that day on the builds as committed, MSVC and clang-cl: the determinism
+check's ending with the weight at 0 and at 1. Both builds write the same solutions file
+at 0, 34 squish cancels, which is `master`'s. Both write the same file at 1, 26 squish
+cancels, which is the file of the eight runs below.
+
 ## 2026-12-16: the fall's search keeps landings on a NUT spot and aims at them (ROADMAP 4.56)
 
 Not a framework change: the ending stage's scripts (`tasfw-scripts`), behind a setting,
-`moves.airNutSpot`, that is 0 unless a config names it. The committed config does not.
+`moves.airNutSpot`, that is 0 unless a config names it. The committed config did not
+name it that day, and has it at 1 since 2026-12-17 (the entry above).
 
 With the setting at 0 the fall's search is the search of the build before. Three things
 differ then:

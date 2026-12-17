@@ -1571,10 +1571,12 @@ goals are (status as stated by the maintainer, 2026-09-08):
       fall gets a NUT spot chained to it: the trick's frame a hover, the next a landing
       on a NUT spot, the next the drop, which is the departure. Two runs of seven had 4
       and 2 such squish cancels, and a case of `bitfs-turn --test` replays one.
+      `nutLandings` is 0 for them: it counts from the departure on, and stays so (the
+      maintainer, 2026-12-17).
       *Open:* the chain's other form, in which the trick's own frame lands Mario on a NUT
-      spot, was not seen on the game; `nutLandings` does not count a landing before the
-      departure; the trick planned from the dive recover's start (4.57); the agent's
-      choices, which the maintainer has not reviewed; the +x edge. The detail lists each.
+      spot, was not seen on the game; the trick planned from the dive recover's start
+      (4.57); the agent's choices about the trick, which the maintainer has not
+      reviewed; the +x edge. The detail lists each.
       *Done when:* the maintainer has kept or changed those choices; a published run has
       rows marked by the trick; and the trick has been run on the +x edge.
       [Detail](docs/roadmap/4.11-the-ending.md), "The C-up NUT spot trick".
@@ -1584,22 +1586,22 @@ goals are (status as stated by the maintainer, 2026-09-08):
       keeps the fall's vertical speed (VSC, the glossary), so the fall goes on, and its
       frame is one more on which the pyramid tilts toward Mario. The ending did not
       search for one, and a run got one by chance: 34 squish cancels in 26 runs. Built
-      the same day behind `moves.airNutSpot`, which is 0, off, unless a config names
-      it. The committed config does not. With it the fall's search keeps such a landing
-      and plays sticks aimed at the NUT spots in reach: every whole unit of the edge,
-      none preferred. At a weight of 1 a run of 100,000 shots has 173 to 517 squish
-      cancels through a landing, from 57 to 182 lineages, and about as many squish
-      cancels in all. About 24 lineages a run have a frame to spare only through a
-      landing. Of 609 such lineages, 21 lie beyond the database and every other squish
-      cancel of the same runs. A random draw has 1.5. A weight of 4 changes little. Two
-      cases of `bitfs-turn --test` replay a searched landing on the game.
-      *Left:* the maintainer's review, and the weight in the committed config;
-      `NUT_LAND`, offered only where it cannot work: taken out, or kept for its hover;
-      the fall's move on a hover frame or a landed one; a hover after a landing, on the
-      game; the +x edge and other tilts.
-      *Done when:* the maintainer has kept or changed what was built and set the weight;
-      a published run has squish cancels through a searched landing; and the setting has
-      been run on the +x edge.
+      the same day behind `moves.airNutSpot`, which is 0, off, in a config without the
+      line. The maintainer kept what was built, and the committed config has the weight
+      at 1 (2026-12-17). With it the fall's search keeps such a landing and plays sticks
+      aimed at the NUT spots in reach: every whole unit of the edge, none preferred. At
+      a weight of 1 a run of 100,000 shots has 173 to 517 squish cancels through a
+      landing, from 57 to 182 lineages, and about as many squish cancels in all. About
+      24 lineages a run have a frame to spare only through a landing. Of 609 such
+      lineages, 21 lie beyond the database and every other squish cancel of the same
+      runs. A random draw has 1.5. A weight of 4 changes little. Two cases of
+      `bitfs-turn --test` replay a searched landing on the game.
+      *Left:* the fall's move on a hover frame or a landed one; a hover after a landing,
+      on the game; the +x edge and other tilts. `NUT_LAND`, offered only where it cannot
+      land Mario on a NUT spot, is 4.60. The determinism check's run, which does not
+      search the landings, is 4.61.
+      *Done when:* a published run has squish cancels through a searched landing, and
+      the setting has been run on the +x edge.
       [Detail](docs/roadmap/4.56-nut-spot-landings.md).
 
 - [ ] **4.57 The C-up NUT spot trick planned from the dive recover's start.** The
@@ -1609,9 +1611,9 @@ goals are (status as stated by the maintainer, 2026-09-08):
       only once the dive recover has landed. The C-up move (`CUP_DECEL`) starts wherever
       the landing stop and the quickturn left Mario, and looks for a press whose slow
       walk ends on a NUT spot. A NUT spot is within its reach in under four calls of ten, and
-      a press ends on one in one call of 135 (4.11). Not built: it would rest on the
-      list of NUT strips that 4.56 built for the fall, which the maintainer has not
-      reviewed. 4.56's file has a design to start from, which is not decided.
+      a press ends on one in one call of 135 (4.11). Not built. It can rest on the list
+      of NUT strips that 4.56 built for the fall, which the maintainer kept
+      (2026-12-17). 4.56's file has a design to start from, which is not decided.
       *Done when:* the maintainer has agreed a design; the share of C-up presses that
       end on a NUT spot is measured before and after; and the trick's squish cancels are
       judged by the test for new areas (4.53).
@@ -1641,6 +1643,41 @@ goals are (status as stated by the maintainer, 2026-09-08):
       way (AGENTS.md, "Documentation must match the repository").
       *Done when:* `check` does not read its input, and a case of
       `.claude/hooks/doc-review-test.py` calls it with an input that stays open.
+
+- [ ] **4.60 `NUT_LAND`: what the move is for now, to be discussed.** The maintainer
+      wants to understand the move further before deciding whether it stays
+      (2026-12-17). `NUT_LAND` is a one-frame move of the fall (`moves.nutLand`, 1). In
+      the air beside the squish edge it plays the gentlest of seven sticks that makes
+      the pyramid Mario's platform for the frame: a hover, or a touch down on a NUT
+      spot. The stage offers it only on a frame on which the pyramid is not his
+      platform. A landing from such a frame is never on a NUT spot (the glossary), so
+      the touch never comes: none of the 2 million landings the move played in six runs
+      was on one. What is left is the hover, in 11.7% of its calls. The other calls
+      fail, and a failed move ends its pellet. The fall's search (`FALL_TO_CATCH`)
+      finds hovers too, and since 4.56 the landings on a NUT spot.
+      *To discuss:* three ways. Keep the move for its hover. Take it out. Or offer it on
+      a hover frame, the one kind of frame in the air that a landing on a NUT spot can
+      follow, where no move offered today aims at one. Not measured: what a run loses
+      without the move.
+      *Done when:* the maintainer has decided, and the move is changed or the detail
+      says why it stays.
+      [Detail](docs/roadmap/4.56-nut-spot-landings.md), "`NUT_LAND`: what is to be
+      discussed".
+
+- [ ] **4.61 The determinism check does not run the committed ending's two newest
+      moves.** Found 2026-12-17. The check's config, `determinism-check.json`, names
+      neither `moves.snake` nor `moves.airNutSpot`. Both are 0 in a config without the
+      line, and the committed config has both at 1. So the run that the two machines
+      compare has no snake and searches no landing on a NUT spot. The check is there
+      because a published run is made again on a reader's machine for a row's movie
+      (README.md, "The official build"), and a run on the committed config plays both
+      moves. Known so far, for the landings: with `airNutSpot` at 1 the check's ending
+      wrote the same solutions file in ten runs on one machine, by builds of both
+      compilers (4.56's file, "The maintainer's review"). Two machines were not
+      compared.
+      *Done when:* the check's config names both moves at the committed weights and the
+      check passes on its two runners, or the maintainer has decided that the check's
+      run stays as it is.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

@@ -598,13 +598,15 @@ the same procedure by hand at the end of every change.
   every-corner case out). They took 26.5 minutes that day, beside a few short checks,
   and 25.4 minutes on the clang-cl build with nothing else running.
   Two of them were added that day: a searched landing on a NUT spot, and a landing
-  chained to the C-up NUT spot trick (ROADMAP 4.56). Earlier that day the 37 cases
-  before them passed, with the case of the C-up NUT spot trick in the place of the
-  C-up move's earlier case: 25.5 minutes, beside other checks and a second copy of the
-  cases. The 37 cases of 2026-12-14 took 47.0 minutes, beside three ending runs that
-  used every thread. That run was made while the config had `moves.snake` at 0. With
-  it at 1, as committed later that day, the five cases that read the config's ending
-  stage were run again, and pass. The 36 cases of
+  chained to the C-up NUT spot trick (ROADMAP 4.56). Those runs were made while the
+  config had no `moves.airNutSpot`. With it at 1, as committed on 2026-12-17, the five
+  cases that read the config's ending stage were run again on both builds, and pass.
+  Earlier on 2026-12-16 the 37 cases before them passed, with the case of the C-up NUT
+  spot trick in the place of the C-up move's earlier case: 25.5 minutes, beside other
+  checks and a second copy of the cases. The 37 cases of 2026-12-14 took 47.0 minutes,
+  beside three ending runs that used every thread. That run was made while the config
+  had `moves.snake` at 0. With it at 1, as committed later that day, the five cases
+  that read the config's ending stage were run again, and pass. The 36 cases of
   2026-12-09 took 26.4 minutes with nothing else running. On 2026-12-07 the cases took
   19.5 minutes before that
   day's moves for the first oscillation and 32.5 with them, the second measured
@@ -838,40 +840,41 @@ the same procedure by hand at the end of every change.
   spot that come on its own frames, which it took for a step off the edge until then.
   A call seldom has one: one call in four runs, where that was last counted. A landing
   on a NUT spot after the departure comes from the fall's search, with
-  `moves.airNutSpot` above 0 (the next entry). Without that setting, as in the
-  committed config, a run has one by chance alone, off a hover: 34 squish cancels in
-  26 runs, from six lineages (ROADMAP 4.56; 4.11, "The NUT spot moves, counted").
-- A run with the landing on a NUT spot searched (`moves.airNutSpot` above 0, which
-  the committed config does not set) finds about as many squish cancels as a run
-  without it, in about as much time: about 3% more by the search's own counters, too
-  little for pairs of runs to show. That is the expected result, not a setting that
-  does nothing. What it adds is a kind of fall: one that lands on a NUT spot and goes on
-  (the glossary, "NUT spot" and "VSC"). At a weight of 1 a run of 100,000 shots has
-  173 to 517 squish cancels through such a landing, from 57 to 182 lineages of its
-  1,150 to 1,710 (ten runs). They are the rows with `nutLandings` above 0, in an
-  ending's solutions and in the database. Most land after two hovers, and are
-  squished seven frames after the departure. None has two such landings. About 24
-  lineages a run have a squish cancel with a frame to spare only through such a
-  landing. Of the 609 such lineages of seven of the runs, 21 lay beyond the database
-  and beyond every other squish cancel of the same runs. A random draw of as many
-  other dive recover lineages had 1.5. So judge the setting by where its squish
-  cancels lie, not by a run's count. The weight itself changes little: it acts only
-  at a departure that has catches with a landing and without, which few have. Three
-  runs at 4 found about as many squish cancels, 294 to 486 of them through a landing
-  (ROADMAP 4.56).
-- A squish cancel whose fall lands on a NUT spot before the departure has
-  `nutLandings` at 0. That is the count's rule, not a fault: it counts landings from
-  the departure on. Such a fall is the C-up NUT spot trick's, with a landing chained
-  to it (the glossary). The trick starts the fall on the top, a hover and a landing
-  on a NUT spot follow, and Mario departs when the landing drops him. Those rows have
-  `leaveFirstPerson` true and `leaveAction` `ACT_FREEFALL_LAND`. Only a run with
-  `moves.airNutSpot` above 0 makes them, and few do: 2 of 7 runs at a weight of 1 had
-  4 and 2, each a lineage of its own, and 26 runs without the setting had none. At
-  the squish they have a tilt of 0.245 along the edge, where most of the trick's
-  squish cancels have 0.225. The trick's falls with two hovers have 0.245 as well.
-  Nearly all of them dive in the fall. None lies beyond what is known, and 37 of
-  their 40 cells are in no other row (ROADMAP 4.56, "The trick with a landing chained
-  to it").
+  `moves.airNutSpot` above 0 (the next entry), as the committed config has it since
+  2026-12-17. Without that setting a run has one by chance alone, off a hover: 34
+  squish cancels in 26 runs, from six lineages (ROADMAP 4.56; 4.11, "The NUT spot
+  moves, counted"). Whether `NUT_LAND` stays for its hover is to be discussed with the
+  maintainer, who wants to understand the move further first (ROADMAP 4.60).
+- A run with the landing on a NUT spot searched (`moves.airNutSpot` above 0; 1 in the
+  committed config since 2026-12-17, the maintainer's decision) finds about as many
+  squish cancels as a run without it, in about as much time: about 3% more by the
+  search's own counters, too little for pairs of runs to show. That is the expected
+  result, not a setting that does nothing. What it adds is a kind of fall: one that
+  lands on a NUT spot and goes on (the glossary, "NUT spot" and "VSC"). At a weight of 1
+  a run of 100,000 shots has 173 to 517 squish cancels through such a landing, from 57
+  to 182 lineages of its 1,150 to 1,710 (ten runs). They are the rows with `nutLandings`
+  above 0, in an ending's solutions and in the database. Most land after two hovers, and
+  are squished seven frames after the departure. None has two such landings. About 24
+  lineages a run have a squish cancel with a frame to spare only through such a landing.
+  Of the 609 such lineages of seven of the runs, 21 lay beyond the database and beyond
+  every other squish cancel of the same runs. A random draw of as many other dive
+  recover lineages had 1.5. So judge the setting by where its squish cancels lie, not by
+  a run's count. The weight itself changes little: it acts only at a departure that has
+  catches with a landing and without, which few have. Three runs at 4 found about as
+  many squish cancels, 294 to 486 of them through a landing (ROADMAP 4.56).
+- A squish cancel whose fall lands on a NUT spot before the departure has `nutLandings`
+  at 0. That is the count's rule, not a fault: it counts landings from the departure on,
+  and stays so (the maintainer, 2026-12-17). Such a fall is the C-up NUT spot trick's,
+  with a landing chained to it (the glossary). The trick starts the fall on the top, a
+  hover and a landing on a NUT spot follow, and Mario departs when the landing drops
+  him. Those rows have `leaveFirstPerson` true and `leaveAction` `ACT_FREEFALL_LAND`.
+  Only a run with `moves.airNutSpot` above 0 makes them, and few do: 2 of 7 runs at a
+  weight of 1 had 4 and 2, each a lineage of its own, and 26 runs without the setting
+  had none. At the squish they have a tilt of 0.245 along the edge, where most of the
+  trick's squish cancels have 0.225. The trick's falls with two hovers have 0.245 as
+  well. Nearly all of them dive in the fall. None lies beyond what is known, and 37 of
+  their 40 cells are in no other row (ROADMAP 4.56, "The trick with a landing chained to
+  it").
 - A dive recover cannot land straight on a NUT spot, and a Mario who is dropped from
   its landing stop does not fall any sooner. That is VSC (the glossary; the
   maintainer, 2026-12-16). The rollout lands while Mario still moves upward, in 98
@@ -988,7 +991,8 @@ the same procedure by hand at the end of every change.
   touches a wall under the search's own push, and not on Mario's own frames, among
   the ten its search finds first. With `moves.snake` at 1 all ten had touched the wall
   on Mario's own frames, so that case makes its searches without the snake move
-  (2026-12-14). After a change to the committed ending's settings, run
+  (2026-12-14). With `moves.airNutSpot` put at 1 (2026-12-17) the three pass as they
+  are. After a change to the committed ending's settings, run
   `bitfs-turn --test -tc="export-*"`: five cases, two minutes (ROADMAP 4.54).
 - A first oscillation that finds nothing ("no solutions at target oscillation 1") has
   most likely run out of frames. The axis of the normal that the leg runs against steps
@@ -1470,9 +1474,9 @@ the same procedure by hand at the end of every change.
   update before as well, and the spot is there only through that carry. Such a landing
   keeps the fall's vertical speed (VSC, below), so the fall goes on. The fall's search
   keeps such a landing, and plays sticks aimed at one, where the config's
-  `moves.airNutSpot` is above 0 (2026-12-16). In a config without the line, as the
-  committed one is, the weight is 0, and the ending then gets such a landing by chance
-  only (ROADMAP 4.56).
+  `moves.airNutSpot` is above 0 (2026-12-16). It is 1 in the committed config (the
+  maintainer, 2026-12-17). In a config without the line the weight is 0, and the
+  ending then gets such a landing by chance only (ROADMAP 4.56).
 - **C-up NUT spot trick**: a leave of the ending (the maintainer, 2026-12-16). Its point
   is to start Mario's fall without departing the platform, so that his falling speed
   builds while the pyramid still tilts toward him (the maintainer). Hover frames and
