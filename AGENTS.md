@@ -552,7 +552,10 @@ lives in the OS temp directory under `tasfw-doc-review/`, never in the repo. The
 hook needs `git` and `python` (or `python3`) on PATH and runs under bash (Git Bash on
 Windows); `TASFW_DOC_REVIEW=0` disables it and `python .claude/hooks/doc-review.py check`
 prints what a review would see. Run by the agent, `check` compares with its own session's
-fingerprint, which it finds through `CLAUDE_CODE_SESSION_ID`. Agents without hooks follow
+fingerprint, which it finds through `CLAUDE_CODE_SESSION_ID`. Give it an empty input,
+`python .claude/hooks/doc-review.py check < /dev/null`: the hook reads its input whenever
+that is not a terminal, and from a shell that leaves the input open `check` waits without
+end (ROADMAP 4.59). Agents without hooks follow
 the same procedure by hand at the end of every change.
 
 ## Known problems you will run into

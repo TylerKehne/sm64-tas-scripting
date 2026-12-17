@@ -1631,6 +1631,17 @@ goals are (status as stated by the maintainer, 2026-09-08):
       they stay.
       [Detail](docs/roadmap/4.56-nut-spot-landings.md), "The search's two tables".
 
+- [ ] **4.59 The review hook's `check` waits on an open input.** Found 2026-12-16.
+      `python .claude/hooks/doc-review.py check` reads its input whenever that is not a
+      terminal. The hook's other modes need that: Claude Code sends them their event
+      there. `check` needs none: it takes its mode from its argument and its session
+      from `CLAUDE_CODE_SESSION_ID`. Run from a shell that leaves the input open, it
+      waits without end, which an agent's shell did in one call of two. With an empty
+      input, `< /dev/null`, it answers at once, and the hook's own test calls it that
+      way (AGENTS.md, "Documentation must match the repository").
+      *Done when:* `check` does not read its input, and a case of
+      `.claude/hooks/doc-review-test.py` calls it with an input that stays open.
+
 ## Phase 5: toward a game- and console-agnostic framework
 
 Not scheduled. Listed so decisions in earlier phases do not paint us into a corner.
