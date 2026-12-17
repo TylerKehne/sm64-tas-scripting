@@ -1590,7 +1590,7 @@ goals are (status as stated by the maintainer, 2026-09-08):
       line. The maintainer kept what was built, and the committed config has the weight
       at 1 (2026-12-17). With it the fall's search keeps such a landing and plays sticks
       aimed at the NUT spots in reach: every whole unit of the edge, none preferred. At
-      a weight of 1 a run of 100,000 shots has 173 to 517 squish cancels through a
+      a weight of 1 a run of 100,000 shots has 142 to 517 squish cancels through a
       landing, from 57 to 182 lineages, and about as many squish cancels in all. About
       24 lineages a run have a frame to spare only through a landing. Of 609 such
       lineages, 21 lie beyond the database and every other squish cancel of the same

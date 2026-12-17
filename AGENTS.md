@@ -851,17 +851,18 @@ the same procedure by hand at the end of every change.
   search's own counters, too little for pairs of runs to show. That is the expected
   result, not a setting that does nothing. What it adds is a kind of fall: one that
   lands on a NUT spot and goes on (the glossary, "NUT spot" and "VSC"). At a weight of 1
-  a run of 100,000 shots has 173 to 517 squish cancels through such a landing, from 57
-  to 182 lineages of its 1,150 to 1,710 (ten runs). They are the rows with `nutLandings`
-  above 0, in an ending's solutions and in the database. Most land after two hovers, and
-  are squished seven frames after the departure. None has two such landings. About 24
-  lineages a run have a squish cancel with a frame to spare only through such a landing.
-  Of the 609 such lineages of seven of the runs, 21 lay beyond the database and beyond
-  every other squish cancel of the same runs. A random draw of as many other dive
-  recover lineages had 1.5. So judge the setting by where its squish cancels lie, not by
-  a run's count. The weight itself changes little: it acts only at a departure that has
-  catches with a landing and without, which few have. Three runs at 4 found about as
-  many squish cancels, 294 to 486 of them through a landing (ROADMAP 4.56).
+  a run of 100,000 shots has 142 to 517 squish cancels through such a landing, from 57
+  to 182 lineages of its 1,150 to 1,710 (eleven runs). They are the rows with
+  `nutLandings` above 0, in an ending's solutions and in the database. Most land after
+  two hovers, and are squished seven frames after the departure. None has two such
+  landings. About 24 lineages a run have a squish cancel with a frame to spare only
+  through such a landing. Of the 609 such lineages of seven of the runs, 21 lay beyond
+  the database and beyond every other squish cancel of the same runs. A random draw of
+  as many other dive recover lineages had 1.5. So judge the setting by where its squish
+  cancels lie, not by a run's count. The weight itself changes little: it acts only at a
+  departure that has catches with a landing and without, which few have. Three runs at 4
+  found about as many squish cancels, 294 to 486 of them through a landing (ROADMAP
+  4.56).
 - A squish cancel whose fall lands on a NUT spot before the departure has `nutLandings`
   at 0. That is the count's rule, not a fault: it counts landings from the departure on,
   and stays so (the maintainer, 2026-12-17). Such a fall is the C-up NUT spot trick's,
