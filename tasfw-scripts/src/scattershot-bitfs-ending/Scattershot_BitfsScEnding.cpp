@@ -667,10 +667,15 @@ bool Scattershot_BitfsScEnding::ValidateState()
     // after the departure, and none was ever caught (ROADMAP 4.11). A hover, a frame in the
     // air with the pyramid his platform, is not a landing and is kept. A landing is kept on
     // its first frame only, and only where a neutral frame from it, played and reverted,
-    // drops him with no step of his own (OnNutSpot).
+    // drops him with no step of his own (OnNutSpot). Its first frame is one he came to from
+    // the air, or from another landing whose NUT spot dropped him on this frame, a chain:
+    // such a frame takes a fall's 4 off his vertical speed, where a Mario who stays landed
+    // has it set to 0.
     if (state.departed && state.onPlatform && !(marioState->action & ACT_FLAG_AIR))
     {
-        if (!(GetMetrics(GetCurrentFrame() - 1).marioAction & ACT_FLAG_AIR))
+        const auto last = GetMetrics(GetCurrentFrame() - 1);
+        const bool chained = marioState->vel[1] < 0.0f && marioState->vel[1] < last.ySpd;
+        if (!(last.marioAction & ACT_FLAG_AIR) && !chained)
             return false;
         if (!OnNutSpot())
             return false;
@@ -1188,7 +1193,7 @@ bool Scattershot_BitfsScEnding::FallInTime(const MarioState* marioState, const O
     const int steps = frames + 1;
 
     // The hover frames still to come: MaxHoverFrames less those this fall has had. After a
-    // landing on a NUT spot the fall began again, and the count with it.
+    // landing on a NUT spot the count begins again: the fall goes on from the top's height.
     const int hovers = state.nutLandings > 0 ? MaxHoverFrames : std::max(0, MaxHoverFrames - state.strainBackFrames);
     const auto face = BitfsScEndingMetrics::Face::Of(pyramid);
     return BitfsScEndingMetrics::SideSteepAfter(face, _args.squishEdgeX, _args.squishEdgeZ, steps, std::min(hovers, steps))
@@ -3327,19 +3332,38 @@ bool Scattershot_BitfsScEnding::NutStop()
     // tried, about a fifth of a unit apart. The first stop that falls is kept, and its fall's
     // first frame is StrainBack's stick: a NUT spot is only worth taking with the strain on
     // that frame (the maintainer, 2026-10-17). False, nothing written, when no stop falls.
+    //
+    // Two drops come sooner than that, and until 2026-12-16 the move threw both away: it
+    // took every try that ended a frame in the air for a walk off the edge. A drop is told
+    // by Mario's vertical speed, not by the air (the maintainer's proof for the C-up NUT
+    // spot trick, that day): the frame took a fall's 4 off it, where a step on the ground
+    // leaves it as it is or sets it to 0.
+    // - He stands on a NUT spot as the move begins: the first try's frame drops him,
+    //   whatever its stick. The search ends there, and that frame takes StrainBack's stick.
+    // - The slowdown's last frame begins on a NUT spot: the game stops him and drops him on
+    //   that same frame, before he stands at all. That frame took no stick, so its fall has
+    //   no strain, and the move ends there with the fall begun.
+    // Both are rare. In three runs 84 tries ended in one, 78 of them on the first frame,
+    // where one call's tries are all counted. In four later runs one call did.
     const int16_t yaw = int16_t(SquishEdgeYaw() + int(GetTempRng() % 21846) - 10923); // within 60 degrees of straight off
     float stays = 0.0f;  // the largest magnitude whose stop stayed on the platform
     float leaves = 8.0f; // the smallest whose walk stepped off
+    bool stands = false; // he stands on a NUT spot as the move begins
     struct Stop
     {
-        float outside = 0; // past the edge at the stop, by the face
+        float outside = 0;    // past the edge at the stop, by the face
+        bool dropped = false; // the slowdown's last frame dropped him from a NUT spot: the fall has begun
+    };
+    auto dropped = [&](float ySpeed) //the frame just played dropped him from a NUT spot: `ySpeed` is his vertical speed before it
+    {
+        return marioState->vel[1] < 0.0f && marioState->vel[1] < ySpeed && !MarioDeath::IsDying(*marioState);
     };
     auto stop = ModifyCompareAdhoc<Stop, std::tuple<float>>(
         [&](auto iteration, auto& params) //paramsGenerator
         {
             static constexpr int Bisections = 6;
             static constexpr int Probes = 5;
-            if (iteration >= Bisections + Probes)
+            if (stands || iteration >= Bisections + Probes)
                 return false;
             const float magnitude = iteration < Bisections ? 0.5f * (stays + leaves)
                 : stays - float(iteration - Bisections + 1) * 0.2f / std::ceil(std::max(stays, 1.0f));
@@ -3351,7 +3375,13 @@ bool Scattershot_BitfsScEnding::NutStop()
         [&](auto status, float magnitude) //script
         {
             auto stick = Inputs::GetClosestInputByYawHau(yaw, magnitude, camera->yaw);
+            float ySpeed = marioState->vel[1];
             AdvanceFrameWrite(Inputs(0, stick.first, stick.second));
+            if (dropped(ySpeed))
+            {
+                stands = true;
+                return false;
+            }
             for (int frame = 0; frame < 10 && marioState->action != ACT_IDLE; frame++)
             {
                 if ((marioState->action & ACT_FLAG_AIR) || marioState->marioObj->platform != pyramid || MarioDeath::IsDying(*marioState))
@@ -3359,7 +3389,13 @@ bool Scattershot_BitfsScEnding::NutStop()
                     leaves = std::min(leaves, magnitude);
                     return false;
                 }
+                ySpeed = marioState->vel[1];
                 AdvanceFrameWrite(Inputs(0, 0, 0));
+                if (dropped(ySpeed))
+                {
+                    status->dropped = true;
+                    return true;
+                }
             }
             if (marioState->action != ACT_IDLE || marioState->marioObj->platform != pyramid)
                 return false;
@@ -3375,9 +3411,11 @@ bool Scattershot_BitfsScEnding::NutStop()
         [&](auto incumbent, auto) { return incumbent; }, //comparator
         [&](auto) { return true; } //terminator: the first stop that falls
     );
+    if (stands)
+        return StrainBack();
     if (!stop.executed)
         return false;
-    return StrainBack();
+    return stop.dropped || StrainBack();
 }
 
 bool Scattershot_BitfsScEnding::NutLand()
@@ -3452,14 +3490,19 @@ bool Scattershot_BitfsScEnding::OnNutSpot()
     // A neutral frame, played and reverted. The game reads Mario's floor before his action.
     // Where the frame's displacement has left him off the platform, a ground action is
     // cancelled to freefall at once and the fall's own step runs on that same frame, so the
-    // frame ends with gravity on him: a vertical speed below zero. A step off the edge by
-    // his own speed also ends the frame in freefall, but the ground step was the frame's
-    // step and the fall's first is the next frame's, so the vertical speed is still zero
-    // (the maintainer's fourth example at its leave, frame 4443).
+    // frame ends with gravity on him: a vertical speed below zero, and a fall's 4 under
+    // the speed he had, which a landing keeps (the glossary, "VSC"). A step off the edge
+    // by his own speed also ends the frame in freefall, but the ground step was the
+    // frame's step and set that speed to 0, and the fall's first step is the next frame's
+    // (the maintainer's fourth example at its leave, frame 4443). Where the fall's step
+    // left him is not asked. It may land him on the top again, and the spot dropped him
+    // all the same (the maintainer, 2026-12-16, of the C-up NUT spot trick: the speed is
+    // the proof, not the air). Until that day the frame had to end in the air.
+    const float ySpeed = marioState->vel[1];
     return ExecuteAdhoc([&]()
         {
             AdvanceFrameWrite(Inputs(0, 0, 0));
-            return (marioState->action & ACT_FLAG_AIR) != 0 && marioState->vel[1] < 0.0f && !MarioDeath::IsDying(*marioState);
+            return marioState->vel[1] < 0.0f && marioState->vel[1] < ySpeed && !MarioDeath::IsDying(*marioState);
         }).executed;
 }
 
@@ -3501,6 +3544,13 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     // well, on every frame of a fall, the first and the last alike, so a dive's frame and
     // the sticks before and after it are found together.
     //
+    // The landing on a NUT spot is searched with it too (ROADMAP 4.56, 2026-12-16), where
+    // its weight asks for it. A fall that lands back on the top is over, but for a landing
+    // on a NUT spot: the next frame drops Mario with his falling speed kept, and the fall
+    // goes on. The landing's frame is one more on which the pyramid tilts toward him. Until
+    // that day such a landing came about by chance alone, 27 squish cancels in twelve runs,
+    // since the search dropped every landing.
+    //
     // The falls from this frame that end in a catch (BitfsScEndingMetrics::SearchFall has
     // what the search is given). Its sticks are neutral and FallYaws directions from his
     // facing at each of FallMagnitudes, as the game reads them, turned together by an angle
@@ -3519,6 +3569,10 @@ bool Scattershot_BitfsScEnding::FallToCatch()
         return false;
 
     // One of the catches is played, drawn with no place preferred. First whether the fall
+    // lands on a NUT spot, where it has catches of both kinds: a landing as often as that
+    // landing's weight says, one fall in two at a weight of 1. Then, of the falls with a
+    // landing, the frames they land on: every set of frames that has a catch is as likely
+    // as any other. Then whether the fall
     // dives, where it has catches of both kinds: a dive as often as the dive's weight says,
     // one fall in two at a weight of 1. Then the frame the dive begins on: every frame that
     // has a catch is as likely as any other, the last as likely as the first (the maintainer,
@@ -3532,11 +3586,12 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     const std::vector<Fall::Catch>* catches = &fall->catches;
     // The catches less those the game has refused: a copy, made at the first refusal.
     std::vector<Fall::Catch> left;
-    // What a catch is drawn by, level by level: the dive's frame, the place, the speed.
-    enum Level { DIVE_FRAME, PLACE, SPEED, LEVELS };
+    // What a catch is drawn by, level by level: the frames it lands on a NUT spot on, the
+    // dive's frame, the place, the speed.
+    enum Level { LANDINGS, DIVE_FRAME, PLACE, SPEED, LEVELS };
     auto part = [](const Fall::Catch& found, int level)
     {
-        return level == DIVE_FRAME ? found.diveFrame : level == PLACE ? found.place : found.speed;
+        return level == LANDINGS ? int(found.landings) : level == DIVE_FRAME ? found.diveFrame : level == PLACE ? found.place : found.speed;
     };
     // Of the catches from first to last, one of the runs that are equal at a level: each run
     // as likely as another.
@@ -3566,9 +3621,11 @@ bool Scattershot_BitfsScEnding::FallToCatch()
     // neutral frame played and reverted. The search's squish is the game's own test on the
     // model's pyramid, and the game agreed on every catch of the runs measured (ROADMAP
     // 4.27). Should it refuse one, that one is dropped and the next is drawn at the same
-    // place while that place has one, of the falls that dive on the same frame, so that a
-    // place with few catches, as the ends of the stretch are, is not passed over for it.
+    // place while that place has one, of the falls that land on the same frames and dive
+    // on the same frame, so that a place with few catches, as the ends of the stretch are,
+    // is not passed over for it.
     bool refused = false;
+    uint32_t refusedLandings = 0;
     int refusedDive = 0;
     int refusedPlace = 0;
     for (int attempt = 0; attempt < FallAttempts && !catches->empty(); attempt++)
@@ -3577,7 +3634,10 @@ bool Scattershot_BitfsScEnding::FallToCatch()
         size_t last = catches->size();
         if (refused)
         {
-            auto there = [&](size_t i) { return (*catches)[i].diveFrame == refusedDive && (*catches)[i].place == refusedPlace; };
+            auto there = [&](size_t i)
+            {
+                return (*catches)[i].landings == refusedLandings && (*catches)[i].diveFrame == refusedDive && (*catches)[i].place == refusedPlace;
+            };
             while (first < last && !there(first))
                 first++;
             size_t end = first;
@@ -3593,12 +3653,28 @@ bool Scattershot_BitfsScEnding::FallToCatch()
         }
         if (!refused)
         {
-            // The falls that do not dive come first in the order. Where both kinds have a
-            // catch, the dive's weight says how often the dive is drawn.
-            size_t dives = 0;
+            // The falls that do not land on a NUT spot come first in the order. Where both
+            // kinds have a catch, that landing's weight says how often a fall with one is
+            // drawn. Then the frames it lands on, each set of them as likely as another.
+            size_t lands = 0;
+            while (lands < last && (*catches)[lands].landings == 0)
+                lands++;
+            if (lands > 0 && lands < last)
+            {
+                const double share = _args.weightAirNutSpot / (1.0 + _args.weightAirNutSpot);
+                if (double(GetTempRng() % 1000000) < share * 1000000.0)
+                    first = lands;
+                else
+                    last = lands;
+            }
+            if ((*catches)[first].landings != 0)
+                drawRun(first, last, LANDINGS);
+            // The falls that do not dive come first among those left. Where both kinds have
+            // a catch, the dive's weight says how often the dive is drawn.
+            size_t dives = first;
             while (dives < last && (*catches)[dives].diveFrame == 0)
                 dives++;
-            if (dives > 0 && dives < last)
+            if (dives > first && dives < last)
             {
                 const double share = _args.weightAirDive / (1.0 + _args.weightAirDive);
                 if (double(GetTempRng() % 1000000) < share * 1000000.0)
@@ -3617,10 +3693,30 @@ bool Scattershot_BitfsScEnding::FallToCatch()
                 for (int frame = 0; frame < found.frames; frame++)
                 {
                     // B on the dive's frame and on no other: a dive reads no button.
-                    const std::pair<int8_t, int8_t>& input = fall->inputs[found.sticks[size_t(frame)]];
+                    const std::pair<int8_t, int8_t>& input = fall->inputs[fall->paths[found.path][size_t(frame)]];
                     const uint16_t buttons = frame + 1 == found.diveFrame ? Buttons::B : 0;
+                    const float ySpeed = marioState->vel[1];
                     AdvanceFrameWrite(Inputs(buttons, input.first, input.second));
-                    if (!(marioState->action & ACT_FLAG_AIR) || MarioDeath::IsDying(*marioState))
+                    if (MarioDeath::IsDying(*marioState))
+                        return false;
+                    // The frame after a landing on a NUT spot: the fall went on, so a fall's
+                    // step took its 4 off the vertical speed he landed with (the glossary,
+                    // "VSC"). That holds where the frame lands him on a NUT spot again, a
+                    // chain, as where it ends in the air. A Mario who stays landed has that
+                    // speed set to 0. So has one whom the landing's own speed steps off the
+                    // edge, though his frame ends in the air as well: no NUT spot, and no
+                    // fall of this search's.
+                    if (frame > 0 && ((found.landings >> (frame - 1)) & 1) != 0 && !(marioState->vel[1] < ySpeed))
+                        return false;
+                    // A frame the search has landing on a NUT spot: he is on the top, in the
+                    // fall's landing, and the next frame is to drop him.
+                    if ((found.landings >> frame) & 1)
+                    {
+                        if (marioState->action != ACT_FREEFALL_LAND || marioState->marioObj->platform != pyramid)
+                            return false;
+                        continue;
+                    }
+                    if (!(marioState->action & ACT_FLAG_AIR))
                         return false;
                 }
                 // The catch's Mario is one the bully knocks back, as the search asked of it.
@@ -3635,6 +3731,7 @@ bool Scattershot_BitfsScEnding::FallToCatch()
         if (caught)
             return true;
         refused = true;
+        refusedLandings = found.landings;
         refusedDive = found.diveFrame;
         refusedPlace = found.place;
         if (catches != &left)

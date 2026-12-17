@@ -120,6 +120,7 @@ public:
     double weightWait = 1;       // a neutral frame standing: the displacement alone (a NUT spot)
     double weightStrainBack = 1; // in the air after the departure, the stick back over the platform
     double weightAirDive = 1;    // in the air after the departure, falling: B, a dive that adds 15 to the forward speed along the facing (the maintainer's third example leaves at 8 and dives in the air to 22, 2026-10-21). The weight of the one-frame move, and of the dive in the fall's search: where a fall has catches with a dive and without, the dive is drawn weight / (1 + weight) of the time, and at 0 the search plays no dive
+    double weightAirNutSpot = 0; // the landing on a NUT spot in the fall (ROADMAP 4.56; the glossary, "NUT spot" and "VSC"): the fall's search keeps a fall that lands on a NUT spot and goes on from it. The next frame drops Mario with his falling speed kept, and the landing's frame is one more on which the pyramid tilts toward him. Where a fall has catches with such a landing and without, one with it is drawn weight / (1 + weight) of the time. Off unless a config asks for it: at 0 the search keeps no landing, as it did until 2026-12-16
     double weightNutStop = 1;    // from a stop at the squish edge: a stop searched onto a NUT spot, where the next frame's carry takes him off with no step of his own, and the strain on the fall's first frame
     double weightNutLand = 1;    // in the air beside the squish edge: a frame over the platform within the band, or a touch down on a NUT spot, for the tilt those frames give
     double weightPunchCancel = 1; // from a landing stop or idle: the standing punch's first frame, then a stick at the facing, a walk that keeps the punch's 10 and runs off the edge (the maintainer, 2026-10-21)
@@ -528,6 +529,12 @@ public:
             // this pyramid (update_mario_geometry_inputs): a side face over him within
             // SquishSpace of his floor.
             bool Squishes(float x, float y, float z) const;
+            // Whether this position is a NUT spot (the glossary): Mario is this pyramid's
+            // platform here, and its next tilt, toward him, with the carry that goes with
+            // it, leaves him with no floor within 100 under him as his update begins
+            // (update_mario_geometry_inputs, INPUT_OFF_FLOOR). An action that cancels to a
+            // fall then falls on that frame with no step of his own.
+            bool NutSpot(float x, float y, float z) const;
             static constexpr float NoCeiling = 20000.0f; // the game's CELL_HEIGHT_LIMIT
 
             float homeX = 0, homeY = 0, homeZ = 0;
@@ -688,6 +695,61 @@ public:
     // sweep comes over him. And at DiveAttackSpeed or more the bully does not knock him
     // back, so a catch at that speed is no squish cancel and is not kept.
     //
+    // The landing on a NUT spot (ROADMAP 4.56, 2026-12-16). A fall that lands back on the
+    // top is over, with one exception: a landing on a NUT spot. The next frame's tilt
+    // carries Mario off the top, the landing is cancelled to a fall before any step of
+    // his, and the fall's own step runs on that frame from where the carry left him. The
+    // game keeps his vertical speed through the landing (the glossary, "VSC"), so the fall
+    // goes on at the speed it had, and the landing's frame is one more on which the
+    // pyramid tilts toward him and not toward flat. A search that is asked to keeps such
+    // a landing and plays every stick from it, a dive among them, as it plays a hover.
+    // The pyramid carries him only where he was its platform at the tilt before as well,
+    // so only a landing from a frame on the platform is looked at: from a hover, from
+    // another such landing, or from the first frame of the C-up NUT spot trick's fall. A
+    // landing anywhere else is the fall's end, as before. The hover frames a fall may have
+    // are counted anew from such a landing (MaxHoverFrames has the same rule).
+    //
+    // The sticks aimed at a NUT spot. A NUT spot is a strip along the top's edge, a few
+    // thousandths of a unit to a unit wide, and the sticks the search is given move Mario
+    // by 5 or 10 units a frame: they land him on one only by chance. So where the search
+    // keeps such landings it also works out sticks of its own, for every state of a fall
+    // that the pyramid is the platform of (AimAtNutSpots). The places it aims at are the
+    // whole units of the squish edge, every one a stick can take him to on that frame, so
+    // that one fall can land at any of them: precision across the edge, variety along it.
+    // In each unit it looks at the strip on four lines across the edge (StripsAt). For
+    // each of the frame's four quarter steps it takes the part of a line's strip that a
+    // stick can end that quarter step in, and solves for the stick that ends it in the
+    // middle of that part. It then reads the controller's sticks around that one as the
+    // game reads them, and plays those that are to land deepest inside a strip in the
+    // model, as the search plays any stick. A stick is kept only where its frame lands
+    // him on a NUT spot, so the aim has to be close and no more. One landing is kept for
+    // a unit and a quarter step.
+    //
+    // A landing that follows another this way is a chain: his falling speed grows by 4 on
+    // every frame of it, and he stays at the top's height. The frame after a landing on a
+    // NUT spot begins with him carried off the top, beside it and under its height. The
+    // game takes a floor up to 78 above him for his floor, so from there he lands again
+    // on the first quarter step that ends over the top. For the first quarter step that
+    // is the whole strip. For a later one it is only the strip's outermost part: the
+    // quarter step before has to end beside the top still.
+    //
+    // A strip is not the same along a whole unit of the edge, which is why it is looked at
+    // on four lines. The pyramid's next tilt is toward where Mario lands, and its normal's
+    // y follows that place exactly. So the tilt, and with it how far it carries him,
+    // changes with every landing: the strip's inner end was measured to move by 0.004 to
+    // 0.2 for a unit along the edge. And the game's floor test after the carry is on whole
+    // numbers. The carry moves him along the edge as well, 1 to 3 units, so the landings
+    // of one unit are carried into two whole units, or into three, and the top's edge can
+    // lie a unit further in or out in one of them than in the next: in that part of the
+    // unit the strip can be a unit wider, or be there where the rest of the unit has
+    // none. So the unit is split where the carry takes him onto a whole number, and the
+    // lines are shared out among its parts. His height on the top is the game's too: one
+    // height for each whole unit.
+    //
+    // The narrowest strips are the commonest. Where the carry across the edge is a hair
+    // over a whole number, 3.004 say, the strip is that hair wide, 0.004, and it is there
+    // along the whole edge.
+    //
     // A search is set anew by every Start and keeps nothing of the one before. The catches
     // depend on what Start and Search are given and on nothing else.
     class FallSearch
@@ -711,7 +773,7 @@ public:
         {
             int frames = 0;
             int parent = -1;   // the state before its last frame, and that frame's stick: for Sticks
-            uint8_t stick = 0;
+            uint16_t stick = 0;
             float x = 0, y = 0, z = 0;
             float speed = 0;
             bool stopped = false;
@@ -723,16 +785,37 @@ public:
         // may still have. `diveFrom`: the first frame of the fall, counted from 1, on which
         // the search may press B for the dive in the air; 0 for a search with no dive. The
         // game reads a press, so after a frame with B down it is the second. Only a fall
-        // dives (act_freefall), so from any other action the search has no dive. False when
+        // dives (act_freefall), so from any other action the search has no dive.
+        // `nutLandings`: the search keeps a landing on a NUT spot and goes on from it, and
+        // aims sticks of its own at one. Only a fall lands that way, so from any other
+        // action it keeps none. `cameraYaw` is the camera's yaw, which the controller's
+        // stick is read under: an aimed stick has to be one the controller has. False when
         // no catch can come of that state, which most states are refused by before any
         // stick is played.
-        bool Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom = 0);
+        bool Start(const AirStep::Mario& mario, const AirStep::Pyramid& pyramid, int outX, int outZ, const PushRange& pushes, int frames, int hoversLeft, int diveFrom = 0,
+            bool nutLandings = false, int16_t cameraYaw = 0);
         // Plays the sticks from the state set and collects the catches.
         void Search(const Stick* sticks, int stickCount);
         // The catches, in the order the search found them.
         const std::vector<Catch>& Catches() const { return _catches; }
-        // The sticks of a catch's fall, a frame each, as indices into the sticks searched.
-        void Sticks(const Catch& found, std::array<uint8_t, MaxFrames>& sticks) const;
+        // The sticks of a catch's fall, a frame each. An index under the count of sticks
+        // Search was given is one of those. A higher one is a stick the search aimed at a
+        // NUT spot: the first of them has that count as its index (AimedSticks).
+        using Path = std::array<uint16_t, MaxFrames>;
+        void Sticks(const Catch& found, Path& sticks) const;
+        // A stick the search aimed at a NUT spot: as the game reads it, and the
+        // controller's stick that is read so.
+        struct Aimed
+        {
+            Stick stick;
+            int8_t x = 0, y = 0;
+        };
+        // The aimed sticks of the states the search kept, in the order it kept them.
+        const std::vector<Aimed>& AimedSticks() const { return _aimed; }
+        // The frames of a catch's fall that end in a landing on a NUT spot, a bit for each,
+        // the bit of the fall's first frame the lowest. The frame after such a frame is
+        // the one that drops him. 0 for a fall with no such landing.
+        uint32_t Landings(const Catch& found) const;
         // The states played on, for the cost, and whether a frame had more states than are
         // kept, so that some were left out.
         size_t StatesPlayed() const { return _played; }
@@ -748,6 +831,31 @@ public:
         // work, far over what a fall has.
         static constexpr size_t MaxStates = 60000;
         static constexpr size_t MaxPyramids = 512;
+        // The aimed sticks. How many whole units of the edge either side of Mario's own a
+        // frame's strips are looked at: over what any fall's speed and stick move him in a
+        // frame. How many lines across the edge a unit's strips are looked at on. For how
+        // many units a pyramid keeps what was found, half of them either side of the first
+        // it was asked about. The most sticks one state can have. The most in a search: an aimed
+        // stick's index is the stick's own type. How deep inside the edge a strip is
+        // looked for, and the narrowest that is aimed at: a strip narrower than that is a
+        // handful of the positions a float has there. How far short of a strip's inner end
+        // a stick may be predicted to land and still be played: that end moves between two
+        // lines. How far inside a line's part of the unit a stick is aimed at the least,
+        // and the thinnest part a unit is split into. And how many of the controller's
+        // sticks either side of the solved one are tried, on each of its axes, and how
+        // many of them are played.
+        static constexpr int AimSpan = 31;
+        static constexpr int AimLines = 4;
+        static constexpr int AimUnits = 128;
+        static constexpr int MaxAims = 64;
+        static constexpr size_t MaxAimed = 60000;
+        static constexpr float AimDeepest = 2.0f;
+        static constexpr float AimNarrowest = 0.0005f;
+        static constexpr float AimSlack = 0.03f;
+        static constexpr float AimInset = 0.02f;
+        static constexpr float AimThinnest = 0.004f;
+        static constexpr int AimReach = 3;
+        static constexpr int AimPlays = 3;
         static constexpr int Faces = MaxFrames + 2;
         static constexpr int MaxHovers = 3;
         // The air's controls (update_air_without_turn): a full stick across Mario's facing
@@ -768,11 +876,37 @@ public:
             float x, y, z, vy, speed;
             int32_t parent;
             uint16_t pyramid;
-            uint8_t stick;
+            uint16_t stick;    // the stick that led here: one of those Search was given, or an aimed one (Path)
             uint8_t hoversLeft;
-            bool onPlatform;   // in the air with the pyramid his platform: a hover
-            bool stopped;      // a side face stopped him and his speed is still the 0 it left him
             uint8_t diveFrame; // the frame of the fall on which he dived, counted from 1; 0 while he has not
+            bool onPlatform;   // the pyramid his platform: in the air, a hover; or landed on a NUT spot
+            bool stopped : 1;  // a side face stopped him and his speed is still the 0 it left him
+            bool landed : 1;   // landed on a NUT spot: the next frame's tilt carries him off the top, and that frame is a fall's from there
+        };
+        // A stick aimed at a NUT spot from one state, and Mario as its frame leaves him:
+        // landed on one.
+        struct Aim
+        {
+            Aimed stick;
+            AirStep::Mario landed;
+        };
+        // The NUT spots of one pyramid on one line across the squish edge: from `low` to
+        // `high` across it, both ends NUT spots, and the top's height there at the most.
+        // The line has none where `high` is not above `low`. The line stands for a part of
+        // its unit, `from` to `to` along the edge as shares of the unit, and lies in the
+        // middle of it.
+        struct Strip
+        {
+            float low = 0, high = 0, height = 0;
+            float from = 0, to = 0;
+        };
+
+        // The strips of one pyramid in one whole unit of the squish edge, a line each.
+        // `asked`: the unit has been looked at. `any`: a line of it has a strip.
+        struct Strips
+        {
+            std::array<Strip, AimLines> lines;
+            bool asked = false, any = false;
         };
         // A height or a distance that is a plane over Mario's place: c + out * Out + along *
         // Along, his place taken from the pyramid's home across the squish edge and along
@@ -818,6 +952,8 @@ public:
             AirStep::Pyramid pyramid;
             Face face;
             int next = -1; // the pyramid a frame on with Mario off the platform
+            int strips = -1;   // where its units' strips begin among those kept, once one has been asked for
+            int firstUnit = 0; // the first whole unit of the edge they are kept for
             std::array<Chain, MaxHovers + 1> chains;
         };
 
@@ -841,11 +977,32 @@ public:
         // Whether some push may fit a Mario squished here: the bounds' rule on the edge's
         // height, at his own place. It spares the pushes' full test where none can.
         bool MayPlace(const Ahead& next, float x, float y, float z) const;
+        // The strips of a pyramid kept in one whole unit of the squish edge, a unit of the
+        // level's coordinate along it. They are looked at when first asked for, and kept
+        // from then on for the units near the first one the pyramid was asked about: the
+        // states of one frame are near one another. Good until the next call.
+        const Strips& StripsAt(int pyramid, int unit);
+
+        // Those strips, looked at: the top's edge in the unit by the game's own floor test,
+        // where in the unit the carry takes a Mario who lands onto a whole number along
+        // the edge, and then on each line how far inside the edge he is still carried off
+        // the top by the next tilt (Pyramid::NutSpot).
+        Strips FindStrips(int pyramid, int unit) const;
+        // The sticks that land a falling Mario on a NUT spot on this frame, from where the
+        // frame's tilt left him, on the frame's pyramid: how many, 0 where no stick does.
+        // Each is one of the controller's sticks, played in the model.
+        int AimAtNutSpots(const AirStep::Mario& from, int tilted, std::array<Aim, MaxAims>& aims);
 
         std::array<std::vector<State>, MaxFrames + 1> _levels;
         std::vector<Tilted> _pyramids;
         std::vector<uint64_t> _seen; // the cells taken on the frame being played, an open table
         std::vector<Catch> _catches;
+        std::vector<Aimed> _aimed;   // the aimed sticks of the states kept
+        std::vector<Strips> _strips; // the strips kept: AimUnits units for each pyramid asked about
+        Strips _far;                 // those of a unit too far from the pyramid's first to be kept
+        int _stickCount = 0;       // the sticks Search was given: an aimed stick's index begins there
+        int16_t _cameraYaw = 0;
+        float _homeAlong = 0;      // the pyramid's home in the level's coordinate along the squish edge
         size_t _played = 0;
         bool _overflowed = false;
         PushRange _pushes;
@@ -856,6 +1013,7 @@ public:
         // the bounds judge it from the state the falls begin from. 0: no dive is played,
         // and the search is the one of a fall alone.
         uint32_t _diveFrames = 0;
+        bool _nutLandings = false; // a landing on a NUT spot is kept and played on from
         uint32_t _action = 0;
         int16_t _yaw = 0;
         float _rootX = 0, _rootY = 0, _rootZ = 0; // where the falls begin: the Mario a hover's tilt is taken toward
@@ -891,21 +1049,28 @@ public:
     // The falls one frame has, as a search of them found them (FallSearch) and as the
     // stage's fall move draws from them (Scattershot_BitfsScEnding::FallToCatch): those
     // that end in a catch, each with the controller's stick for every frame of it. They
-    // are in the draw's order: by the frame the fall dives on, the falls with no dive
-    // first, then by where along the squish edge the fall ends, then by Mario's speed
+    // are in the draw's order: by the frames the fall lands on a NUT spot on, the falls
+    // with no such landing first, then by the frame the fall dives on, the falls with no
+    // dive first, then by where along the squish edge the fall ends, then by Mario's speed
     // there, so that each of these is a run of catches within the one before.
     struct Fall
     {
         struct Catch
         {
             int frames = 0;    // how many frames the fall is
+            uint32_t landings = 0; // the frames of it that end in a landing on a NUT spot, a bit for each, the bit of the first frame the lowest (FallSearch::Landings); 0 for a fall with none
             int diveFrame = 0; // the frame of it, counted from 1, on which B is pressed for the dive in the air; 0 for a fall that presses no B
             int place = 0;     // where along the squish edge it ends, in steps of FallDrawAlong
             int speed = 0;     // Mario's speed there, in steps of FallDrawSpeed
-            std::array<uint8_t, FallSearch::MaxFrames> sticks = {}; // each frame's stick, an index into `inputs`
+            uint32_t path = 0; // its sticks: which of `paths`
         };
         std::vector<Catch> catches;
-        std::array<std::pair<int8_t, int8_t>, FallStickCount> inputs = {}; // the sticks searched, as the controller's
+        // The catches' sticks: each frame's stick, an index into `inputs`. They are kept apart
+        // from the catches. The fall's move reads through a fall's catches each time it draws
+        // one, thousands of them, and plays the sticks of the one it drew. A catch is 24 bytes
+        // without its sticks, and they are 24 more.
+        std::vector<FallSearch::Path> paths;
+        std::vector<std::pair<int8_t, int8_t>> inputs; // the controller's sticks: those searched on every frame, then those the search aimed at a NUT spot
     };
     // The falls from the frame the game is on that end in a catch, searched in the air
     // model on the fall's sticks; null where there is none, which for most frames is known
@@ -914,8 +1079,10 @@ public:
     // controller's sticks are read under, and `bDown` whether B was down on the frame
     // before: the game reads a press, so the dive in the air then begins a frame later.
     // The fall may take what is left of the probe's window, and have the hover frames it
-    // has not had yet; after a landing on a NUT spot the fall began again, and that count
-    // with it. It dives only from a fall, and only with the dive's weight above 0.
+    // has not had yet; after a landing on a NUT spot that count begins again. It dives
+    // only from a fall, and only with the dive's weight above 0. And it keeps a landing
+    // on a NUT spot only from a fall, and only with that landing's weight above 0
+    // (weightAirNutSpot).
     //
     // On the last frame before the C-up NUT spot trick's fall (the status's cUpNutNext)
     // the falls begin with the next frame, which is the trick's. Mario is taken as the
@@ -1139,7 +1306,7 @@ public:
         WAIT_FOR_TILT,    // stopped on the platform: neutral frames until the tilt across the squish edge has just the steps the leave and the fall need; up to sixteen
         STRAIN_BACK,      // in the air: the stick in or out on the platform's line, at the magnitude that holds Mario where the sweeping edge catches him
         AIR_DIVE,         // in the air, falling: B with that stick, a dive that adds 15 to the forward speed and keeps the fall's vertical speed (the maintainer's third example, 2026-10-21)
-        NUT_STOP,         // from a stop: a walk and stop onto a NUT spot, the next frame's carry taking him off with no step of his own, then StrainBack's stick on that frame; two to twelve frames
+        NUT_STOP,         // from a stop: a walk and stop onto a NUT spot, the next frame's carry taking him off with no step of his own, then StrainBack's stick on that frame; or a drop that comes sooner, from a NUT spot he stands on already or on the slowdown's last frame; one to twelve frames
         NUT_LAND,         // in the air: the stick that gives a platform frame, a hover within the band over the top or a touch down on a NUT spot, which the next frame drops him from; one or two frames
         FALL_TO_CATCH     // in the air, or on the last frame before the C-up NUT spot trick's fall: the whole fall to a catch, one of the falls from here that end in one, as a search of them in the air model finds them, hover frames among them and B, the dive in the air, on any one frame; drawn by whether it dives and on which frame, then evenly over where along the squish edge it ends and how fast; up to the probe's window of frames; it fails where no fall from here is caught
     };
@@ -1925,7 +2092,12 @@ private:
     // frames to the stop after it, the magnitude searched in the game for a stop the next
     // frame's carry takes off the platform with no step of Mario's own (a NUT spot: the
     // glossary; measured 2026-10-17, ROADMAP 4.11), then StrainBack's stick on that frame.
-    // False, nothing written, when no stop within reach falls.
+    // Two drops come sooner and are taken as well, each told by his vertical speed falling
+    // on the frame. Where he stands on a NUT spot as the move begins, the next frame drops
+    // him whatever is written on it, and it takes StrainBack's stick. Where the slowdown's
+    // last frame begins on a NUT spot, the game drops him on that frame already, with no
+    // stick on it: the move ends there, the fall begun. False, nothing written, when no
+    // stop within reach falls.
     bool NutStop();
     // In the air beside the squish edge: among the sticks on the line in and out of the
     // platform, the gentlest that gives a frame with the pyramid Mario's platform, a hover

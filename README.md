@@ -126,7 +126,10 @@ stage's rules, the band asked of every dive (`landingBand` at 1, where the commi
 config has 0), from that example's last crossing, the rule that a landing after the departure ends
 the lineage unless it is on a NUT spot, from that example's leave, the slow leave and
 the hover after it, from that example's landing stop, with the air model played beside
-the game on those falls' frames, the slide to the edge, a dive
+the game on those falls' frames, the C-up NUT spot trick, replayed from two movies of
+its own, a searched landing on a NUT spot after the departure and a landing on one
+chained to the trick, each replayed from a movie of its own with the air model played
+beside the game on the fall's frames, the slide to the edge, a dive
 held on its slide until it carries Mario off the squish edge, from that example's final
 run, the searched run off along the edge from the same run, whose squish cancels leave
 at over 16 of speed and are caught after five air frames,
@@ -749,7 +752,11 @@ One JSON file. Relative paths resolve against the file's own directory, unless t
   reasons are not in the config. This section has them for the fixer and the
   oscillation stages. The comments on `BitfsScEndingArgs`
   (`tasfw-scripts/inc/Scattershot_BitfsScEnding.hpp`) have them for the ending's
-  settings and moves. The roadmap items a comment names have the rest.
+  settings and moves. The roadmap items a comment names have the rest. A move's weight
+  that a config does not name has the default its comment there gives: 1 for most, and
+  0, off, for three. Those are `moves.boost` (ROADMAP 4.33), `moves.snake` (ROADMAP
+  4.53) and `moves.airNutSpot`, the landing on a NUT spot searched in the fall (ROADMAP
+  4.56). The committed config names every weight: the boost at 0, the other two at 1.
 - The `dr-oscillations` stage names the setup it works toward (ROADMAP 4.6): `platform`,
   the tilting pyramid's object slot (84, the one the movie's dive lands on, or 83;
   `BitFsObjects.hpp`, verified at start-up), `quadrant`, the corner as the signs of the
@@ -1862,8 +1869,11 @@ NUT spot, walking or slowing down at 1 of speed or under. The slowdown stopped h
 fell on that same frame with no step of his own on the ground. The frame ends with his
 vertical speed at -4, which is the proof that the trick worked. Where that frame is a
 hover, he departs a frame or more later, from the air, and the column is true as well. It
-is also true where that frame lands him back on a NUT spot, which drops him again a frame
-later; no run has made such a leave yet. A C-up press turns the camera's C-up mode on, and
+is also true where a frame of the trick's fall lands him back on a NUT spot, which drops
+him again a frame later, and that drop is the departure. A run with `moves.airNutSpot`
+above 0 makes such leaves: the trick's frame is a hover and the next frame is the
+landing (ROADMAP 4.56). The row's `nutLandings` does not count that landing, since it
+comes before the departure. A C-up press turns the camera's C-up mode on, and
 Mario is in first person from the next frame. With the camera zoomed out, as the source
 movies have it, a press only zooms it back in.
 

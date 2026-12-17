@@ -767,11 +767,24 @@ The full list is in AGENTS.md; these are the ones a script author meets.
   fall. Two things look like a landing and are not. A hover (the glossary) is a frame in
   the air with the pyramid Mario's platform again; his fall goes on. A touch down on a
   NUT spot drops him again on the next frame with no step of his own. To tell a NUT spot
-  from a spot his own speed steps him off, play a neutral frame in a sandbox. On a NUT
-  spot the fall's first step runs on that same frame, so the frame ends in the air with
-  a vertical speed below zero. A step off the edge also ends in the air, with the
-  vertical speed still zero (`Scattershot_BitfsScEnding::OnNutSpot`; ROADMAP 4.11,
-  2026-11-23).
+  from a spot his own speed steps him off, play a neutral frame in a sandbox and read
+  his vertical speed. On a NUT spot the fall's first step runs on that same frame, so
+  the frame ends with a fall's 4 taken off the speed he had. A step off the edge ends
+  with the vertical speed at zero. Do not ask whether the frame ends in the air. A step
+  off the edge does too, and a drop from a NUT spot can land him on a NUT spot again, a
+  chain (`Scattershot_BitfsScEnding::OnNutSpot`; ROADMAP 4.11, 2026-11-23, and 4.56).
+  A touch down on a NUT spot needs a frame on the platform before it, a hover or
+  another such touch down: the pyramid carries Mario only when he was its platform at
+  its update before as well, and the spot is there only through that carry. No landing
+  from another frame was on one, in 2 million played on the game (ROADMAP 4.56).
+- A landing keeps Mario's vertical speed until an action sets it to 0: VSC, vertical
+  speed conservation (the glossary). A walk, a slide and a landing action that runs
+  its step set it to 0. Standing does not. So a Mario who is dropped from a stop falls
+  at whatever vertical speed his landing left him, not from 0. After a touch down on
+  a NUT spot that is the fall's own speed, and the fall goes on. After a dive
+  recover's rollout it is an upward speed, 98 landings in 100, so a drop from the
+  landing stop rises first: a dive recover cannot land straight on a NUT spot
+  (ROADMAP 4.11, "The NUT spot moves, counted").
 - The face model's edge (`BitfsScEndingMetrics::Face`) is good to a unit, so a catch it
   reports within a unit of the edge may not be one. Where it matters, ask the game: play
   the next frame in a sandbox (`ExecuteAdhoc`) and see whether Mario is squished. The

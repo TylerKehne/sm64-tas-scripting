@@ -799,10 +799,13 @@ goals are (status as stated by the maintainer, 2026-09-08):
       *Open:* a hand-over with the tilt, the z and the speed together (4.6, 4.12); the catch
       under a steep side, which three catches in four miss by a step or less: the steepness
       judged as the game judges it, and the plan's last steep tilt (`CatchAcross`) taken
-      with all three components of the normal as they will stand at the catch; why
-      `NUT_STOP` finds no NUT spot; and a line in the ending's log that gives the frames of
-      tilt its hand-overs have left. The file has smaller points under its earlier "Open"
-      and "Not verified" paragraphs.
+      with all three components of the normal as they will stand at the catch;
+      `NUT_STOP`, built again or taken out: its search finds no NUT spot, and since
+      2026-12-16 it keeps the two drops from one that come on its own frames, which
+      few calls have (the detail, "The NUT spot moves, counted"; the landings after the
+      departure are 4.56); and a line in the
+      ending's log that gives the frames of tilt its hand-overs have left. The file has
+      smaller points under its earlier "Open" and "Not verified" paragraphs.
       [Detail](docs/roadmap/4.11-the-ending.md).
 
 - [x] **4.12 The hand-over's lag: speed against a normal further back.** Opened 2026-10-07
@@ -1562,20 +1565,119 @@ goals are (status as stated by the maintainer, 2026-09-08):
       maintainer). The ending's C-up move searches the trick: presses that end on a NUT
       spot, found in the pyramid's model, played in the game, and kept where the fall
       has a catch. And `sc_db.py` corrects the flag in the database's rows (4.7). A run
-      of 100,000 shots keeps 0 to 12 presses. Nine runs of each build found as many
-      squish cancels in as much time. Of the trick's cells, 58% are in no other row of
-      those eighteen runs.
-      *Open:* a NUT spot chained from the trick: the fall's first frame lands Mario back
-      on a NUT spot, and the next frame drops him again. The value counts such a leave.
-      The search cannot make one, and none was found on the game in 464,648 first frames
-      of the fall from the test movies' states. Also open: the agent's choices, which
-      the maintainer has not reviewed, and what was not reached, measured, tested or
-      run, the +x edge among it. The detail lists each.
+      of 100,000 shots keeps 7 to 111 presses, and 0 to 210 squish cancels come of them,
+      all but three after the quickturn. Of the trick's cells, 58% are in no other row
+      of the eighteen runs compared. With `moves.airNutSpot` above 0 (4.56) the trick's
+      fall gets a NUT spot chained to it: the trick's frame a hover, the next a landing
+      on a NUT spot, the next the drop, which is the departure. Two runs of seven had 4
+      and 2 such squish cancels, and a case of `bitfs-turn --test` replays one.
+      `nutLandings` is 0 for them: it counts from the departure on, and stays so (the
+      maintainer, 2026-12-17).
+      *Open:* the chain's other form, in which the trick's own frame lands Mario on a NUT
+      spot, was not seen on the game; the trick planned from the dive recover's start
+      (4.57); the agent's choices about the trick, which the maintainer has not
+      reviewed; the +x edge. The detail lists each.
       *Done when:* the maintainer has kept or changed those choices; a published run has
-      rows marked by the trick; the trick has been run on the +x edge; and a chained NUT
-      spot is searched and has been played on the game, or the maintainer has said it
-      need not be.
+      rows marked by the trick; and the trick has been run on the +x edge.
       [Detail](docs/roadmap/4.11-the-ending.md), "The C-up NUT spot trick".
+
+- [ ] **4.56 Landings on a NUT spot after the departure.** Raised 2026-12-16 by the
+      maintainer's question, how thoroughly the ending aims at NUT spots. Such a landing
+      keeps the fall's vertical speed (VSC, the glossary), so the fall goes on, and its
+      frame is one more on which the pyramid tilts toward Mario. The ending did not
+      search for one, and a run got one by chance: 34 squish cancels in 26 runs. Built
+      the same day behind `moves.airNutSpot`, which is 0, off, in a config without the
+      line. The maintainer kept what was built, and the committed config has the weight
+      at 1 (2026-12-17). With it the fall's search keeps such a landing and plays sticks
+      aimed at the NUT spots in reach: every whole unit of the edge, none preferred. At
+      a weight of 1 a run of 100,000 shots has 142 to 517 squish cancels through a
+      landing, from 57 to 182 lineages, and about as many squish cancels in all. About
+      24 lineages a run have a frame to spare only through a landing. Of 609 such
+      lineages, 21 lie beyond the database and every other squish cancel of the same
+      runs. A random draw has 1.5. A weight of 4 changes little. Two cases of
+      `bitfs-turn --test` replay a searched landing on the game.
+      *Left:* the fall's move on a hover frame or a landed one; a hover after a landing,
+      on the game; the +x edge and other tilts. `NUT_LAND`, offered only where it cannot
+      land Mario on a NUT spot, is 4.60. The determinism check's run, which does not
+      search the landings, is 4.61.
+      *Done when:* a published run has squish cancels through a searched landing, and
+      the setting has been run on the +x edge.
+      [Detail](docs/roadmap/4.56-nut-spot-landings.md).
+
+- [ ] **4.57 The C-up NUT spot trick planned from the dive recover's start.** The
+      maintainer, 2026-12-16: the trick needs precision, so it may be best to decide on
+      it when the dive recover begins, and to make the dive recover part of the
+      targeting. Precision and variation are both wanted. Today the trick is looked for
+      only once the dive recover has landed. The C-up move (`CUP_DECEL`) starts wherever
+      the landing stop and the quickturn left Mario, and looks for a press whose slow
+      walk ends on a NUT spot. A NUT spot is within its reach in under four calls of ten, and
+      a press ends on one in one call of 135 (4.11). Not built. It can rest on the list
+      of NUT strips that 4.56 built for the fall, which the maintainer kept
+      (2026-12-17). 4.56's file has a design to start from, which is not decided.
+      *Done when:* the maintainer has agreed a design; the share of C-up presses that
+      end on a NUT spot is measured before and after; and the trick's squish cancels are
+      judged by the test for new areas (4.53).
+      [Detail](docs/roadmap/4.56-nut-spot-landings.md), "The trick planned from the
+      dive recover's start".
+
+- [ ] **4.58 The fall's search runs out of room in its largest searches.** Counted
+      2026-12-16. The search holds at most 60,000 states for a frame and 512 pyramids.
+      In a run of 100,000 shots the pyramid table is full in 35 to 82 of about 100,000
+      to 130,000 searches, and the state table in 103 to 180. That is so with the
+      landings on a NUT spot searched and without: the limits are older than 4.56. A
+      full pyramid table drops states, 10 to 45 million a run, and nothing reports it.
+      What those searches lose is not known.
+      *Left:* count the catches, and the places along the edge, that a search with
+      larger tables has and the built one has not, and what larger tables cost in time.
+      *Done when:* that is measured, and the tables are larger or the detail says why
+      they stay.
+      [Detail](docs/roadmap/4.56-nut-spot-landings.md), "The search's two tables".
+
+- [ ] **4.59 The review hook's `check` waits on an open input.** Found 2026-12-16.
+      `python .claude/hooks/doc-review.py check` reads its input whenever that is not a
+      terminal. The hook's other modes need that: Claude Code sends them their event
+      there. `check` needs none: it takes its mode from its argument and its session
+      from `CLAUDE_CODE_SESSION_ID`. Run from a shell that leaves the input open, it
+      waits without end, which an agent's shell did in one call of two. With an empty
+      input, `< /dev/null`, it answers at once, and the hook's own test calls it that
+      way (AGENTS.md, "Documentation must match the repository").
+      *Done when:* `check` does not read its input, and a case of
+      `.claude/hooks/doc-review-test.py` calls it with an input that stays open.
+
+- [ ] **4.60 `NUT_LAND`: what the move is for now, to be discussed.** The maintainer
+      wants to understand the move further before deciding whether it stays
+      (2026-12-17). `NUT_LAND` is a one-frame move of the fall (`moves.nutLand`, 1). In
+      the air beside the squish edge it plays the gentlest of seven sticks that makes
+      the pyramid Mario's platform for the frame: a hover, or a touch down on a NUT
+      spot. The stage offers it only on a frame on which the pyramid is not his
+      platform. A landing from such a frame is never on a NUT spot (the glossary), so
+      the touch never comes: none of the 2 million landings the move played in six runs
+      was on one. What is left is the hover, in 11.7% of its calls. The other calls
+      fail, and a failed move ends its pellet. The fall's search (`FALL_TO_CATCH`)
+      finds hovers too, and since 4.56 the landings on a NUT spot.
+      *To discuss:* three ways. Keep the move for its hover. Take it out. Or offer it on
+      a hover frame, the one kind of frame in the air that a landing on a NUT spot can
+      follow, where no move offered today aims at one. Not measured: what a run loses
+      without the move.
+      *Done when:* the maintainer has decided, and the move is changed or the detail
+      says why it stays.
+      [Detail](docs/roadmap/4.56-nut-spot-landings.md), "`NUT_LAND`: what is to be
+      discussed".
+
+- [ ] **4.61 The determinism check does not run the committed ending's two newest
+      moves.** Found 2026-12-17. The check's config, `determinism-check.json`, names
+      neither `moves.snake` nor `moves.airNutSpot`. Both are 0 in a config without the
+      line, and the committed config has both at 1. So the run that the two machines
+      compare has no snake and searches no landing on a NUT spot. The check is there
+      for a run that stores no inputs: such a run is made again on a reader's machine to
+      get a row's movie (README.md, "The official build"). With the committed config's
+      moves such a run plays both. Known so far, for the landings: with `airNutSpot` at
+      1 the check's ending wrote the same solutions file in ten runs on one machine, by
+      builds of both compilers (4.56's file, "The maintainer's review"). Two machines
+      were not compared.
+      *Done when:* the check's config names both moves at the committed weights and the
+      check passes on its two runners, or the maintainer has decided that the check's
+      run stays as it is.
 
 ## Phase 5: toward a game- and console-agnostic framework
 

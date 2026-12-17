@@ -4,6 +4,93 @@ Every hot-path change records its delta table here, newest first; the policy, th
 how to run it are in [performance.md](performance.md). The first measurements (2026-09-07),
 which everything since is compared against, are at the bottom.
 
+## 2026-12-17: the committed config searches the landings on a NUT spot (ROADMAP 4.56)
+
+A change of the committed config alone, by the maintainer's decision: the ending stage's
+`moves` has `"airNutSpot": 1`. No code changed. An ending run on the committed config
+now makes the search of the entry below with the setting at 1, which costs about 3% of a
+run by the search's own counters. That entry has every number. A config without the line
+has the weight at 0 and runs as before. The determinism check's config is such a config
+(ROADMAP 4.61).
+
+Run again that day on the builds as committed, MSVC and clang-cl: the determinism
+check's ending with the weight at 0 and at 1. Both builds write the same solutions file
+at 0, 34 squish cancels, which is `master`'s. Both write the same file at 1, 26 squish
+cancels, which is the file of the eight runs below.
+
+## 2026-12-16: the fall's search keeps landings on a NUT spot and aims at them (ROADMAP 4.56)
+
+Not a framework change: the ending stage's scripts (`tasfw-scripts`), behind a setting,
+`moves.airNutSpot`, that is 0 unless a config names it. The committed config did not
+name it that day, and has it at 1 since 2026-12-17 (the entry above).
+
+With the setting at 0 the fall's search is the search of the build before. Three things
+differ then:
+
+- A catch no longer holds its own sticks. A fall's catches and their sticks are two lists
+  (`Fall::catches`, `Fall::paths`), and a catch is 24 bytes.
+- `NUT_STOP` keeps two drops from a NUT spot that it threw away, so a call that has one
+  ends sooner.
+- The validation, the metric script's count of landings and the moves' test tell a drop
+  from a NUT spot by Mario's vertical speed, where they tested his action.
+
+With the setting above 0 the search does more. It keeps a landing on a NUT spot as a
+state and goes on from it. And for every state on the platform it lists the NUT spots a
+stick can reach, solves for the sticks and plays the best of them in the model.
+
+The setting at 0 against `master`: the run of the official build's determinism check
+(`determinism-check.json`: 5,000 shots, 4 threads, the deterministic mode, the cost model
+off), the two builds taken in turn on an idle machine, four rounds with `master` run
+first and four with the change run first. Both builds write the same solutions file, 34
+squish cancels, from 93,219 blocks and 980,373 scripts.
+
+| | master | the change, setting at 0 |
+|---|---|---|
+| Frame advances | 10,029,686 | 10,025,397 |
+| Saves | 5,062 | 5,062 |
+| Loads | 1,414,240 | 1,413,733 |
+| Process cycles, `master` run first, mean of four | 183.63 G | 184.02 G; by pair +0.11% to +0.28%, +0.21% |
+| Process cycles, the change run first, mean of four | 181.39 G | 181.58 G; by pair -0.11% to +0.55%, +0.11% |
+| CPU time, mean of eight | 61.1 s | 61.0 s |
+
+So with the setting off the change takes 0.1 to 0.2% more process cycles. The two sets
+of four rounds differ from each other by 1.2%, six times as much. It makes 4,289 fewer
+frame advances and 507 fewer loads.
+
+The setting at 1 on the same run is another search: 26 squish cancels, 92,791 blocks,
+964,892 scripts, 9,674,665 frame advances, 5,044 saves, 1,382,326 loads, and 178.40 G
+process cycles over eight runs, 2.3% under `master`'s.
+
+The ending alone on the committed config's stage, 100,000 shots from 40 hand-overs of a
+`dr-final` run, 16 threads, the corner resource, the cost model on. Six runs of the
+change with the setting at 0 and six with it at 1, in turn. Three pairs ran beside other
+work, three on an idle machine. Two runs of `master` were made earlier that day, beside
+other work. The lowest, the highest and the mean:
+
+| Build | Search | CPU time | Outside the resource | Frame advances | Saves | Loads | Scripts | Blocks | Squish cancels |
+|---|---|---|---|---|---|---|---|---|---|
+| master, two runs | 93 to 96 s, 94 | 1,494 to 1,534 s, 1,514 | 58.4 to 59.7% | 166.0 to 173.7 M, 169.9 | 19.2 to 19.4 M, 19.3 | 26.7 to 32.1 M, 29.4 | 9.08 to 9.13 M, 9.10 | 826,179 to 846,142, 836,160 | 15,983 to 20,810, 18,396 |
+| the change, setting at 0 | 87 to 110 s, 98 | 1,392 to 1,738 s, 1,562 | 55.8 to 61.8% | 165.5 to 168.4 M, 166.8 | 17.8 to 19.8 M, 18.7 | 26.3 to 28.8 M, 27.4 | 8.88 to 9.33 M, 9.06 | 791,379 to 915,641, 837,268 | 12,853 to 19,275, 16,019 |
+| the change, setting at 1 | 87 to 129 s, 106 | 1,390 to 1,783 s, 1,617 | 58.2 to 63.8% | 163.2 to 169.1 M, 165.9 | 18.1 to 19.6 M, 18.9 | 25.7 to 28.5 M, 27.3 | 8.88 to 9.09 M, 9.01 | 815,486 to 872,187, 839,908 | 14,804 to 20,508, 16,913 |
+
+These runs are not deterministic, and the ranges overlap in every column. By pair the
+setting at 1 took 9.0%, -6.4% and 7.3% more CPU time beside other work, and 28.1%, -5.7%
+and -7.6% on the idle machine: 3.5% more on average, with pairs 36 points apart. So the
+six pairs show no difference in time, and do not rule out a few percent. The run that
+took 28% more found the most squish cancels, 20,508.
+
+What the search itself does more with the setting at 1, from scratch builds with
+counters, one run of 100,000 shots each: 1,730 states played a search against 1,663 with
+it at 0, 4% more, and 20.2 s of the search's 690 s of CPU time in the aim, 3%. Together
+that is up to 7% of the fall's search. The search took 45% of that run's 1,550 s of CPU
+time, so the setting costs about 3% of a run.
+
+The search's two tables fill in its largest searches, with the setting and without: the
+state table in 103 to 180 searches of a run and the pyramid table in 35 to 82 (ROADMAP
+4.58). Both limits are `master`'s.
+
+The perf suite was not run: none of its tiers runs the ending.
+
 ## 2026-12-16: the ending's C-up move searches the C-up NUT spot trick (ROADMAP 4.11, 4.55)
 
 Not a framework change. Two things in the ending's search do more work, and one does less:

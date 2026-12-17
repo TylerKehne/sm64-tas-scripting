@@ -546,7 +546,7 @@ TEST_CASE("sc-ending: the searched fall reports falls the air model plays, and m
 	float slowest = INFINITY, fastest = -INFINITY;
 	for (const FallSearch::Catch& found : catches)
 	{
-		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		FallSearch::Path path = {};
 		search.Sticks(found, path);
 		AirStep::Mario fallen = mario;
 		AirStep::Pyramid tilted = pyramid;
@@ -591,7 +591,7 @@ TEST_CASE("sc-ending: the searched fall reports falls the air model plays, and m
 	for (int fall = 0; fall < 20000; fall++)
 	{
 		const FallSearch::Catch& found = catches[draw(uint32_t(catches.size()))];
-		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		FallSearch::Path path = {};
 		search.Sticks(found, path);
 		path[draw(uint32_t(found.frames))] = uint8_t(draw(uint32_t(sticks.size())));
 		AirStep::Mario fallen = mario;
@@ -631,6 +631,170 @@ TEST_CASE("sc-ending: the searched fall reports falls the air model plays, and m
 		CHECK(search.Catches().empty());
 		CHECK(search.StatesPlayed() < 1500); // 738 when this was written
 		std::snprintf(line, sizeof(line), "the leave at the low end: %s, %zu states played", searched ? "searched" : "refused before any stick", search.StatesPlayed());
+		MESSAGE(line);
+	}
+}
+
+namespace
+{
+	// A fall played in the air model by the search's rules with the landings on a NUT spot
+	// kept: PlayFall, except that a fall's landing on a NUT spot is not its end. The next
+	// frame's tilt carries Mario off the top, and the fall goes on from there with the speeds
+	// it has. `landings` has a bit for each frame that landed him, the first frame's the
+	// lowest, as FallSearch::Landings has them. `kept` says whether every
+	// landing was from a frame the pyramid was his platform on, and left his falling speed
+	// 4 lower, as any frame of a fall does.
+	template <typename TStick>
+	int PlayFallWithLandings(AirStep::Mario& mario, AirStep::Pyramid& pyramid, const BitfsScEndingMetrics::PushRange& pushes, int frames, TStick stickOf, uint32_t& landings, bool& kept)
+	{
+		std::array<Placement, BitfsScEndingMetrics::MaxPlacements> placements;
+		int hovers = 0;
+		landings = 0;
+		kept = true;
+		for (int frame = 1; frame <= frames; frame++)
+		{
+			const FallSearch::Stick stick = stickOf(frame);
+			const float falling = mario.vy;
+			const bool wasPlatform = mario.onPlatform;
+			if (!AirStep::Frame(mario, pyramid, stick.yaw, stick.mag, false))
+				return 0;
+			if (mario.landed)
+			{
+				if (mario.action != ACT_FREEFALL_LAND || !mario.onPlatform || !pyramid.NutSpot(mario.x, mario.y, mario.z))
+					return 0;
+				landings |= uint32_t(1) << (frame - 1);
+				kept = kept && wasPlatform && mario.vy == falling - 4.0f;
+				hovers = 0;
+				mario.landed = false;
+				mario.action = ACT_FREEFALL;
+				continue;
+			}
+			if (mario.action != ACT_FREEFALL)
+				return 0;
+			if (mario.onPlatform)
+			{
+				if (++hovers > 3)
+					return 0;
+				continue;
+			}
+			AirStep::Pyramid next = pyramid;
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+			next.Tilt(x, y, z, false);
+			if (!next.Squishes(mario.x, mario.y, mario.z))
+				continue;
+			return BitfsScEndingMetrics::CatchPlacements(next.ToFace(), 0, 1, mario.x, mario.y, mario.z, pushes, placements) > 0 ? frame : 0;
+		}
+		return 0;
+	}
+}
+
+// The landings on a NUT spot in the searched fall, and the sticks aimed at them (ROADMAP
+// 4.56), without the game. From two departures of an ending's run of 2026-12-16, each a
+// slow leave off the +z edge after a dive recover. The first has no catch at all while the
+// landings are left out. The second has a few.
+// - A search that is not asked for the landings has none, and aims no stick.
+// - Asked for them, every catch is still a fall the model plays to that very state, frame
+//   by frame on the sticks the search names, the aimed ones among them. Each landing on the
+//   way is on a NUT spot by the model's own test, comes from a frame the pyramid was his
+//   platform on, and leaves his falling speed 4 lower: the fall goes on, it does not start
+//   again.
+// - Each aimed stick is one the controller has: its yaw and its magnitude are what the game
+//   reads from the stick's raw x and y under the camera's yaw.
+// - Both departures have catches with a landing, by aimed sticks, and the first has them
+//   where it had no catch before.
+TEST_CASE("sc-ending: the searched fall lands on NUT spots, by sticks aimed at them")
+{
+	const BitfsScEndingMetrics::PushRange pushes;
+	const int16_t cameraYaw = -16384;
+	struct Departure
+	{
+		float x, y, z, speed;
+		int16_t yaw;
+		float nx, ny, nz;
+		int turn; // what the stage turns the fall's sticks by from this place
+		bool noneBefore;        // no catch while the landings are left out
+		size_t landingsAtLeast; // the catches with a landing by an aimed stick must not become fewer
+	};
+	// 1,210 catches from 2,270 states played, all with a landing, and 361 from 2,350, of
+	// them 350 with a landing, when this was written.
+	const Departure departures[] = {
+		{ -2269.75049f, -2914.14966f, -522.000305f, 5.16956472f, -1859, -0.244964227f, 0.821943998f, -0.293210387f, 2312, true, 1100 },
+		{ -2298.7749f, -2926.19141f, -534.820801f, 2.27049065f, 0, -0.264964223f, 0.791485071f, -0.313210368f, 1544, false, 320 },
+	};
+	FallSearch search;
+	for (const Departure& departure : departures)
+	{
+		auto pyramid = AirStep::Pyramid::Of(departure.nx, departure.ny, departure.nz, HomeX, HomeY, HomeZ);
+		AirStep::Mario mario;
+		mario.x = departure.x; mario.y = departure.y; mario.z = departure.z;
+		mario.vy = 0.0f;
+		mario.forwardVel = departure.speed;
+		mario.yaw = departure.yaw;
+		mario.action = ACT_FREEFALL;
+		const std::vector<FallSearch::Stick> sticks = FallSticks(int16_t(mario.yaw + departure.turn));
+
+		// Not asked for the landings.
+		size_t plain = 0, plainLandings = 0;
+		if (search.Start(mario, pyramid, 0, 1, pushes, 10, 3))
+		{
+			search.Search(sticks.data(), int(sticks.size()));
+			plain = search.Catches().size();
+			for (const FallSearch::Catch& found : search.Catches())
+				plainLandings += search.Landings(found) != 0 ? 1 : 0;
+			CHECK(search.AimedSticks().empty());
+		}
+		CHECK(plainLandings == 0);
+		CHECK((plain == 0) == departure.noneBefore);
+
+		// Asked for them.
+		REQUIRE(search.Start(mario, pyramid, 0, 1, pushes, 10, 3, 0, true, cameraYaw));
+		search.Search(sticks.data(), int(sticks.size()));
+		const std::vector<FallSearch::Catch> catches = search.Catches();
+		const std::vector<FallSearch::Aimed> aimed = search.AimedSticks();
+		const size_t statesPlayed = search.StatesPlayed();
+		CHECK(!search.Overflowed());
+		CHECK(statesPlayed < 4000);
+
+		int unread = 0;
+		for (const FallSearch::Aimed& stick : aimed)
+		{
+			const auto read = Inputs::GetIntendedYawMagFromInput(stick.x, stick.y, cameraYaw);
+			unread += read.first == stick.stick.yaw && read.second == stick.stick.mag ? 0 : 1;
+		}
+		CHECK(unread == 0);
+
+		size_t replayed = 0, withLanding = 0, byAimed = 0, chained = 0, lost = 0;
+		for (const FallSearch::Catch& found : catches)
+		{
+			FallSearch::Path path = {};
+			search.Sticks(found, path);
+			bool aims = false;
+			for (int frame = 0; frame < found.frames; frame++)
+				aims = aims || path[size_t(frame)] >= sticks.size();
+			AirStep::Mario fallen = mario;
+			AirStep::Pyramid tilted = pyramid;
+			uint32_t landings = 0;
+			bool kept = true;
+			const int frames = PlayFallWithLandings(fallen, tilted, pushes, found.frames,
+				[&](int frame)
+				{
+					const size_t index = path[size_t(frame) - 1];
+					return index < sticks.size() ? sticks[index] : aimed[index - sticks.size()].stick;
+				}, landings, kept);
+			replayed += frames == found.frames && fallen.x == found.x && fallen.y == found.y && fallen.z == found.z && fallen.forwardVel == found.speed
+				&& landings == search.Landings(found) ? 1 : 0;
+			lost += kept ? 0 : 1;
+			withLanding += landings != 0 ? 1 : 0;
+			byAimed += landings != 0 && aims ? 1 : 0;
+			chained += (landings & (landings >> 1)) != 0 ? 1 : 0;
+		}
+		CHECK(replayed == catches.size());
+		CHECK(lost == 0);
+		CHECK(withLanding >= departure.landingsAtLeast);
+		CHECK(byAimed >= departure.landingsAtLeast);
+		char line[300];
+		std::snprintf(line, sizeof(line), "%zu catches without the landings; with them %zu from %zu states played, %zu with a landing, %zu of those by an aimed stick, %zu with two landings in a row; %zu aimed sticks kept",
+			plain, catches.size(), statesPlayed, withLanding, byAimed, chained, aimed.size());
 		MESSAGE(line);
 	}
 }
@@ -701,7 +865,7 @@ TEST_CASE("sc-ending: the fall's search finds the dives in the air that the air 
 		for (const FallSearch::Catch& caught : found.catches)
 		{
 			// The model's fall on the catch's own sticks, B on its dive frame.
-			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			FallSearch::Path path = {};
 			search.Sticks(caught, path);
 			AirStep::Mario fallen = leave.mario;
 			AirStep::Pyramid tilted = leave.pyramid;
@@ -748,7 +912,7 @@ TEST_CASE("sc-ending: the fall's search finds the dives in the air that the air 
 		for (int fall = 0; fall < 20000 && !dives.empty(); fall++)
 		{
 			const FallSearch::Catch& caught = dives[draw(uint32_t(dives.size()))];
-			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			FallSearch::Path path = {};
 			search.Sticks(caught, path);
 			int diveFrame = caught.diveFrame;
 			if (draw(2) == 0)
@@ -899,7 +1063,7 @@ TEST_CASE("sc-ending: a fall's search answers the same whatever it searched befo
 		bool began = false;
 		size_t played = 0;
 		std::vector<FallSearch::Catch> catches;
-		std::vector<std::array<uint8_t, FallSearch::MaxFrames>> paths;
+		std::vector<FallSearch::Path> paths;
 	};
 	auto ask = [&](FallSearch& search, const AirStep::Mario& from, const std::vector<FallSearch::Stick>& with, int frames, int diveFrom)
 	{
@@ -912,7 +1076,7 @@ TEST_CASE("sc-ending: a fall's search answers the same whatever it searched befo
 		answer.catches = search.Catches();
 		for (const FallSearch::Catch& found : answer.catches)
 		{
-			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			FallSearch::Path path = {};
 			search.Sticks(found, path);
 			answer.paths.push_back(path);
 		}
@@ -1046,7 +1210,7 @@ TEST_CASE("sc-ending: a frame's falls are the same however often they are asked 
 		{
 			const Fall::Catch& x = a->catches[i];
 			const Fall::Catch& y = b->catches[i];
-			if (x.frames != y.frames || x.diveFrame != y.diveFrame || x.place != y.place || x.speed != y.speed || x.sticks != y.sticks)
+			if (x.frames != y.frames || x.diveFrame != y.diveFrame || x.place != y.place || x.speed != y.speed || a->paths[x.path] != b->paths[y.path])
 				return false;
 		}
 		return true;
@@ -1111,7 +1275,7 @@ TEST_CASE("sc-ending: a frame's falls are the same however often they are asked 
 		bool played = true;
 		for (int frame = 1; frame < found.diveFrame && played; frame++)
 		{
-			const auto input = first->inputs[found.sticks[size_t(frame) - 1]];
+			const auto input = first->inputs[first->paths[found.path][size_t(frame) - 1]];
 			const auto intended = Inputs::GetIntendedYawMagFromInput(input.first, input.second, 0);
 			played = AirStep::Frame(mario, tilted, intended.first, intended.second, false) && !mario.landed && mario.action == ACT_FREEFALL;
 		}
@@ -1211,7 +1375,7 @@ TEST_CASE("sc-ending: a run off along the edge is caught after five air frames, 
 			falls.shortest = std::min(falls.shortest, found.frames);
 		for (const FallSearch::Catch& found : catches)
 		{
-			std::array<uint8_t, FallSearch::MaxFrames> path = {};
+			FallSearch::Path path = {};
 			search.Sticks(found, path);
 			AirStep::Mario fallen = mario;
 			AirStep::Pyramid tilted = pyramid;
@@ -1335,7 +1499,7 @@ TEST_CASE("sc-ending: a run off's fall ends in a ceiling stop once the air has s
 	for (const FallSearch::Catch& found : catches)
 	{
 		// The fall again, a frame at a time, for the frame a side face stopped it on.
-		std::array<uint8_t, FallSearch::MaxFrames> path = {};
+		FallSearch::Path path = {};
 		search.Sticks(found, path);
 		AirStep::Mario fallen = fast;
 		AirStep::Pyramid tilted = tilt;

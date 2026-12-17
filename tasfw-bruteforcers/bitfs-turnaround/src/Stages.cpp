@@ -1189,7 +1189,7 @@ namespace
 		{
 			const json& moves = RequireObject(a, "moves", where);
 			const std::string movesWhere = where + ".moves";
-			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "fallToCatch", "leaveSlow", "diveSlide", "boost", "crouchSlide", "secondDive", "runOff", "snake" }, movesWhere);
+			RejectUnknownKeys(moves, { "dive", "brake", "walkOff", "parallel", "quickturn", "cUp", "wait", "strainBack", "nutStop", "nutLand", "punchCancel", "airDive", "airNutSpot", "fallToCatch", "leaveSlow", "diveSlide", "boost", "crouchSlide", "secondDive", "runOff", "snake" }, movesWhere);
 			args.weightDive = ArgNumber(moves, "dive", context.input, args.weightDive, movesWhere);
 			args.weightBrake = ArgNumber(moves, "brake", context.input, args.weightBrake, movesWhere);
 			args.weightWalkOff = ArgNumber(moves, "walkOff", context.input, args.weightWalkOff, movesWhere);
@@ -1202,6 +1202,7 @@ namespace
 			args.weightNutLand = ArgNumber(moves, "nutLand", context.input, args.weightNutLand, movesWhere);
 			args.weightPunchCancel = ArgNumber(moves, "punchCancel", context.input, args.weightPunchCancel, movesWhere);
 			args.weightAirDive = ArgNumber(moves, "airDive", context.input, args.weightAirDive, movesWhere);
+			args.weightAirNutSpot = ArgNumber(moves, "airNutSpot", context.input, args.weightAirNutSpot, movesWhere);
 			args.weightFallToCatch = ArgNumber(moves, "fallToCatch", context.input, args.weightFallToCatch, movesWhere);
 			args.weightLeaveSlow = ArgNumber(moves, "leaveSlow", context.input, args.weightLeaveSlow, movesWhere);
 			args.weightDiveSlide = ArgNumber(moves, "diveSlide", context.input, args.weightDiveSlide, movesWhere);

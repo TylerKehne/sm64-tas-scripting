@@ -217,6 +217,7 @@
 					"nutLand": 1, // in the air beside the edge, a hover in the band or a touch down on a NUT spot
 					"punchCancel": 1, // the standing punch's first frame, then a stick: a walk that keeps the punch's 10 off the edge
 					"airDive": 1, // B on a frame of the fall, a dive; at 1 a fall that can end either way dives one call in two
+					"airNutSpot": 1, // a landing on a NUT spot searched in the fall, with sticks aimed at one; absent: 0 (ROADMAP 4.56)
 					"fallToCatch": 0.22, // the whole fall as one move, to a catch drawn among those a search of the fall finds
 					"leaveSlow": 1, // from a stop at the edge, the slowest walk off: the slow departure a hover needs
 					"diveSlide": 1, // the slide to the edge: a dive held on its slide until it carries Mario off the squish edge
