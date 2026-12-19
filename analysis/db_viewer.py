@@ -2286,8 +2286,7 @@ LATEST_RELEASE = LatestRelease()
 class StoreDialog:
     """The store window (the maintainer, 2026-12-05): the stores this machine knows in a list
     whose box takes a location typed in too, what the store in the box is under it, Folder...
-    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), Move to the new
-    layout for a mirror in an older layout of the store (ROADMAP 4.52), and Key... for a
+    to pick a folder, Open, Delete mirror (the maintainer, 2026-12-09), and Key... for a
     store on R2, which saves the key for its bucket in the key file (KeyDialog; the
     maintainer, 2026-12-12). Open opens the
     store on a thread of its own, so that the window answers meanwhile, and says why when the
@@ -2316,7 +2315,6 @@ class StoreDialog:
         self.closed = False
         self.opening = False
         self.updating = False
-        self.command = None  # the ScDbCommand that moves a mirror to the new layout, while it runs
         self.modal = master is not None  # the viewer takes no clicks or keys while it is open, nor while the key window is
         self.current = current
         self.found = queue.Queue()
@@ -2342,8 +2340,6 @@ class StoreDialog:
         buttons.pack(fill=tk.X, pady=(10, 0))
         self.delete_button = tk.Button(buttons, text="Delete mirror", command=self.delete, state=tk.DISABLED)
         self.delete_button.pack(side=tk.LEFT)
-        self.migrate_button = tk.Button(buttons, text="Move to the new layout", command=self.migrate, state=tk.DISABLED)
-        self.migrate_button.pack(side=tk.LEFT, padx=(6, 0))
         tk.Button(buttons, text="Cancel", width=10, command=self.close).pack(side=tk.RIGHT)
         self.open_button = tk.Button(buttons, text="Open", width=10, command=self.open)
         self.open_button.pack(side=tk.RIGHT, padx=(0, 6))
@@ -2408,7 +2404,7 @@ class StoreDialog:
         self.start(location, chosen=True)
 
     def start(self, location, chosen):
-        if self.opening or self.updating or self.command is not None:
+        if self.opening or self.updating:
             return
         self.opening = True
         self.open_button.config(state=self.tk.DISABLED)
@@ -2442,8 +2438,7 @@ class StoreDialog:
         """What the store in the box is, under it. For a folder it is read from the folder's
         manifest: a mirror, of what and by which filter, or a store of its own. For a store on
         R2 it is whether the key file has a key for the bucket (key_state); nothing is read
-        from R2. Delete mirror is offered for a mirror, Move to the new layout for a mirror in
-        an older layout than the viewer reads, Key... for a store on R2."""
+        from R2. Delete mirror is offered for a mirror, Key... for a store on R2."""
         location = self.location.get().strip()
         bucket = r2_bucket(location)
         manifest = folder_manifest(location)
@@ -2456,7 +2451,6 @@ class StoreDialog:
             text = f"{about[:1].upper()}{about[1:]}." if about else "A store of its own, in a folder."
         self.about.config(text=text)
         self.delete_button.config(state=self.tk.NORMAL if about else self.tk.DISABLED)
-        self.migrate_button.config(state=self.tk.NORMAL if older_mirror(manifest) else self.tk.DISABLED)
         self.key_button.config(state=self.tk.NORMAL if bucket else self.tk.DISABLED)
 
     def change_key(self):
@@ -2511,52 +2505,6 @@ class StoreDialog:
         self.show(f"Deleted the mirror at {target.location}: {count:,} files, {size:,} bytes"
                   + ("; the folder stays, since it holds files that are not the mirror's." if stays else "."))
 
-    def migrate(self):
-        """Move to the new layout: moves the mirror in the box to the layout of the store this
-        viewer reads, after asking, by `sc_db.py migrate`, in a process of its own (ScDbCommand),
-        its output on the message line as it comes. A new release that reads a newer layout
-        offers it for the mirrors an older release made. A migration that is stopped leaves the
-        mirror in one layout, the old or the new: migrate writes the manifest that names the
-        layout after the new files (sc_db.py, migrate)."""
-        from tkinter import messagebox
-        location = self.location.get().strip()
-        if self.command is not None or self.updating:
-            return
-        if not older_mirror(folder_manifest(location)):
-            self.show("The box names no mirror in an older layout.", error=True)
-            return
-        if self.current and same_folder(location, self.current):
-            self.show("The viewer has this mirror open. Open another store first.", error=True)
-            return
-        if not messagebox.askyesno("Move the mirror?", f"Move the mirror at {location} to the layout this viewer reads? Each file of "
-                                   "its squish cancels is written again in that layout, and its old files are deleted.",
-                                   parent=self.window):
-            return
-        self.command_lines = []
-        self.command = ScDbCommand(["migrate", "--store", location, "--yes"])
-        for button in (self.open_button, self.migrate_button, self.delete_button):
-            button.config(state=self.tk.DISABLED)
-        self.show(f"Moving the mirror at {location}...")
-        self.window.after(100, self.poll_migrate, location)
-
-    def poll_migrate(self, location):
-        if self.closed:
-            return
-        lines, code = self.command.take()
-        self.command_lines += lines
-        if lines:
-            self.show(lines[-1])
-        if code is None:
-            self.window.after(100, self.poll_migrate, location)
-            return
-        self.command = None
-        self.open_button.config(state=self.tk.NORMAL)
-        self.describe()
-        if code == 0:
-            self.show(f"The mirror at {location} is in the layout this viewer reads: Open opens it.")
-        else:
-            self.show(ScDbCommand.why(self.command_lines) or f"The mirror at {location} was not moved.", error=True)
-
     def show_release(self):
         """The line at the bottom of the release's store window: which release this is, and what
         the look for a newer one found, with Update beside it when a newer one is out."""
@@ -2597,7 +2545,7 @@ class StoreDialog:
         window closes, and the viewer puts the new release in place as it ends (main). Cancel, or
         closing the window, stops the download."""
         from tkinter import messagebox
-        if self.newer is None or self.updating or self.opening or self.command is not None:
+        if self.newer is None or self.updating or self.opening:
             return
         found, pack = self.newer
         if not messagebox.askyesno("Update the viewer?", f"Download the release {str(found.get('commit'))[:7]}, "
@@ -2606,7 +2554,7 @@ class StoreDialog:
                                    "settings, the key and the mirrors.", parent=self.window):
             return
         self.updating = True
-        for button in (self.open_button, self.update_button, self.migrate_button, self.delete_button):
+        for button in (self.open_button, self.update_button, self.delete_button):
             button.config(state=self.tk.DISABLED)
         self.show("Downloading the new release...")
         progress = queue.Queue()
@@ -2648,18 +2596,7 @@ class StoreDialog:
 
     def close(self):
         self.closed = True
-        if self.command is not None:
-            self.command.stop()  # a mirror whose migration is stopped is left in one layout, the old or the new
-            self.command = None
         self.window.destroy()
-
-
-def older_mirror(manifest):
-    """Whether a folder's manifest is a mirror in an older layout than this viewer reads, which
-    migrate moves: not one made before 2026-12-09, which a filter cannot bring up to date and
-    which has to be made again."""
-    return (manifest is not None and bool(manifest.get("mirrorOf")) and "mirrorRuns" in manifest
-            and manifest.get("store", 1) < sc_db.LAYOUT)
 
 
 # ------------------------------------------------------------------------------ the key window
@@ -3030,7 +2967,8 @@ def describe_mirror(manifest):
     last brought up to date. None for a store of its own. A mirror made by an sc_db.py from
     before 2026-12-09 copied whole files of its store and cannot be brought up to date by a
     filter, and the text says so. So does the text of a mirror in a layout this viewer does
-    not read: the first, which migrate moves, or a newer one (ROADMAP 4.52)."""
+    not read: the first, which migrate moves (in the release, the reader deletes the mirror
+    and makes it again), or a newer one (ROADMAP 4.52)."""
     source = manifest.get("mirrorOf")
     if not source:
         return None
@@ -3038,8 +2976,9 @@ def describe_mirror(manifest):
         return (f"a mirror of {source} made by an sc_db.py from before 2026-12-09, which Sync cannot bring up to date: delete it "
                 "in the store window (Change...) and make it again with New mirror...")
     if manifest.get("store", 1) < sc_db.LAYOUT:
-        return (f"a mirror of {source} in an older layout of the squish cancels' folders, which the viewer does not read: Move to "
-                "the new layout, in the store window, moves it")
+        return (f"a mirror of {source} in an older layout of the squish cancels' folders, which the viewer does not read: "
+                + ("delete it in the store window (Change...) and make it again with New mirror..." if sc_db.FROZEN else
+                   "sc_db.py migrate --store <its folder> moves it to the new layout"))
     if manifest.get("store", 1) > sc_db.LAYOUT:
         return (f"a mirror of {source} in a newer layout than this viewer reads (layout {manifest['store']}, where this viewer reads "
                 f"layout {sc_db.LAYOUT}), which a newer " + ("release of the viewer reads" if sc_db.FROZEN else "viewer reads: git pull"))

@@ -634,9 +634,10 @@ or that there is no key file yet or that it cannot be read. It never shows a val
 key, and it reads nothing from R2. A mirror made before 2026-12-09 is named as one that
 Sync cannot bring up to date, to be deleted and made again. A later mirror made before
 2026-12-12 is in the first layout of the store's folders: the line names it as one the
-viewer does not read, which Move to the new layout moves (below). Open refuses it, and
-names the command that moves it, `sc_db.py migrate` (docs/solutions-database.md, "The
-store"), or in the release that button.
+viewer does not read, and Open refuses it. In a clone both name the command that moves
+it, `sc_db.py migrate` (docs/solutions-database.md, "The store"). A reader of the
+release has no `sc_db.py` to run, so there they say to delete the mirror and make it
+again with New mirror….
 A mirror in a layout newer than the viewer reads is named as one that a newer viewer
 reads (`git pull`), and Open refuses it. Delete mirror still deletes it.
 Delete mirror, at the left of the buttons, is
@@ -647,18 +648,6 @@ unless that holds files of the reader's, and its place on the list, which the bo
 loses too. The store it copies is not touched. It refuses the mirror the viewer has open,
 whose files the viewer reads, and a delete that cannot remove a file, as when another
 program has it open, says so and leaves a mirror that can be deleted again.
-
-Move to the new layout, beside Delete mirror, is greyed unless the box names a mirror in
-an older layout of the store's folders than the viewer reads (ROADMAP 4.52). It asks
-first, then moves the mirror as `sc_db.py migrate` does, in a process of its own, and
-shows on the message line what that prints: every file of the mirror's squish cancels is
-written again in the new layout. It refuses the mirror the viewer has open. A move that
-is stopped, as by closing the window, leaves the mirror in one layout, the old or the
-new: the manifest that names the layout is written after the new files. A mirror made
-before 2026-12-09 is not offered it, since it is deleted and made again (above). In a
-clone the button serves the mirrors in the first layout. In the release it serves the
-mirrors an older release made, once an update brings a release that reads a newer
-layout.
 
 Key…, beside Folder…, is greyed unless the box names a store on R2 (the maintainer,
 2026-12-12). It opens the key window for that store's bucket (below). Once a key is
@@ -2152,7 +2141,8 @@ measured against these tables.
   by a script that drove the store window in a clone made to act as the release: the
   line for each answer of the look (a newer release, the latest, GitHub out of reach, a
   pack made outside the workflow), Update up to the closed window with the new release
-  ready, and Move to the new layout on a mirror in the first layout. The release
+  ready, and Move to the new layout on a mirror in the first layout, a button removed
+  on 2026-12-18. The release
   workflow, started by hand four times on 2026-12-14, ran the update test and the smoke
   test on both systems. All passed but the first run's Linux smoke test, which failed
   after the update had worked (ROADMAP 4.52, "The update"). On Linux the update has run
@@ -2206,3 +2196,4 @@ measured against these tables.
 | 2026-12-14 | Updating the release is as easy as it can be, and keeps what the reader has: its store window says which release it is and whether a newer one is out, and Update puts the newer one in its place, keeping the `data` folder. Move to the new layout, in the store window, moves a mirror made in an older layout. A release is published only when its packs changed, so no reader is offered an update that changes nothing. |
 | 2026-12-15 | No state is too small to see. The maintainer reported that a state with no speed showed only at the arrow length 0, and called a fix for a speed of exactly 0 alone silly: a slow state was as hard to see. The shortest head was 1 point long at the view the window sets, less than one pixel of ink. Now no head is shorter than 3 points, at any zoom; zoomed in more than 3 times the shortest head is 1 point times the zoom, as before. The 3 points are the agent's choice, not yet reviewed (ROADMAP 4.4). |
 | 2026-12-15 | The maintainer asked whether a filtered setting of the Run config can be a column of the result. It is one now: with a setting filtered, the database viewer's query selects the setting after the store's columns, so the table shows the value each squish cancel's run was made with. The agent's choices, not yet reviewed: the column has the setting's name in the panel, in double quotes; it comes last; and a setting with no filter is not a column. |
+| 2026-12-18 | The store window has no Move to the new layout button any more (the maintainer). A mirror in an older layout of the store's folders is still named as one the viewer does not read, and Open still refuses it. In a clone the line and Open's refusal name `sc_db.py migrate`, which moves the mirror. In the release they say to delete the mirror and make it again with New mirror…. The agent's choice, not yet reviewed: that advice in the release, the remedy the viewer already gives for a mirror made before 2026-12-09. The release could run `migrate` itself, but on Windows it is a program without a console, so a reader would not see what the command prints. |

@@ -2515,8 +2515,8 @@ is out. Only a release from GitHub looks for a newer one: a pack you make yourse
 not, since an update would replace it.
 
 A newer release may read the store in a newer layout of its folders. It then refuses a
-mirror that an older release made, and the store window's Move to the new layout button
-moves the mirror into the new layout.
+mirror that an older release made. Delete that mirror in the store window, and make it
+again with New mirror….
 
 The first release, `db-viewer-e94f349…`, has no Update button, and is updated by hand,
 once. Close the viewer and delete everything in its `db-viewer` folder except `data`.

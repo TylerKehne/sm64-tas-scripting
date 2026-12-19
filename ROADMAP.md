@@ -1497,8 +1497,8 @@ goals are (status as stated by the maintainer, 2026-09-08):
       refusal of a newer store layout (2026-12-12); the release, its check, its workflow
       and README.md (2026-12-13), released for both systems the same day as
       `db-viewer-e94f349…`; the update (2026-12-14): a look for a newer release at each
-      start, Update in the store window, which keeps the `data` folder, Move to the new
-      layout for a mirror, and pinned packages, checked on Windows and by the workflow,
+      start, Update in the store window, which keeps the `data` folder, and pinned
+      packages, checked on Windows and by the workflow,
       started by hand, on both systems. Left: a Linux pack started on a Linux desktop, a
       reader's key, not made yet, opened in the release, and an update between two real
       releases.
