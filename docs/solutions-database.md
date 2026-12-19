@@ -1141,8 +1141,9 @@ no folders inside it, and their files had the column `trackPlatformContact`: the
 layout. The folder for each answer is the second. `manifest.json` says which layout a
 store is in, as its `store`: 2 for the second, 1 or nothing for the first. The current
 `sc_db.py` refuses a store or a mirror in the first layout and says to run `migrate`.
-In the database viewer's release it names the store window's Move to the new layout
-instead, which runs `migrate` on a mirror (ROADMAP 4.52, "The update").
+A reader of the database viewer's release has no `sc_db.py` to run. There the release
+says to delete a mirror in the first layout in the store window, and to make it again
+with New mirror….
 Every command, `migrate` among them, refuses a layout newer than the one it reads. It
 would not know that layout's folders, and a command that writes the manifest would put
 the older number back. It says that a newer `sc_db.py` reads the store, or a newer
@@ -1275,8 +1276,7 @@ files of the reader's. A machine's mirrors are listed in its settings file, whic
 database viewer reads, and a delete takes a mirror off the list. A mirror made before
 2026-12-09 has no `mirrorRuns`: a sync refuses it, and says to delete it and make it again.
 A mirror in the first layout is refused too, and `sc_db.py migrate --store <its folder>`
-moves it to the second ("The two layouts" under "The store"), as Move to the new layout
-does in the database viewer's store window. A sync of a store that is
+moves it to the second ("The two layouts" under "The store"). A sync of a store that is
 still in the first layout is refused the same way.
 
 **Measured** (2026-12-09). On a store in a folder of 45 runs, the 41 of R2 and four made
